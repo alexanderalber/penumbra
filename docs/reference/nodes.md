@@ -3016,7 +3016,7 @@ Outputs:
 
 ## mat
 
-[mat.constant](#matconstant), [mat.null](#matnull), [mat.occluder](#matoccluder), [mat.pbr](#matpbr), [mat.phong](#matphong), [mat.wireframe](#matwireframe)
+[mat.constant](#matconstant), [mat.null](#matnull), [mat.occluder](#matoccluder), [mat.pbr](#matpbr), [mat.phong](#matphong), [mat.shader](#matshader), [mat.wireframe](#matwireframe)
 
 ### mat.constant
 
@@ -3087,6 +3087,30 @@ Outputs: `out` (mat).
 | `color` | colour | `[1, 1, 1, 1]` |  | Linear RGBA, straight alpha; replaces the file's colour; times the texture input |
 | `specular` | colour | `[0.5, 0.5, 0.5, 1]` |  | The highlight's colour; alpha is unused |
 | `shininess` | float | `32` | 1 to 512 (soft, held within 1 to 4096) | Higher: a smaller, sharper highlight |
+| `emit` *(more)* | colour | `[0, 0, 0, 1]` |  | Light the surface gives off by itself; alpha is unused |
+
+### mat.shader
+
+A material of your own, written in WGSL in a file: pn_vertex moves the vertices, pn_surface colours the surface. Reloads when saved; its `// @param` lines become params. Shadows, copies and the data output follow
+
+Declares further params per node, from its file or code.
+
+Inputs:
+
+- `texture` (tex): A picture the colour is multiplied by; pn_surface reads it as s.texture
+- `pic0 .. pic3` (tex): Pictures the shader samples as pic0 to pic3: textureSample(pic0, pn_repeat, s.uv) in pn_surface, textureSampleLevel in pn_vertex. An unwired one reads as white. An input the shader reads stays shown while nothing is wired there. Any number, up to 4: each one wired adds a free slot below it
+
+Outputs: `out` (mat).
+
+| param | type | default | range | meaning |
+|---|---|---|---|---|
+| `file` | file (wgsl) |  |  | The WGSL file, relative to the project directory; saving it reloads the node. It defines `fn pn_vertex(v: PnModelVertex) -> PnModelVertex`, `fn pn_surface(s: PnSurfaceIn) -> PnSurface`, or both |
+| `color` | colour | `[1, 1, 1, 1]` |  | Linear RGBA, straight alpha, times the texture input: the colour pn_material(s) starts from. The geometry shows it plainly until the shader has compiled |
+| `lighting` | unlit \| phong \| pbr | `"unlit"` |  | How pn_material(s) answers the lights; pn_surface may set another in its result's `lighting`; unlit: the colour as it is, as mat.constant; phong: a shiny highlight, as mat.phong; black without lights; pbr: metal or plastic, rough or glossy, as mat.pbr; black without lights |
+| `specular` *(more)* | colour | `[0.5, 0.5, 0.5, 1]` |  | The highlight's colour with lighting phong; alpha is unused |
+| `shininess` *(more)* | float | `32` | 1 to 512 (soft, held within 1 to 4096) | With lighting phong: higher gives a smaller, sharper highlight |
+| `metallic` *(more)* | float | `0` | 0 to 1 | With lighting pbr: 0 plastic, paint, glass; 1 metal, whose colour tints its reflections |
+| `roughness` *(more)* | float | `0.5` | 0 to 1 | With lighting pbr: 0 a mirror, 1 matte |
 | `emit` *(more)* | colour | `[0, 0, 0, 1]` |  | Light the surface gives off by itself; alpha is unused |
 
 ### mat.wireframe

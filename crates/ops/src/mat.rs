@@ -2,6 +2,7 @@
 //! shows its colour as it is, with or without lights; `mat.phong` and `mat.pbr` (metallic and rough
 //! as in glTF) answer the render's lights and are black without them. `mat.wireframe` draws only
 //! the edges, unlit; `mat.occluder` draws nothing (or black) but hides what is behind it.
+//! `mat.shader` takes its look from a WGSL file of the project ([`shader`]).
 //!
 //! A material replaces the file's colours and textures: its colour, times its texture input
 //! where connected. The data on a `mat` connection is a [`Mat`]: the
@@ -25,6 +26,8 @@ use penumbra_graph::{
     CookContext, CookError, Cooked, Data, DataKind, FnNodeType, NodeDesc, NodeTypes, Operator,
 };
 use penumbra_mesh::prim;
+
+mod shader;
 
 pub fn register(types: &mut NodeTypes) -> Result<(), Error> {
     types.register(FnNodeType::new(
@@ -142,7 +145,7 @@ pub fn register(types: &mut NodeTypes) -> Result<(), Error> {
             .output("out", DataKind::Mat),
         || Box::new(crate::Null) as Box<dyn Operator>,
     ))?;
-    Ok(())
+    shader::register(types)
 }
 
 fn emit() -> ParamSpec {
@@ -284,20 +287,43 @@ impl Operator for MatNode {
             let [r, g, b, _] = rgba(cx, "emit")?;
             material.emit = [r, g, b];
         }
-        material.texture = cx.input_as::<Tex>(0).cloned();
-        if material.texture.is_none() && cx.def().inputs.first().is_some_and(Option::is_some) {
-            if !cx.input_stuck(0) {
-                cx.warn("waiting for the picture on `texture`: geometry with this material stays hidden until it arrives");
-                return Err(CookError::Pending);
-            }
-            cx.warn("the picture on `texture` failed upstream: this material draws without it");
+        texture(cx, &mut material)?;
+        self.publish(cx, gpu, Arc::new(material), false, false)
+    }
+}
+
+/// Takes the picture on input 0 (`texture`) into `material`. Pending while a wired picture is
+/// still on its way, so geometry never shows plain white for the frames a shader takes to
+/// compile.
+fn texture(cx: &CookContext<'_>, material: &mut Material) -> Result<(), CookError> {
+    material.texture = cx.input_as::<Tex>(0).cloned();
+    if material.texture.is_none() && cx.def().inputs.first().is_some_and(Option::is_some) {
+        if !cx.input_stuck(0) {
+            cx.warn("waiting for the picture on `texture`: geometry with this material stays hidden until it arrives");
+            return Err(CookError::Pending);
         }
-        let material = Arc::new(material);
+        cx.warn("the picture on `texture` failed upstream: this material draws without it");
+    }
+    Ok(())
+}
+
+impl MatNode {
+    /// `material` as the node's output, with a picture of it. `redo` makes the picture again at
+    /// once, as a change of a param does; `moving` counts as a new input, for a material that
+    /// changes with the clock.
+    fn publish(
+        &mut self,
+        cx: &CookContext<'_>,
+        gpu: &Gpu,
+        material: Arc<Material>,
+        redo: bool,
+        moving: bool,
+    ) -> Result<Cooked, CookError> {
         // The picture is made again at once for a change of a param, and at most every
         // PICTURE_EVERY for a new texture alone: an animated texture input made a sphere
         // render on every frame that nobody looked at. A change left out is caught up later.
-        let settings = cx.params_changed() || cx.first_cook() || self.picture.is_none();
-        let fresh = cx.inputs_changed();
+        let settings = redo || cx.params_changed() || cx.first_cook() || self.picture.is_none();
+        let fresh = cx.inputs_changed() || moving;
         let due = self.picture.as_ref().is_none_or(|(_, at)| at.elapsed() >= PICTURE_EVERY);
         if settings || ((fresh || self.behind) && due) {
             self.picture = match self.picture(gpu, &material) {
@@ -318,9 +344,7 @@ impl Operator for MatNode {
         let preview = self.picture.as_ref().map(|(t, _)| t.clone());
         Ok(Cooked::Outputs(vec![Data::new(DataKind::Mat, Mat { material, preview })]))
     }
-}
 
-impl MatNode {
     /// The material on the preview sphere.
     fn picture(&mut self, gpu: &Gpu, material: &Arc<Material>) -> Result<Tex, Error> {
         // An occluder's picture would be empty: a dark matte sphere, a hole, stands in for it.
