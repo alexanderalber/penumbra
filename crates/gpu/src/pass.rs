@@ -37,6 +37,9 @@
 //! colours linear, straight alpha; `count` 0 for an empty one, whose colours are all zero).
 //! Text and file parameters have no field. Whether the shader reads `pn_time` is detected, which is what makes a shader node
 //! time-dependent or not.
+//!
+//! `main` returns one picture as `@location(0) vec4f`, or several as a struct whose members are
+//! `@location(0)` to `@location(3)` ([`OUTPUTS`]); every target of a pass has the pass's format.
 
 use std::collections::hash_map::DefaultHasher;
 use std::fmt::Write as _;
@@ -51,6 +54,11 @@ use crate::{Deferral, Done, FLOAT_FORMAT, FORMAT, FORMATS, Gpu, Tex};
 /// Texture inputs every pass has (`in0` to `in7`). 8 sampled textures per fragment stage, well
 /// inside the 16 that WebGPU guarantees on every adapter (WARP included).
 pub const INPUTS: usize = 8;
+
+/// Most pictures one pass writes (`@location(0)` to `@location(3)` of `main`'s result). wgpu's
+/// default limit of 32 bytes per pixel across all targets ([`Pass::compile_in`] checks it) fits
+/// 4 targets at 8 bits or half floats and 2 at 32-bit floats.
+pub const OUTPUTS: usize = 4;
 
 const PRELUDE: &str = r#"
 // ---- penumbra prelude ----
@@ -542,6 +550,8 @@ pub struct Pass {
     uniform_size: u64,
     uses_time: bool,
     uses_input: [bool; INPUTS],
+    /// The `@location`s `main` writes: one target each.
+    writes: [bool; OUTPUTS],
     /// What it renders into: [`FORMAT`], [`FLOAT_FORMAT`] for state kept in 32-bit floats, or
     /// [`crate::BYTE_FORMAT`] to save memory.
     format: wgpu::TextureFormat,
@@ -624,6 +634,11 @@ impl Pass {
         };
         let uses_time = uses("pn_time");
         let uses_input: [bool; INPUTS] = std::array::from_fn(|i| uses(&format!("in{i}")));
+        let writes = written_locations(&module, entry, label)?;
+        check_target_bytes(gpu, label, &writes, format)?;
+        let targets: Vec<Option<wgpu::ColorTargetState>> = (0..target_count(&writes))
+            .map(|k| writes.get(k).copied().unwrap_or(false).then(|| format.into()))
+            .collect();
 
         let (fields, uniform_size) = layout(&module, params)?;
 
@@ -649,7 +664,7 @@ impl Pass {
                     module: &module,
                     entry_point: Some("main"),
                     compilation_options: Default::default(),
-                    targets: &[Some(format.into())],
+                    targets: &targets,
                 }),
                 multiview_mask: None,
                 cache: None,
@@ -666,6 +681,7 @@ impl Pass {
             uniform_size,
             uses_time,
             uses_input,
+            writes,
             format,
             inputs: gpu.input_groups(),
         })
@@ -690,11 +706,22 @@ impl Pass {
         self.uses_input.get(index).copied().unwrap_or(false)
     }
 
+    /// Whether `main` writes `@location(index)`.
+    pub fn writes_output(&self, index: usize) -> bool {
+        self.writes.get(index).copied().unwrap_or(false)
+    }
+
+    /// How many targets the pass renders into: the highest `@location` `main` writes, plus one.
+    /// A location it skips takes no target ([`Pass::render_targets`] gets `None` there).
+    pub fn outputs(&self) -> usize {
+        target_count(&self.writes)
+    }
+
     /// Renders into `target` (cleared first). Submits at once, unless the calling thread
     /// defers ([`Gpu::defer`]). A validation error of the work (a target of the wrong format,
     /// say) is returned instead of reaching wgpu's global handler, so the node reports it.
     pub fn render(&self, gpu: &Gpu, target: &Tex, input: &PassInput<'_>) -> Result<(), Error> {
-        self.render_iteration(gpu, target, input, 0, 1)
+        self.render_targets(gpu, &[Some(target)], input, 0, 1)
     }
 
     /// [`Pass::render`] as pass `iteration` (from 0) of `iterations` that run one after the
@@ -707,7 +734,21 @@ impl Pass {
         iteration: u32,
         iterations: u32,
     ) -> Result<(), Error> {
-        match self.record(gpu, target, input, [iteration, iterations]) {
+        self.render_targets(gpu, &[Some(target)], input, iteration, iterations)
+    }
+
+    /// [`Pass::render_iteration`] into one target per `@location` `main` writes: `targets[k]`
+    /// for `@location(k)`, `None` where `main` writes nothing, [`Pass::outputs`] of them. All of
+    /// the pass's format and of one size.
+    pub fn render_targets(
+        &self,
+        gpu: &Gpu,
+        targets: &[Option<&Tex>],
+        input: &PassInput<'_>,
+        iteration: u32,
+        iterations: u32,
+    ) -> Result<(), Error> {
+        match self.record(gpu, targets, input, [iteration, iterations]) {
             Some(e) => Err(Error::new(format!("{}: {e}", self.label))),
             None => Ok(()),
         }
@@ -715,22 +756,47 @@ impl Pass {
 
     /// Records rendering into `target` (cleared first) as part of `batch`. An error is logged.
     pub fn encode(&self, batch: &mut Batch<'_>, target: &Tex, input: &PassInput<'_>) {
-        if let Some(e) = self.record(batch.gpu, target, input, [0, 1]) {
+        if let Some(e) = self.record(batch.gpu, &[Some(target)], input, [0, 1]) {
             log::error!("{} ({}): {e}", self.label, batch.label);
         }
     }
 
     /// `iteration` is the pass's number among the passes of one cook and their count
     /// (`pn.iteration`, `pn.iterations`).
-    fn record(&self, gpu: &Gpu, target: &Tex, input: &PassInput<'_>, iteration: [u32; 2]) -> Option<String> {
-        if target.format() != self.format {
-            return Some(format!(
-                "the pass renders into {:?}, the target is {:?}",
-                self.format,
-                target.format()
-            ));
+    fn record(
+        &self,
+        gpu: &Gpu,
+        targets: &[Option<&Tex>],
+        input: &PassInput<'_>,
+        iteration: [u32; 2],
+    ) -> Option<String> {
+        let n = self.outputs();
+        let fits = |k: usize| targets.get(k).is_some_and(Option::is_some) == self.writes_output(k);
+        if targets.len() != n || !(0..n).all(fits) {
+            let written: Vec<String> =
+                (0..n).filter(|k| self.writes_output(*k)).map(|k| format!("@location({k})")).collect();
+            return Some(format!("the pass writes {} and got targets for others", written.join(", ")));
         }
-        let (w, h) = target.size();
+        let Some(first) = targets.iter().flatten().next() else {
+            return Some("the pass got no target".to_string());
+        };
+        for target in targets.iter().flatten() {
+            if target.format() != self.format {
+                return Some(format!(
+                    "the pass renders into {:?}, the target is {:?}",
+                    self.format,
+                    target.format()
+                ));
+            }
+            if target.size() != first.size() {
+                return Some(format!(
+                    "the targets differ in size: {:?} and {:?}",
+                    first.size(),
+                    target.size()
+                ));
+            }
+        }
+        let (w, h) = first.size();
         let words = |v: [f32; 4]| {
             let mut out = [0u8; 16];
             for (slot, x) in out.as_chunks_mut::<4>().0.iter_mut().zip(v) {
@@ -747,17 +813,23 @@ impl Pass {
         let params = self.pack(input.param);
         gpu.record(&self.label, [&frame, &time, &params], |encoder, slots| {
             let group1 = self.input_group(gpu, input.inputs);
+            let attachments: Vec<Option<wgpu::RenderPassColorAttachment<'_>>> = targets
+                .iter()
+                .map(|t| {
+                    t.map(|target| wgpu::RenderPassColorAttachment {
+                        view: target.view(),
+                        depth_slice: None,
+                        resolve_target: None,
+                        ops: wgpu::Operations {
+                            load: wgpu::LoadOp::Clear(wgpu::Color::TRANSPARENT),
+                            store: wgpu::StoreOp::Store,
+                        },
+                    })
+                })
+                .collect();
             let mut rp = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
                 label: Some(&self.label),
-                color_attachments: &[Some(wgpu::RenderPassColorAttachment {
-                    view: target.view(),
-                    depth_slice: None,
-                    resolve_target: None,
-                    ops: wgpu::Operations {
-                        load: wgpu::LoadOp::Clear(wgpu::Color::TRANSPARENT),
-                        store: wgpu::StoreOp::Store,
-                    },
-                })],
+                color_attachments: &attachments,
                 depth_stencil_attachment: None,
                 timestamp_writes: None,
                 occlusion_query_set: None,
@@ -816,6 +888,92 @@ impl Pass {
     fn pack(&self, param: &dyn Fn(&str) -> Option<Value>) -> Vec<u8> {
         pack(&self.fields, self.uniform_size, param)
     }
+}
+
+/// How many targets a pass with `writes` renders into: the highest location written, plus one.
+fn target_count(writes: &[bool; OUTPUTS]) -> usize {
+    writes.iter().rposition(|w| *w).map_or(0, |k| k + 1)
+}
+
+/// The `@location`s the fragment entry point `entry` of `module` returns: one vector at
+/// `@location(0)`, or a struct of members at `@location(0)` to `@location(3)`. Built-in members
+/// (`@builtin(frag_depth)`) are ignored.
+fn written_locations(module: &naga::Module, entry: usize, label: &str) -> Result<[bool; OUTPUTS], Error> {
+    let mut writes = [false; OUTPUTS];
+    let no_output = || {
+        Error::new(format!(
+            "{label}: main returns no picture; write `-> @location(0) vec4f`, or a struct with `@location(0)` to `@location({})` members",
+            OUTPUTS - 1
+        ))
+    };
+    let Some(result) = module.entry_points.get(entry).and_then(|e| e.function.result.as_ref()) else {
+        return Err(no_output());
+    };
+    let mut locations = Vec::new();
+    match &result.binding {
+        Some(naga::Binding::Location { location, .. }) => locations.push(*location),
+        Some(naga::Binding::BuiltIn(_)) => {}
+        None => {
+            let inner = module.types.get_handle(result.ty).ok().map(|t| &t.inner);
+            if let Some(naga::TypeInner::Struct { members, .. }) = inner {
+                for m in members {
+                    if let Some(naga::Binding::Location { location, .. }) = &m.binding {
+                        locations.push(*location);
+                    }
+                }
+            }
+        }
+    }
+    for location in locations {
+        match usize::try_from(location).ok().and_then(|k| writes.get_mut(k)) {
+            Some(slot) => *slot = true,
+            None => {
+                return Err(Error::new(format!(
+                    "{label}: main writes @location({location}); a shader has {OUTPUTS} outputs, @location(0) to @location({})",
+                    OUTPUTS - 1
+                )));
+            }
+        }
+    }
+    if !writes.iter().any(|w| *w) {
+        return Err(no_output());
+    }
+    Ok(writes)
+}
+
+/// Bytes per pixel of `count` targets of `format` together, as wgpu counts them: each target's
+/// cost, every target starting at a multiple of its component size.
+fn target_bytes(count: usize, format: wgpu::TextureFormat) -> u32 {
+    let cost = format.target_pixel_byte_cost().unwrap_or(16);
+    let align = format.target_component_alignment().unwrap_or(4).max(1);
+    (0..count).fold(0u32, |sum, _| sum.next_multiple_of(align).saturating_add(cost))
+}
+
+/// The bytes per pixel of all targets together must stay within the device's limit. Checked
+/// here so the node says so in words, before wgpu refuses the pipeline.
+fn check_target_bytes(
+    gpu: &Gpu,
+    label: &str,
+    writes: &[bool; OUTPUTS],
+    format: wgpu::TextureFormat,
+) -> Result<(), Error> {
+    let count = writes.iter().filter(|w| **w).count();
+    let total = target_bytes(count, format);
+    let limit = gpu.device().limits().max_color_attachment_bytes_per_sample;
+    if total <= limit {
+        return Ok(());
+    }
+    let most = (0..=OUTPUTS).take_while(|n| target_bytes(*n, format) <= limit).last().unwrap_or(0);
+    let name = if format == FLOAT_FORMAT {
+        "32f"
+    } else if format == FORMAT {
+        "16f"
+    } else {
+        "8"
+    };
+    Err(Error::new(format!(
+        "{label}: {count} outputs in format {name} need {total} bytes per pixel. This GPU takes at most {limit}, which is {most} outputs in {name}. Write fewer outputs or choose a smaller format"
+    )))
 }
 
 /// The `params` uniform of `size` bytes: every field's value at its offset, the default where
@@ -1289,5 +1447,42 @@ fn main(v: PnVertex) -> @location(0) vec4f {
         assert_eq!(back.format(), FORMAT);
         assert_eq!(gpu.read(&back).unwrap().data, [[1.5, 2.5, 3.5, 4.5]]);
         assert_eq!(gpu.errors().count, 0);
+    }
+
+    #[test]
+    fn a_pass_writes_the_locations_of_its_result_struct() {
+        let Some(gpu) = gpu() else { return };
+        let src = "struct Out { @location(0) a: vec4f, @location(2) c: vec4f }
+            @fragment fn main(v: PnVertex) -> Out { return Out(vec4f(0.25), vec4f(0.75)); }";
+        let pass = Pass::compile(&gpu, "two", src, &[]).unwrap();
+        assert_eq!(pass.outputs(), 3);
+        assert!(pass.writes_output(0) && !pass.writes_output(1) && pass.writes_output(2));
+        assert!(!pass.writes_output(99));
+        let a = Tex::new(&gpu, 2, 2, "a").unwrap();
+        let c = Tex::new(&gpu, 2, 2, "c").unwrap();
+        let input = PassInput { inputs: &[], seconds: 0.0, frame: 0, param: &|_| None };
+        pass.render_targets(&gpu, &[Some(&a), None, Some(&c)], &input, 0, 1).unwrap();
+        assert_eq!(gpu.read(&a).unwrap().data[0], [0.25; 4]);
+        assert_eq!(gpu.read(&c).unwrap().data[0], [0.75; 4]);
+        // Targets that do not fit the locations, or differ in size, are an error, not a panic.
+        let small = Tex::new(&gpu, 1, 1, "small").unwrap();
+        for bad in [vec![Some(&a)], vec![Some(&a), Some(&c), Some(&c)], vec![Some(&a), None, Some(&small)]] {
+            assert!(pass.render_targets(&gpu, &bad, &input, 0, 1).is_err());
+        }
+        assert!(pass.render(&gpu, &a, &input).is_err());
+        // A shader that returns nothing, or a location past the last output.
+        let none = "@fragment fn main(v: PnVertex) { }";
+        assert!(Pass::compile(&gpu, "none", none, &[]).err().unwrap().0.contains("returns no picture"));
+        let far = "struct Out { @location(5) a: vec4f } @fragment fn main(v: PnVertex) -> Out { return Out(vec4f(1.0)); }";
+        assert!(Pass::compile(&gpu, "far", far, &[]).err().unwrap().0.contains("@location(5)"));
+        assert_eq!(gpu.errors().count, 0);
+    }
+
+    #[test]
+    fn the_bytes_per_pixel_of_all_targets_follow_wgpus_count() {
+        assert_eq!(target_bytes(4, crate::BYTE_FORMAT), 32);
+        assert_eq!(target_bytes(4, FORMAT), 32);
+        assert_eq!(target_bytes(2, FLOAT_FORMAT), 32);
+        assert_eq!(target_bytes(3, FLOAT_FORMAT), 48);
     }
 }

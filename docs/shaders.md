@@ -231,7 +231,9 @@ several steps per frame. Set the node's `iterations` (under "more"; TouchDesigne
 Passes) to the number of steps. The shader then runs that many times in one cook:
 
 - The first pass reads `in0` as wired. Every later pass reads the pass before as `in0`.
-- `in1` to `in7`, the params and `pn_time` are the same for all passes.
+- A shader with several outputs feeds each into the input of its number: `out1` of a pass is
+  `in1` of the next, and so on (see [Several outputs](#several-outputs)).
+- The other inputs, the params and `pn_time` are the same for all passes.
 - The node's output is the last pass.
 - `pn.iteration` is the pass's number, from 0. `pn.iterations` is the count. Schemes that
   alternate between passes, such as red-black relaxation, read them.
@@ -246,7 +248,8 @@ still costs a full pass. Bind the count to what a look needs, rather than runnin
 skipping most of them in the shader.
 
 **Pause.** Bind the node's `bypass` (under "more"; TouchDesigner's Bypass flag) to the
-simulation's pause. While it is on, the output is `in0` as it is and no pass runs. In a loop
+simulation's pause. While it is on, the output is `in0` as it is and no pass runs. With several
+outputs, `out1` is `in1`, and so on. In a loop
 through a `tex.feedback`, `in0` is the step's own last frame, so the state stands and costs
 nothing; when `bypass` goes off, the passes carry on from it. While `in0` is unwired, the shader
 runs as usual. A shader that does not compile still says so while bypassed. Without any version
@@ -256,6 +259,36 @@ that compiled, the node passes `in0` on and shows the compiler's message as a wa
 **Size.** Every pass renders at the output's size. With `resolution` `custom` only the first pass
 reads the wired `in0`, at its own size; later passes read an `in0` of the output's size. Take
 the size from `textureDimensions(in0)` in each pass.
+
+## Several outputs
+
+A shader can write up to 4 pictures in one pass, TouchDesigner's GLSL TOP "# of Color Buffers".
+Return a struct with a member per picture:
+
+```wgsl
+struct Out { @location(0) colour: vec4f, @location(1) depth: vec4f }
+
+@fragment
+fn main(v: PnVertex) -> Out {
+    let c = textureSample(in0, pn_clamp, v.uv);
+    return Out(c, vec4f(vec3f(pn_luma(c.rgb)), 1.0));
+}
+```
+
+- **Names.** `@location(0)` is the output `out`, as with one picture. `@location(1)` to
+  `@location(3)` are `out1` to `out3`. Wires from `out` stay when a shader grows more outputs.
+- **What shows.** The node shows every output up to the highest one the shader writes or that is
+  wired. Until the shader has compiled, only `out` and the wired ones show.
+- **Unwritten.** A wired output the shader does not write reads as transparent black. The wire
+  stays, so it works again once the shader writes that output.
+- **Format.** All outputs have the node's `format`. Together they may take 32 bytes a pixel: 4
+  outputs in 8 or 16f, 2 in 32f. More is an error on the node.
+- **Cost.** One pass writes all outputs. Each output takes the memory of one picture.
+
+A simulation with two fields (reaction-diffusion with separate chemicals, a velocity and a
+dye) keeps both in one node. Wire one `tex.feedback` into `in0` and another into `in1`. Wire
+`out` into the first feedback's `previous` and `out1` into the second's. With `iterations`, each
+pass hands both fields to the next.
 
 ## A step of several nodes
 

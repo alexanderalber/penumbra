@@ -321,6 +321,9 @@ pub struct Layout {
     /// Inputs each node reads whether wired or not, from its last cook
     /// ([`penumbra_graph::NodeStatus::reads`]); only nodes with any. Not kept in the file.
     reads: HashMap<NodeId, u64>,
+    /// Outputs of an output run each node makes, from its last cook
+    /// ([`penumbra_graph::NodeStatus::writes`]); only nodes with any. Not kept in the file.
+    made: HashMap<NodeId, u64>,
 }
 
 impl Layout {
@@ -356,6 +359,7 @@ impl Layout {
             last_text: None,
             writes: true,
             reads: HashMap::new(),
+            made: HashMap::new(),
         };
         let Some(file) = file else { return layout };
         match read(&file) {
@@ -399,11 +403,26 @@ impl Layout {
     }
 
     /// Where node `id` is drawn.
-    /// Takes the inputs every node reads from the nodes' statuses of the last cook, so a node
-    /// shows an input its shader reads even while nothing is wired there.
+    /// Takes the inputs every node reads and the outputs it makes from the nodes' statuses of
+    /// the last cook, so a node shows an input its shader reads even while nothing is wired
+    /// there, and every output its shader writes.
     pub fn set_reads<'a>(&mut self, status: impl IntoIterator<Item = (&'a NodeId, &'a NodeStatus)>) {
         self.reads.clear();
-        self.reads.extend(status.into_iter().filter(|(_, s)| s.reads != 0).map(|(id, s)| (*id, s.reads)));
+        self.made.clear();
+        for (id, s) in status {
+            if s.reads != 0 {
+                self.reads.insert(*id, s.reads);
+            }
+            if s.writes != 0 {
+                self.made.insert(*id, s.writes);
+            }
+        }
+    }
+
+    /// The outputs of an output run node `id` makes ([`Layout::set_reads`]): bit `i` is output
+    /// `i`.
+    pub fn made(&self, id: NodeId) -> u64 {
+        self.made.get(&id).copied().unwrap_or(0)
     }
 
     /// The inputs node `id` reads whether wired or not ([`Layout::set_reads`]): bit `i` is input `i`.

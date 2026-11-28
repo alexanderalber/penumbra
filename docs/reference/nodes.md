@@ -1084,7 +1084,12 @@ Inputs:
 
 - `in0 .. in7` (tex): The pictures the shader reads as in0 to in7. An unwired one reads as transparent black. An input the shader reads stays shown while nothing is wired there. Any number, up to 8: each one wired adds a free slot below it
 
-Outputs: `out` (tex).
+Outputs:
+
+- `out` (tex): The picture main returns at @location(0)
+- `out1` (tex): The picture at @location(1) of the struct main returns. Shown while the shader writes it or something is wired. Transparent black while the shader does not write it
+- `out2` (tex): The picture at @location(2), as out1
+- `out3` (tex): The picture at @location(3), as out1
 
 | param | type | default | range | meaning |
 |---|---|---|---|---|
@@ -1093,9 +1098,9 @@ Outputs: `out` (tex).
 | `width` | int | `1920` | 1 to 16384 px | Width of the output in pixels, used with resolution custom or without in0. res.optimize may change it unless keep_size is on |
 | `height` | int | `1080` | 1 to 16384 px | Height of the output in pixels, used with resolution custom or without in0. res.optimize may change it unless keep_size is on |
 | `keep_size` *(more)* | bool | `false` |  | res.optimize leaves width and height alone. For a deliberate resolution: a simulation, a pixel look |
-| `iterations` *(more)* | int | `1` | 1 to 16 (soft, held within 1 to 64) | How often the shader runs per cook, TouchDesigner's Passes. From the second pass on, in0 is the pass before. The shader reads its pass as pn.iteration, from 0. For simulations that take several steps a frame. In a loop that a tex.feedback's `repeat` runs several times, pn.iteration counts on over the runs |
-| `bypass` *(more)* | bool | `false` |  | While on, the output is in0 as it is and no pass runs, TouchDesigner's Bypass flag. Bind a simulation's pause to it: a step whose in0 is its own last frame then holds the picture and costs nothing. While in0 is unwired the shader runs as usual |
-| `format` *(more)* | 8 \| 16f \| 32f | `"16f"` |  | Number format of the output and of every pass, TouchDesigner's Pixel Format. Use 32f for simulation state that 16f rounds away. 32f takes twice the memory of 16f. 8 takes half and clips values to 0 to 1: no use for simulation state; 8: 8 bits per channel, sRGB-encoded so dark tones keep fine steps. Values below 0 and above 1 are clipped: brighter than white, negative values and data such as positions or displacement maps get lost; 16f: half floats, about 3 decimal digits, like every other picture; 32f: 32-bit floats, about 7 decimal digits. A GPU that cannot filter 32-bit floats gets 16f and a warning |
+| `iterations` *(more)* | int | `1` | 1 to 16 (soft, held within 1 to 64) | How often the shader runs per cook, TouchDesigner's Passes. From the second pass on, in0 is the pass before, and with several outputs in1 is out1 of the pass before, and so on. The shader reads its pass as pn.iteration, from 0. For simulations that take several steps a frame. In a loop that a tex.feedback's `repeat` runs several times, pn.iteration counts on over the runs |
+| `bypass` *(more)* | bool | `false` |  | While on, the output is in0 as it is and no pass runs, TouchDesigner's Bypass flag. With several outputs, out1 is in1, and so on. Bind a simulation's pause to it: a step whose in0 is its own last frame then holds the picture and costs nothing. While in0 is unwired the shader runs as usual |
+| `format` *(more)* | 8 \| 16f \| 32f | `"16f"` |  | Number format of every output and of every pass, TouchDesigner's Pixel Format. Use 32f for simulation state that 16f rounds away. 32f takes twice the memory of 16f. 8 takes half and clips values to 0 to 1: no use for simulation state. All outputs share the format: 4 outputs fit in 8 or 16f, 2 in 32f; 8: 8 bits per channel, sRGB-encoded so dark tones keep fine steps. Values below 0 and above 1 are clipped: brighter than white, negative values and data such as positions or displacement maps get lost; 16f: half floats, about 3 decimal digits, like every other picture; 32f: 32-bit floats, about 7 decimal digits. A GPU that cannot filter 32-bit floats gets 16f and a warning |
 
 ### tex.shape_content
 

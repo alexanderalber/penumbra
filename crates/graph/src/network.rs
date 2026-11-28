@@ -622,6 +622,17 @@ impl Network {
         self.nodes.values().filter(move |n| n.sources().any(|u| u == id))
     }
 
+    /// The outputs of `id` wired into some input, as a mask: bit `i` is output `i` (the first 64
+    /// outputs only). Looks at every node, so it is meant for nodes with an output run
+    /// ([`crate::NodeDesc::output_run`]).
+    pub fn wired_outputs(&self, id: NodeId) -> u64 {
+        self.nodes
+            .values()
+            .flat_map(|n| n.inputs.iter().flatten())
+            .filter(|p| p.node == id && p.output < 64)
+            .fold(0, |mask, p| mask | 1 << p.output)
+    }
+
     pub fn resolve(&self, path: &NodePath) -> Option<NodeId> {
         let mut current: Option<NodeId> = None;
         for name in path.names() {

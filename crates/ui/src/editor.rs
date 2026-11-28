@@ -357,7 +357,7 @@ fn to_graph(canvas: Rect, view: View, p: Pos2) -> Pos2 {
 /// its ports (`ports`: the most shown on one side; a run of inputs shows only some).
 fn body_height(desc: Option<&NodeDesc>, ports: usize) -> f32 {
     let Some(d) = desc else { return 28.0 };
-    let ports = d.outputs.len().max(ports) as f32;
+    let ports = ports as f32;
     let content = if node_controls::has_control(&d.kind) {
         node_controls::BODY
     } else if d.sampled
@@ -433,12 +433,14 @@ pub fn level_path(net: &Network, level: Option<NodeId>) -> NodePath {
 }
 
 /// The ports of a node on screen: its declared ones, or for a component its input and output
-/// nodes. `reads` is what the node reads unwired ([`Layout::reads`]).
+/// nodes. `reads` is what the node reads unwired ([`Layout::reads`]), `writes` the outputs of a
+/// run of outputs it makes ([`Layout::made`]).
 fn ports_of(
     net: &Network,
     types: &NodeTypes,
     node: &penumbra_graph::NodeDef,
     reads: u64,
+    writes: u64,
 ) -> (Vec<PortGeo>, Vec<PortGeo>) {
     let Some(d) = types.desc(&node.kind) else { return (Vec::new(), Vec::new()) };
     let port = |pos, kind, target, name: &str, doc: &str, previous| PortGeo {
@@ -473,11 +475,15 @@ fn ports_of(
             Some(port(Pos2::ZERO, s.kind, (node.id, i as u32), &s.name, &s.doc, s.previous))
         })
         .collect();
+    // Of a run of outputs, those the node makes and those wired.
+    let used = if d.output_runs.is_empty() { 0 } else { writes | net.wired_outputs(node.id) };
     let outs = d
-        .outputs
-        .iter()
-        .enumerate()
-        .map(|(o, s)| port(Pos2::ZERO, s.kind, (node.id, o as u32), &s.name, &s.doc, false))
+        .shown_outputs(|o| penumbra_graph::writes(used, o))
+        .into_iter()
+        .filter_map(|o| {
+            let s = d.outputs.get(o)?;
+            Some(port(Pos2::ZERO, s.kind, (node.id, o as u32), &s.name, &s.doc, false))
+        })
         .collect();
     (ins, outs)
 }
@@ -491,7 +497,7 @@ pub(crate) fn node_ports(
     layout: &Layout,
     node: &penumbra_graph::NodeDef,
 ) -> (f32, Vec<((NodeId, u32), f32)>, Vec<((NodeId, u32), f32)>) {
-    let (ins, outs) = ports_of(net, types, node, layout.reads(node.id));
+    let (ins, outs) = ports_of(net, types, node, layout.reads(node.id), layout.made(node.id));
     let body = body_height(types.desc(&node.kind), ins.len().max(outs.len()));
     let side = |ports: Vec<PortGeo>| {
         let n = ports.len();
@@ -546,7 +552,7 @@ impl<'a> Placed<'a> {
         for node in net.children(level) {
             let Some(p) = layout.get(node.id) else { continue };
             let desc = types.desc(&node.kind);
-            let (mut ins, mut outs) = ports_of(net, types, node, layout.reads(node.id));
+            let (mut ins, mut outs) = ports_of(net, types, node, layout.reads(node.id), layout.made(node.id));
             let note = penumbra_ops::note::size(node);
             let size = note.map_or_else(
                 || vec2(NODE_SIZE.x, HEADER + body_height(desc, ins.len().max(outs.len()))),

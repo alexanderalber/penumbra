@@ -188,7 +188,10 @@ impl Viewer {
                     self.audio_view = self.audio_view.next();
                 }
             }
-            let count = outputs.map_or(0, Vec::len);
+            // A node with a run of outputs names only those it shows (and the one picked).
+            let all = outputs.map_or(0, Vec::len);
+            let count =
+                if names.is_empty() { all } else { names.len().max(self.output as usize + 1).min(all) };
             if count > 1 && !scene.is_some_and(|sc| self.nav.mode(sc) == Mode::Free) {
                 for o in 0..count {
                     let name = names.get(o).cloned().unwrap_or_else(|| format!("out {o}"));

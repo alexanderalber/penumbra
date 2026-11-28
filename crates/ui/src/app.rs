@@ -2090,10 +2090,19 @@ fn node_editors<'a>(
     let shapes = target
         .filter(|id| crate::shapes::is_shapes(net, *id))
         .map(|id| crate::shapes::ShapeInputs { net, types, node: id, can_edit, new_group });
+    // Of a run of outputs, those the node makes and those wired: the viewer offers no switch to
+    // the others.
     let names = target
-        .and_then(|id| net.node(id))
-        .and_then(|n| types.desc(&n.kind))
-        .map(|d| d.outputs.iter().map(|o| o.name.clone()).collect())
+        .and_then(|id| Some((id, types.desc(&net.node(id)?.kind)?)))
+        .map(|(id, d)| {
+            if d.output_runs.is_empty() {
+                return d.outputs.iter().map(|o| o.name.clone()).collect();
+            }
+            let used = view.status.get(&id).map_or(0, |s| s.writes) | net.wired_outputs(id);
+            let shown = d.shown_outputs(|o| penumbra_graph::writes(used, o));
+            let last = shown.iter().max().map_or(0, |o| o + 1);
+            d.outputs.iter().take(last).map(|o| o.name.clone()).collect()
+        })
         .unwrap_or_default();
     (map, shapes, names)
 }

@@ -564,6 +564,10 @@ pub struct NodeStatus {
     /// ([`Operator::reads_inputs`]): bit `i` is input `i`.
     #[serde(skip_serializing_if = "is_zero")]
     pub reads: u64,
+    /// Outputs of an output run the instance makes, as known after its last cook
+    /// ([`Operator::writes_outputs`]): bit `i` is output `i`.
+    #[serde(skip_serializing_if = "is_zero")]
+    pub writes: u64,
     /// The warnings about params that follow a param of the node's component (also part of
     /// `warning`): what the component shows of its followers' problems.
     #[serde(skip_serializing_if = "Vec::is_empty")]
@@ -2800,6 +2804,11 @@ impl Cooker {
                 .op
                 .as_ref()
                 .and_then(|op| self.ask(id, "reads_inputs", || op.reads_inputs()))
+                .unwrap_or(0),
+            writes: rt
+                .op
+                .as_ref()
+                .and_then(|op| self.ask(id, "writes_outputs", || op.writes_outputs()))
                 .unwrap_or(0),
             time_dependent: rt.ty.as_ref().is_some_and(|ty| {
                 match time_dependent(ty.desc(), rt.op.as_deref()) {

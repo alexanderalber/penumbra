@@ -3425,3 +3425,31 @@ fn reading_a_component_reads_its_output_nodes() {
         f.fail("table.read", json!({"path": "/c"})).contains("no Table output; outputs: picture, values")
     );
 }
+
+/// A wire from `out1` of a `tex.shader` is saved by the output's name and comes back after the
+/// project is opened again; `node.info` shows the outputs wired or written, at least `out`.
+#[test]
+fn a_wire_from_a_second_shader_output_survives_save_and_open() {
+    let f = Fixture::new("shader-outputs");
+    for path in ["/a", "/b", "/c"] {
+        f.call("node.create", json!({"path": path, "kind": "tex.shader"}));
+    }
+    f.call("node.connect", json!({"from": "/a", "output": "out1", "to": "/b", "input": "in1"}));
+    let names = |path: &str| -> Vec<String> {
+        let info = f.call("node.info", json!({"path": path}));
+        info["outputs"].as_array().unwrap().iter().map(|o| o["name"].as_str().unwrap().to_string()).collect()
+    };
+    assert_eq!(names("/a"), ["out", "out1"]);
+    assert_eq!(names("/c"), ["out"]);
+    f.call("project.save", json!({}));
+    assert!(f.file().contains(r#""in1": "a:out1""#), "{}", f.file());
+
+    let first = f.engine.session().file().to_path_buf();
+    let other = ScratchDir::unborn("engine-shader-outputs-b");
+    f.call("project.new", json!({"dir": other.path()}));
+    let dir = first.parent().unwrap().to_path_buf();
+    f.call("project.open", json!({"dir": dir}));
+    let info = f.call("node.info", json!({"path": "/b"}));
+    assert_eq!(info["inputs"][1]["from"], "/a:out1", "{info}");
+    assert_eq!(names("/a"), ["out", "out1"]);
+}
