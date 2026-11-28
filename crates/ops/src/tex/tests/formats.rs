@@ -13,6 +13,11 @@ use penumbra_graph::{Data, DataKind, Kept, Op, StateItem};
 
 use super::{Rig, connect, create, gpu, scratch, set};
 
+/// How far an 8-bit value may lie from the linear one written: a whole step of the sRGB
+/// encoding, about 0.0076 at linear 0.75. Adapters round to the steps differently (WARP to the
+/// nearest, llvmpipe at times to the one below), so half a step is not enough.
+const BYTE_STEP: f32 = 0.008;
+
 /// A 4 x 2 `tex.constant` of `rgb` (alpha 1), `format` set when given.
 fn constant(path: &str, rgb: [f64; 3], format: Option<&str>) -> Op {
     let mut params = vec![
@@ -61,7 +66,7 @@ fn each_format_is_written_and_8_clips_to_0_to_1() {
         ("16f", FORMAT, [2.0, 0.5, -0.25, 1.0], 0.0),
         ("32f", FLOAT_FORMAT, [2.0, 0.5, -0.25, 1.0], 0.0),
         // sRGB-encoded 8 bits: 0.5 comes back within a step of the curve there.
-        ("8", BYTE_FORMAT, [1.0, 0.5, 0.0, 1.0], 0.003),
+        ("8", BYTE_FORMAT, [1.0, 0.5, 0.0, 1.0], BYTE_STEP),
     ] {
         let mut rig = Rig::new(gpu.clone(), None, &[constant("/c", rgb, Some(name))]);
         let tex = cook_until_format(&mut rig, "/c", format);
@@ -89,7 +94,7 @@ fn a_node_without_the_param_writes_16f_and_a_change_renders_again() {
 
     rig.edit(&[set("/l.format", "8".into())]);
     let tex = cook_until_format(&mut rig, "/l", BYTE_FORMAT);
-    assert!(close(first_pixel(&gpu, &tex), [0.5, 1.0, 1.0, 1.0], 0.003));
+    assert!(close(first_pixel(&gpu, &tex), [0.5, 1.0, 1.0, 1.0], BYTE_STEP));
     no_warning(&rig, "/l");
 
     // Back to 16f: at once, from the pass every tex.level shares.
@@ -122,7 +127,7 @@ fn a_composite_in_8_keeps_16f_between_its_layers() {
     let tex = cook_until_format(&mut rig, "/comp", BYTE_FORMAT);
     // 0.6 + 0.6 - 0.5. Clipped to 1 after the first step, it would be 0.5.
     let red = first_pixel(&gpu, &tex)[0];
-    assert!((red - 0.7).abs() < 0.005, "{red}");
+    assert!((red - 0.7).abs() < BYTE_STEP, "{red}");
 }
 
 #[test]
@@ -147,7 +152,7 @@ fn a_shader_in_8_clips_to_0_to_1() {
     )];
     let mut rig = Rig::new(gpu.clone(), Some(&dir), &ops);
     let tex = cook_until_format(&mut rig, "/s", BYTE_FORMAT);
-    assert!(close(first_pixel(&gpu, &tex), [1.0, 0.5, 0.0, 1.0], 0.003));
+    assert!(close(first_pixel(&gpu, &tex), [1.0, 0.5, 0.0, 1.0], BYTE_STEP));
     no_warning(&rig, "/s");
 }
 
@@ -203,7 +208,7 @@ fn kinds_with_their_own_passes_write_the_asked_format() {
             if *wired {
                 // A flat picture stays as it is through every pass, also in 8 bits.
                 let px = first_pixel(&gpu, &tex);
-                assert!(close(px, [0.5, 0.25, 0.75, 1.0], 0.003), "{kind} in {name}: {px:?}");
+                assert!(close(px, [0.5, 0.25, 0.75, 1.0], BYTE_STEP), "{kind} in {name}: {px:?}");
             }
         }
     }
@@ -269,7 +274,7 @@ fn a_cache_in_8_keeps_8_bit_frames_in_half_the_memory() {
         }
         let tex = rig.tex("/cache").unwrap();
         assert_eq!(tex.format(), format, "{name}");
-        assert!(close(first_pixel(&gpu, &tex), [0.5, 0.25, 0.75, 1.0], 0.003), "{name}");
+        assert!(close(first_pixel(&gpu, &tex), [0.5, 0.25, 0.75, 1.0], BYTE_STEP), "{name}");
         no_warning(&rig, "/cache");
         bytes.push(cache_bytes(&rig, "/cache"));
     }
@@ -309,12 +314,12 @@ fn a_cache_brings_frames_of_another_format_into_its_own() {
     let items = [newer, older].map(|t| StateItem::Data(Data::new(DataKind::Tex, t))).to_vec();
     rig.cooker.restore(rig.id("/cache"), Kept::State(items)).unwrap();
     let tex = cook_until_format(&mut rig, "/cache", BYTE_FORMAT);
-    assert!((first_pixel(&gpu, &tex)[0] - 0.6).abs() < 0.003);
+    assert!((first_pixel(&gpu, &tex)[0] - 0.6).abs() < BYTE_STEP);
     assert_eq!(cache_bytes(&rig, "/cache"), 2 * 4 * 2 * 4);
     rig.edit(&[set("/cache.index", Value::Int(1))]);
     let tex = rig.cook_until_new("/cache", rig.version("/cache"));
     assert_eq!(tex.format(), BYTE_FORMAT);
-    assert!((first_pixel(&gpu, &tex)[0] - 0.2).abs() < 0.003);
+    assert!((first_pixel(&gpu, &tex)[0] - 0.2).abs() < BYTE_STEP);
     // Held 8-bit frames are state again.
     let kept = rig.cooker.kept();
     let [(_, Kept::State(items))] = kept.as_slice() else { panic!("{kept:?}") };
