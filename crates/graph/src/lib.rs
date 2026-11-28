@@ -38,8 +38,8 @@ pub use network::{
 };
 pub use node::{
     Block, CookError, Cooked, Data, DataKind, Density, FnNodeType, Inactive, InputChooser, InputRun,
-    ListedInput, MAX_RUN, NodeDesc, NodeType, NodeTypes, Operator, PortRole, Search, StateItem, WarmUp,
-    name_found, reads, search_form,
+    ListedInput, MAX_RUN, NodeDesc, NodeType, NodeTypes, Operator, OutputRun, PortRole, Search, StateItem,
+    WarmUp, name_found, reads, search_form, writes,
 };
 pub use preset::PresetStatus;
 pub use rename::rename;

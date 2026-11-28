@@ -165,6 +165,11 @@ pub fn reads(mask: u64, index: usize) -> bool {
     index < 64 && (mask >> index) & 1 == 1
 }
 
+/// Whether `mask` ([`Operator::writes_outputs`]) has output `index`.
+pub fn writes(mask: u64, index: usize) -> bool {
+    reads(mask, index)
+}
+
 /// A run of inputs of one kind, `prefix0`, `prefix1`, ... ([`NodeDesc::input_run`]): a node that
 /// takes any number of them, such as the layers of a composite. Every slot is declared, so names
 /// and indices work as for any input; only what is shown follows the wiring
@@ -181,6 +186,24 @@ pub struct InputRun {
 }
 
 impl InputRun {
+    pub fn contains(&self, index: usize) -> bool {
+        (self.first..self.first + self.len).contains(&index)
+    }
+}
+
+/// A run of outputs of one kind ([`NodeDesc::output_run`]): `name`, `name1`, `name2`, ... The
+/// node makes some of them ([`Operator::writes_outputs`]); a node shows those and the wired
+/// ones ([`NodeDesc::shown_outputs`]). Every slot is declared, so names and indices work as for
+/// any output.
+#[derive(Clone, Debug, PartialEq, Serialize)]
+pub struct OutputRun {
+    pub kind: DataKind,
+    /// The index of the run's first output among the node's outputs.
+    pub first: usize,
+    pub len: usize,
+}
+
+impl OutputRun {
     pub fn contains(&self, index: usize) -> bool {
         (self.first..self.first + self.len).contains(&index)
     }
@@ -287,6 +310,9 @@ pub struct NodeDesc {
     /// The runs among `inputs` ([`InputRun`]).
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub runs: Vec<InputRun>,
+    /// The runs among `outputs` ([`OutputRun`]).
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub output_runs: Vec<OutputRun>,
     /// Inputs that had another name: (old, new). Files written before the rename still load
     /// ([`NodeDesc::input_index`]); they are written with the new name.
     #[serde(skip)]
@@ -311,6 +337,7 @@ impl NodeDesc {
             eager: false,
             binds_by_name: false,
             runs: Vec::new(),
+            output_runs: Vec::new(),
             renamed_inputs: Vec::new(),
         }
     }
@@ -454,6 +481,47 @@ impl NodeDesc {
     pub fn output(mut self, name: &str, kind: DataKind) -> Self {
         self.outputs.push(OutputSpec::new(name, kind));
         self
+    }
+
+    /// A run of `len` outputs of `kind` ([`OutputRun`]): `name`, then `name1` to `name<len-1>`,
+    /// so a node whose first output was `name` keeps its wires when it grows a run. `doc`
+    /// describes every output of the run.
+    pub fn output_run(mut self, name: &str, kind: DataKind, len: usize, doc: &str) -> Self {
+        let len = len.clamp(1, MAX_RUN);
+        let first = self.outputs.len();
+        for k in 0..len {
+            let n = if k == 0 { name.to_string() } else { format!("{name}{k}") };
+            self.outputs.push(OutputSpec { doc: doc.to_string(), ..OutputSpec::new(&n, kind) });
+        }
+        self.output_runs.push(OutputRun { kind, first, len });
+        self
+    }
+
+    /// The output run output `index` belongs to.
+    pub fn output_run_of(&self, index: usize) -> Option<&OutputRun> {
+        self.output_runs.iter().find(|r| r.contains(index))
+    }
+
+    /// The outputs a node of this type shows, given which are used (wired, or made by the node,
+    /// [`Operator::writes_outputs`]): every output outside a run; of a run its slots up to the
+    /// last used one, at least the first. A gap stays shown, so the slots keep their places.
+    pub fn shown_outputs(&self, used: impl Fn(usize) -> bool) -> Vec<usize> {
+        let mut shown = Vec::with_capacity(self.outputs.len().min(8));
+        let mut i = 0;
+        while i < self.outputs.len() {
+            match self.output_run_of(i) {
+                Some(run) => {
+                    let n = (0..run.len).rev().find(|k| used(run.first + k)).map_or(1, |k| k + 1);
+                    shown.extend(run.first..run.first + n);
+                    i = run.first + run.len;
+                }
+                None => {
+                    shown.push(i);
+                    i += 1;
+                }
+            }
+        }
+        shown
     }
 
     /// Describes the output `name` declared before ([`OutputSpec::doc`]); unknown names are
@@ -765,6 +833,14 @@ pub trait Operator: Send {
     /// 5 even while nothing is wired there. The editor shows such an input of a run as if it
     /// were wired ([`NodeDesc::shown_inputs`]). 0 by default.
     fn reads_inputs(&self) -> u64 {
+        0
+    }
+
+    /// Outputs of an output run ([`NodeDesc::output_run`]) this instance makes, as known after
+    /// the last cook: bit `i` is output `i` (the first 64 outputs only). A shader whose `main`
+    /// returns `@location(1)` makes output 1. The editor shows such outputs
+    /// ([`NodeDesc::shown_outputs`]). 0 by default.
+    fn writes_outputs(&self) -> u64 {
         0
     }
 

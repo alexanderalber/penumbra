@@ -10,6 +10,7 @@ use std::sync::Arc;
 
 use penumbra_core::{Error, ParamSpec};
 use penumbra_gpu::header::{self, Header};
+use penumbra_gpu::pass::OUTPUTS;
 use penumbra_gpu::{Pass, PassInput, Tex, TexRing, TextureFormat};
 use penumbra_graph::{
     AsyncSlot, CookContext, CookError, Cooked, Data, DataKind, Density, FileWatch, FnNodeType, JobStatus,
@@ -57,18 +58,18 @@ pub fn register(types: &mut NodeTypes) -> Result<(), Error> {
                 .range(1.0, 16.0)
                 .more()
                 .doc(
-                    "How often the shader runs per cook, TouchDesigner's Passes. From the second pass on, in0 is the pass before. The shader reads its pass as pn.iteration, from 0. For simulations that take several steps a frame. In a loop that a tex.feedback's `repeat` runs several times, pn.iteration counts on over the runs",
+                    "How often the shader runs per cook, TouchDesigner's Passes. From the second pass on, in0 is the pass before, and with several outputs in1 is out1 of the pass before, and so on. The shader reads its pass as pn.iteration, from 0. For simulations that take several steps a frame. In a loop that a tex.feedback's `repeat` runs several times, pn.iteration counts on over the runs",
                 ),
         )
         .param(
             ParamSpec::bool("bypass", false)
                 .more()
                 .doc(
-                    "While on, the output is in0 as it is and no pass runs, TouchDesigner's Bypass flag. Bind a simulation's pause to it: a step whose in0 is its own last frame then holds the picture and costs nothing. While in0 is unwired the shader runs as usual",
+                    "While on, the output is in0 as it is and no pass runs, TouchDesigner's Bypass flag. With several outputs, out1 is in1, and so on. Bind a simulation's pause to it: a step whose in0 is its own last frame then holds the picture and costs nothing. While in0 is unwired the shader runs as usual",
                 ),
         )
         .param(super::format::param(
-            "Number format of the output and of every pass, TouchDesigner's Pixel Format. Use 32f for simulation state that 16f rounds away. 32f takes twice the memory of 16f. 8 takes half and clips values to 0 to 1: no use for simulation state",
+            "Number format of every output and of every pass, TouchDesigner's Pixel Format. Use 32f for simulation state that 16f rounds away. 32f takes twice the memory of 16f. 8 takes half and clips values to 0 to 1: no use for simulation state. All outputs share the format: 4 outputs fit in 8 or 16f, 2 in 32f",
         ))
         .input_run_of(
             "in",
@@ -77,7 +78,22 @@ pub fn register(types: &mut NodeTypes) -> Result<(), Error> {
             1,
             "The pictures the shader reads as in0 to in7. An unwired one reads as transparent black. An input the shader reads stays shown while nothing is wired there",
         )
-        .output("out", DataKind::Tex)
+        .output_run(
+            "out",
+            DataKind::Tex,
+            OUTPUTS,
+            "A picture the shader writes",
+        )
+        .describe_output("out", "The picture main returns at @location(0)")
+        .describe_output(
+            "out1",
+            "The picture at @location(1) of the struct main returns. Shown while the shader writes it or something is wired. Transparent black while the shader does not write it",
+        )
+        .describe_output("out2", "The picture at @location(2), as out1")
+        .describe_output("out3", "The picture at @location(3), as out1")
+        .lazy_output("out1")
+        .lazy_output("out2")
+        .lazy_output("out3")
         .extra_params(),
         || Box::new(Shader::default()) as Box<dyn Operator>,
     ))
@@ -89,14 +105,44 @@ struct Compiled {
     header: Header,
 }
 
+impl Shader {
+    /// Output `k` while nothing is rendered into it: transparent black of `size` while something
+    /// reads it, otherwise nothing ([`Data::skipped`]).
+    fn unwritten(
+        &mut self,
+        cx: &CookContext<'_>,
+        gpu: &penumbra_gpu::Gpu,
+        k: usize,
+        size: (u32, u32),
+        format: TextureFormat,
+    ) -> Result<Data, CookError> {
+        let Some(slot) = self.blank.get_mut(k) else { return Ok(Data::skipped(DataKind::Tex)) };
+        if !cx.output_wanted(k) {
+            *slot = None;
+            return Ok(Data::skipped(DataKind::Tex));
+        }
+        if let Some(t) = slot.as_ref().filter(|t| t.size() == size && t.format() == format) {
+            return Ok(Data::new(DataKind::Tex, t.clone()));
+        }
+        // A new texture reads as zeros until something renders into it.
+        let t = Tex::new_in(gpu, size.0, size.1, format, "tex.shader unwritten")?;
+        *slot = Some(t.clone());
+        Ok(Data::new(DataKind::Tex, t))
+    }
+}
+
 #[derive(Default)]
 struct Shader {
     slot: AsyncSlot<Compiled>,
     current: Option<Compiled>,
     watch: Option<FileWatch>,
-    ring: TexRing,
-    /// The passes before the last when `iterations` is above 1.
-    middle: TexRing,
+    /// The last pass's pictures, one ring per output.
+    rings: [TexRing; OUTPUTS],
+    /// The passes before the last when `iterations` is above 1, one ring per output.
+    middle: [TexRing; OUTPUTS],
+    /// Transparent black for an output that something reads and the shader does not write,
+    /// never rendered into.
+    blank: [Option<Tex>; OUTPUTS],
     /// The format of the compile started last.
     asked: Option<TextureFormat>,
     palettes: crate::palette::Palettes,
@@ -104,12 +150,15 @@ struct Shader {
 
 impl Operator for Shader {
     fn gpu_bytes(&self) -> u64 {
-        self.ring.bytes() + self.middle.bytes()
+        let rings: u64 = self.rings.iter().chain(&self.middle).map(TexRing::bytes).sum();
+        rings + self.blank.iter().flatten().map(Tex::bytes).sum::<u64>()
     }
 
     fn trim(&mut self) {
-        self.ring.trim();
-        self.middle.trim();
+        for ring in self.rings.iter_mut().chain(&mut self.middle) {
+            ring.trim();
+        }
+        self.blank = Default::default();
     }
 
     fn cook(&mut self, cx: &CookContext<'_>) -> Result<Cooked, CookError> {
@@ -161,15 +210,24 @@ impl Operator for Shader {
             return Err(CookError::failed(e));
         }
 
-        // Bypassed: in0 goes out unchanged. The compile above still starts, so the shader is
-        // ready when bypass goes off.
+        // Bypassed: in0 goes out unchanged, and out<k> is in<k>. The compile above still
+        // starts, so the shader is ready when bypass goes off.
         if cx.bool("bypass")?
             && let Some(t) = cx.input_as::<Tex>(0)
         {
             if let Some(e) = self.slot.error() {
                 cx.warn(format!("{e}\n(bypassed; the last version that compiled runs when bypass goes off)"));
             }
-            return Ok(Cooked::Outputs(vec![Data::new(DataKind::Tex, t.clone())]));
+            let (w, h) = t.size();
+            let format = t.format();
+            let mut outs = vec![Data::new(DataKind::Tex, t.clone())];
+            for k in 1..OUTPUTS {
+                outs.push(match cx.input_as::<Tex>(k) {
+                    Some(t) => Data::new(DataKind::Tex, t.clone()),
+                    None => self.unwritten(cx, gpu, k, (w, h), format)?,
+                });
+            }
+            return Ok(Cooked::Outputs(outs));
         }
 
         let Some(current) = &self.current else { return Err(CookError::Pending) };
@@ -227,36 +285,69 @@ impl Operator for Shader {
         let palettes = self.palettes.pass_values(cx, &current.header.params);
         let param = |name: &str| palettes.get(name).cloned().or_else(|| cx.param(name).cloned());
         // Every pass renders at the output's size, so from the second pass on in0 has that size
-        // too, whatever size the wired in0 has.
-        let mut previous: Option<Tex> = None;
+        // too, whatever size the wired in0 has. out<k> of a pass is in<k> of the next.
+        let pass = current.pass.clone();
+        let format = pass.format();
+        let targets = pass.outputs();
+        let mut previous: Vec<Option<Tex>> = Vec::new();
         for i in 0..iterations {
             let last = i + 1 == iterations;
-            let ring = if last { &mut self.ring } else { &mut self.middle };
-            // The compiled pass's format: until a new format has compiled, the old one.
-            let target = ring.next_in(gpu, w, h, current.pass.format(), "tex.shader")?;
+            let rings = if last { &mut self.rings } else { &mut self.middle };
+            let mut made: Vec<Option<Tex>> = Vec::with_capacity(targets);
+            for (k, ring) in rings.iter_mut().enumerate().take(targets) {
+                // The compiled pass's format: until a new format has compiled, the old one.
+                made.push(if pass.writes_output(k) {
+                    Some(ring.next_in(gpu, w, h, format, "tex.shader")?)
+                } else {
+                    None
+                });
+            }
             let mut ins = inputs.clone();
-            if let Some(p) = &previous {
-                match ins.first_mut() {
-                    Some(slot) => *slot = Some(p),
-                    None => ins.push(Some(p)),
+            for (k, p) in previous.iter().enumerate().take(penumbra_gpu::pass::INPUTS) {
+                let Some(p) = p else { continue };
+                if ins.len() <= k {
+                    ins.resize(k + 1, None);
+                }
+                if let Some(slot) = ins.get_mut(k) {
+                    *slot = Some(p);
                 }
             }
             let input = PassInput { inputs: &ins, seconds, frame, param: &param };
-            current.pass.render_iteration(
+            let refs: Vec<Option<&Tex>> = made.iter().map(Option::as_ref).collect();
+            pass.render_targets(
                 gpu,
-                &target,
+                &refs,
                 &input,
                 run.saturating_mul(iterations).saturating_add(i),
                 runs.saturating_mul(iterations),
             )?;
-            previous = Some(target);
+            previous = made;
         }
-        if iterations == 1 {
-            // Back to one pass: the in-between textures go.
-            self.middle.trim();
+        for k in 0..OUTPUTS {
+            let written = pass.writes_output(k);
+            if let Some(ring) = self.middle.get_mut(k)
+                && (iterations == 1 || !written)
+            {
+                // Back to one pass, or an output the shader stopped writing: its textures go.
+                ring.trim();
+            }
+            if let Some(ring) = self.rings.get_mut(k)
+                && !written
+            {
+                ring.trim();
+            }
         }
-        let Some(out) = previous else { return Err(CookError::failed("the shader ran no pass")) };
-        Ok(Cooked::Outputs(vec![Data::new(DataKind::Tex, out)]))
+        if previous.iter().all(Option::is_none) {
+            return Err(CookError::failed("the shader ran no pass"));
+        }
+        let mut outs = Vec::with_capacity(OUTPUTS);
+        for k in 0..OUTPUTS {
+            outs.push(match previous.get_mut(k).and_then(Option::take) {
+                Some(t) => Data::new(DataKind::Tex, t),
+                None => self.unwritten(cx, gpu, k, (w, h), format)?,
+            });
+        }
+        Ok(Cooked::Outputs(outs))
     }
 
     fn job_status(&self) -> Option<JobStatus> {
@@ -274,6 +365,11 @@ impl Operator for Shader {
     fn reads_inputs(&self) -> u64 {
         let Some(c) = &self.current else { return 0 };
         (0..penumbra_gpu::pass::INPUTS).filter(|i| c.pass.uses_input(*i)).fold(0, |mask, i| mask | 1 << i)
+    }
+
+    fn writes_outputs(&self) -> u64 {
+        let Some(c) = &self.current else { return 1 };
+        (0..OUTPUTS).filter(|k| c.pass.writes_output(*k)).fold(0, |mask, k| mask | 1 << k)
     }
 
     fn density(&self, _def: &NodeDef, _desc: &NodeDesc, _input: usize) -> Density {

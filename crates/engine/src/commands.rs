@@ -595,10 +595,13 @@ fn node_info(e: &Engine, p: &Json) -> Result<Json> {
             Some(json!({"name": spec.name, "kind": spec.kind, "from": from}))
         })
         .collect();
+    // Of a run of outputs, those the node makes and those wired, as the editor shows them.
+    let writes = status.as_ref().map_or(0, |s| s.writes);
+    let wired_out = if desc.output_runs.is_empty() { 0 } else { net.wired_outputs(id) };
     let outputs: Vec<Json> = desc
-        .outputs
-        .iter()
-        .enumerate()
+        .shown_outputs(|o| penumbra_graph::writes(writes | wired_out, o))
+        .into_iter()
+        .filter_map(|o| Some((o, desc.outputs.get(o)?)))
         .map(|(o, spec)| {
             let to: Vec<Json> = net
                 .consumers(id)

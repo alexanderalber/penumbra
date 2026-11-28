@@ -2538,7 +2538,9 @@ fn main() {
 <ul>
 <li>The first pass reads <code>in0</code> as wired. Every later pass reads the pass before as <code>in0</code>.
 </li>
-<li><code>in1</code> to <code>in7</code>, the params and <code>pn_time</code> are the same for all passes.
+<li>A shader with several outputs feeds each into the input of its number: <code>out1</code> of a pass is <code>in1</code> of the next, and so on (see <a href="#shaders-several-outputs">Several outputs</a>).
+</li>
+<li>The other inputs, the params and <code>pn_time</code> are the same for all passes.
 </li>
 <li>The node's output is the last pass.
 </li>
@@ -2547,8 +2549,31 @@ fn main() {
 </ul>
 <p>A simulation loop: a <a class="ref" href="#tex.feedback"><code>tex.feedback</code></a>, into one <a class="ref" href="#tex.shader"><code>tex.shader</code></a> with <code>iterations</code> 8, the shader back into the feedback's <code>previous</code>. Each pass costs as much as one more node with the same shader. <code>iterations</code> is held between 1 and 64.</p>
 <p><strong>Steps from a channel.</strong> <code>iterations</code> can be bound like any number param, for example <a class="ref" href="#node.bind"><code>node.bind {param: &quot;/step.iterations&quot;, from: &quot;/speed&quot;}</code></a>. A pass that returns <code>in0</code> unchanged still costs a full pass. Bind the count to what a look needs, rather than running 64 passes and skipping most of them in the shader.</p>
-<p><strong>Pause.</strong> Bind the node's <code>bypass</code> (under &quot;more&quot;; TouchDesigner's Bypass flag) to the simulation's pause. While it is on, the output is <code>in0</code> as it is and no pass runs. In a loop through a <a class="ref" href="#tex.feedback"><code>tex.feedback</code></a>, <code>in0</code> is the step's own last frame, so the state stands and costs nothing; when <code>bypass</code> goes off, the passes carry on from it. While <code>in0</code> is unwired, the shader runs as usual. A shader that does not compile still says so while bypassed. Without any version that compiled, the node is in error, and the component around it turns red. With an older version that compiled, the node passes <code>in0</code> on and shows the compiler's message as a warning.</p>
+<p><strong>Pause.</strong> Bind the node's <code>bypass</code> (under &quot;more&quot;; TouchDesigner's Bypass flag) to the simulation's pause. While it is on, the output is <code>in0</code> as it is and no pass runs. With several outputs, <code>out1</code> is <code>in1</code>, and so on. In a loop through a <a class="ref" href="#tex.feedback"><code>tex.feedback</code></a>, <code>in0</code> is the step's own last frame, so the state stands and costs nothing; when <code>bypass</code> goes off, the passes carry on from it. While <code>in0</code> is unwired, the shader runs as usual. A shader that does not compile still says so while bypassed. Without any version that compiled, the node is in error, and the component around it turns red. With an older version that compiled, the node passes <code>in0</code> on and shows the compiler's message as a warning.</p>
 <p><strong>Size.</strong> Every pass renders at the output's size. With <code>resolution</code> <code>custom</code> only the first pass reads the wired <code>in0</code>, at its own size; later passes read an <code>in0</code> of the output's size. Take the size from <code>textureDimensions(in0)</code> in each pass.</p>
+<h3 id="shaders-several-outputs">Several outputs</h3>
+<p>A shader can write up to 4 pictures in one pass, TouchDesigner's GLSL TOP &quot;# of Color Buffers&quot;. Return a struct with a member per picture:</p>
+<pre><code class="lang-wgsl">struct Out { @location(0) colour: vec4f, @location(1) depth: vec4f }
+
+@fragment
+fn main(v: PnVertex) -&gt; Out {
+    let c = textureSample(in0, pn_clamp, v.uv);
+    return Out(c, vec4f(vec3f(pn_luma(c.rgb)), 1.0));
+}
+</code></pre>
+<ul>
+<li><strong>Names.</strong> <code>@location(0)</code> is the output <code>out</code>, as with one picture. <code>@location(1)</code> to <code>@location(3)</code> are <code>out1</code> to <code>out3</code>. Wires from <code>out</code> stay when a shader grows more outputs.
+</li>
+<li><strong>What shows.</strong> The node shows every output up to the highest one the shader writes or that is wired. Until the shader has compiled, only <code>out</code> and the wired ones show.
+</li>
+<li><strong>Unwritten.</strong> A wired output the shader does not write reads as transparent black. The wire stays, so it works again once the shader writes that output.
+</li>
+<li><strong>Format.</strong> All outputs have the node's <code>format</code>. Together they may take 32 bytes a pixel: 4 outputs in 8 or 16f, 2 in 32f. More is an error on the node.
+</li>
+<li><strong>Cost.</strong> One pass writes all outputs. Each output takes the memory of one picture.
+</li>
+</ul>
+<p>A simulation with two fields (reaction-diffusion with separate chemicals, a velocity and a dye) keeps both in one node. Wire one <a class="ref" href="#tex.feedback"><code>tex.feedback</code></a> into <code>in0</code> and another into <code>in1</code>. Wire <code>out</code> into the first feedback's <code>previous</code> and <code>out1</code> into the second's. With <code>iterations</code>, each pass hands both fields to the next.</p>
 <h3 id="shaders-a-step-of-several-nodes">A step of several nodes</h3>
 <p><code>iterations</code> repeats one shader. A step that needs several nodes (agents that move, a <a class="ref" href="#tex.scatter"><code>tex.scatter</code></a> that draws them, a shader that spreads the trail) repeats with the <code>repeat</code> param of the loop's <a class="ref" href="#tex.feedback"><code>tex.feedback</code></a>. With <code>repeat</code> 4, every node on the loop through that feedback cooks 4 times per frame, and each run reads the run before through the feedback.</p>
 <p>Which nodes are on the loop:</p>
@@ -3350,7 +3375,7 @@ claude mcp add penumbra -- C:\penumbra\penumbra-cli.exe --port 9881 mcp
 <h5 id="tex.feedback-example">Example</h5>
 <p>The <code>feedback</code> example project: text drawn over a loop that zooms, turns, dims and shifts the hue of the last frame a little, so the text leaves trails that drift outwards and change colour.</p>
 </div>
-<p class="mentions">Mentioned in: <a href="#concepts-inputs-and-nodes-that-cook-differently">Concepts › Inputs and nodes that cook differently</a>, <a href="#glossary">Glossary</a>, <a href="#helpers-state">The Helpers window › State</a>, <a href="#shaders-several-steps-per-frame">Shaders › Several steps per frame</a>, <a href="#shaders-a-step-of-several-nodes">Shaders › A step of several nodes</a>, <a href="#shaders-precision-8-16f-or-32f">Shaders › Precision: 8, 16f or 32f</a>, <a href="#shaders-from-shadertoy-and-glsl">Shaders › From Shadertoy and GLSL</a>, <a href="#shaders-from-a-snippet-to-a-loop-that-moves-with-the-music">Shaders › From a snippet to a loop that moves with the music</a></p>
+<p class="mentions">Mentioned in: <a href="#concepts-inputs-and-nodes-that-cook-differently">Concepts › Inputs and nodes that cook differently</a>, <a href="#glossary">Glossary</a>, <a href="#helpers-state">The Helpers window › State</a>, <a href="#shaders-several-steps-per-frame">Shaders › Several steps per frame</a>, <a href="#shaders-several-outputs">Shaders › Several outputs</a>, <a href="#shaders-a-step-of-several-nodes">Shaders › A step of several nodes</a>, <a href="#shaders-precision-8-16f-or-32f">Shaders › Precision: 8, 16f or 32f</a>, <a href="#shaders-from-shadertoy-and-glsl">Shaders › From Shadertoy and GLSL</a>, <a href="#shaders-from-a-snippet-to-a-loop-that-moves-with-the-music">Shaders › From a snippet to a loop that moves with the music</a></p>
 </div></details>
 <details class="entry node" id="tex.fit"><summary><code class="name">tex.fit</code><span class="sum">Fits a picture into a frame of another size or shape: whole with bars, cropped to fill, or stretched</span></summary>
 <div class="body">
@@ -4523,7 +4548,10 @@ claude mcp add penumbra -- C:\penumbra\penumbra-cli.exe --port 9881 mcp
 </ul>
 <h4>Outputs</h4>
 <ul>
-<li><code>out</code> <span class="kind">tex</span></li>
+<li><code>out</code> <span class="kind">tex</span>: The picture main returns at @location(0)</li>
+<li><code>out1</code> <span class="kind">tex</span>: The picture at @location(1) of the struct main returns. Shown while the shader writes it or something is wired. Transparent black while the shader does not write it</li>
+<li><code>out2</code> <span class="kind">tex</span>: The picture at @location(2), as out1</li>
+<li><code>out3</code> <span class="kind">tex</span>: The picture at @location(3), as out1</li>
 </ul>
 <h4>Params</h4>
 <table class="params">
@@ -4535,9 +4563,9 @@ claude mcp add penumbra -- C:\penumbra\penumbra-cli.exe --port 9881 mcp
 <tr><td><code>height</code></td><td>int</td><td><code>1080</code></td><td>1 to 16384 px</td><td>Height of the output in pixels, used with resolution custom or without in0. res.optimize may change it unless keep_size is on</td></tr>
 <tr class="section"><th colspan="5">more</th></tr>
 <tr><td><code>keep_size</code></td><td>bool</td><td><code>false</code></td><td></td><td>res.optimize leaves width and height alone. For a deliberate resolution: a simulation, a pixel look</td></tr>
-<tr><td><code>iterations</code></td><td>int</td><td><code>1</code></td><td>1 to 16 (soft, held within 1 to 64)</td><td>How often the shader runs per cook, TouchDesigner's Passes. From the second pass on, in0 is the pass before. The shader reads its pass as pn.iteration, from 0. For simulations that take several steps a frame. In a loop that a tex.feedback's <code>repeat</code> runs several times, pn.iteration counts on over the runs</td></tr>
-<tr><td><code>bypass</code></td><td>bool</td><td><code>false</code></td><td></td><td>While on, the output is in0 as it is and no pass runs, TouchDesigner's Bypass flag. Bind a simulation's pause to it: a step whose in0 is its own last frame then holds the picture and costs nothing. While in0 is unwired the shader runs as usual</td></tr>
-<tr><td><code>format</code></td><td>8 | 16f | 32f</td><td><code>&quot;16f&quot;</code></td><td></td><td>Number format of the output and of every pass, TouchDesigner's Pixel Format. Use 32f for simulation state that 16f rounds away. 32f takes twice the memory of 16f. 8 takes half and clips values to 0 to 1: no use for simulation state<ul><li><code>8</code>: 8 bits per channel, sRGB-encoded so dark tones keep fine steps. Values below 0 and above 1 are clipped: brighter than white, negative values and data such as positions or displacement maps get lost</li><li><code>16f</code>: half floats, about 3 decimal digits, like every other picture</li><li><code>32f</code>: 32-bit floats, about 7 decimal digits. A GPU that cannot filter 32-bit floats gets 16f and a warning</li></ul></td></tr>
+<tr><td><code>iterations</code></td><td>int</td><td><code>1</code></td><td>1 to 16 (soft, held within 1 to 64)</td><td>How often the shader runs per cook, TouchDesigner's Passes. From the second pass on, in0 is the pass before, and with several outputs in1 is out1 of the pass before, and so on. The shader reads its pass as pn.iteration, from 0. For simulations that take several steps a frame. In a loop that a tex.feedback's <code>repeat</code> runs several times, pn.iteration counts on over the runs</td></tr>
+<tr><td><code>bypass</code></td><td>bool</td><td><code>false</code></td><td></td><td>While on, the output is in0 as it is and no pass runs, TouchDesigner's Bypass flag. With several outputs, out1 is in1, and so on. Bind a simulation's pause to it: a step whose in0 is its own last frame then holds the picture and costs nothing. While in0 is unwired the shader runs as usual</td></tr>
+<tr><td><code>format</code></td><td>8 | 16f | 32f</td><td><code>&quot;16f&quot;</code></td><td></td><td>Number format of every output and of every pass, TouchDesigner's Pixel Format. Use 32f for simulation state that 16f rounds away. 32f takes twice the memory of 16f. 8 takes half and clips values to 0 to 1: no use for simulation state. All outputs share the format: 4 outputs fit in 8 or 16f, 2 in 32f<ul><li><code>8</code>: 8 bits per channel, sRGB-encoded so dark tones keep fine steps. Values below 0 and above 1 are clipped: brighter than white, negative values and data such as positions or displacement maps get lost</li><li><code>16f</code>: half floats, about 3 decimal digits, like every other picture</li><li><code>32f</code>: 32-bit floats, about 7 decimal digits. A GPU that cannot filter 32-bit floats gets 16f and a warning</li></ul></td></tr>
 </tbody>
 </table>
 <p class="mentions">Mentioned in: <a href="#scanning-5-faces-and-objects-scanscene">Scanning › 5. Faces and objects: scan.scene</a>, <a href="#shaders">Shaders</a>, <a href="#shaders-a-program-over-points-ptsshader">Shaders › A program over points (pts.shader)</a>, <a href="#shaders-several-steps-per-frame">Shaders › Several steps per frame</a>, <a href="#shaders-from-shadertoy-and-glsl">Shaders › From Shadertoy and GLSL</a>, <a href="#shaders-from-a-snippet-to-a-loop-that-moves-with-the-music">Shaders › From a snippet to a loop that moves with the music</a></p>
