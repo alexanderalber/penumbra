@@ -46,7 +46,7 @@ use std::sync::{Arc, Mutex};
 use penumbra_core::{Error, ParamKind, ParamSpec, Value, lock, palette};
 
 use crate::tex::TexKey;
-use crate::{Deferral, Done, FLOAT_FORMAT, FORMAT, Gpu, Tex};
+use crate::{Deferral, Done, FLOAT_FORMAT, FORMAT, FORMATS, Gpu, Tex};
 
 /// Texture inputs every pass has (`in0` to `in7`). 8 sampled textures per fragment stage, well
 /// inside the 16 that WebGPU guarantees on every adapter (WARP included).
@@ -542,7 +542,8 @@ pub struct Pass {
     uniform_size: u64,
     uses_time: bool,
     uses_input: [bool; INPUTS],
-    /// What it renders into: [`FORMAT`], or [`FLOAT_FORMAT`] for state kept in 32-bit floats.
+    /// What it renders into: [`FORMAT`], [`FLOAT_FORMAT`] for state kept in 32-bit floats, or
+    /// [`crate::BYTE_FORMAT`] to save memory.
     format: wgpu::TextureFormat,
     /// Bind groups of the inputs used lately: making one costs about a fifth of a pass.
     inputs: Arc<InputGroups>,
@@ -584,8 +585,8 @@ impl Pass {
         Self::compile_in(gpu, label, source, params, FORMAT)
     }
 
-    /// [`Pass::compile`] for targets of `format`: [`FORMAT`], or [`FLOAT_FORMAT`] where the
-    /// device renders it ([`Gpu::float_targets`]). The format is part of the pipeline, so a pass
+    /// [`Pass::compile`] for targets of `format`: [`FORMAT`], [`crate::BYTE_FORMAT`], or
+    /// [`FLOAT_FORMAT`] where the device renders it ([`Gpu::float_targets`]). The format is part of the pipeline, so a pass
     /// renders into targets of its own format only.
     pub fn compile_in(
         gpu: &Gpu,
@@ -597,7 +598,7 @@ impl Pass {
         if format == FLOAT_FORMAT && !gpu.float_targets() {
             return Err(Error::new(format!("{label}: this GPU cannot render into 32-bit floats")));
         }
-        if format != FORMAT && format != FLOAT_FORMAT {
+        if !FORMATS.contains(&format) {
             return Err(Error::new(format!("{label}: a pass cannot render into {format:?}")));
         }
         let full = format!("{source}\n{PRELUDE}{SHARED}{PRELUDE_REST}{}", params_wgsl(params));
@@ -969,6 +970,16 @@ pub(crate) fn cache_key(source: &str, params: &[ParamSpec]) -> u64 {
     h.finish()
 }
 
+/// [`cache_key`] of a pass rendering into `format`: the format is part of the pipeline, so
+/// passes of one source for different formats are different passes.
+pub(crate) fn cache_key_in(source: &str, params: &[ParamSpec], format: wgpu::TextureFormat) -> u64 {
+    let mut h = DefaultHasher::new();
+    source.hash(&mut h);
+    format!("{params:?}").hash(&mut h);
+    format.hash(&mut h);
+    h.finish()
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -1192,6 +1203,77 @@ fn main(v: PnVertex) -> @location(0) vec4f {
         assert_eq!(gpu.read(&back).unwrap().data, px.data);
         assert!(gpu.upload_rgba32f(4, 1, &rows, "short").is_err());
         assert_eq!(gpu.errors().count, 0);
+    }
+
+    #[test]
+    fn a_pass_writes_8_bit_srgb_and_every_pass_still_sees_linear_light() {
+        use crate::BYTE_FORMAT;
+        let Some(gpu) = gpu() else { return };
+        // 0.5 linear is stored as sRGB 188 and decoded back to 0.5 within the step of 8 bits
+        // there (about 0.004). Values beyond 0..1 clamp.
+        let src = "@fragment fn main(v: PnVertex) -> @location(0) vec4f {
+            return vec4f(0.5, 2.0, -1.0, 0.25);
+        }";
+        let pass = Pass::compile_in(&gpu, "byte", src, &[], BYTE_FORMAT).unwrap();
+        assert_eq!(pass.format(), BYTE_FORMAT);
+        let none = |_: &str| None;
+        let input = PassInput { inputs: &[], seconds: 0.0, frame: 0, param: &none };
+        let target = Tex::new_in(&gpu, 3, 2, BYTE_FORMAT, "b").unwrap();
+        assert_eq!((target.pixel_bytes(), target.bytes()), (4, 3 * 2 * 4));
+        pass.render(&gpu, &target, &input).unwrap();
+        let close = |got: [f32; 4], want: [f32; 4]| {
+            assert!(got.iter().zip(want).all(|(g, w)| (g - w).abs() < 0.004), "{got:?} against {want:?}");
+        };
+        let px = gpu.read(&target).unwrap();
+        close(px.get(2, 1).unwrap(), [0.5, 1.0, 0.0, 0.25]);
+        // `read` decodes the stored bytes as sRGB on the CPU: had the hardware stored 0.5 as
+        // 128 rather than encoding it, this would read about 0.216.
+        // A pass of half floats samples it as linear light.
+        let copy = "@fragment fn main(v: PnVertex) -> @location(0) vec4f {
+            return textureLoad(in0, vec2i(v.pos.xy), 0);
+        }";
+        let half_pass = Pass::compile(&gpu, "half", copy, &[]).unwrap();
+        let half = Tex::new(&gpu, 3, 2, "h").unwrap();
+        let from = PassInput { inputs: &[Some(&target)], seconds: 0.0, frame: 0, param: &none };
+        half_pass.render(&gpu, &half, &from).unwrap();
+        close(gpu.read(&half).unwrap().get(0, 0).unwrap(), [0.5, 1.0, 0.0, 0.25]);
+        // A pass renders into its own format only.
+        assert!(pass.render(&gpu, &half, &input).is_err());
+        assert!(half_pass.render(&gpu, &target, &from).is_err());
+        // Copies convert in both directions; to_half and state files give half floats.
+        let back = Tex::new_in(&gpu, 3, 2, BYTE_FORMAT, "back").unwrap();
+        gpu.copy(&half, &back).unwrap();
+        close(gpu.read(&back).unwrap().get(1, 1).unwrap(), [0.5, 1.0, 0.0, 0.25]);
+        assert_eq!(gpu.to_half(&target).unwrap().format(), FORMAT);
+        let read = gpu.read_async_exact(&[&target], &mut crate::ReadPool::default()).unwrap();
+        assert_eq!(read.wait(&gpu, std::time::Duration::from_secs(10)), crate::ReadState::Ready);
+        assert_eq!(read.pixel_bytes(0), Some(8));
+        let mut rows = Vec::new();
+        read.rows(0, |r| -> Result<(), ()> {
+            rows.extend_from_slice(r);
+            Ok(())
+        })
+        .unwrap();
+        let restored = gpu.upload_rgba16f(3, 2, &mut rows, "restored").unwrap();
+        close(gpu.read(&restored).unwrap().get(2, 0).unwrap(), [0.5, 1.0, 0.0, 0.25]);
+        assert_eq!(gpu.errors().count, 0);
+    }
+
+    #[test]
+    fn the_pass_cache_keeps_one_pass_per_format() {
+        let Some(gpu) = gpu() else { return };
+        let src = "@fragment fn main(v: PnVertex) -> @location(0) vec4f { return vec4f(v.uv, 0.0, 1.0); }";
+        let keys: Vec<u64> = crate::FORMATS.iter().map(|f| cache_key_in(src, &[], *f)).collect();
+        assert!(keys[0] != keys[1] && keys[1] != keys[2] && keys[0] != keys[2], "{keys:?}");
+        for format in crate::FORMATS {
+            let pass = gpu.cached_pass_in("cached", src, &[], format).unwrap();
+            assert_eq!(pass.format(), format);
+            assert!(Arc::ptr_eq(&pass, &gpu.cached_pass_in("cached", src, &[], format).unwrap()));
+        }
+        assert_eq!(gpu.cached_pass("cached", src, &[]).unwrap().format(), FORMAT);
+        // Nothing else between nodes.
+        assert!(Pass::compile_in(&gpu, "x", src, &[], wgpu::TextureFormat::Rgba8Unorm).is_err());
+        assert!(Tex::new_in(&gpu, 1, 1, wgpu::TextureFormat::Rgba8Unorm, "x").is_err());
     }
 
     #[test]

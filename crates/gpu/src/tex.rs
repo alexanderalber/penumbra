@@ -4,7 +4,7 @@ use std::sync::{Arc, Weak};
 
 use penumbra_core::Error;
 
-use crate::{FLOAT_FORMAT, FORMAT, Gpu};
+use crate::{FLOAT_FORMAT, FORMAT, FORMATS, Gpu};
 
 struct Inner {
     texture: wgpu::Texture,
@@ -15,8 +15,8 @@ struct Inner {
 }
 
 /// A texture in [`FORMAT`] (or [`FLOAT_FORMAT`]: loaded from a file of 32-bit floats, or the
-/// state of a simulation that asked for 32-bit floats): linear light, premultiplied alpha, origin
-/// top left. Cloning is an `Arc` clone. This is the payload of `tex` data in the graph.
+/// state of a simulation that asked for 32-bit floats; or [`crate::BYTE_FORMAT`] where a node asked for
+/// 8 bits): linear light, premultiplied alpha, origin top left. Cloning is an `Arc` clone. This is the payload of `tex` data in the graph.
 #[derive(Clone)]
 pub struct Tex(Arc<Inner>);
 
@@ -33,7 +33,7 @@ impl Tex {
         Self::with_format(gpu, width, height, FLOAT_FORMAT, label)
     }
 
-    /// A new texture of `format`, which must be [`FORMAT`] or [`FLOAT_FORMAT`].
+    /// A new texture of `format`, which must be one of [`FORMATS`].
     pub fn new_in(
         gpu: &Gpu,
         width: u32,
@@ -41,7 +41,7 @@ impl Tex {
         format: wgpu::TextureFormat,
         label: &str,
     ) -> Result<Self, Error> {
-        if format != FORMAT && format != FLOAT_FORMAT {
+        if !FORMATS.contains(&format) {
             return Err(Error::new(format!("a texture between nodes cannot be {format:?}")));
         }
         Self::with_format(gpu, width, height, format, label)
@@ -119,7 +119,7 @@ impl Tex {
         &self.0.view
     }
 
-    /// [`FORMAT`], or [`FLOAT_FORMAT`] for a picture of 32-bit floats.
+    /// [`FORMAT`], [`FLOAT_FORMAT`] for a picture of 32-bit floats, or [`crate::BYTE_FORMAT`].
     pub fn format(&self) -> wgpu::TextureFormat {
         self.0.format
     }
@@ -129,9 +129,10 @@ impl Tex {
         self.0.texture.usage().contains(wgpu::TextureUsages::STORAGE_BINDING)
     }
 
-    /// Bytes per pixel: 8, or 16 for [`FLOAT_FORMAT`].
+    /// Bytes per pixel: 8, 16 for [`FLOAT_FORMAT`], 4 for [`crate::BYTE_FORMAT`].
     pub fn pixel_bytes(&self) -> u32 {
-        if self.0.format == FLOAT_FORMAT { 16 } else { 8 }
+        // Every format of [`FORMATS`] has one; 8 stands for anything else.
+        self.0.format.block_copy_size(None).unwrap_or(8)
     }
 
     /// Bytes on the GPU.
@@ -240,7 +241,7 @@ impl TexRing {
         self.next_of(gpu, width, height, FORMAT, false, label)
     }
 
-    /// Like [`TexRing::next`], of `format` ([`FORMAT`] or [`FLOAT_FORMAT`]). Textures of
+    /// Like [`TexRing::next`], of `format` (one of [`FORMATS`]). Textures of
     /// another format go, as those of another size do.
     pub fn next_in(
         &mut self,
