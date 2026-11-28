@@ -43,6 +43,10 @@
 //! sampling pattern's 4x4 cell removes its noise. The colour pass dims only ambient and
 //! environment light by it: direct light and what a surface emits are left alone, and so is
 //! every unlit surface (projection content keeps its colours).
+//!
+//! Material programs ([`MaterialProgram`]): WGSL hooks a [`Material`] may carry
+//! ([`ProgramUse`]), compiled into the render shader. They move vertices and say how a surface
+//! looks; the passes stay the renderer's. See [`program`].
 
 use std::collections::HashMap;
 use std::sync::Arc;
@@ -56,8 +60,9 @@ use crate::geo::{Faces, Geo, Instances, Mat4, Material, Shading, VERTEX_BYTES, W
 use crate::projection::Overlay;
 use crate::{FORMAT, Gpu, Tex};
 
-/// The shader, after the helpers the built-in shaders share.
-const SOURCE: &str = concat!(include_str!("common.wgsl"), include_str!("render.wgsl"));
+/// The shader, after the helpers the built-in shaders share, with the built-in materials' hooks.
+const SOURCE: &str =
+    concat!(include_str!("common.wgsl"), include_str!("render.wgsl"), include_str!("render_builtin.wgsl"));
 
 #[cfg(test)]
 mod indirect_tests;
@@ -65,8 +70,13 @@ mod indirect_tests;
 mod layout_tests;
 mod mips;
 mod passes;
+pub mod program;
+#[cfg(test)]
+mod program_tests;
 
-use passes::{Calls, Encoding, MeasureTargets, RenderPipes, Shared, Wanted};
+use passes::{AllPipes, Calls, Encoding, MeasureTargets, Shared, Wanted};
+use program::TIME_BYTES;
+pub use program::{MaterialProgram, PARAM_BYTES, PICTURES, ProgramUse};
 
 const DEPTH: wgpu::TextureFormat = wgpu::TextureFormat::Depth32Float;
 /// The measuring pass's format: four derivatives at full precision.
@@ -261,7 +271,7 @@ pub struct Ao {
 
 /// Which of the passes a pipeline draws.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
-enum Pass {
+pub(crate) enum Pass {
     /// The colour pass's opaque pixels, writing depth.
     Solid,
     /// The colour pass's see-through pixels, drawn back to front over the solid ones without
@@ -284,7 +294,7 @@ enum Pass {
 /// How a pipeline draws within its pass: as usual, or the two steps that draw wireframes with
 /// hidden faces last, so that only the lines a filled face would leave show.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
-enum Stage {
+pub(crate) enum Stage {
     Draw,
     /// The faces' depth only.
     Hide,
@@ -425,7 +435,7 @@ impl Measurement {
 }
 
 /// Samples, pass, faces left out, wireframe, stage.
-type PipelineKey = (u32, Pass, Option<wgpu::Face>, bool, Stage);
+pub(crate) type PipelineKey = (u32, Pass, Option<wgpu::Face>, bool, Stage);
 
 /// A pass's pipeline for whole surfaces, and for wireframes where the render draws any.
 struct Pipes {
@@ -448,7 +458,7 @@ pub struct Pipelines {
     /// By (samples, pass, faces left out, wireframe, stage).
     built: std::sync::Mutex<HashMap<PipelineKey, wgpu::RenderPipeline>>,
     /// Whether the texture format allows four samples.
-    msaa: bool,
+    pub(crate) msaa: bool,
     /// Ambient occlusion: its uniforms and textures, the estimate and the blur.
     ao_layout: wgpu::BindGroupLayout,
     ao_estimate: wgpu::RenderPipeline,
@@ -475,10 +485,26 @@ impl Layouts {
                 sampler_entry(1, wgpu::SamplerBindingType::Filtering),
             ],
         });
+        // The draw's uniforms; a material program's time and params beside them (built-in
+        // materials bind a slot of zeros there and read none of it).
         let draw = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
             label: Some("render draw"),
-            entries: &[uniform_entry(true, DRAW_BYTES)],
+            entries: &[
+                uniform_entry(true, DRAW_BYTES),
+                wgpu::BindGroupLayoutEntry { binding: 1, ..uniform_entry(true, TIME_BYTES) },
+                wgpu::BindGroupLayoutEntry { binding: 2, ..uniform_entry(true, PARAM_BYTES) },
+            ],
         });
+        // The surface's texture, the copies' textures, and a material program's pictures and
+        // samplers, which both stages may read.
+        let both = |binding: u32| wgpu::BindGroupLayoutEntry {
+            visibility: wgpu::ShaderStages::VERTEX_FRAGMENT,
+            ..picture_entry(binding)
+        };
+        let sampler_both = |binding: u32| wgpu::BindGroupLayoutEntry {
+            visibility: wgpu::ShaderStages::VERTEX_FRAGMENT,
+            ..sampler_entry(binding, wgpu::SamplerBindingType::Filtering)
+        };
         let tex = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
             label: Some("render texture"),
             entries: &[
@@ -487,6 +513,12 @@ impl Layouts {
                 instance_entry(2),
                 instance_entry(3),
                 instance_entry(4),
+                both(5),
+                both(6),
+                both(7),
+                both(8),
+                sampler_both(9),
+                sampler_both(10),
             ],
         });
         let light = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
@@ -689,20 +721,25 @@ impl Pipelines {
         })
     }
 
-    fn pipeline(
-        &self,
-        gpu: &Gpu,
-        samples: u32,
-        pass: Pass,
-        cull: Option<wgpu::Face>,
-        wire: bool,
-        stage: Stage,
-    ) -> Result<wgpu::RenderPipeline, Error> {
-        let key = (samples, pass, cull, wire, stage);
+    /// The built-in materials' pipeline of `key`, built on first use.
+    fn pipeline(&self, gpu: &Gpu, key: PipelineKey) -> Result<wgpu::RenderPipeline, Error> {
         let mut built = lock(&self.built);
         if let Some(p) = built.get(&key) {
             return Ok(p.clone());
         }
+        let pipeline = self.build(gpu, &self.module, key)?;
+        built.insert(key, pipeline.clone());
+        Ok(pipeline)
+    }
+
+    /// The pipeline of `key` from `module`: the render shader, or a material program's.
+    pub(crate) fn build(
+        &self,
+        gpu: &Gpu,
+        module: &wgpu::ShaderModule,
+        key: PipelineKey,
+    ) -> Result<wgpu::RenderPipeline, Error> {
+        let (samples, pass, cull, wire, stage) = key;
         let attributes = [
             wgpu::VertexAttribute { format: wgpu::VertexFormat::Float32x3, offset: 0, shader_location: 0 },
             wgpu::VertexAttribute { format: wgpu::VertexFormat::Float32x3, offset: 12, shader_location: 1 },
@@ -742,7 +779,7 @@ impl Pipelines {
                 label: Some(pass.entry()),
                 layout: Some(if pass.colour() { &self.color_layout } else { &self.layout }),
                 vertex: wgpu::VertexState {
-                    module: &self.module,
+                    module,
                     entry_point: Some(entry),
                     compilation_options: Default::default(),
                     buffers: &[Some(wgpu::VertexBufferLayout {
@@ -777,7 +814,7 @@ impl Pipelines {
                 }),
                 multisample: wgpu::MultisampleState { count: samples, ..Default::default() },
                 fragment: Some(wgpu::FragmentState {
-                    module: &self.module,
+                    module,
                     entry_point: Some(fragment),
                     compilation_options: Default::default(),
                     targets: &targets,
@@ -789,7 +826,6 @@ impl Pipelines {
         if let Some(e) = error {
             return Err(Error::new(format!("cannot build the render pipeline: {e}")));
         }
-        built.insert(key, pipeline.clone());
         Ok(pipeline)
     }
 }
@@ -874,6 +910,9 @@ pub struct Renderer {
     depth_data: Option<Arc<wgpu::TextureView>>,
     frame: Option<wgpu::Buffer>,
     draws: Option<wgpu::Buffer>,
+    /// Material programs' time and params, a slot per draw with a program after a slot of
+    /// zeros for the rest.
+    programs: Option<wgpu::Buffer>,
     white: Option<Tex>,
     sampler: Option<wgpu::Sampler>,
     shadows: Option<ShadowMaps>,
@@ -1098,8 +1137,13 @@ impl Renderer {
     /// [`Gpu::render_attachment_bytes`].
     pub fn bytes(&self) -> u64 {
         use crate::tex::view_bytes;
-        let buffers =
-            self.frame.iter().chain(&self.draws).chain(&self.shadow_frames).chain(&self.ao_uniforms);
+        let buffers = self
+            .frame
+            .iter()
+            .chain(&self.draws)
+            .chain(&self.programs)
+            .chain(&self.shadow_frames)
+            .chain(&self.ao_uniforms);
         self.white.as_ref().map_or(0, Tex::bytes)
             + self.shadows.as_ref().map_or(0, |s| view_bytes(&s.array))
             + self.tints.as_ref().map_or(0, |s| view_bytes(&s.array))
@@ -1121,6 +1165,7 @@ impl Renderer {
             depth_data: None,
             frame: None,
             draws: None,
+            programs: None,
             white: None,
             sampler: None,
             shadows: None,
@@ -1211,11 +1256,12 @@ impl Renderer {
             tinted,
             ao: ao.is_some(),
         };
-        let pipes = RenderPipes::new(gpu, &pipelines, look, &calls, wanted)?;
+        let pipes = AllPipes::new(gpu, &pipelines, look, &calls, wanted)?;
         let measuring = if measure { Some(MeasureTargets::new(gpu, size)?) } else { None };
         self.ensure_targets(gpu, size, wanted)?;
         let wires = calls.wires(gpu, geo)?;
         self.ensure_draws(gpu, calls.bytes.len() as u64);
+        self.ensure_programs(gpu, calls.program_bytes.len() as u64);
         // Shadow maps: a 1x1 layer stands in while no light casts a shadow. Tint maps at half
         // their size (what passes through glass is soft anyway), 1x1 while nothing is
         // see-through.
@@ -1248,19 +1294,24 @@ impl Renderer {
         let [r, g, b, a] = look.background.map(|c| if c.is_finite() { f64::from(c) } else { 0.0 });
         let (result, error) = gpu.scoped(|| -> Result<(), Error> {
             let device = gpu.device();
-            let draw_group = self.draws.as_ref().map(|b| {
+            let draw_group = self.draws.as_ref().zip(self.programs.as_ref()).map(|(b, p)| {
                 gpu.queue().write_buffer(b, 0, &calls.bytes);
+                gpu.queue().write_buffer(p, 0, &calls.program_bytes);
+                let slice = |buffer, offset, size| {
+                    wgpu::BindingResource::Buffer(wgpu::BufferBinding {
+                        buffer,
+                        offset,
+                        size: wgpu::BufferSize::new(size),
+                    })
+                };
                 device.create_bind_group(&wgpu::BindGroupDescriptor {
                     label: Some("render draws"),
                     layout: &pipelines.draw_layout,
-                    entries: &[wgpu::BindGroupEntry {
-                        binding: 0,
-                        resource: wgpu::BindingResource::Buffer(wgpu::BufferBinding {
-                            buffer: b,
-                            offset: 0,
-                            size: wgpu::BufferSize::new(DRAW_BYTES),
-                        }),
-                    }],
+                    entries: &[
+                        wgpu::BindGroupEntry { binding: 0, resource: slice(b, 0, DRAW_BYTES) },
+                        wgpu::BindGroupEntry { binding: 1, resource: slice(p, 0, TIME_BYTES) },
+                        wgpu::BindGroupEntry { binding: 2, resource: slice(p, calls.align, PARAM_BYTES) },
+                    ],
                 })
             });
             let mut encoder = gpu.encoder("render");
@@ -1276,7 +1327,7 @@ impl Renderer {
                 calls: &calls,
                 wires: &wires,
                 shared: &shared,
-                groups: passes::texture_groups(device, &pipelines, &calls, &shared.white, &mipped),
+                groups: passes::texture_groups(device, &pipelines, &calls, &shared, &mipped),
                 draw_group,
                 frame_group: passes::frame_group(
                     device,
@@ -1358,6 +1409,18 @@ impl Renderer {
             self.draws = Some(gpu.device().create_buffer(&wgpu::BufferDescriptor {
                 label: Some("render draws"),
                 size: need.next_power_of_two().max(4096),
+                usage: wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST,
+                mapped_at_creation: false,
+            }));
+        }
+    }
+
+    /// Room for `need` bytes of material programs' time and params.
+    fn ensure_programs(&mut self, gpu: &Gpu, need: u64) {
+        if need > 0 && self.programs.as_ref().is_none_or(|b| b.size() < need) {
+            self.programs = Some(gpu.device().create_buffer(&wgpu::BufferDescriptor {
+                label: Some("render programs"),
+                size: need.next_power_of_two().max(1024),
                 usage: wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST,
                 mapped_at_creation: false,
             }));

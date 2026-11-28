@@ -21,6 +21,12 @@
 // mitred with the neighbouring segments' (line_vertex).
 // Occluders draw first and write depth; they leave the colour as it is, or, as a black cover,
 // draw opaque black and write their distance in the data pass.
+//
+// Material programs (render/program.rs) are this module with a user's code in front and
+// PN_PROGRAM true: every pass moves the model's vertices through pn_vertex, and every pass that
+// asks what a surface shows (colour, shadow, tint, data, prepass) asks pn_surface, so shadows,
+// cut-outs and the data output follow the program. The built-in module has PN_PROGRAM false
+// and stubs for both hooks; its branches on PN_PROGRAM fold away.
 
 // Alpha from which a pixel is opaque (render::OPAQUE).
 const OPAQUE: f32 = 0.998;
@@ -402,12 +408,22 @@ fn line_vertex(p: vec3f, i: u32) -> VOut {
     return o;
 }
 
-fn place(p: vec3f, n: vec3f, uv: vec2f, i: u32) -> VOut {
+fn place(p_model: vec3f, n_model: vec3f, uv_model: vec2f, i: u32) -> VOut {
     if draw.inst.x == 1u && i >= draw.inst.w {
         // A copy past the most: outside the depth range, so nothing of it is drawn.
         var none: VOut;
         none.pos = vec4f(0.0, 0.0, 2.0, 1.0);
         return none;
+    }
+    // A program's vertex hook moves the model's own vertex, before any copy is placed.
+    var p = p_model;
+    var n = n_model;
+    var uv = uv_model;
+    if PN_PROGRAM {
+        let moved = pn_vertex(PnModelVertex(p_model, n_model, uv_model, i));
+        p = moved.position;
+        n = moved.normal;
+        uv = moved.uv;
     }
     var model = p;
     var normal = n;
@@ -415,7 +431,7 @@ fn place(p: vec3f, n: vec3f, uv: vec2f, i: u32) -> VOut {
     if draw.inst.x == 1u {
         let has = draw.inst.y;
         if (has & 16u) != 0u {
-            return line_vertex(p, i);
+            return line_vertex(p_model, i);
         }
         var turn = mat3x3f(vec3f(1.0, 0.0, 0.0), vec3f(0.0, 1.0, 0.0), vec3f(0.0, 0.0, 1.0));
         var scale = vec3f(1.0);
@@ -1014,12 +1030,12 @@ fn env_brdf(f0: vec3f, roughness: f32, ndv: f32) -> vec3f {
 // alpha `a`: premultiplied diffuse plus reflections, which stay at full strength on
 // see-through surfaces (glass reflects). Light units as phong's: a light of colour 1 head on
 // gives a matte white surface 1, so the highlight carries the pi the diffuse leaves out. `open`
-// as lighting()'s.
-fn pbr(p: vec3f, n: vec3f, albedo: vec3f, a: f32, open: f32) -> vec3f {
+// as lighting()'s; `roughness` and `metallic` the material's.
+fn pbr(p: vec3f, n: vec3f, albedo: vec3f, a: f32, open: f32, roughness: f32, metallic: f32) -> vec3f {
     let v = normalize(to_viewer(p));
-    let rough = clamp(draw.roughness, 0.03, 1.0);
+    let rough = clamp(roughness, 0.03, 1.0);
     let alpha2 = pow(rough, 4.0);
-    let metal = clamp(draw.metallic, 0.0, 1.0);
+    let metal = clamp(metallic, 0.0, 1.0);
     let f0 = mix(vec3f(0.04), albedo, metal);
     let ndv = max(dot(n, v), 1e-4);
     let k = (rough + 1.0) * (rough + 1.0) / 8.0;
@@ -1062,7 +1078,13 @@ fn faces() -> u32 {
 // What the surface shows before any light, a wireframe's lines (`line`: their coverage) over its
 // faces: premultiplied.
 fn surface(t: vec4f, line: f32) -> vec4f {
-    let c = cover(t) * line;
+    return dressed(cover(t), line);
+}
+
+// `base` (premultiplied, as cover() gives it) as surface() dresses it: times the lines' coverage,
+// over a wireframe's filled faces.
+fn dressed(base: vec4f, line: f32) -> vec4f {
+    let c = base * line;
     if faces() != 1u {
         return c;
     }
@@ -1170,6 +1192,10 @@ fn shade(v: VOut, open: f32, line: f32) -> vec4f {
         n = to_viewer(v.world);
     }
     n = normalize(n);
+    if PN_PROGRAM && frame.mode <= 1u {
+        let facing = select(-n, n, dot(n, to_viewer(v.world)) >= 0.0);
+        return shade_program(v, t, facing, open, line, r);
+    }
     var base: vec4f;
     switch frame.mode {
         case 0u, 1u: {
@@ -1193,7 +1219,7 @@ fn shade(v: VOut, open: f32, line: f32) -> vec4f {
     let facing = select(-n, n, dot(n, to_viewer(v.world)) >= 0.0);
     if draw.shading == 2u && frame.mode <= 1u && frame.shade_all == 0u {
         let albedo = clamp(base.rgb / max(base.a, 1e-6), vec3f(0.0), vec3f(1e4));
-        let rgb = pbr(v.world, facing, albedo, base.a, open) + draw.emit.rgb * base.a;
+        let rgb = pbr(v.world, facing, albedo, base.a, open, draw.roughness, draw.metallic) + draw.emit.rgb * base.a;
         base = vec4f(rgb, base.a);
     } else if phong || (frame.shade_all == 1u && frame.mode != 4u) {
         let lit = lighting(v.world, facing, draw.specular.w, open);
@@ -1232,7 +1258,7 @@ struct Prepass {
 
 @fragment
 fn fs_prepass(v: VOut) -> Prepass {
-    if surface(texel(v), lines(v)).a < OPAQUE || adds() {
+    if dressed(base_cover(v, texel(v)), lines(v)).a < OPAQUE || adds() {
         discard;
     }
     var n = v.normal;
@@ -1250,7 +1276,7 @@ fn fs_prepass(v: VOut) -> Prepass {
 // shadow; the tint pass takes the rest.
 @fragment
 fn fs_shadow(v: VOut) {
-    if surface(texel(v), lines(v)).a < OPAQUE {
+    if dressed(base_cover(v, texel(v)), lines(v)).a < OPAQUE {
         discard;
     }
 }
@@ -1264,7 +1290,7 @@ fn fs_shadow(v: VOut) {
 // texels, and without them a seam of untinted light would show where opaque meets see-through.
 @fragment
 fn fs_tint(v: VOut) -> @location(0) vec4f {
-    let c = surface(texel(v), lines(v));
+    let c = dressed(base_cover(v, texel(v)), lines(v));
     if c.a < 0.002 {
         discard;
     }
@@ -1299,7 +1325,7 @@ fn fs_measure(v: VOut) -> @location(0) vec4f {
 fn fs_data(v: VOut) -> @location(0) vec4f {
     let cut = sprite_alpha(v);
     let line = reach(v) * cut;
-    let t = texel(v);
+    let base = base_cover(v, texel(v));
     if draw.shading == 3u {
         return vec4f(0.0);
     }
@@ -1314,9 +1340,142 @@ fn fs_data(v: VOut) -> @location(0) vec4f {
     // shows: what lies behind it keeps the pixel. Open lines count by their material and a thin
     // line's fade, not by how much of the pixel they cover.
     let fade = select(1.0, line_fade(), draw.wire.x > 0.0) * cut;
-    let seen = select(surface(t, line * fade).a, surface(t, 1.0).a * fade, open);
+    let seen = select(dressed(base, line * fade).a, dressed(base, 1.0).a * fade, open);
     if seen < FAINT {
         discard;
     }
     return vec4f(v.uv, f32(draw.part + 1u), dot(frame.view_z, vec4f(v.world, 1.0)));
+}
+
+// ---- Material programs ----
+
+// A vertex of the model as pn_vertex gets and returns it: in the model's own space, before its
+// placement and before a copy is turned, scaled and moved (`instance`: which copy, 0 without
+// copies).
+struct PnModelVertex {
+    position: vec3f,
+    normal: vec3f,
+    uv: vec2f,
+    instance: u32,
+};
+
+// What pn_surface gets at a pixel.
+struct PnSurfaceIn {
+    // Texture coordinates, 0..1 from the top left.
+    uv: vec2f,
+    // Where the pixel lies in the world.
+    position: vec3f,
+    // The surface's normal in the world, unit, turned towards the viewer.
+    normal: vec3f,
+    // From the surface towards the viewer, unit (towards the light in a light's shadow pass).
+    view: vec3f,
+    // The material's texture at uv (white without one; the render's input texture where the
+    // render shows that), linear and premultiplied, times the copy's colour.
+    texture: vec4f,
+    // The part id.
+    part: u32,
+};
+
+// How a surface looks: what pn_surface returns.
+struct PnSurface {
+    // Linear, premultiplied. Alpha below 0.998 is see-through, 0 cuts the surface out: in the
+    // picture, in shadows and in the data output.
+    color: vec4f,
+    // PN_UNLIT, PN_PHONG or PN_PBR.
+    lighting: u32,
+    // The normal the lights see, in the world; zero for the surface's own.
+    normal: vec3f,
+    // Linear light the surface gives off by itself, added after the lights (times alpha).
+    emit: vec3f,
+    // Phong: the highlight's colour and exponent.
+    specular: vec3f,
+    shininess: f32,
+    // Pbr: 0 a dielectric, 1 a metal; 0 a mirror, 1 matte.
+    metallic: f32,
+    roughness: f32,
+};
+
+const PN_UNLIT: u32 = 0u;
+const PN_PHONG: u32 = 1u;
+const PN_PBR: u32 = 2u;
+
+// The surface as the draw's material makes it: its colour times the texture, its lighting and
+// its numbers. A pn_surface may start from it.
+fn pn_material(s: PnSurfaceIn) -> PnSurface {
+    var o: PnSurface;
+    o.color = cover(s.texture);
+    o.lighting = select(PN_UNLIT, draw.shading, draw.shading <= 2u);
+    o.normal = s.normal;
+    // Constant materials give off nothing beyond their colour.
+    o.emit = select(vec3f(0.0), draw.emit.rgb, draw.shading == 1u || draw.shading == 2u);
+    o.specular = draw.specular.rgb;
+    o.shininess = draw.specular.w;
+    o.metallic = draw.metallic;
+    o.roughness = draw.roughness;
+    return o;
+}
+
+// The normal at a fragment turned towards the viewer, unit; the view direction where it has
+// none (as shade() turns it).
+fn facing_normal(v: VOut) -> vec3f {
+    var n = v.normal;
+    if dot(n, n) < 1e-12 {
+        n = to_viewer(v.world);
+    }
+    n = normalize(n);
+    return select(-n, n, dot(n, to_viewer(v.world)) >= 0.0);
+}
+
+fn surface_in(v: VOut, t: vec4f, facing: vec3f) -> PnSurfaceIn {
+    let view = to_viewer(v.world);
+    let len = length(view);
+    let unit = select(facing, view / max(len, 1e-30), len > 1e-12 && len < 1e30);
+    return PnSurfaceIn(v.uv, v.world, facing, unit, t, draw.part);
+}
+
+// What the surface shows before any light, premultiplied: the material's colour times `t`, or a
+// program's pn_surface. The hook may sample textures: call in uniform control flow.
+fn base_cover(v: VOut, t: vec4f) -> vec4f {
+    if PN_PROGRAM && frame.mode <= 1u {
+        return pn_surface(surface_in(v, t, facing_normal(v))).color;
+    }
+    return cover(t);
+}
+
+// shade() for a program: pn_surface's colour, lit as it says. `facing` as shade() turns the
+// normal, `r` the overlay's density.
+fn shade_program(v: VOut, t: vec4f, facing: vec3f, open: f32, line: f32, r: f32) -> vec4f {
+    let s = pn_surface(surface_in(v, t, facing));
+    var base = dressed(s.color, line);
+    // The hook's normal, unit; the surface's own where it gives none. A unit normal is taken as
+    // it is, so a program that keeps it shades exactly as the material.
+    var n = s.normal;
+    let len2 = dot(n, n);
+    if !(len2 > 1e-12) || !(len2 < 1e30) {
+        n = facing;
+    } else if abs(len2 - 1.0) > 1e-5 {
+        n = n * inverseSqrt(len2);
+    }
+    let phong = s.lighting == PN_PHONG;
+    // As shade(): in the pictures geo and mat nodes show of themselves everything answers the
+    // lights as phong without a highlight.
+    if s.lighting == PN_PBR && frame.shade_all == 0u {
+        let albedo = clamp(base.rgb / max(base.a, 1e-6), vec3f(0.0), vec3f(1e4));
+        let rgb = pbr(v.world, n, albedo, base.a, open, s.roughness, s.metallic) + s.emit * base.a;
+        base = vec4f(rgb, base.a);
+    } else if phong || frame.shade_all == 1u {
+        let lit = lighting(v.world, n, s.shininess, open);
+        var rgb = base.rgb * lit.diffuse;
+        if phong {
+            rgb += (lit.highlight * s.specular + s.emit) * base.a;
+        }
+        base = vec4f(rgb, base.a);
+    } else if any(s.emit != vec3f(0.0)) {
+        base = vec4f(base.rgb + s.emit * base.a, base.a);
+    }
+    if frame.overlay == 1u {
+        let straight = clamp(base.rgb / max(base.a, 1e-6), vec3f(0.0), vec3f(1.0));
+        base = vec4f(pn_overlay_tint(r, straight) * base.a, base.a);
+    }
+    return base;
 }

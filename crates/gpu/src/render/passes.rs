@@ -1,6 +1,7 @@
 //! The parts of one render: its draws and the orders the passes take them in, the pipelines it
 //! uses, the measuring pass's targets, and the encoding of the shadow, ambient occlusion and main
-//! passes.
+//! passes. Draws whose material has a program ([`super::MaterialProgram`]) draw with that
+//! program's pipelines where it has all a render needs, and with the built-in ones until then.
 
 use std::collections::HashMap;
 use std::sync::Arc;
@@ -10,8 +11,9 @@ use penumbra_core::Error;
 
 use super::mips::Mipped;
 use super::{
-    DEPTH, Light, Look, MAX_DRAWS, MAX_PROJECTORS, MEASURE, Measurement, OPAQUE, Pass, Pipelines, Pipes,
-    Placed, Renderer, Stage, Surface, View, draw_slot, measure_size,
+    DEPTH, Light, Look, MAX_DRAWS, MAX_PROJECTORS, MEASURE, MaterialProgram, Measurement, OPAQUE, PICTURES,
+    Pass, PipelineKey, Pipelines, Pipes, Placed, Renderer, Stage, Surface, TIME_BYTES, View, draw_slot,
+    measure_size,
 };
 use crate::geo::{Faces, Geo, Instances, Material, Shading, normal_matrix};
 use crate::{Gpu, Tex};
@@ -44,6 +46,12 @@ pub(super) struct DrawCall {
     adds: bool,
     /// Distance of its middle along the view, for the sorting.
     depth: f64,
+    /// Its material's program: an index into [`Calls::programs`], and its slot of time and
+    /// params (0: the slot of zeros).
+    program: Option<usize>,
+    program_slot: u32,
+    /// The program's pictures.
+    pictures: [Option<Tex>; PICTURES],
 }
 
 /// A render's draws, their uniforms, and the orders the passes draw them in (indices into
@@ -52,7 +60,12 @@ pub(super) struct Calls {
     calls: Vec<DrawCall>,
     /// The draws' uniforms, one slot of `align` bytes each.
     pub(super) bytes: Vec<u8>,
-    align: u64,
+    pub(super) align: u64,
+    /// The material programs the draws use, each once.
+    programs: Vec<Arc<MaterialProgram>>,
+    /// Their time and params: per slot `2 align` bytes, the time at its start and the params
+    /// `align` after; slot 0 zeros, for every draw without a program.
+    pub(super) program_bytes: Vec<u8>,
     /// Everything but the wireframes with hidden faces, occluders first: they leave the colour as
     /// it is, so what was drawn before them would show through. Among them the black covers
     /// come last.
@@ -119,6 +132,8 @@ impl Calls {
         let shows_material = matches!(look.surface, Surface::Material | Surface::Texture);
         let mut calls = Vec::new();
         let mut bytes: Vec<u8> = Vec::new();
+        let mut programs: Vec<Arc<MaterialProgram>> = Vec::new();
+        let mut program_bytes = vec![0u8; 2 * align as usize];
         for (index, item) in geo.items.iter().enumerate() {
             let model = &item.model;
             let normals = normal_matrix(&item.world);
@@ -134,6 +149,28 @@ impl Calls {
                     Some(m) if shows_material => m,
                     _ => &plain,
                 };
+                // A program moves the vertices whatever the surface shows; its pn_surface counts
+                // only where the material shows.
+                let used = item.material.as_deref().and_then(|m| m.program.as_ref());
+                let program = used.map(|u| {
+                    programs.iter().position(|p| Arc::ptr_eq(p, &u.program)).unwrap_or_else(|| {
+                        programs.push(u.program.clone());
+                        programs.len() - 1
+                    })
+                });
+                let program_slot = match used {
+                    Some(u) => {
+                        let slot = program_bytes.len() / (2 * align as usize);
+                        program_bytes.extend(u.time_bytes());
+                        program_bytes.resize(program_bytes.len() + align as usize - TIME_BYTES as usize, 0);
+                        program_bytes.extend(u.params.iter().take(align as usize));
+                        program_bytes.resize((slot + 1) * 2 * align as usize, 0);
+                        u32::try_from(slot).unwrap_or(0)
+                    }
+                    None => 0,
+                };
+                let pictures = used.map(|u| u.pictures.clone()).unwrap_or_default();
+                let surface_hook = shows_material && used.is_some_and(|u| u.program.has_surface());
                 let wire = m.wire.is_some();
                 let occluder = m.shading == Shading::Occluder && !look.shade_all;
                 let hides = m.wire.is_some_and(|w| w.faces == Faces::Hidden);
@@ -163,6 +200,7 @@ impl Calls {
                     && !hides
                     && (fill_clear
                         || soft
+                        || surface_hook
                         || match look.surface {
                             Surface::Material => color[3] < OPAQUE || tex.is_some(),
                             Surface::Texture => tex.is_some(),
@@ -198,6 +236,9 @@ impl Calls {
                     shadows: m.shadows && !adds,
                     adds,
                     depth: if depth.is_finite() { depth } else { 0.0 },
+                    program,
+                    program_slot,
+                    pictures,
                 });
             }
         }
@@ -205,7 +246,10 @@ impl Calls {
             (0..calls.len()).filter(|k| calls.get(*k).is_some_and(f)).collect()
         };
         let mut order: Vec<usize> = (0..calls.len()).collect();
-        order.sort_by_key(|k| calls.get(*k).map_or((true, false), |c| (!c.occluder, c.covers)));
+        // Draws of one program together, so the passes switch pipelines seldom.
+        order.sort_by_key(|k| {
+            calls.get(*k).map_or((true, false, None), |c| (!c.occluder, c.covers, c.program))
+        });
         let hiding = pick(|c| c.hides);
         let adding = pick(|c| c.adds);
         let rest = order.into_iter().filter(|k| !hiding.contains(k) && !adding.contains(k)).collect();
@@ -216,12 +260,25 @@ impl Calls {
         });
         let casting = pick(|c| c.shadows);
         let tinting = behind.iter().copied().filter(|k| calls.get(*k).is_some_and(|c| c.shadows)).collect();
-        Ok(Self { calls, bytes, align, rest, hiding, behind, adding, casting, tinting })
+        Ok(Self {
+            calls,
+            bytes,
+            align,
+            programs,
+            program_bytes,
+            rest,
+            hiding,
+            behind,
+            adding,
+            casting,
+            tinting,
+        })
     }
 
-    /// The textures the draws sample, a texture as often as draws name it.
+    /// The textures the draws sample, programs' pictures included, a texture as often as draws
+    /// name it.
     pub(super) fn textures(&self) -> impl Iterator<Item = &Tex> {
-        self.calls.iter().filter_map(|c| c.texture.as_ref())
+        self.calls.iter().flat_map(|c| c.texture.iter().chain(c.pictures.iter().flatten()))
     }
 
     /// The wireframe vertices of every model drawn as one.
@@ -268,41 +325,80 @@ pub(super) struct RenderPipes {
     measure_stages: Option<(Pipes, Pipes)>,
 }
 
+/// Where a [`RenderPipes`] takes its pipelines from: the built-in ones, built when asked, or
+/// a program's, `None` while one is not built yet.
+type Source<'a> = &'a dyn Fn(PipelineKey) -> Result<Option<wgpu::RenderPipeline>, Error>;
+
 impl RenderPipes {
-    pub(super) fn new(
-        gpu: &Gpu,
-        pipelines: &Pipelines,
+    /// The pipelines for the draws `which` takes (by program: `None` for all); `None` where the
+    /// source has not built one of them yet.
+    fn new(
+        source: Source<'_>,
+        stand_in: Option<&dyn Fn(PipelineKey) -> Result<wgpu::RenderPipeline, Error>>,
         look: &Look,
         calls: &Calls,
         wanted: Wanted,
-    ) -> Result<Self, Error> {
+        which: Option<usize>,
+    ) -> Result<Option<Self>, Error> {
+        let taken = |k: &usize| calls.calls.get(*k).is_some_and(|c| which.is_none() || c.program == which);
         let cull = look.cull.then_some(wgpu::Face::Back);
-        let any_wire = calls.calls.iter().any(|c| c.wire);
-        let pipes = |samples: u32, pass: Pass, cull: Option<wgpu::Face>| -> Result<Pipes, Error> {
+        let any_wire = calls.calls.iter().any(|c| (which.is_none() || c.program == which) && c.wire);
+        let missing = std::cell::Cell::new(false);
+        let get = |key: PipelineKey| -> Result<wgpu::RenderPipeline, Option<Error>> {
+            match source(key) {
+                Ok(Some(p)) => Ok(p),
+                Ok(None) => {
+                    // A stand-in lets every other key be asked for too, so all builds start now.
+                    missing.set(true);
+                    match stand_in {
+                        Some(s) => s(key).map_err(Some),
+                        None => Err(None),
+                    }
+                }
+                Err(e) => Err(Some(e)),
+            }
+        };
+        match Self::with(&get, look, calls, wanted, cull, any_wire, &taken) {
+            Ok(p) if !missing.get() => Ok(Some(p)),
+            Ok(_) | Err(None) => Ok(None),
+            Err(Some(e)) => Err(e),
+        }
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn with(
+        get: &dyn Fn(PipelineKey) -> Result<wgpu::RenderPipeline, Option<Error>>,
+        look: &Look,
+        calls: &Calls,
+        wanted: Wanted,
+        cull: Option<wgpu::Face>,
+        any_wire: bool,
+        taken: &dyn Fn(&usize) -> bool,
+    ) -> Result<Self, Option<Error>> {
+        let pipes = |samples: u32, pass: Pass, cull: Option<wgpu::Face>| -> Result<Pipes, Option<Error>> {
             Ok(Pipes {
-                plain: pipelines.pipeline(gpu, samples, pass, cull, false, Stage::Draw)?,
-                wire: if any_wire {
-                    Some(pipelines.pipeline(gpu, samples, pass, cull, true, Stage::Draw)?)
-                } else {
-                    None
-                },
+                plain: get((samples, pass, cull, false, Stage::Draw))?,
+                wire: if any_wire { Some(get((samples, pass, cull, true, Stage::Draw))?) } else { None },
             })
         };
-        let some =
-            |on: bool, samples: u32, pass: Pass, cull: Option<wgpu::Face>| -> Result<Option<Pipes>, Error> {
-                if on { pipes(samples, pass, cull).map(Some) } else { Ok(None) }
-            };
-        let stages = |on: bool, samples: u32, pass: Pass| -> Result<Option<(Pipes, Pipes)>, Error> {
-            if !on || calls.hiding.is_empty() {
+        let some = |on: bool,
+                    samples: u32,
+                    pass: Pass,
+                    cull: Option<wgpu::Face>|
+         -> Result<Option<Pipes>, Option<Error>> {
+            if on { pipes(samples, pass, cull).map(Some) } else { Ok(None) }
+        };
+        let stages = |on: bool, samples: u32, pass: Pass| -> Result<Option<(Pipes, Pipes)>, Option<Error>> {
+            if !on || !calls.hiding.iter().any(taken) {
                 return Ok(None);
             }
-            let wire = |stage| -> Result<Pipes, Error> {
-                let p = pipelines.pipeline(gpu, samples, pass, cull, true, stage)?;
+            let wire = |stage| -> Result<Pipes, Option<Error>> {
+                let p = get((samples, pass, cull, true, stage))?;
                 Ok(Pipes { plain: p.clone(), wire: Some(p) })
             };
             Ok(Some((wire(Stage::Hide)?, wire(Stage::Over)?)))
         };
-        let blend = if calls.behind.is_empty() {
+        let blend = if !calls.behind.iter().any(taken) {
             Vec::new()
         } else if look.cull {
             vec![pipes(wanted.samples, Pass::Blend, cull)?]
@@ -321,13 +417,54 @@ impl RenderPipes {
             tint: some(wanted.tinted, 1, Pass::Tint, None)?,
             prepass: some(wanted.ao, 1, Pass::Prepass, cull)?,
             blend,
-            add: some(!calls.adding.is_empty(), wanted.samples, Pass::Add, None)?,
+            add: some(calls.adding.iter().any(taken), wanted.samples, Pass::Add, None)?,
             solid_stages: stages(true, wanted.samples, Pass::Solid)?,
             data_stages: stages(wanted.data, 1, Pass::Data)?,
             measure_stages: stages(wanted.measure, 1, Pass::Measure)?,
         })
     }
 }
+
+/// The built-in pipelines one render uses, and per program of [`Calls::programs`] its own
+/// where it has every one its draws need (`None`: they draw with the built-in ones).
+pub(super) struct AllPipes {
+    builtin: RenderPipes,
+    programs: Vec<Option<RenderPipes>>,
+}
+
+impl AllPipes {
+    pub(super) fn new(
+        gpu: &Gpu,
+        pipelines: &Arc<Pipelines>,
+        look: &Look,
+        calls: &Calls,
+        wanted: Wanted,
+    ) -> Result<Self, Error> {
+        let builtin_source = |key| pipelines.pipeline(gpu, key).map(Some);
+        let builtin = RenderPipes::new(&builtin_source, None, look, calls, wanted, None)?
+            .ok_or_else(|| Error::new("the render pipelines are missing"))?;
+        let programs = calls
+            .programs
+            .iter()
+            .enumerate()
+            .map(|(k, program)| {
+                let source = |key| Ok(program.pipeline(gpu, pipelines, key));
+                // A program whose pipelines fail draws with the built-in ones, as while it builds.
+                let stand_in = |key| pipelines.pipeline(gpu, key);
+                RenderPipes::new(&source, Some(&stand_in), look, calls, wanted, Some(k)).ok().flatten()
+            })
+            .collect();
+        Ok(Self { builtin, programs })
+    }
+
+    /// The pipelines `calls[k]` draws with.
+    fn of(&self, call: &DrawCall) -> &RenderPipes {
+        call.program.and_then(|p| self.programs.get(p)).and_then(Option::as_ref).unwrap_or(&self.builtin)
+    }
+}
+
+/// Picks a pass's pipelines out of a [`RenderPipes`].
+type Pick<'a> = &'a dyn Fn(&RenderPipes) -> Option<&Pipes>;
 
 /// The measuring pass's targets and the buffer it is read back through: made anew each time
 /// (measurements are rare, at most one per node in flight).
@@ -466,15 +603,22 @@ pub(super) fn frame_group(
 }
 
 /// One texture group per draw (white without a texture, white for missing instance
-/// textures), made once per distinct texture and instances; the texture through its mip chain.
+/// textures and program pictures), made once per distinct texture, instances and pictures; the
+/// texture and the pictures through their mip chains.
 pub(super) fn texture_groups(
     device: &wgpu::Device,
     pipelines: &Pipelines,
     calls: &Calls,
-    white: &Tex,
+    shared: &Shared,
     mipped: &Mipped,
 ) -> Vec<wgpu::BindGroup> {
-    type Key = (Tex, Option<Arc<Instances>>);
+    type Key = (Tex, Option<Arc<Instances>>, [Option<Tex>; PICTURES]);
+    let white = &shared.white;
+    let same_tex = |a: &Option<Tex>, b: &Option<Tex>| match (a, b) {
+        (Some(x), Some(y)) => x.same(y),
+        (None, None) => true,
+        _ => false,
+    };
     let same = |a: &Key, b: &Key| {
         a.0.same(&b.0)
             && match (&a.1, &b.1) {
@@ -482,6 +626,7 @@ pub(super) fn texture_groups(
                 (None, None) => true,
                 _ => false,
             }
+            && a.2.iter().zip(&b.2).all(|(x, y)| same_tex(x, y))
     };
     let mut made: Vec<(Key, wgpu::BindGroup)> = Vec::new();
     let mut group_of = |key: Key| -> wgpu::BindGroup {
@@ -492,6 +637,10 @@ pub(super) fn texture_groups(
         fn or<'a>(t: Option<&'a Tex>, white: &'a Tex) -> &'a wgpu::TextureView {
             t.unwrap_or(white).view()
         }
+        let picture =
+            |k: usize| key.2.get(k).and_then(Option::as_ref).map_or(white.view(), |t| mipped.view(t));
+        let sampler =
+            |binding, s| wgpu::BindGroupEntry { binding, resource: wgpu::BindingResource::Sampler(s) };
         let g = device.create_bind_group(&wgpu::BindGroupDescriptor {
             label: Some("render texture"),
             layout: &pipelines.tex_layout,
@@ -501,6 +650,12 @@ pub(super) fn texture_groups(
                 view_entry(2, or(inst.and_then(|i| i.aim.as_ref()), white)),
                 view_entry(3, or(inst.and_then(|i| i.scale.as_ref()), white)),
                 view_entry(4, or(inst.and_then(|i| i.color.as_ref()), white)),
+                view_entry(5, picture(0)),
+                view_entry(6, picture(1)),
+                view_entry(7, picture(2)),
+                view_entry(8, picture(3)),
+                sampler(9, &shared.sampler),
+                sampler(10, &shared.clamp),
             ],
         });
         made.push((key, g.clone()));
@@ -509,25 +664,44 @@ pub(super) fn texture_groups(
     calls
         .calls
         .iter()
-        .map(|c| group_of((c.texture.clone().unwrap_or_else(|| white.clone()), c.instances.clone())))
+        .map(|c| {
+            group_of((
+                c.texture.clone().unwrap_or_else(|| white.clone()),
+                c.instances.clone(),
+                c.pictures.clone(),
+            ))
+        })
         .collect()
 }
 
 impl Encoding<'_> {
-    /// Draws `calls[k]` for each k in `which` with `pipes`, binding a model's buffers and
-    /// switching between surfaces and wireframes only when that changes.
-    fn draw(&self, rp: &mut wgpu::RenderPass<'_>, pipes: &Pipes, which: impl IntoIterator<Item = usize>) {
+    /// Draws `calls[k]` for each k in `which` with the pipelines `pick` takes from its
+    /// [`AllPipes::of`], binding a model's buffers and switching pipelines only when that
+    /// changes.
+    fn draw(
+        &self,
+        rp: &mut wgpu::RenderPass<'_>,
+        all: &AllPipes,
+        pick: Pick<'_>,
+        which: impl IntoIterator<Item = usize>,
+    ) {
         let Some(draw_group) = &self.draw_group else { return };
         let mut bound: Option<(usize, bool)> = None;
-        let mut set: Option<bool> = None;
+        let mut set: Option<(*const RenderPipes, bool)> = None;
         for k in which {
             let (Some(call), Some(tg)) = (self.calls.calls.get(k), self.groups.get(k)) else { continue };
             let Some(item) = self.geo.items.get(call.model) else { continue };
-            if set != Some(call.wire) {
-                let pipeline = if call.wire { pipes.wire.as_ref() } else { Some(&pipes.plain) };
+            let mut pipes = all.of(call);
+            if pick(pipes).is_none() {
+                pipes = &all.builtin;
+            }
+            let Some(chosen) = pick(pipes) else { continue };
+            let here = (std::ptr::from_ref(pipes), call.wire);
+            if set != Some(here) {
+                let pipeline = if call.wire { chosen.wire.as_ref() } else { Some(&chosen.plain) };
                 let Some(pipeline) = pipeline else { continue };
                 rp.set_pipeline(pipeline);
-                set = Some(call.wire);
+                set = Some(here);
             }
             if bound != Some((call.model, call.wire)) {
                 if call.wire {
@@ -539,7 +713,12 @@ impl Encoding<'_> {
                 }
                 bound = Some((call.model, call.wire));
             }
-            rp.set_bind_group(1, draw_group, &[(u64::from(call.slot) * self.calls.align) as u32]);
+            let program = (u64::from(call.program_slot) * 2 * self.calls.align) as u32;
+            rp.set_bind_group(
+                1,
+                draw_group,
+                &[(u64::from(call.slot) * self.calls.align) as u32, program, program],
+            );
             rp.set_bind_group(2, tg, &[]);
             let copies = call.instances.as_ref().map_or(1, |i| i.count());
             if let Some(Some(args)) = self.indirect.get(k) {
@@ -651,11 +830,11 @@ impl Renderer {
         &self,
         encoder: &mut wgpu::CommandEncoder,
         enc: &Encoding<'_>,
-        pipes: &RenderPipes,
+        pipes: &AllPipes,
         layers: u32,
     ) {
         let (Some(pipeline), Some(_), Some(shadows), Some(tints)) =
-            (&pipes.shadow, &enc.draw_group, &self.shadows, &self.tints)
+            (&pipes.builtin.shadow, &enc.draw_group, &self.shadows, &self.tints)
         else {
             return;
         };
@@ -672,9 +851,9 @@ impl Renderer {
                 });
                 rp.set_pipeline(&pipeline.plain);
                 rp.set_bind_group(0, &from, &[]);
-                enc.draw(&mut rp, pipeline, enc.calls.casting.iter().copied());
+                enc.draw(&mut rp, pipes, &|r| r.shadow.as_ref(), enc.calls.casting.iter().copied());
             }
-            if let (Some(tint), Some(layer)) = (&pipes.tint, tints.layer_views.get(k)) {
+            if let (Some(tint), Some(layer)) = (&pipes.builtin.tint, tints.layer_views.get(k)) {
                 // Everything passes, nothing is near (half float's largest).
                 let open = wgpu::Color { r: 1.0, g: 1.0, b: 1.0, a: 65504.0 };
                 let mut rp = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
@@ -695,21 +874,16 @@ impl Renderer {
                 });
                 rp.set_pipeline(&tint.plain);
                 rp.set_bind_group(0, &from, &[]);
-                enc.draw(&mut rp, tint, enc.calls.tinting.iter().copied());
+                enc.draw(&mut rp, pipes, &|r| r.tint.as_ref(), enc.calls.tinting.iter().copied());
             }
         }
     }
 
     /// Ambient occlusion: the opaque surfaces' positions and normals, the estimate from them,
     /// and its blur.
-    pub(super) fn encode_ao(
-        &self,
-        encoder: &mut wgpu::CommandEncoder,
-        enc: &Encoding<'_>,
-        pipes: &RenderPipes,
-    ) {
+    pub(super) fn encode_ao(&self, encoder: &mut wgpu::CommandEncoder, enc: &Encoding<'_>, pipes: &AllPipes) {
         let (Some(prepass), Some(t), Some(depth), Some(uniforms)) =
-            (&pipes.prepass, &self.ao, &self.depth_data, &self.ao_uniforms)
+            (&pipes.builtin.prepass, &self.ao, &self.depth_data, &self.ao_uniforms)
         else {
             return;
         };
@@ -725,7 +899,7 @@ impl Renderer {
             if enc.draw_group.is_some() {
                 rp.set_pipeline(&prepass.plain);
                 rp.set_bind_group(0, &enc.frame_group, &[]);
-                enc.draw(&mut rp, prepass, 0..enc.calls.calls.len());
+                enc.draw(&mut rp, pipes, &|r| r.prepass.as_ref(), 0..enc.calls.calls.len());
             }
         }
         // The estimate reads positions and normals (its fourth binding is unused), the blur also
@@ -765,35 +939,46 @@ impl Renderer {
         &self,
         encoder: &mut wgpu::CommandEncoder,
         enc: &Encoding<'_>,
-        pipes: &RenderPipes,
+        pipes: &AllPipes,
         color: &Tex,
         data: Option<&Tex>,
         measuring: Option<&MeasureTargets>,
     ) {
-        /// A pass: its kind, target, resolve target, depth, pipelines and hidden faces' stages.
+        /// A pass: its kind, target, resolve target, depth, and how its pipelines and hidden
+        /// faces' stages are picked.
         type Target<'a> = (
             Pass,
             &'a wgpu::TextureView,
             Option<&'a wgpu::TextureView>,
             &'a wgpu::TextureView,
-            &'a Pipes,
-            Option<&'a (Pipes, Pipes)>,
+            Pick<'a>,
+            &'a dyn Fn(&RenderPipes) -> Option<&(Pipes, Pipes)>,
         );
+        let builtin = &pipes.builtin;
         let mut passes: Vec<Target<'_>> = Vec::new();
         if let Some((samples, depth)) = &self.depth {
-            let solid = pipes.solid_stages.as_ref();
+            let main: Pick<'_> = &|r| Some(&r.color);
+            fn solid(r: &RenderPipes) -> Option<&(Pipes, Pipes)> {
+                r.solid_stages.as_ref()
+            }
             match (&self.msaa_color, samples) {
-                (Some(m), 4) => passes.push((Pass::Solid, m, Some(color.view()), depth, &pipes.color, solid)),
-                _ => passes.push((Pass::Solid, color.view(), None, depth, &pipes.color, solid)),
+                (Some(m), 4) => passes.push((Pass::Solid, m, Some(color.view()), depth, main, &solid)),
+                _ => passes.push((Pass::Solid, color.view(), None, depth, main, &solid)),
             }
         }
-        if let (Some(t), Some(p), Some(depth)) = (data, pipes.data.as_ref(), self.depth_data.as_ref()) {
-            passes.push((Pass::Data, t.view(), None, depth, p, pipes.data_stages.as_ref()));
+        if let (Some(t), Some(_), Some(depth)) = (data, builtin.data.as_ref(), self.depth_data.as_ref()) {
+            fn stages(r: &RenderPipes) -> Option<&(Pipes, Pipes)> {
+                r.data_stages.as_ref()
+            }
+            passes.push((Pass::Data, t.view(), None, depth, &|r| r.data.as_ref(), &stages));
         }
-        if let (Some(m), Some(p)) = (measuring, pipes.measure.as_ref()) {
-            passes.push((Pass::Measure, &m.view, None, &m.depth, p, pipes.measure_stages.as_ref()));
+        if let (Some(m), Some(_)) = (measuring, builtin.measure.as_ref()) {
+            fn stages(r: &RenderPipes) -> Option<&(Pipes, Pipes)> {
+                r.measure_stages.as_ref()
+            }
+            passes.push((Pass::Measure, &m.view, None, &m.depth, &|r| r.measure.as_ref(), &stages));
         }
-        for (pass, view, resolve, depth_view, pipeline, hidden) in passes {
+        for (pass, view, resolve, depth_view, pick, hidden) in passes {
             let clear = if pass == Pass::Solid { enc.background } else { wgpu::Color::TRANSPARENT };
             let mut rp = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
                 label: Some("render"),
@@ -814,31 +999,31 @@ impl Renderer {
             if enc.draw_group.is_none() {
                 continue;
             }
-            rp.set_pipeline(&pipeline.plain);
+            let Some(first) = pick(builtin) else { continue };
+            rp.set_pipeline(&first.plain);
             rp.set_bind_group(0, &enc.frame_group, &[]);
             if pass.colour() {
                 rp.set_bind_group(3, &enc.light_group, &[]);
             }
-            enc.draw(&mut rp, pipeline, enc.calls.rest.iter().copied());
+            enc.draw(&mut rp, pipes, pick, enc.calls.rest.iter().copied());
             // The see-through pixels over the opaque ones, farthest first.
             if pass == Pass::Solid {
                 for k in &enc.calls.behind {
-                    for p in &pipes.blend {
-                        enc.draw(&mut rp, p, [*k]);
+                    for face in 0..builtin.blend.len() {
+                        enc.draw(&mut rp, pipes, &|r| r.blend.get(face), [*k]);
                     }
                 }
                 // Then what adds its colour: the order does not matter.
-                if let Some(p) = &pipes.add {
-                    enc.draw(&mut rp, p, enc.calls.adding.iter().copied());
-                }
+                enc.draw(&mut rp, pipes, &|r| r.add.as_ref(), enc.calls.adding.iter().copied());
             }
             // Wireframes with hidden faces last: the faces' depth, then the lines where it is
             // the nearest. Their own lines behind fail, and so do other wireframes' behind them;
             // what was drawn before shows through the faces. (Lines behind a see-through surface
             // come out in front of it.)
-            if let Some((hide, over)) = hidden {
-                enc.draw(&mut rp, hide, enc.calls.hiding.iter().copied());
-                enc.draw(&mut rp, over, enc.calls.hiding.iter().copied());
+            if hidden(builtin).is_some() {
+                let hiding = enc.calls.hiding.iter().copied();
+                enc.draw(&mut rp, pipes, &|r| hidden(r).map(|(hide, _)| hide), hiding.clone());
+                enc.draw(&mut rp, pipes, &|r| hidden(r).map(|(_, over)| over), hiding);
             }
         }
     }
