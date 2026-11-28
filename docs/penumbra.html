@@ -2423,7 +2423,7 @@ fn main(v: PnVertex) -&gt; @location(0) vec4f {
     return vec4f(src.rgb * params.tint.rgb * ring, src.a);
 }
 </code></pre>
-<p>The entry point is a fragment function called <code>main</code> taking a <code>PnVertex</code>. It returns linear, premultiplied RGBA; values above 1 are kept.</p>
+<p>The entry point is a fragment function called <code>main</code> taking a <code>PnVertex</code>. It returns linear, premultiplied RGBA; values above 1 are kept. A <code>main</code> that is a compute function instead writes its pixels anywhere (see <a href="#shaders-compute-shaders">Compute shaders</a>).</p>
 <h3 id="shaders-params">Params</h3>
 <p>Comment lines starting with <code>// @param</code> declare params. They appear in the node's param panel under &quot;from the shader&quot;, and are set, bound to channels, saved and undone like any other. Some names are taken, and a shader that declares one does not load:</p>
 <ul>
@@ -2475,7 +2475,8 @@ fn colour(i: i32) -&gt; vec3f {
 <p>A prelude is added to every shader (after it, so line numbers in errors stay yours):</p>
 <pre><code class="lang-wgsl">struct PnVertex { @builtin(position) pos: vec4f, @location(0) uv: vec2f }  // uv: 0..1, top left
 var&lt;uniform&gt; pn: PnFrame;          // pn.resolution (pixels), pn.texel (1 / resolution),
-                                   // pn.iteration, pn.iterations (see Several steps per frame)
+                                   // pn.iteration, pn.iterations (see Several steps per frame),
+                                   // pn.grid (see Compute shaders)
 var&lt;uniform&gt; pn_time: PnTime;      // pn_time.seconds, pn_time.frame (show time)
 var&lt;uniform&gt; params: Params;       // one field per declared numeric param
 var in0, in1, ..., in7: texture_2d&lt;f32&gt;;      // inputs, transparent black when unconnected
@@ -2574,6 +2575,45 @@ fn main(v: PnVertex) -&gt; Out {
 </li>
 </ul>
 <p>A simulation with two fields (reaction-diffusion with separate chemicals, a velocity and a dye) keeps both in one node. Wire one <a class="ref" href="#tex.feedback"><code>tex.feedback</code></a> into <code>in0</code> and another into <code>in1</code>. Wire <code>out</code> into the first feedback's <code>previous</code> and <code>out1</code> into the second's. With <code>iterations</code>, each pass hands both fields to the next.</p>
+<h3 id="shaders-compute-shaders">Compute shaders</h3>
+<p>A fragment shader computes each pixel where it lands. A compute shader writes pixels where it chooses: points splatted from a picture of positions, a histogram's bars, a pattern grown from seeds. TouchDesigner's GLSL TOP calls this mode &quot;Compute Shader&quot;. The node runs a file as a compute shader when its <code>main</code> is a compute function; there is no param for it. Save a fragment <code>main</code> over it, and the node runs that as before.</p>
+<p>This file draws a white dot for every texel of <code>in0</code>, which holds positions in pixels (a picture from <a class="ref" href="#tex.from_pts"><code>tex.from_pts</code></a>, say), <code>dots.wgsl</code>:</p>
+<pre><code class="lang-wgsl">// @dispatch in0
+// @param size float = 2 1..8 -- the dot's radius in pixels
+@compute @workgroup_size(64)
+fn main(@builtin(global_invocation_id) id: vec3u) {
+    if (any(id.xy &gt;= pn.grid)) {
+        return;
+    }
+    let p = textureLoad(in0, vec2i(id.xy), 0);
+    let r = i32(params.size);
+    for (var y = -r; y &lt;= r; y++) {
+        for (var x = -r; x &lt;= r; x++) {
+            textureStore(out0, vec2i(p.xy) + vec2i(x, y), vec4f(1.0));
+        }
+    }
+}
+</code></pre>
+<ul>
+<li><strong>Outputs.</strong> <code>out0</code> to <code>out3</code> are the node's outputs <code>out</code> to <code>out3</code>, as write-only storage textures. <code>textureStore(out0, pixel, colour)</code> writes one pixel; a pixel outside the picture is not written. The node shows the outputs the shader writes, as with <a href="#shaders-several-outputs">several outputs</a>.
+</li>
+<li><strong>Cleared first.</strong> Every output starts as transparent black in every pass. A pixel the shader does not write stays transparent black.
+</li>
+<li><strong>How many invocations.</strong> Without a header line, one invocation runs per output pixel. With <code>// @dispatch in0</code> one runs per texel of <code>in0</code> (any input, <code>in0</code> to <code>in7</code>), and none while that input is unwired. With <code>// @dispatch 1000</code> 1000 run, along x. <code>pn.grid</code> holds the invocations along x and y. The GPU runs them in whole workgroups, so a few more may start: return when <code>id.xy</code> reaches <code>pn.grid</code>, as above.
+</li>
+<li><strong>Workgroup size.</strong> <code>@workgroup_size(8, 8)</code> suits a shader that runs per pixel, <code>@workgroup_size(64)</code> one that runs along x. The third size must be 1. A size larger than the GPU takes, or more workgroups than it dispatches, is an error on the node.
+</li>
+<li><strong>Inputs, params and time</strong> are the same as in a fragment shader. <code>pn.resolution</code> is the output's size.
+</li>
+<li><strong>Sampling.</strong> A compute shader has no derivatives. <code>textureSample</code>, <code>dpdx</code>, <code>dpdy</code>, <code>fwidth</code> and <code>discard</code> do not compile; the error says so. Read inputs with <code>textureSampleLevel(in0, pn_clamp, uv, 0.0)</code> or <code>textureLoad(in0, pixel, 0)</code>.
+</li>
+<li><strong>Overlaps.</strong> Two invocations that write the same pixel leave one of the two values; which one is undefined and may change from frame to frame. There are no atomics. For sums of points, such as density or a histogram, use <a class="ref" href="#tex.scatter"><code>tex.scatter</code></a>, which adds them up.
+</li>
+<li><strong><code>iterations</code></strong> works as in a fragment shader: <code>out0</code> of a pass is <code>in0</code> of the next, and so on. With <code>// @dispatch in0</code>, later passes run per pixel of <code>out0</code> of the pass before.
+</li>
+<li><strong><code>format</code>.</strong> 16f and 32f are written directly. With 8 the shader writes half floats, and the node copies them into the 8-bit output: values clip to 0 to 1 there.
+</li>
+</ul>
 <h3 id="shaders-a-step-of-several-nodes">A step of several nodes</h3>
 <p><code>iterations</code> repeats one shader. A step that needs several nodes (agents that move, a <a class="ref" href="#tex.scatter"><code>tex.scatter</code></a> that draws them, a shader that spreads the trail) repeats with the <code>repeat</code> param of the loop's <a class="ref" href="#tex.feedback"><code>tex.feedback</code></a>. With <code>repeat</code> 4, every node on the loop through that feedback cooks 4 times per frame, and each run reads the run before through the feedback.</p>
 <p>Which nodes are on the loop:</p>
@@ -3537,7 +3577,7 @@ claude mcp add penumbra -- C:\penumbra\penumbra-cli.exe --port 9881 mcp
 <tr><td><code>width</code></td><td>int</td><td><code>0</code> (square)</td><td>0 to 4096 (soft, held within 0 to 16384)</td><td>Texels in a row when the points fill rows. 0 makes the picture about square<ul><li>0: square</li></ul></td></tr>
 </tbody>
 </table>
-<p class="mentions">Mentioned in: <a href="#points-if-you-know-touchdesigner">Points › If you know TouchDesigner</a>, <a href="#points-a-picture-as-points">Points › A picture as points</a></p>
+<p class="mentions">Mentioned in: <a href="#points-if-you-know-touchdesigner">Points › If you know TouchDesigner</a>, <a href="#points-a-picture-as-points">Points › A picture as points</a>, <a href="#shaders-compute-shaders">Shaders › Compute shaders</a></p>
 </div></details>
 <details class="entry node" id="tex.hsv"><summary><code class="name">tex.hsv</code><span class="sum">Turns the colours round the colour wheel and makes them more vivid or paler, brighter or darker</span></summary>
 <div class="body">
@@ -4452,7 +4492,7 @@ claude mcp add penumbra -- C:\penumbra\penumbra-cli.exe --port 9881 mcp
 </ol>
 <p>A display shader on <code>trail</code> colours it. The deposit is drawn between two steps of the agents. So <code>iterations</code> on <code>agents</code> runs several moves per deposit, not several moves each with its own deposit.</p>
 </div>
-<p class="mentions">Mentioned in: <a href="#shaders-a-step-of-several-nodes">Shaders › A step of several nodes</a></p>
+<p class="mentions">Mentioned in: <a href="#shaders-compute-shaders">Shaders › Compute shaders</a>, <a href="#shaders-a-step-of-several-nodes">Shaders › A step of several nodes</a></p>
 </div></details>
 <details class="entry node" id="tex.screen_in"><summary><code class="name">tex.screen_in</code><span class="sum">A monitor or a window of this machine as a picture (Windows)</span></summary>
 <div class="body">
@@ -4538,9 +4578,9 @@ claude mcp add penumbra -- C:\penumbra\penumbra-cli.exe --port 9881 mcp
 </table>
 <p class="mentions">Mentioned in: <a href="#concepts-inputs-and-nodes-that-cook-differently">Concepts › Inputs and nodes that cook differently</a>, <a href="#concepts-nodes-families-and-data-kinds">Concepts › Nodes, families and data kinds</a>, <a href="#concepts-a-clock-per-piece">Concepts › A clock per piece</a>, <a href="#concepts-shows">Concepts › Shows</a>, <a href="#concepts-video-clips-on-cue">Concepts › Video clips on cue</a>, <a href="#audio-beats-of-a-sound-file">Audio › Beats of a sound file</a></p>
 </div></details>
-<details class="entry node" id="tex.shader"><summary><code class="name">tex.shader</code><span class="sum">An effect or generator of your own, written as a WGSL shader in a file; reloads when saved, its <code>// @param</code> lines become params</span></summary>
+<details class="entry node" id="tex.shader"><summary><code class="name">tex.shader</code><span class="sum">An effect or generator of your own, written as a WGSL shader in a file; reloads when saved, its <code>// @param</code> lines become params. A compute shader writes its pixels anywhere</span></summary>
 <div class="body">
-<p>An effect or generator of your own, written as a WGSL shader in a file; reloads when saved, its <code>// @param</code> lines become params</p>
+<p>An effect or generator of your own, written as a WGSL shader in a file; reloads when saved, its <code>// @param</code> lines become params. A compute shader writes its pixels anywhere</p>
 <p class="note">Declares further params per node, from its file or code.</p>
 <h4>Inputs</h4>
 <ul>
@@ -4548,8 +4588,8 @@ claude mcp add penumbra -- C:\penumbra\penumbra-cli.exe --port 9881 mcp
 </ul>
 <h4>Outputs</h4>
 <ul>
-<li><code>out</code> <span class="kind">tex</span>: The picture main returns at @location(0)</li>
-<li><code>out1</code> <span class="kind">tex</span>: The picture at @location(1) of the struct main returns. Shown while the shader writes it or something is wired. Transparent black while the shader does not write it</li>
+<li><code>out</code> <span class="kind">tex</span>: The picture main returns at @location(0), or writes to out0 as a compute shader</li>
+<li><code>out1</code> <span class="kind">tex</span>: The picture at @location(1) of the struct main returns, or out1 of a compute shader. Shown while the shader writes it or something is wired. Transparent black while the shader does not write it</li>
 <li><code>out2</code> <span class="kind">tex</span>: The picture at @location(2), as out1</li>
 <li><code>out3</code> <span class="kind">tex</span>: The picture at @location(3), as out1</li>
 </ul>

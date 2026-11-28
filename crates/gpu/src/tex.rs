@@ -54,6 +54,21 @@ impl Tex {
         Self::with_usage(gpu, width, height, FORMAT, wgpu::TextureUsages::STORAGE_BINDING, label)
     }
 
+    /// [`Tex::new_storage`] of `format`: [`FORMAT`] or [`crate::FLOAT_FORMAT`], the formats of
+    /// [`FORMATS`] a shader may write as storage.
+    pub fn new_storage_in(
+        gpu: &Gpu,
+        width: u32,
+        height: u32,
+        format: wgpu::TextureFormat,
+        label: &str,
+    ) -> Result<Self, Error> {
+        if !crate::pass::STORAGE_FORMATS.contains(&format) {
+            return Err(Error::new(format!("a shader cannot write {format:?} as storage")));
+        }
+        Self::with_usage(gpu, width, height, format, wgpu::TextureUsages::STORAGE_BINDING, label)
+    }
+
     fn with_format(
         gpu: &Gpu,
         width: u32,
@@ -259,6 +274,18 @@ impl TexRing {
         self.next_of(gpu, width, height, FORMAT, true, label)
     }
 
+    /// Like [`TexRing::next_storage`], of `format` ([`Tex::new_storage_in`]).
+    pub fn next_storage_in(
+        &mut self,
+        gpu: &Gpu,
+        width: u32,
+        height: u32,
+        format: wgpu::TextureFormat,
+        label: &str,
+    ) -> Result<Tex, Error> {
+        self.next_of(gpu, width, height, format, true, label)
+    }
+
     fn next_of(
         &mut self,
         gpu: &Gpu,
@@ -274,7 +301,7 @@ impl TexRing {
             return Ok(t.clone());
         }
         let t = if storage {
-            Tex::new_storage(gpu, width, height, label)?
+            Tex::new_storage_in(gpu, width, height, format, label)?
         } else {
             Tex::new_in(gpu, width, height, format, label)?
         };

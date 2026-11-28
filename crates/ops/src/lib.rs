@@ -159,7 +159,7 @@ pub const TAGS: &[(&str, &[&str])] = &[
         ],
     ),
     ("tex.screen_in", &["screen grab", "capture", "desktop", "window capture"]),
-    ("tex.shader", &["glsl"]),
+    ("tex.shader", &["glsl", "glsl top", "compute shader"]),
     ("tex.shape_content", &["projection mapping"]),
     ("tex.shapes", &["projection mapping", "mask"]),
     ("tex.spout_in", &["syphon spout in"]),

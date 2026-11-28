@@ -30,7 +30,8 @@ fn main(v: PnVertex) -> @location(0) vec4f {
 ```
 
 The entry point is a fragment function called `main` taking a `PnVertex`. It returns linear,
-premultiplied RGBA; values above 1 are kept.
+premultiplied RGBA; values above 1 are kept. A `main` that is a compute function instead writes
+its pixels anywhere (see [Compute shaders](#compute-shaders)).
 
 ## Params
 
@@ -113,7 +114,8 @@ A prelude is added to every shader (after it, so line numbers in errors stay you
 ```wgsl
 struct PnVertex { @builtin(position) pos: vec4f, @location(0) uv: vec2f }  // uv: 0..1, top left
 var<uniform> pn: PnFrame;          // pn.resolution (pixels), pn.texel (1 / resolution),
-                                   // pn.iteration, pn.iterations (see Several steps per frame)
+                                   // pn.iteration, pn.iterations (see Several steps per frame),
+                                   // pn.grid (see Compute shaders)
 var<uniform> pn_time: PnTime;      // pn_time.seconds, pn_time.frame (show time)
 var<uniform> params: Params;       // one field per declared numeric param
 var in0, in1, ..., in7: texture_2d<f32>;      // inputs, transparent black when unconnected
@@ -289,6 +291,62 @@ A simulation with two fields (reaction-diffusion with separate chemicals, a velo
 dye) keeps both in one node. Wire one `tex.feedback` into `in0` and another into `in1`. Wire
 `out` into the first feedback's `previous` and `out1` into the second's. With `iterations`, each
 pass hands both fields to the next.
+
+## Compute shaders
+
+A fragment shader computes each pixel where it lands. A compute shader writes pixels where it
+chooses: points splatted from a picture of positions, a histogram's bars, a pattern grown
+from seeds. TouchDesigner's GLSL TOP calls this mode "Compute Shader". The node runs a file as
+a compute shader when its `main` is a compute function; there is no param for it. Save a
+fragment `main` over it, and the node runs that as before.
+
+This file draws a white dot for every texel of `in0`, which holds positions in pixels (a
+picture from `tex.from_pts`, say), `dots.wgsl`:
+
+```wgsl
+// @dispatch in0
+// @param size float = 2 1..8 -- the dot's radius in pixels
+@compute @workgroup_size(64)
+fn main(@builtin(global_invocation_id) id: vec3u) {
+    if (any(id.xy >= pn.grid)) {
+        return;
+    }
+    let p = textureLoad(in0, vec2i(id.xy), 0);
+    let r = i32(params.size);
+    for (var y = -r; y <= r; y++) {
+        for (var x = -r; x <= r; x++) {
+            textureStore(out0, vec2i(p.xy) + vec2i(x, y), vec4f(1.0));
+        }
+    }
+}
+```
+
+- **Outputs.** `out0` to `out3` are the node's outputs `out` to `out3`, as write-only storage
+  textures. `textureStore(out0, pixel, colour)` writes one pixel; a pixel outside the picture is
+  not written. The node shows the outputs the shader writes, as with
+  [several outputs](#several-outputs).
+- **Cleared first.** Every output starts as transparent black in every pass. A pixel the
+  shader does not write stays transparent black.
+- **How many invocations.** Without a header line, one invocation runs per output pixel. With
+  `// @dispatch in0` one runs per texel of `in0` (any input, `in0` to `in7`), and none while
+  that input is unwired. With `// @dispatch 1000` 1000 run, along x. `pn.grid` holds the
+  invocations along x and y. The GPU runs them in whole workgroups, so a few more may start:
+  return when `id.xy` reaches `pn.grid`, as above.
+- **Workgroup size.** `@workgroup_size(8, 8)` suits a shader that runs per pixel,
+  `@workgroup_size(64)` one that runs along x. The third size must be 1. A size larger than
+  the GPU takes, or more workgroups than it dispatches, is an error on the node.
+- **Inputs, params and time** are the same as in a fragment shader. `pn.resolution` is the
+  output's size.
+- **Sampling.** A compute shader has no derivatives. `textureSample`, `dpdx`, `dpdy`, `fwidth`
+  and `discard` do not compile; the error says so. Read inputs with
+  `textureSampleLevel(in0, pn_clamp, uv, 0.0)` or `textureLoad(in0, pixel, 0)`.
+- **Overlaps.** Two invocations that write the same pixel leave one of the two values; which
+  one is undefined and may change from frame to frame. There are no atomics. For sums of
+  points, such as density or a histogram, use `tex.scatter`, which adds them up.
+- **`iterations`** works as in a fragment shader: `out0` of a pass is `in0` of the next, and
+  so on. With `// @dispatch in0`, later passes run per pixel of `out0` of the pass before.
+- **`format`.** 16f and 32f are written directly. With 8 the shader writes half floats, and
+  the node copies them into the 8-bit output: values clip to 0 to 1 there.
 
 ## A step of several nodes
 
