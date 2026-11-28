@@ -2942,6 +2942,7 @@ mod pts_trails;
 mod reduce;
 mod resample;
 mod scatter;
+mod shader_compute;
 mod shader_inputs;
 mod shader_iterations;
 mod shader_outputs;

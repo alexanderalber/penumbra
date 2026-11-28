@@ -1,13 +1,17 @@
 //! Fullscreen fragment passes: the one way `tex` nodes render, built-in and shader node alike.
 //!
-//! A pass is WGSL source with a fragment entry point `main`, plus declared parameters. The
+//! A pass is WGSL source with a fragment entry point `main`, plus declared parameters. A source
+//! whose `main` is a compute entry point instead is a compute pass (see the end of these docs).
+//! The
 //! source gets a prelude appended (WGSL declarations may come in any order, so line numbers in
 //! error messages stay those of the source):
 //!
 //! ```wgsl
 //! struct PnVertex { @builtin(position) pos: vec4f, @location(0) uv: vec2f }  // uv: 0..1, top left
 //! var<uniform> pn: PnFrame;          // pn.resolution (pixels), pn.texel (1 / resolution),
-//!                                    // pn.iteration (0 first), pn.iterations (passes this cook)
+//!                                    // pn.iteration (0 first), pn.iterations (passes this cook),
+//!                                    // pn.grid (a compute pass's invocations along x and y,
+//!                                    // the resolution for a fragment pass)
 //! var<uniform> pn_time: PnTime;      // pn_time.seconds, pn_time.frame (show time)
 //! var<uniform> params: Params;       // one field per declared numeric parameter
 //! var in0, in1, ..., in7: texture_2d<f32>;      // inputs, transparent black when unconnected
@@ -40,6 +44,19 @@
 //!
 //! `main` returns one picture as `@location(0) vec4f`, or several as a struct whose members are
 //! `@location(0)` to `@location(3)` ([`OUTPUTS`]); every target of a pass has the pass's format.
+//!
+//! A compute pass (`@compute @workgroup_size(...) fn main(@builtin(global_invocation_id) id:
+//! vec3u)`) has the same prelude, plus its outputs as write-only storage textures in the
+//! pass's format (half floats for an 8-bit pass, which are copied into the 8-bit targets
+//! afterwards):
+//!
+//! ```wgsl
+//! var out0, out1, out2, out3: texture_storage_2d<rgba16float, write>;  // the outputs
+//! ```
+//!
+//! It writes them with `textureStore` anywhere; every output is cleared to transparent black
+//! first. One invocation runs per output pixel, or as the header's `// @dispatch` says
+//! ([`Dispatch`]); `pn.grid` holds that grid, so `main` returns early for ids beyond it.
 
 use std::collections::hash_map::DefaultHasher;
 use std::fmt::Write as _;
@@ -48,8 +65,9 @@ use std::sync::{Arc, Mutex};
 
 use penumbra_core::{Error, ParamKind, ParamSpec, Value, lock, palette};
 
+use crate::header::Dispatch;
 use crate::tex::TexKey;
-use crate::{Deferral, Done, FLOAT_FORMAT, FORMAT, FORMATS, Gpu, Tex};
+use crate::{BYTE_FORMAT, Deferral, Done, FLOAT_FORMAT, FORMAT, FORMATS, Gpu, Tex};
 
 /// Texture inputs every pass has (`in0` to `in7`). 8 sampled textures per fragment stage, well
 /// inside the 16 that WebGPU guarantees on every adapter (WARP included).
@@ -60,9 +78,15 @@ pub const INPUTS: usize = 8;
 /// 4 targets at 8 bits or half floats and 2 at 32-bit floats.
 pub const OUTPUTS: usize = 4;
 
+/// The formats a compute pass writes as storage: an 8-bit pass writes [`FORMAT`] and copies.
+pub const STORAGE_FORMATS: [wgpu::TextureFormat; 2] = [FORMAT, FLOAT_FORMAT];
+
+/// The bind group of a compute pass's outputs (`out0` to `out3`).
+const OUTPUT_GROUP: u32 = 2;
+
 const PRELUDE: &str = r#"
 // ---- penumbra prelude ----
-struct PnFrame { resolution: vec2f, texel: vec2f, iteration: i32, iterations: i32, _pn0: i32, _pn1: i32 }
+struct PnFrame { resolution: vec2f, texel: vec2f, iteration: i32, iterations: i32, grid: vec2u }
 struct PnTime { seconds: f32, frame: f32, _pn0: f32, _pn1: f32 }
 struct PnVertex { @builtin(position) pos: vec4f, @location(0) uv: vec2f }
 @group(0) @binding(0) var<uniform> pn: PnFrame;
@@ -409,7 +433,7 @@ impl Layouts {
         let mut entries: Vec<wgpu::BindGroupLayoutEntry> = (0..INPUTS as u32)
             .map(|binding| wgpu::BindGroupLayoutEntry {
                 binding,
-                visibility: wgpu::ShaderStages::FRAGMENT,
+                visibility: wgpu::ShaderStages::FRAGMENT.union(wgpu::ShaderStages::COMPUTE),
                 ty: wgpu::BindingType::Texture {
                     sample_type: wgpu::TextureSampleType::Float { filterable: true },
                     view_dimension: wgpu::TextureViewDimension::D2,
@@ -420,7 +444,7 @@ impl Layouts {
             .collect();
         entries.extend((0..3).map(|i| wgpu::BindGroupLayoutEntry {
             binding: INPUTS as u32 + i,
-            visibility: wgpu::ShaderStages::FRAGMENT,
+            visibility: wgpu::ShaderStages::FRAGMENT.union(wgpu::ShaderStages::COMPUTE),
             ty: wgpu::BindingType::Sampler(wgpu::SamplerBindingType::Filtering),
             count: None,
         }));
@@ -541,10 +565,10 @@ fn hlsl_line(line: &str) -> String {
     format!("HLSL line {row}: {}", &line[colon + 3..])
 }
 
-/// A compiled fullscreen pass.
+/// A compiled fullscreen pass, or a compute pass of the same conventions.
 pub struct Pass {
     label: String,
-    pipeline: wgpu::RenderPipeline,
+    pipeline: Pipeline,
     params: Vec<ParamSpec>,
     fields: Vec<Field>,
     uniform_size: u64,
@@ -557,6 +581,252 @@ pub struct Pass {
     format: wgpu::TextureFormat,
     /// Bind groups of the inputs used lately: making one costs about a fifth of a pass.
     inputs: Arc<InputGroups>,
+}
+
+/// What a [`Pass`] runs.
+enum Pipeline {
+    Render(wgpu::RenderPipeline),
+    Compute(Box<ComputePass>),
+}
+
+/// A compute `main` and what dispatching it needs besides the pass's inputs.
+struct ComputePass {
+    pipeline: wgpu::ComputePipeline,
+    /// `@group(2)`: the outputs `main` writes, nothing for the others.
+    outputs: wgpu::BindGroupLayout,
+    workgroup: [u32; 3],
+    dispatch: Dispatch,
+    /// For an 8-bit pass: the half-float textures `main` writes, one per output, copied into the
+    /// 8-bit targets after the dispatch.
+    scratch: Mutex<[Option<Tex>; OUTPUTS]>,
+    /// Output bind groups used lately, by the textures they bind.
+    groups: Mutex<Vec<([Option<TexKey>; OUTPUTS], wgpu::BindGroup)>>,
+}
+
+/// Output bind groups a compute pass keeps: its outputs circulate through two or three textures
+/// each.
+const OUTPUT_GROUPS: usize = 8;
+
+/// Whether `source` has a compute entry point: `@compute` outside comments. Such a source gets
+/// the compute prelude, with the storage outputs; which stage `main` has decides the rest.
+fn has_compute(source: &str) -> bool {
+    let mut rest = source;
+    while let Some(at) = rest.find(['/', '@']) {
+        let tail = &rest[at..];
+        if tail.starts_with("//") {
+            rest = tail.find('\n').map_or("", |n| &tail[n..]);
+        } else if tail.starts_with("/*") {
+            rest = tail.find("*/").map_or("", |n| &tail[n + 2..]);
+        } else if let Some(after) = tail.strip_prefix("@compute") {
+            if !after.starts_with(|c: char| c.is_alphanumeric() || c == '_') {
+                return true;
+            }
+            rest = after;
+        } else {
+            rest = &tail[1..];
+        }
+    }
+    false
+}
+
+/// The declarations of a compute pass's outputs, storage of `format`.
+fn storage_outputs(format: wgpu::TextureFormat) -> String {
+    let name = if format == FLOAT_FORMAT { "rgba32float" } else { "rgba16float" };
+    (0..OUTPUTS)
+        .map(|k| {
+            format!("@group({OUTPUT_GROUP}) @binding({k}) var out{k}: texture_storage_2d<{name}, write>;\n")
+        })
+        .collect()
+}
+
+/// A compiler message for a compute shader, with a hint where it uses what only a fragment
+/// shader has. naga says no more than "Uses operations forbidden at this stage" then, so the
+/// hint names the first line of `source` that calls such a function.
+fn compute_hint(message: String, source: &str) -> String {
+    const FRAGMENT_ONLY: [&str; 9] = [
+        "textureSample(",
+        "textureSampleBias(",
+        "textureSampleCompare(",
+        "dpdx",
+        "dpdy",
+        "fwidth",
+        "discard",
+        "textureSample (",
+        "textureSampleBias (",
+    ];
+    if !message.contains("forbidden at this stage") {
+        return message;
+    }
+    let found = source.lines().enumerate().find_map(|(i, line)| {
+        let code = line.split("//").next().unwrap_or("");
+        FRAGMENT_ONLY.iter().find(|f| code.contains(*f)).map(|f| (i + 1, f.trim_end_matches([' ', '('])))
+    });
+    let at = found.map_or(String::new(), |(line, name)| format!(" Line {line} calls {name}."));
+    format!(
+        "{}\nA compute shader cannot use textureSample, textureSampleBias, dpdx, dpdy, fwidth or discard: they need a fragment shader.{at} Read inputs with textureSampleLevel(t, s, uv, 0.0) or textureLoad",
+        message.trim_end()
+    )
+}
+
+impl ComputePass {
+    /// The invocations along x and y for an output of `size`: [`Dispatch`]. An unwired input
+    /// to dispatch over gives none.
+    fn grid(&self, size: (u32, u32), inputs: &[Option<&Tex>]) -> [u32; 2] {
+        match self.dispatch {
+            Dispatch::Output => [size.0, size.1],
+            Dispatch::Input(k) => {
+                inputs.get(k).copied().flatten().map_or([0, 0], |t| [t.width(), t.height()])
+            }
+            Dispatch::Count(n) => [n, 1],
+        }
+    }
+
+    /// The bind group of `outputs` (`None` where `main` writes nothing), made or kept.
+    fn output_group(&self, gpu: &Gpu, outputs: &[Option<Tex>]) -> Result<wgpu::BindGroup, String> {
+        let mut kept = lock(&self.groups);
+        let matches = |keys: &[Option<TexKey>; OUTPUTS]| {
+            keys.iter().enumerate().all(|(k, key)| match (key, outputs.get(k).and_then(Option::as_ref)) {
+                (None, None) => true,
+                (Some(key), Some(t)) => key.is(t),
+                _ => false,
+            })
+        };
+        if let Some(i) = kept.iter().position(|(keys, _)| matches(keys)) {
+            let g = kept.remove(i);
+            let group = g.1.clone();
+            kept.push(g);
+            return Ok(group);
+        }
+        kept.retain(|(keys, _)| keys.iter().flatten().all(TexKey::alive));
+        if kept.len() >= OUTPUT_GROUPS {
+            kept.remove(0);
+        }
+        let entries: Vec<wgpu::BindGroupEntry<'_>> = outputs
+            .iter()
+            .zip(0u32..)
+            .filter_map(|(t, binding)| {
+                t.as_ref().map(|t| wgpu::BindGroupEntry {
+                    binding,
+                    resource: wgpu::BindingResource::TextureView(t.view()),
+                })
+            })
+            .collect();
+        let (group, error) = gpu.scoped(|| {
+            gpu.device().create_bind_group(&wgpu::BindGroupDescriptor {
+                label: Some("tex.shader outputs"),
+                layout: &self.outputs,
+                entries: &entries,
+            })
+        });
+        if let Some(e) = error {
+            return Err(format!("cannot bind the outputs: {e}"));
+        }
+        let keys = std::array::from_fn(|k| outputs.get(k).and_then(Option::as_ref).map(Tex::key));
+        kept.push((keys, group.clone()));
+        Ok(group)
+    }
+}
+
+/// The pipeline of a compute `main` of workgroup size `workgroup`, writing the outputs of
+/// `writes` as storage of `storage`. `Err` in words for a workgroup larger than the device
+/// takes, for no output written, and for a format the device cannot write as storage.
+fn compute_pipeline(
+    gpu: &Gpu,
+    label: &str,
+    full: &str,
+    storage: wgpu::TextureFormat,
+    workgroup: [u32; 3],
+    writes: &[bool; OUTPUTS],
+    dispatch: Dispatch,
+) -> Result<ComputePass, Error> {
+    let limits = gpu.device().limits();
+    let most = [
+        limits.max_compute_workgroup_size_x,
+        limits.max_compute_workgroup_size_y,
+        limits.max_compute_workgroup_size_z,
+    ];
+    let invocations = workgroup.iter().map(|n| u64::from(*n)).product::<u64>();
+    let max_invocations = limits.max_compute_invocations_per_workgroup;
+    if workgroup.iter().zip(most).any(|(s, m)| *s > m) || invocations > u64::from(max_invocations) {
+        let ([x, y, z], [mx, my, mz]) = (workgroup, most);
+        return Err(Error::new(format!(
+            "{label}: main has @workgroup_size({x}, {y}, {z}); this GPU takes at most ({mx}, {my}, {mz}) and {max_invocations} invocations in all. (8, 8) suits most shaders"
+        )));
+    }
+    if workgroup[2] != 1 {
+        return Err(Error::new(format!(
+            "{label}: main has @workgroup_size({}, {}, {}); a shader writes pictures, so the third size is 1 or left out",
+            workgroup[0], workgroup[1], workgroup[2]
+        )));
+    }
+    if !writes.iter().any(|w| *w) {
+        return Err(Error::new(format!(
+            "{label}: main writes no output; write the pictures with textureStore(out0, ...) to textureStore(out{}, ...)",
+            OUTPUTS - 1
+        )));
+    }
+    if !gpu.storage_writes(storage) {
+        return Err(Error::new(format!("{label}: this GPU cannot write {storage:?} from a compute shader")));
+    }
+    let count = writes.iter().filter(|w| **w).count();
+    let most_storage = limits.max_storage_textures_per_shader_stage;
+    if u32::try_from(count).unwrap_or(u32::MAX) > most_storage {
+        return Err(Error::new(format!(
+            "{label}: main writes {count} outputs; this GPU lets a compute shader write {most_storage}"
+        )));
+    }
+    let device = gpu.device();
+    let entries: Vec<wgpu::BindGroupLayoutEntry> = writes
+        .iter()
+        .zip(0u32..)
+        .filter(|(w, _)| **w)
+        .map(|(_, binding)| wgpu::BindGroupLayoutEntry {
+            binding,
+            visibility: wgpu::ShaderStages::COMPUTE,
+            ty: wgpu::BindingType::StorageTexture {
+                access: wgpu::StorageTextureAccess::WriteOnly,
+                format: storage,
+                view_dimension: wgpu::TextureViewDimension::D2,
+            },
+            count: None,
+        })
+        .collect();
+    let ((outputs, pipeline), error) = gpu.scoped(|| {
+        let outputs = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
+            label: Some("tex.shader outputs"),
+            entries: &entries,
+        });
+        let layouts = gpu.layouts();
+        let layout = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
+            label: Some(label),
+            bind_group_layouts: &[Some(&layouts.group0), Some(&layouts.group1), Some(&outputs)],
+            immediate_size: 0,
+        });
+        let module = device.create_shader_module(wgpu::ShaderModuleDescriptor {
+            label: Some(label),
+            source: wgpu::ShaderSource::Wgsl(full.into()),
+        });
+        let pipeline = device.create_compute_pipeline(&wgpu::ComputePipelineDescriptor {
+            label: Some(label),
+            layout: Some(&layout),
+            module: &module,
+            entry_point: Some("main"),
+            compilation_options: Default::default(),
+            cache: None,
+        });
+        (outputs, pipeline)
+    });
+    if let Some(e) = error {
+        return Err(Error::new(pipeline_error(label, &e)));
+    }
+    Ok(ComputePass {
+        pipeline,
+        outputs,
+        workgroup,
+        dispatch,
+        scratch: Mutex::new(Default::default()),
+        groups: Mutex::new(Vec::new()),
+    })
 }
 
 /// The input bind groups of one [`Pass`]. [`Gpu::poll`] sweeps out the dead ones now and then
@@ -605,26 +875,54 @@ impl Pass {
         params: &[ParamSpec],
         format: wgpu::TextureFormat,
     ) -> Result<Self, Error> {
+        Self::compile_dispatch(gpu, label, source, params, format, Dispatch::Output)
+    }
+
+    /// [`Pass::compile_in`] of a fragment or a compute `main`, whichever the source has.
+    /// `dispatch` is the header's `// @dispatch`; a fragment `main` refuses anything but
+    /// [`Dispatch::Output`].
+    pub fn compile_dispatch(
+        gpu: &Gpu,
+        label: &str,
+        source: &str,
+        params: &[ParamSpec],
+        format: wgpu::TextureFormat,
+        dispatch: Dispatch,
+    ) -> Result<Self, Error> {
         if format == FLOAT_FORMAT && !gpu.float_targets() {
             return Err(Error::new(format!("{label}: this GPU cannot render into 32-bit floats")));
         }
         if !FORMATS.contains(&format) {
             return Err(Error::new(format!("{label}: a pass cannot render into {format:?}")));
         }
-        let full = format!("{source}\n{PRELUDE}{SHARED}{PRELUDE_REST}{}", params_wgsl(params));
+        let compute = has_compute(source);
+        let storage = if format == BYTE_FORMAT { FORMAT } else { format };
+        let outputs = if compute { storage_outputs(storage) } else { String::new() };
+        let full = format!("{source}\n{PRELUDE}{outputs}{SHARED}{PRELUDE_REST}{}", params_wgsl(params));
+        let message = |text: String| {
+            if compute { compute_hint(ascii_frame(&text), source) } else { ascii_frame(&text) }
+        };
         let module = naga::front::wgsl::parse_str(&full)
-            .map_err(|e| Error::new(ascii_frame(&e.emit_to_string_with_path(&full, label))))?;
+            .map_err(|e| Error::new(message(e.emit_to_string_with_path(&full, label))))?;
         let info = naga::valid::Validator::new(naga::valid::ValidationFlags::all(), Default::default())
             .validate(&module)
-            .map_err(|e| Error::new(ascii_frame(&e.emit_to_string_with_path(&full, label))))?;
+            .map_err(|e| Error::new(message(e.emit_to_string_with_path(&full, label))))?;
         let entry = module
             .entry_points
             .iter()
-            .position(|e| e.name == "main" && e.stage == naga::ShaderStage::Fragment)
+            .position(|e| {
+                e.name == "main" && matches!(e.stage, naga::ShaderStage::Fragment | naga::ShaderStage::Compute)
+            })
             .ok_or_else(|| {
-                Error::new(format!(
-                    "{label}: no fragment entry point; write `@fragment fn main(v: PnVertex) -> @location(0) vec4f`"
-                ))
+                Error::new(if compute {
+                    format!(
+                        "{label}: no compute entry point `main`; write `@compute @workgroup_size(8, 8) fn main(@builtin(global_invocation_id) id: vec3u)`"
+                    )
+                } else {
+                    format!(
+                        "{label}: no fragment entry point; write `@fragment fn main(v: PnVertex) -> @location(0) vec4f`"
+                    )
+                })
             })?;
         let uses = |name: &str| {
             module
@@ -633,45 +931,69 @@ impl Pass {
                 .any(|(h, g)| g.name.as_deref() == Some(name) && !info.get_entry_point(entry)[h].is_empty())
         };
         let uses_time = uses("pn_time");
-        let uses_input: [bool; INPUTS] = std::array::from_fn(|i| uses(&format!("in{i}")));
-        let writes = written_locations(&module, entry, label)?;
-        check_target_bytes(gpu, label, &writes, format)?;
-        let targets: Vec<Option<wgpu::ColorTargetState>> = (0..target_count(&writes))
-            .map(|k| writes.get(k).copied().unwrap_or(false).then(|| format.into()))
-            .collect();
-
+        let mut uses_input: [bool; INPUTS] = std::array::from_fn(|i| uses(&format!("in{i}")));
         let (fields, uniform_size) = layout(&module, params)?;
-
+        let stage = module.entry_points.get(entry).map(|e| (e.stage, e.workgroup_size));
         let device = gpu.device();
-        let (pipeline, error) = gpu.scoped(|| {
-            let module = device.create_shader_module(wgpu::ShaderModuleDescriptor {
-                label: Some(label),
-                source: wgpu::ShaderSource::Wgsl(full.as_str().into()),
-            });
-            device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
-                label: Some(label),
-                layout: Some(&gpu.layouts().pipeline),
-                vertex: wgpu::VertexState {
-                    module: &module,
-                    entry_point: Some("pn_vs"),
-                    compilation_options: Default::default(),
-                    buffers: &[],
-                },
-                primitive: wgpu::PrimitiveState::default(),
-                depth_stencil: None,
-                multisample: wgpu::MultisampleState::default(),
-                fragment: Some(wgpu::FragmentState {
-                    module: &module,
-                    entry_point: Some("main"),
-                    compilation_options: Default::default(),
-                    targets: &targets,
-                }),
-                multiview_mask: None,
-                cache: None,
-            })
-        });
-        if let Some(e) = error {
-            return Err(Error::new(pipeline_error(label, &e)));
+        let (pipeline, writes) = match stage {
+            Some((naga::ShaderStage::Compute, workgroup)) => {
+                if let Dispatch::Input(k) = dispatch
+                    && let Some(slot) = uses_input.get_mut(k)
+                {
+                    // The grid is that input's size: wait for it and show it, as for a read.
+                    *slot = true;
+                }
+                let writes: [bool; OUTPUTS] = std::array::from_fn(|k| uses(&format!("out{k}")));
+                let pass = compute_pipeline(gpu, label, &full, storage, workgroup, &writes, dispatch)?;
+                (Pipeline::Compute(Box::new(pass)), writes)
+            }
+            _ => {
+                if dispatch != Dispatch::Output {
+                    return Err(Error::new(format!(
+                        "{label}: `// @dispatch` is for compute shaders; this main is a fragment shader"
+                    )));
+                }
+                let writes = written_locations(&module, entry, label)?;
+                check_target_bytes(gpu, label, &writes, format)?;
+                let targets: Vec<Option<wgpu::ColorTargetState>> = (0..target_count(&writes))
+                    .map(|k| writes.get(k).copied().unwrap_or(false).then(|| format.into()))
+                    .collect();
+                let (pipeline, error) = gpu.scoped(|| {
+                    let module = device.create_shader_module(wgpu::ShaderModuleDescriptor {
+                        label: Some(label),
+                        source: wgpu::ShaderSource::Wgsl(full.as_str().into()),
+                    });
+                    device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
+                        label: Some(label),
+                        layout: Some(&gpu.layouts().pipeline),
+                        vertex: wgpu::VertexState {
+                            module: &module,
+                            entry_point: Some("pn_vs"),
+                            compilation_options: Default::default(),
+                            buffers: &[],
+                        },
+                        primitive: wgpu::PrimitiveState::default(),
+                        depth_stencil: None,
+                        multisample: wgpu::MultisampleState::default(),
+                        fragment: Some(wgpu::FragmentState {
+                            module: &module,
+                            entry_point: Some("main"),
+                            compilation_options: Default::default(),
+                            targets: &targets,
+                        }),
+                        multiview_mask: None,
+                        cache: None,
+                    })
+                });
+                if let Some(e) = error {
+                    return Err(Error::new(pipeline_error(label, &e)));
+                }
+                (Pipeline::Render(pipeline), writes)
+            }
+        };
+        if matches!(pipeline, Pipeline::Compute(_)) && format == BYTE_FORMAT {
+            // The copies into the 8-bit targets compile now, not on the first cook.
+            gpu.warm_copies()?;
         }
         Ok(Self {
             label: label.to_string(),
@@ -685,6 +1007,33 @@ impl Pass {
             format,
             inputs: gpu.input_groups(),
         })
+    }
+
+    /// Whether `main` is a compute entry point.
+    pub fn is_compute(&self) -> bool {
+        matches!(self.pipeline, Pipeline::Compute(_))
+    }
+
+    /// Whether the targets must be storage textures ([`crate::TexRing::next_storage_in`]): for a
+    /// compute pass, unless it is 8-bit (it writes its own half floats and copies).
+    pub fn storage_targets(&self) -> bool {
+        self.is_compute() && self.format != BYTE_FORMAT
+    }
+
+    /// Bytes on the GPU of what the pass keeps besides its pipeline: an 8-bit compute pass's
+    /// half-float textures.
+    pub fn bytes(&self) -> u64 {
+        match &self.pipeline {
+            Pipeline::Compute(c) => lock(&c.scratch).iter().flatten().map(Tex::bytes).sum(),
+            Pipeline::Render(_) => 0,
+        }
+    }
+
+    /// Lets go of the textures [`Pass::bytes`] counts; the next dispatch makes them again.
+    pub fn trim(&self) {
+        if let Pipeline::Compute(c) = &self.pipeline {
+            *lock(&c.scratch) = Default::default();
+        }
     }
 
     /// The format of the targets it renders into.
@@ -773,8 +1122,10 @@ impl Pass {
         let n = self.outputs();
         let fits = |k: usize| targets.get(k).is_some_and(Option::is_some) == self.writes_output(k);
         if targets.len() != n || !(0..n).all(fits) {
-            let written: Vec<String> =
-                (0..n).filter(|k| self.writes_output(*k)).map(|k| format!("@location({k})")).collect();
+            let written: Vec<String> = (0..n)
+                .filter(|k| self.writes_output(*k))
+                .map(|k| if self.is_compute() { format!("out{k}") } else { format!("@location({k})") })
+                .collect();
             return Some(format!("the pass writes {} and got targets for others", written.join(", ")));
         }
         let Some(first) = targets.iter().flatten().next() else {
@@ -795,8 +1146,15 @@ impl Pass {
                     target.size()
                 ));
             }
+            if self.storage_targets() && !target.is_storage() {
+                return Some("a compute pass writes storage textures, the target is none".to_string());
+            }
         }
         let (w, h) = first.size();
+        let grid = match &self.pipeline {
+            Pipeline::Compute(c) => c.grid((w, h), input.inputs),
+            Pipeline::Render(_) => [w, h],
+        };
         let words = |v: [f32; 4]| {
             let mut out = [0u8; 16];
             for (slot, x) in out.as_chunks_mut::<4>().0.iter_mut().zip(v) {
@@ -809,8 +1167,17 @@ impl Pass {
         for (slot, n) in frame[16..24].as_chunks_mut::<4>().0.iter_mut().zip(iteration) {
             slot.copy_from_slice(&i32::try_from(n).unwrap_or(i32::MAX).to_le_bytes());
         }
+        for (slot, n) in frame[24..32].as_chunks_mut::<4>().0.iter_mut().zip(grid) {
+            slot.copy_from_slice(&n.to_le_bytes());
+        }
         let time = words([input.seconds as f32, input.frame as f32, 0.0, 0.0]);
         let params = self.pack(input.param);
+        let pipeline = match &self.pipeline {
+            Pipeline::Render(p) => p,
+            Pipeline::Compute(c) => {
+                return self.dispatch(gpu, c, targets, input.inputs, [&frame, &time, &params], grid);
+            }
+        };
         gpu.record(&self.label, [&frame, &time, &params], |encoder, slots| {
             let group1 = self.input_group(gpu, input.inputs);
             let attachments: Vec<Option<wgpu::RenderPassColorAttachment<'_>>> = targets
@@ -835,11 +1202,111 @@ impl Pass {
                 occlusion_query_set: None,
                 multiview_mask: None,
             });
-            rp.set_pipeline(&self.pipeline);
+            rp.set_pipeline(pipeline);
             rp.set_bind_group(0, &slots.group, &slots.offsets);
             rp.set_bind_group(1, &group1, &[]);
             rp.draw(0..3, 0..1);
         })
+    }
+
+    /// Records a compute pass: every output cleared, then `main` over `grid`, then for an
+    /// 8-bit pass the copies of its half floats into `targets`.
+    fn dispatch(
+        &self,
+        gpu: &Gpu,
+        c: &ComputePass,
+        targets: &[Option<&Tex>],
+        inputs: &[Option<&Tex>],
+        parts: [&[u8]; 3],
+        grid: [u32; 2],
+    ) -> Option<String> {
+        let groups = [grid[0].div_ceil(c.workgroup[0].max(1)), grid[1].div_ceil(c.workgroup[1].max(1)), 1];
+        let most = gpu.device().limits().max_compute_workgroups_per_dimension;
+        if let Some((axis, n)) = groups.iter().enumerate().find(|(_, n)| **n > most) {
+            let (along, size) = if axis == 0 { ("x", c.workgroup[0]) } else { ("y", c.workgroup[1]) };
+            return Some(format!(
+                "main over {} x {} invocations needs {n} workgroups of {size} along {along}, more than the {most} this GPU dispatches. Give main a larger @workgroup_size or dispatch fewer invocations",
+                grid[0], grid[1]
+            ));
+        }
+        let byte = self.format == BYTE_FORMAT;
+        let written: Vec<Option<Tex>> = if byte {
+            let Some(first) = targets.iter().flatten().next() else {
+                return Some("the pass got no target".into());
+            };
+            let (w, h) = first.size();
+            let mut scratch = lock(&c.scratch);
+            let mut out = Vec::with_capacity(targets.len());
+            for (k, slot) in scratch.iter_mut().enumerate() {
+                if !targets.get(k).is_some_and(Option::is_some) {
+                    *slot = None;
+                    if k < targets.len() {
+                        out.push(None);
+                    }
+                    continue;
+                }
+                if slot.as_ref().is_none_or(|t| t.size() != (w, h)) {
+                    match Tex::new_storage(gpu, w, h, "tex.shader compute") {
+                        Ok(t) => *slot = Some(t),
+                        Err(e) => return Some(e.0),
+                    }
+                }
+                out.push(slot.clone());
+            }
+            out
+        } else {
+            targets.iter().map(|t| t.cloned()).collect()
+        };
+        let group2 = match c.output_group(gpu, &written) {
+            Ok(g) => g,
+            Err(e) => return Some(e),
+        };
+        let error = gpu.record(&self.label, parts, |encoder, slots| {
+            let group1 = self.input_group(gpu, inputs);
+            // Storage writes keep what the texture held where main writes nothing: clear first.
+            for t in written.iter().flatten() {
+                let _clear = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
+                    label: Some("tex.shader clear"),
+                    color_attachments: &[Some(wgpu::RenderPassColorAttachment {
+                        view: t.view(),
+                        depth_slice: None,
+                        resolve_target: None,
+                        ops: wgpu::Operations {
+                            load: wgpu::LoadOp::Clear(wgpu::Color::TRANSPARENT),
+                            store: wgpu::StoreOp::Store,
+                        },
+                    })],
+                    depth_stencil_attachment: None,
+                    timestamp_writes: None,
+                    occlusion_query_set: None,
+                    multiview_mask: None,
+                });
+            }
+            let mut cp = encoder.begin_compute_pass(&wgpu::ComputePassDescriptor {
+                label: Some(&self.label),
+                timestamp_writes: None,
+            });
+            cp.set_pipeline(&c.pipeline);
+            cp.set_bind_group(0, &slots.group, &slots.offsets);
+            cp.set_bind_group(1, &group1, &[]);
+            cp.set_bind_group(OUTPUT_GROUP, &group2, &[]);
+            if !groups.contains(&0) {
+                cp.dispatch_workgroups(groups[0], groups[1], groups[2]);
+            }
+        });
+        if error.is_some() {
+            return error;
+        }
+        if byte {
+            for (from, to) in written.iter().zip(targets) {
+                if let (Some(from), Some(to)) = (from, to)
+                    && let Err(e) = gpu.copy(from, to)
+                {
+                    return Some(e.0);
+                }
+            }
+        }
+        None
     }
 
     /// The bind group of `inputs`, made or kept. Groups whose textures are gone otherwise are
@@ -1169,6 +1636,16 @@ fn main(v: PnVertex) -> @location(0) vec4f {
         // gain f32 at 0, flag u32 at 4, tint vec4f aligned to 16, mode i32 after it.
         assert_eq!(offsets, [("gain", 0), ("flag", 4), ("tint", 16), ("mode", 32)]);
         assert_eq!(size, 48);
+    }
+
+    #[test]
+    fn compute_shows_outside_comments_only() {
+        assert!(has_compute("@compute @workgroup_size(8, 8) fn main() {}"));
+        assert!(has_compute("// a note\n/* block */ @compute\n@workgroup_size(1) fn main() {}"));
+        assert!(!has_compute("// @compute some day\n@fragment fn main() {}"));
+        assert!(!has_compute("/* @compute */ @fragment fn main() {}"));
+        assert!(!has_compute("@computed"));
+        assert!(!has_compute(""));
     }
 
     #[test]

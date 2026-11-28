@@ -10,6 +10,7 @@
 //! // @group detail
 //! // @param warp float = 0 0..1
 //! // @density 0.5
+//! // @dispatch in0
 //! ```
 //!
 //! `@param <name> <kind> [= <default>] [<min>..<max>] [-- <doc>]`. Kinds: `float`, `int`, `bool`,
@@ -19,13 +20,14 @@
 //! A range is a soft range (slider only). `@density` is the resolution the shader needs of its
 //! inputs per unit of its output's (default 1; 2 when it magnifies by 2, 0.5 when it shrinks),
 //! for `res.analyze`. `@group <name>` puts the params declared after it in a section of the
-//! panel that is folded away until opened; `@group` alone goes back to the main rows. Lines may
+//! panel that is folded away until opened; `@group` alone goes back to the main rows.
+//! `@dispatch` sets how many invocations a compute shader runs ([`Dispatch`]). Lines may
 //! appear anywhere in the file. The grammar of `@param` and `@group` is
 //! [`penumbra_core::declare`], shared with the params a component declares; a shader adds
 //! `@density` and refuses param names WGSL reserves.
 //!
 //! Any other `// @word` line is an ordinary comment (`// @@LAB@@`, `// @todo`), unless the word
-//! looks like a misspelt header: one of the three names in other letter case, with a letter or
+//! looks like a misspelt header: one of the four names in other letter case, with a letter or
 //! two more, fewer or different, or with letters after it (`@parm`, `@Param`, `@params`). Such
 //! a line refuses the shader, since the param it meant to declare would be missing.
 
@@ -37,14 +39,35 @@ use penumbra_core::{Error, ParamSpec};
 pub struct Header {
     pub params: Vec<ParamSpec>,
     pub density: f64,
+    /// How many invocations a compute shader runs. A fragment shader refuses anything but the
+    /// default.
+    pub dispatch: Dispatch,
 }
+
+/// The invocations of a compute shader, from its `// @dispatch` line.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum Dispatch {
+    /// One per pixel of the output: no `@dispatch` line.
+    #[default]
+    Output,
+    /// One per texel of input `k`: `// @dispatch in<k>`. None while it is unwired.
+    Input(usize),
+    /// This many, along x: `// @dispatch 1000`.
+    Count(u32),
+}
+
+/// Most invocations `// @dispatch <count>` asks for: as many as a picture of 4096 x 4096 has.
+pub const MAX_DISPATCH: u32 = 1 << 24;
+
+/// How many invocations a compute shader runs.
+const DISPATCH: &str = "@dispatch";
 
 /// The resolution a shader needs of its inputs.
 const DENSITY: &str = "@density";
 
 /// Parses every `// @...` line of `source`. Errors name the line.
 pub fn parse(source: &str) -> Result<Header, Error> {
-    let mut header = Header { params: Vec::new(), density: 1.0 };
+    let mut header = Header { params: Vec::new(), density: 1.0, dispatch: Dispatch::Output };
     let mut group = String::new();
     for (i, line) in source.lines().enumerate() {
         let Some((word, args)) = declare::split(line, true) else { continue };
@@ -64,9 +87,11 @@ pub fn parse(source: &str) -> Result<Header, Error> {
                 d.trim().parse::<f64>().ok().filter(|d| d.is_finite() && *d > 0.0).ok_or_else(|| {
                     Error::new(format!("@density wants a positive number, got `{}`", d.trim())).context(ctx())
                 })?;
+        } else if word == DISPATCH {
+            header.dispatch = dispatch(args.trim()).map_err(|e| e.context(ctx()))?;
         } else if let Some(meant) = declare::misspelt(word, &HEADERS) {
             return Err(Error::new(format!(
-                "`{word}` looks like a misspelt `{meant}`; headers are @param, @group and @density. Other words after `// @` are fine in a comment"
+                "`{word}` looks like a misspelt `{meant}`; headers are @param, @group, @density and @dispatch. Other words after `// @` are fine in a comment"
             ))
             .context(ctx()));
         }
@@ -74,7 +99,28 @@ pub fn parse(source: &str) -> Result<Header, Error> {
     Ok(header)
 }
 
-const HEADERS: [&str; 3] = [PARAM, GROUP, DENSITY];
+const HEADERS: [&str; 4] = [PARAM, GROUP, DENSITY, DISPATCH];
+
+/// `in<k>` or a count of invocations.
+fn dispatch(args: &str) -> Result<Dispatch, Error> {
+    let inputs = crate::pass::INPUTS;
+    if let Some(k) = args.strip_prefix("in") {
+        return match k.parse::<usize>() {
+            Ok(k) if k < inputs => Ok(Dispatch::Input(k)),
+            _ => Err(Error::new(format!(
+                "@dispatch names input `{args}`; the inputs are in0 to in{}",
+                inputs - 1
+            ))),
+        };
+    }
+    match args.parse::<u64>() {
+        Ok(n) if (1..=u64::from(MAX_DISPATCH)).contains(&n) => Ok(Dispatch::Count(n as u32)),
+        _ => Err(Error::new(format!(
+            "@dispatch wants an input (in0 to in{}) or a count from 1 to {MAX_DISPATCH}, got `{args}`",
+            inputs - 1
+        ))),
+    }
+}
 
 /// A param's name becomes a field of the shader's `params` struct, so it cannot be a word WGSL
 /// reserves.
@@ -105,6 +151,7 @@ mod tests {
              // @group\n\
              // @param last bool\n\
              // @density 0.5\n\
+             // @dispatch in3\n\
              // a normal comment\n\
              // @@LAB@@ a marker\n\
              // @todo tidy up\n\
@@ -114,6 +161,9 @@ mod tests {
         )
         .unwrap();
         assert_eq!(h.density, 0.5);
+        assert_eq!(h.dispatch, Dispatch::Input(3));
+        assert_eq!(parse("// @dispatch 1000").unwrap().dispatch, Dispatch::Count(1000));
+        assert_eq!(parse("").unwrap().dispatch, Dispatch::Output);
         let names: Vec<&str> = h.params.iter().map(|p| p.name.as_str()).collect();
         assert_eq!(names, ["scale", "tint", "octaves", "invert", "mode", "look", "warp", "last"]);
         let groups: Vec<&str> = h.params.iter().map(|p| p.group.as_str()).collect();
@@ -144,6 +194,11 @@ mod tests {
             ("// @Param x float", "misspelt `@param`"),
             ("// @grup detail", "misspelt `@group`"),
             ("// @densty 2", "misspelt `@density`"),
+            ("// @dispach in0", "misspelt `@dispatch`"),
+            ("// @dispatch in8", "in0 to in7"),
+            ("// @dispatch pts", "a count from 1"),
+            ("// @dispatch 0", "a count from 1"),
+            ("// @dispatch 99999999", "a count from 1"),
             ("// @param active bool", "`active` is a reserved word in WGSL"),
             ("// @param mode choice(a|b) = c", "must be one of"),
             ("// @group a group name far longer than it may be\n// @param x float", "line 2"),

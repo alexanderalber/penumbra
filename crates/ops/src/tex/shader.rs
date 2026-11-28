@@ -1,6 +1,7 @@
 //! `tex.shader`: a WGSL file in the project, hot reloaded. Its header declares parameters and
 //! pixel density ([`penumbra_gpu::header`]); the conventions it can use (inputs, time,
-//! samplers, noise) are in [`penumbra_gpu::pass`].
+//! samplers, noise) are in [`penumbra_gpu::pass`]. A file whose `main` is a compute entry point
+//! runs as a compute shader, writing its outputs as storage textures anywhere.
 //!
 //! Reading and compiling run off the cook thread, so saving a shader during a show costs the
 //! show nothing. A version that does not compile leaves the last good one running, with the
@@ -33,7 +34,7 @@ pub fn register(types: &mut NodeTypes) -> Result<(), Error> {
     types.register(FnNodeType::new(
         NodeDesc::new(
             "tex.shader",
-            "An effect or generator of your own, written as a WGSL shader in a file; reloads when saved, its `// @param` lines become params",
+            "An effect or generator of your own, written as a WGSL shader in a file; reloads when saved, its `// @param` lines become params. A compute shader writes its pixels anywhere",
         )
         .param(
             ParamSpec::file("file", &["wgsl"])
@@ -84,10 +85,10 @@ pub fn register(types: &mut NodeTypes) -> Result<(), Error> {
             OUTPUTS,
             "A picture the shader writes",
         )
-        .describe_output("out", "The picture main returns at @location(0)")
+        .describe_output("out", "The picture main returns at @location(0), or writes to out0 as a compute shader")
         .describe_output(
             "out1",
-            "The picture at @location(1) of the struct main returns. Shown while the shader writes it or something is wired. Transparent black while the shader does not write it",
+            "The picture at @location(1) of the struct main returns, or out1 of a compute shader. Shown while the shader writes it or something is wired. Transparent black while the shader does not write it",
         )
         .describe_output("out2", "The picture at @location(2), as out1")
         .describe_output("out3", "The picture at @location(3), as out1")
@@ -151,7 +152,8 @@ struct Shader {
 impl Operator for Shader {
     fn gpu_bytes(&self) -> u64 {
         let rings: u64 = self.rings.iter().chain(&self.middle).map(TexRing::bytes).sum();
-        rings + self.blank.iter().flatten().map(Tex::bytes).sum::<u64>()
+        let scratch = self.current.as_ref().map_or(0, |c| c.pass.bytes());
+        rings + scratch + self.blank.iter().flatten().map(Tex::bytes).sum::<u64>()
     }
 
     fn trim(&mut self) {
@@ -159,6 +161,9 @@ impl Operator for Shader {
             ring.trim();
         }
         self.blank = Default::default();
+        if let Some(c) = &self.current {
+            c.pass.trim();
+        }
     }
 
     fn cook(&mut self, cx: &CookContext<'_>) -> Result<Cooked, CookError> {
@@ -196,7 +201,8 @@ impl Operator for Shader {
                         FIXED.join(", ")
                     ));
                 }
-                let pass = Pass::compile_in(&gpu, &label, &source, &header.params, format).map_err(|e| e.0)?;
+                let pass = Pass::compile_dispatch(&gpu, &label, &source, &header.params, format, header.dispatch)
+                    .map_err(|e| e.0)?;
                 Ok(Compiled { pass: Arc::new(pass), header })
             }));
         }
@@ -296,10 +302,12 @@ impl Operator for Shader {
             let mut made: Vec<Option<Tex>> = Vec::with_capacity(targets);
             for (k, ring) in rings.iter_mut().enumerate().take(targets) {
                 // The compiled pass's format: until a new format has compiled, the old one.
-                made.push(if pass.writes_output(k) {
-                    Some(ring.next_in(gpu, w, h, format, "tex.shader")?)
-                } else {
+                made.push(if !pass.writes_output(k) {
                     None
+                } else if pass.storage_targets() {
+                    Some(ring.next_storage_in(gpu, w, h, format, "tex.shader")?)
+                } else {
+                    Some(ring.next_in(gpu, w, h, format, "tex.shader")?)
                 });
             }
             let mut ins = inputs.clone();

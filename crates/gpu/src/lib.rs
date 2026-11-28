@@ -847,6 +847,16 @@ impl Gpu {
                 .contains(wgpu::TextureUsages::RENDER_ATTACHMENT)
     }
 
+    /// Whether compute shaders can write textures of `format` as storage. WebGPU guarantees it
+    /// for [`FORMAT`] and [`FLOAT_FORMAT`]; asked of the adapter all the same.
+    pub fn storage_writes(&self, format: wgpu::TextureFormat) -> bool {
+        self.inner
+            .adapter
+            .get_texture_format_features(format)
+            .allowed_usages
+            .contains(wgpu::TextureUsages::STORAGE_BINDING)
+    }
+
     /// Whether passes can add into [`FLOAT_FORMAT`] targets by blending: [`Gpu::float_targets`]
     /// and the device blends 32-bit floats. Without it, sums that blend ([`scatter`]) are kept
     /// in [`FORMAT`].

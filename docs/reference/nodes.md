@@ -1076,7 +1076,7 @@ Outputs: `out` (tex).
 
 ### tex.shader
 
-An effect or generator of your own, written as a WGSL shader in a file; reloads when saved, its `// @param` lines become params
+An effect or generator of your own, written as a WGSL shader in a file; reloads when saved, its `// @param` lines become params. A compute shader writes its pixels anywhere
 
 Declares further params per node, from its file or code.
 
@@ -1086,8 +1086,8 @@ Inputs:
 
 Outputs:
 
-- `out` (tex): The picture main returns at @location(0)
-- `out1` (tex): The picture at @location(1) of the struct main returns. Shown while the shader writes it or something is wired. Transparent black while the shader does not write it
+- `out` (tex): The picture main returns at @location(0), or writes to out0 as a compute shader
+- `out1` (tex): The picture at @location(1) of the struct main returns, or out1 of a compute shader. Shown while the shader writes it or something is wired. Transparent black while the shader does not write it
 - `out2` (tex): The picture at @location(2), as out1
 - `out3` (tex): The picture at @location(3), as out1
 
