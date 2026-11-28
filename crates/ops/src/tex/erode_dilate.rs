@@ -1,14 +1,16 @@
 //! `tex.erode` and `tex.dilate`: a rectangular minimum or maximum, separable, so two passes of
 //! `erode_dilate.wgsl` through an intermediate texture (one pass when one side of the size is 0).
+//! The pass between stays half floats; only the last one writes the `format` asked for.
 
-use std::sync::Arc;
+use std::sync::{Arc, LazyLock};
 
 use penumbra_core::{Error, ParamSpec, Unit, Value};
 use penumbra_gpu::{Gpu, Pass, PassInput, TexRing};
 use penumbra_graph::{
-    CookContext, CookError, Cooked, Data, DataKind, FnNodeType, NodeDesc, NodeTypes, Operator,
+    CookContext, CookError, Cooked, Data, DataKind, FnNodeType, JobStatus, NodeDesc, NodeTypes, Operator,
 };
 
+use super::format::FormatPass;
 use super::{PassCell, gpu, inputs, waiting};
 use crate::on_gpu;
 
@@ -46,23 +48,29 @@ fn desc(kind: &str) -> NodeDesc {
         .output("out", DataKind::Tex)
 }
 
-/// The pass's params: the node's plus the axis and the direction the node sets per pass. Both
-/// kinds share one pass.
-fn pass(gpu: &Gpu) -> Result<Arc<Pass>, Error> {
+/// The pass's params: the node's without `format` (the pipeline's), plus the axis and the
+/// direction the node sets per pass. Both kinds share one pass.
+static PARAMS: LazyLock<Vec<ParamSpec>> = LazyLock::new(|| {
     let mut params = desc(ERODE).params;
     params.push(ParamSpec::vec2("axis", [1.0, 0.0]));
     params.push(ParamSpec::float("radius", 0.0));
     params.push(ParamSpec::float("grow", 0.0));
-    gpu.cached_pass(ERODE, SOURCE, &params)
+    params
+});
+
+/// The half-float pass.
+fn pass(gpu: &Gpu) -> Result<Arc<Pass>, Error> {
+    gpu.cached_pass(ERODE, SOURCE, &PARAMS)
 }
 
 pub fn register(types: &mut NodeTypes) -> Result<(), Error> {
     for kind in [ERODE, DILATE] {
         types.register(
-            FnNodeType::new(desc(kind), move || {
+            FnNodeType::new(desc(kind).param(super::format::param(super::format::DOC)), move || {
                 Box::new(Morph {
                     kind,
                     pass: PassCell::default(),
+                    last: FormatPass::default(),
                     middle: TexRing::new(),
                     out: TexRing::new(),
                 }) as Box<dyn Operator>
@@ -80,7 +88,10 @@ fn warm_up(gpu: &Gpu) -> Result<(), Error> {
 struct Morph {
     /// [`ERODE`] or [`DILATE`].
     kind: &'static str,
+    /// The half-float pass, for the first of two directions.
     pass: PassCell,
+    /// The pass in the format asked for, for the last direction.
+    last: FormatPass,
     middle: TexRing,
     out: TexRing,
 }
@@ -97,7 +108,8 @@ impl Operator for Morph {
 
     fn cook(&mut self, cx: &CookContext<'_>) -> Result<Cooked, CookError> {
         let gpu = gpu(cx)?;
-        let pass = self.pass.get(gpu, pass)?;
+        let format = super::format::asked(cx, gpu)?;
+        let last = self.last.get(cx, gpu, ERODE, SOURCE, &PARAMS, format)?;
         let inputs = inputs(cx);
         let src = inputs.first().copied().flatten().ok_or_else(|| waiting(cx))?;
         let (w, h) = src.size();
@@ -119,9 +131,12 @@ impl Operator for Morph {
         let grow = if self.kind == DILATE { 1.0 } else { 0.0 };
         let mut current = src.clone();
         for (i, &(axis, radius)) in passes.iter().enumerate() {
-            let last = i + 1 == passes.len();
-            let ring = if last { &mut self.out } else { &mut self.middle };
-            let target = ring.next(gpu, w, h, self.kind)?;
+            let (pass, ring) = if i + 1 == passes.len() {
+                (last.clone(), &mut self.out)
+            } else {
+                (self.pass.get(gpu, pass)?, &mut self.middle)
+            };
+            let target = ring.next_in(gpu, w, h, pass.format(), self.kind)?;
             let param = move |name: &str| match name {
                 "axis" => Some(Value::Vec2(axis)),
                 "radius" => Some(Value::Float(radius)),
@@ -136,5 +151,9 @@ impl Operator for Morph {
             current = target;
         }
         Ok(Cooked::Outputs(vec![Data::new(DataKind::Tex, current)]))
+    }
+
+    fn job_status(&self) -> Option<JobStatus> {
+        self.last.job_status()
     }
 }

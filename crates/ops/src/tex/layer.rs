@@ -1,14 +1,15 @@
 //! `tex.layer`: one layer of a Photoshop file (PSD, PSB) or of a layer directory (a directory of
 //! images, one layer each, bottom first by file name), or the whole picture. Opened and decoded
 //! off the cook thread; the parsed file is kept, so picking another layer only decodes that
-//! layer. Reloads when the file (or the directory's list) changes.
+//! layer. Reloads when the file (or the directory's list) changes. A `format` other than 16f
+//! converts the decoded picture on the GPU, in the same job.
 
 use std::path::PathBuf;
 use std::sync::Arc;
 
 use penumbra_core::{Error, ParamSpec, Table};
-use penumbra_gpu::Tex;
 use penumbra_gpu::layers::Source;
+use penumbra_gpu::{FORMAT, Tex, TextureFormat};
 use penumbra_graph::{
     AsyncSlot, CookContext, CookError, Cooked, Data, DataKind, FileWatch, FnNodeType, JobStatus, NodeDesc,
     NodeTypes, Operator,
@@ -32,6 +33,7 @@ pub fn register(types: &mut NodeTypes) -> Result<(), Error> {
                 .more()
                 .doc("The layer at its place on the canvas, at the canvas's size; off: only the layer's own rectangle"),
         )
+        .param(super::format::param(super::format::DOC))
         .output("out", DataKind::Tex)
         .output("layers", DataKind::Table)
         .describe_output("out", "The chosen layer, or the whole picture")
@@ -56,7 +58,7 @@ struct Layer {
     slot: AsyncSlot<Arc<Loaded>>,
     watch: Option<FileWatch>,
     /// What the job in flight or the last result was asked for.
-    asked: Option<(PathBuf, String, bool)>,
+    asked: Option<(PathBuf, String, bool, TextureFormat)>,
     /// The file changed on disk since it was last read.
     reread: bool,
 }
@@ -74,12 +76,13 @@ impl Operator for Layer {
         let path = cx.resolve_path(cx.text("file")?)?;
         let layer = cx.text("layer")?.trim().to_string();
         let placed = cx.bool("placed")?;
+        let format = super::format::asked(cx, gpu)?;
         let moved = self.watch.as_ref().is_none_or(|w| w.path() != path);
         if moved {
             self.watch = Some(cx.watch_file(&path));
         }
         self.reread |= self.watch.as_ref().is_some_and(FileWatch::take_changed);
-        let key = (path.clone(), layer.clone(), placed);
+        let key = (path.clone(), layer.clone(), placed, format);
         // One job in flight; a newer key waits for it rather than replacing it. Replacing
         // dropped every result while `layer` kept changing, so nothing showed. The job's end
         // cooks the node again, which starts the next one.
@@ -102,7 +105,14 @@ impl Operator for Layer {
                     let info = source.find(&layer).map_err(|e| e.0)?;
                     (source.layer(info, placed, max).map_err(|e| e.0)?, None)
                 };
-                let tex = gpu.upload(&decoded, &p.display().to_string()).map_err(|e| e.0)?;
+                let label = p.display().to_string();
+                let mut tex = gpu.upload(&decoded, &label).map_err(|e| e.0)?;
+                if format != FORMAT {
+                    let (w, h) = tex.size();
+                    let converted = Tex::new_in(&gpu, w, h, format, &label).map_err(|e| e.0)?;
+                    gpu.copy(&tex, &converted).map_err(|e| e.0)?;
+                    tex = converted;
+                }
                 let table = table(&source).map_err(|e| e.0)?;
                 Ok(Arc::new(Loaded { source, path: p, tex, table, warning }))
             }));

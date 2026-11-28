@@ -83,6 +83,7 @@ Outputs: `out` (tex).
 | `size` | float | `8` | 0 to 100 px (soft, held within 0 to 512 px) | Blur radius in pixels (three standard deviations of the Gaussian); below 0.5 leaves the input as it is |
 | `direction` | both \| horizontal \| vertical | `"both"` |  | Which way the picture is smeared; both: in every direction, a round blur; horizontal: only left and right, as motion across; vertical: only up and down |
 | `extend` *(more)* | hold \| zero \| repeat \| mirror | `"hold"` |  | What the blur reads beyond the input's edges; hold keeps the edges from darkening; hold: the edge pixels continue outwards; zero: transparent black; repeat: the input again, tiled; mirror: the input again, mirrored, so the copies meet at the edges |
+| `format` *(more)* | 8 \| 16f \| 32f | `"16f"` |  | Number format of the output, TouchDesigner's Pixel Format. 16f suits most pictures. 8 takes half the memory and clips values to 0 to 1. 32f takes twice the memory; 8: 8 bits per channel, sRGB-encoded so dark tones keep fine steps. Values below 0 and above 1 are clipped: brighter than white, negative values and data such as positions or displacement maps get lost; 16f: half floats, about 3 decimal digits, like every other picture; 32f: 32-bit floats, about 7 decimal digits. A GPU that cannot filter 32-bit floats gets 16f and a warning |
 
 ### tex.cache
 
@@ -102,6 +103,7 @@ Outputs: `out` (tex).
 | `index` | int | `0` | 0 to 239 f (soft, held within 0 to 999 f) | How many frames back the output is; 0 is the newest |
 | `record` | bool | `true` |  | Take new frames; off holds what is kept |
 | `persist` *(more)* | bool | `true` |  | While not recording, keep the held frames in the state snapshots, so they survive a restart |
+| `format` *(more)* | 8 \| 16f \| 32f | `"16f"` |  | Number format of the output, TouchDesigner's Pixel Format. 16f suits most pictures. 8 takes half the memory and clips values to 0 to 1. 32f takes twice the memory. 8 keeps twice the frames in the same memory. A held 32f simulation state needs 32f here too; 8: 8 bits per channel, sRGB-encoded so dark tones keep fine steps. Values below 0 and above 1 are clipped: brighter than white, negative values and data such as positions or displacement maps get lost; 16f: half floats, about 3 decimal digits, like every other picture; 32f: 32-bit floats, about 7 decimal digits. A GPU that cannot filter 32-bit floats gets 16f and a warning |
 
 ### tex.channel_mix
 
@@ -251,6 +253,7 @@ Outputs: `out` (tex).
 |---|---|---|---|---|
 | `size` | vec2 | `[2, 2]` | 0 to 32 px (soft, held within 0 to 256 px) | How far bright parts grow, in pixels across and down, at most 256: each pixel takes the largest value within this distance. 0 on one side leaves that direction as it is. A fraction such as 1.5 takes the outermost pixel in by half |
 | `extend` *(more)* | hold \| zero \| repeat \| mirror | `"hold"` |  | What the dilate reads beyond the input's edges; hold keeps the edges as they are; hold: the edge pixels continue outwards; zero: transparent black; repeat: the input again, tiled; mirror: the input again, mirrored, so the copies meet at the edges |
+| `format` *(more)* | 8 \| 16f \| 32f | `"16f"` |  | Number format of the output, TouchDesigner's Pixel Format. 16f suits most pictures. 8 takes half the memory and clips values to 0 to 1. 32f takes twice the memory; 8: 8 bits per channel, sRGB-encoded so dark tones keep fine steps. Values below 0 and above 1 are clipped: brighter than white, negative values and data such as positions or displacement maps get lost; 16f: half floats, about 3 decimal digits, like every other picture; 32f: 32-bit floats, about 7 decimal digits. A GPU that cannot filter 32-bit floats gets 16f and a warning |
 
 ### tex.displace
 
@@ -304,6 +307,7 @@ Outputs: `out` (tex).
 |---|---|---|---|---|
 | `size` | vec2 | `[2, 2]` | 0 to 32 px (soft, held within 0 to 256 px) | How far bright parts shrink, in pixels across and down, at most 256: each pixel takes the smallest value within this distance. 0 on one side leaves that direction as it is. A fraction such as 1.5 takes the outermost pixel in by half |
 | `extend` *(more)* | hold \| zero \| repeat \| mirror | `"hold"` |  | What the erode reads beyond the input's edges; hold keeps shapes that touch the edge from shrinking away from it; hold: the edge pixels continue outwards; zero: transparent black; repeat: the input again, tiled; mirror: the input again, mirrored, so the copies meet at the edges |
+| `format` *(more)* | 8 \| 16f \| 32f | `"16f"` |  | Number format of the output, TouchDesigner's Pixel Format. 16f suits most pictures. 8 takes half the memory and clips values to 0 to 1. 32f takes twice the memory; 8: 8 bits per channel, sRGB-encoded so dark tones keep fine steps. Values below 0 and above 1 are clipped: brighter than white, negative values and data such as positions or displacement maps get lost; 16f: half floats, about 3 decimal digits, like every other picture; 32f: 32-bit floats, about 7 decimal digits. A GPU that cannot filter 32-bit floats gets 16f and a warning |
 
 ### tex.face_content
 
@@ -506,6 +510,7 @@ Outputs:
 | `file` | file (psd, psb) |  |  | A .psd or .psb, or a directory of images (layers bottom first by name); relative to the project |
 | `layer` | text |  |  | A layer's name, its path (Group/Layer) or #index from the layers table; empty: the whole picture |
 | `placed` *(more)* | bool | `true` |  | The layer at its place on the canvas, at the canvas's size; off: only the layer's own rectangle |
+| `format` *(more)* | 8 \| 16f \| 32f | `"16f"` |  | Number format of the output, TouchDesigner's Pixel Format. 16f suits most pictures. 8 takes half the memory and clips values to 0 to 1. 32f takes twice the memory; 8: 8 bits per channel, sRGB-encoded so dark tones keep fine steps. Values below 0 and above 1 are clipped: brighter than white, negative values and data such as positions or displacement maps get lost; 16f: half floats, about 3 decimal digits, like every other picture; 32f: 32-bit floats, about 7 decimal digits. A GPU that cannot filter 32-bit floats gets 16f and a warning |
 
 ### tex.lens_distort
 
@@ -853,6 +858,7 @@ Outputs: `out` (tex).
 | `palette` | palette |  |  | A palette or colormap instead of the keys, its colours spread evenly from 0 to 1 (a name, hex colours, or a number from a channel); empty uses the keys |
 | `steps` | bool | `false` |  | With a palette: equal bands, one per colour, instead of blending between them |
 | `shape` | horizontal \| vertical \| radial \| circular | `"horizontal"` |  | How the key positions 0 to 1 lie on the picture; horizontal: left (0) to right (1); vertical: bottom (0) to top (1); radial: the centre (0) out to the middle of the top edge (1), in rings; circular: once around the centre, counter-clockwise from the right (0) |
+| `format` *(more)* | 8 \| 16f \| 32f | `"16f"` |  | Number format of the output, TouchDesigner's Pixel Format. 16f suits most pictures. 8 takes half the memory and clips values to 0 to 1. 32f takes twice the memory. In 8, a soft ramp across a large picture can show faint bands; 8: 8 bits per channel, sRGB-encoded so dark tones keep fine steps. Values below 0 and above 1 are clipped: brighter than white, negative values and data such as positions or displacement maps get lost; 16f: half floats, about 3 decimal digits, like every other picture; 32f: 32-bit floats, about 7 decimal digits. A GPU that cannot filter 32-bit floats gets 16f and a warning |
 
 ### tex.remap
 
@@ -1219,6 +1225,7 @@ Outputs: `out` (tex).
 | `width` *(more)* | int | `1920` | 1 to 16384 px | Width of the picture made, in pixels; res.optimize may change it to what the projectors need, unless keep_size is on |
 | `height` *(more)* | int | `1080` | 1 to 16384 px | Height of the picture made, in pixels; res.optimize may change it to what the projectors need, unless keep_size is on |
 | `keep_size` *(more)* | bool | `false` |  | res.optimize leaves width and height alone. For a deliberate resolution: a simulation, a pixel look |
+| `format` *(more)* | 8 \| 16f \| 32f | `"16f"` |  | Number format of the output, TouchDesigner's Pixel Format. 16f suits most pictures. 8 takes half the memory and clips values to 0 to 1. 32f takes twice the memory; 8: 8 bits per channel, sRGB-encoded so dark tones keep fine steps. Values below 0 and above 1 are clipped: brighter than white, negative values and data such as positions or displacement maps get lost; 16f: half floats, about 3 decimal digits, like every other picture; 32f: 32-bit floats, about 7 decimal digits. A GPU that cannot filter 32-bit floats gets 16f and a warning |
 
 ### tex.threshold
 

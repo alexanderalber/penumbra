@@ -2,16 +2,18 @@
 //! around the centre or out from it. The keys become a lookup row on the CPU, uploaded when they
 //! change; `ramp.wgsl` spreads it over the picture.
 
-use std::sync::Arc;
+use std::sync::{Arc, LazyLock};
 
 use half::f16;
 use penumbra_core::{Error, ParamSpec};
 use penumbra_gpu::{Gpu, Pass, PassInput, Tex, TexRing};
 use penumbra_graph::{
-    CookContext, CookError, Cooked, Data, DataKind, FnNodeType, NodeDef, NodeDesc, NodeTypes, Operator,
+    CookContext, CookError, Cooked, Data, DataKind, FnNodeType, JobStatus, NodeDef, NodeDesc, NodeTypes,
+    Operator,
 };
 
-use super::{PassCell, gpu, keep_size, side};
+use super::format::FormatPass;
+use super::{gpu, keep_size, side};
 use crate::on_gpu;
 
 const KIND: &str = "tex.ramp";
@@ -51,15 +53,22 @@ fn desc() -> NodeDesc {
     .output("out", DataKind::Tex)
 }
 
+/// The pass's params: the node's without `format`, which is the pipeline's.
+static PARAMS: LazyLock<Vec<ParamSpec>> = LazyLock::new(|| desc().params);
+
 fn pass(gpu: &Gpu) -> Result<Arc<Pass>, Error> {
-    gpu.cached_pass(KIND, SOURCE, &desc().params)
+    gpu.cached_pass(KIND, SOURCE, &PARAMS)
 }
 
 pub fn register(types: &mut NodeTypes) -> Result<(), Error> {
+    let format = super::format::param(&format!(
+        "{}. In 8, a soft ramp across a large picture can show faint bands",
+        super::format::DOC
+    ));
     types.register(
-        FnNodeType::new(desc(), || {
+        FnNodeType::new(desc().param(format), || {
             Box::new(Ramp {
-                pass: PassCell::default(),
+                pass: FormatPass::default(),
                 lut: None,
                 palettes: Default::default(),
                 out: TexRing::new(),
@@ -149,7 +158,7 @@ fn row(colour: impl Fn(f64) -> [f64; 4]) -> Vec<u8> {
 }
 
 struct Ramp {
-    pass: PassCell,
+    pass: FormatPass,
     /// What the row last uploaded was made from (the keys text, or the palette), and the row.
     lut: Option<(String, Tex)>,
     palettes: crate::palette::Palettes,
@@ -197,15 +206,21 @@ impl Operator for Ramp {
             }
         };
         let (w, h) = (side(cx, "width")?, side(cx, "height")?);
-        let target = self.out.next(gpu, w, h, KIND)?;
+        let format = super::format::asked(cx, gpu)?;
+        let pass = self.pass.get(cx, gpu, KIND, SOURCE, &PARAMS, format)?;
+        let target = self.out.next_in(gpu, w, h, pass.format(), KIND)?;
         let param = |name: &str| cx.param(name).cloned();
         let input = PassInput { inputs: &[Some(&lut)], seconds: 0.0, frame: 0, param: &param };
-        self.pass.get(gpu, pass)?.render(gpu, &target, &input)?;
+        pass.render(gpu, &target, &input)?;
         Ok(Cooked::Outputs(vec![Data::new(DataKind::Tex, target)]))
     }
 
     fn sets_size(&self, _: &NodeDef, _: &NodeDesc) -> bool {
         true
+    }
+
+    fn job_status(&self) -> Option<JobStatus> {
+        self.pass.job_status()
     }
 }
 
