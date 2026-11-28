@@ -1,13 +1,15 @@
 //! `format` on the built-in pass nodes and on `tex.shader`, on WARP: each of 8, 16f and 32f is
 //! the texture format written, 8 clips to 0 to 1, a change re-renders, a node without the param
 //! writes 16f, a fold keeps 16f between its layers when it writes 8, and 32f falls back to 16f
-//! with a warning where the GPU cannot render it.
+//! with a warning where the GPU cannot render it. The kinds with their own passes or loaders
+//! (blur, erode, dilate, ramp, text, layer, cache) write the asked format too, and a cache keeps
+//! its frames in it, also frames a state file gives back as half floats.
 
 use std::time::{Duration, Instant};
 
 use penumbra_core::Value;
 use penumbra_gpu::{BYTE_FORMAT, FLOAT_FORMAT, FORMAT, Gpu, Tex, TextureFormat};
-use penumbra_graph::Op;
+use penumbra_graph::{Data, DataKind, Kept, Op, StateItem};
 
 use super::{Rig, connect, create, gpu, scratch, set};
 
@@ -161,4 +163,161 @@ fn a_builtin_in_32f_falls_back_to_16f_with_a_warning_without_float_filtering() {
     let warning = rig.cooker.status(rig.id("/c")).unwrap().warning.unwrap_or_default();
     assert!(warning.contains("cannot filter or render 32-bit floats, so the node writes 16f"), "{warning}");
     assert_eq!(gpu.errors().count, 0);
+}
+
+#[test]
+fn kinds_with_their_own_passes_write_the_asked_format() {
+    let Some(gpu) = gpu() else { return };
+    let dir = scratch("format_kinds");
+    let layers = dir.join("layers");
+    std::fs::create_dir_all(&layers).unwrap();
+    let data: Vec<u8> = (0..8).flat_map(|_| [255u8, 128, 0, 255]).collect();
+    let img = photocraft_codecs::Image::from_u8(4, 2, photocraft_codecs::ChannelLayout::Rgba, data).unwrap();
+    let png = photocraft_codecs::encode(&img, photocraft_codecs::Format::Png, &Default::default()).unwrap();
+    std::fs::write(layers.join("01_only.png"), png).unwrap();
+    let size = [("width", Value::Int(4)), ("height", Value::Int(2))];
+    // (kind, params, whether in0 is the constant)
+    type Case<'a> = (&'a str, Vec<(&'a str, Value)>, bool);
+    let kinds: [Case; 7] = [
+        ("tex.blur", vec![("size", Value::Float(2.0))], true),
+        ("tex.blur", vec![("size", Value::Float(2.0)), ("direction", "vertical".into())], true),
+        ("tex.erode", vec![], true),
+        ("tex.dilate", vec![("size", Value::Vec2([0.0, 1.0]))], true),
+        ("tex.ramp", size.to_vec(), false),
+        ("tex.text", size.to_vec(), false),
+        ("tex.layer", vec![("file", "layers".into())], false),
+    ];
+    for (name, format) in [("8", BYTE_FORMAT), ("32f", FLOAT_FORMAT), ("16f", FORMAT)] {
+        for (kind, params, wired) in &kinds {
+            let mut params = params.clone();
+            params.push(("format", name.into()));
+            let mut ops = vec![constant("/c", [0.5, 0.25, 0.75], None), create("/n", kind, &params)];
+            if *wired {
+                ops.push(connect("/c", "/n", 0));
+            }
+            let mut rig = Rig::new(gpu.clone(), Some(&dir), &ops);
+            let tex = cook_until_format(&mut rig, "/n", format);
+            no_warning(&rig, "/n");
+            let pixel = u64::from(format.block_copy_size(None).unwrap());
+            assert_eq!(tex.bytes(), u64::from(tex.width() * tex.height()) * pixel);
+            if *wired {
+                // A flat picture stays as it is through every pass, also in 8 bits.
+                let px = first_pixel(&gpu, &tex);
+                assert!(close(px, [0.5, 0.25, 0.75, 1.0], 0.003), "{kind} in {name}: {px:?}");
+            }
+        }
+    }
+    assert_eq!(gpu.errors().count, 0, "{:?}", gpu.errors());
+}
+
+#[test]
+fn a_blur_in_8_keeps_16f_between_its_passes() {
+    let Some(gpu) = gpu() else { return };
+    let dir = scratch("format_blur_8");
+    // One very bright pixel in the middle of 5 x 5 black.
+    std::fs::write(
+        dir.join("dot.wgsl"),
+        "@fragment fn main(v: PnVertex) -> @location(0) vec4f {
+            let p = vec2i(v.pos.xy);
+            return select(vec4f(0.0, 0.0, 0.0, 1.0), vec4f(40.0, 0.0, 0.0, 1.0), p.x == 2 && p.y == 2);
+        }",
+    )
+    .unwrap();
+    let ops = [
+        create(
+            "/dot",
+            "tex.shader",
+            &[
+                ("file", "dot.wgsl".into()),
+                ("resolution", "custom".into()),
+                ("width", Value::Int(5)),
+                ("height", Value::Int(5)),
+            ],
+        ),
+        create("/blur", "tex.blur", &[("size", Value::Float(3.0)), ("format", "8".into())]),
+        connect("/dot", "/blur", 0),
+    ];
+    let mut rig = Rig::new(gpu.clone(), Some(&dir), &ops);
+    let tex = cook_until_format(&mut rig, "/blur", BYTE_FORMAT);
+    // Across, the centre keeps about 0.4 of 40; down, 0.4 of that: far above 1, so white.
+    // Clipped to 1 after the first pass, the centre would be about 0.4.
+    let red = gpu.read(&tex).unwrap().get(2, 2).unwrap()[0];
+    assert!(red > 0.99, "{red}");
+}
+
+/// The frames `path` keeps and their bytes, as the memory panel counts them.
+fn cache_bytes(rig: &Rig, path: &str) -> u64 {
+    rig.cooker.gpu_bytes(rig.id(path)).unwrap()
+}
+
+#[test]
+fn a_cache_in_8_keeps_8_bit_frames_in_half_the_memory() {
+    let Some(gpu) = gpu() else { return };
+    let ops = |format: &str| {
+        [
+            constant("/c", [0.5, 0.25, 0.75], None),
+            create("/cache", "tex.cache", &[("length", Value::Int(3)), ("format", format.into())]),
+            connect("/c", "/cache", 0),
+        ]
+    };
+    let mut bytes = Vec::new();
+    for (name, format) in [("16f", FORMAT), ("8", BYTE_FORMAT)] {
+        let mut rig = Rig::new(gpu.clone(), None, &ops(name));
+        for _ in 0..3 {
+            rig.clock.advance(1);
+            rig.cook("/cache");
+        }
+        let tex = rig.tex("/cache").unwrap();
+        assert_eq!(tex.format(), format, "{name}");
+        assert!(close(first_pixel(&gpu, &tex), [0.5, 0.25, 0.75, 1.0], 0.003), "{name}");
+        no_warning(&rig, "/cache");
+        bytes.push(cache_bytes(&rig, "/cache"));
+    }
+    assert_eq!(bytes, [3 * 4 * 2 * 8, 3 * 4 * 2 * 4]);
+}
+
+#[test]
+fn a_cache_brings_frames_of_another_format_into_its_own() {
+    let Some(gpu) = gpu() else { return };
+    // A 32f input into a cache left at 16f: the frames are half floats.
+    let mut rig = Rig::new(
+        gpu.clone(),
+        None,
+        &[
+            constant("/c", [0.5, 0.25, 0.75], Some("32f")),
+            create("/cache", "tex.cache", &[("length", Value::Int(2))]),
+            connect("/c", "/cache", 0),
+        ],
+    );
+    let tex = cook_until_format(&mut rig, "/cache", FORMAT);
+    assert_eq!(first_pixel(&gpu, &tex), [0.5, 0.25, 0.75, 1.0]);
+
+    // A state file gives frames of 8 bits back as half floats; a held cache in 8 takes them
+    // and keeps them as 8 bits, in order.
+    let mut source = Rig::new(gpu.clone(), None, &[constant("/c", [0.2, 0.0, 0.0], None)]);
+    let older = source.cook_until_new("/c", 0);
+    source.edit(&[set("/c.color", Value::Vec4([0.6, 0.0, 0.0, 1.0]))]);
+    let newer = source.cook_until_new("/c", source.version("/c"));
+    assert_eq!((older.format(), newer.format()), (FORMAT, FORMAT));
+    let ops = [create(
+        "/cache",
+        "tex.cache",
+        &[("length", Value::Int(2)), ("record", Value::Bool(false)), ("format", "8".into())],
+    )];
+    let mut rig = Rig::new(gpu.clone(), None, &ops);
+    rig.cooker.cook(&rig.net, rig.clock.now(), &[], &[]);
+    let items = [newer, older].map(|t| StateItem::Data(Data::new(DataKind::Tex, t))).to_vec();
+    rig.cooker.restore(rig.id("/cache"), Kept::State(items)).unwrap();
+    let tex = cook_until_format(&mut rig, "/cache", BYTE_FORMAT);
+    assert!((first_pixel(&gpu, &tex)[0] - 0.6).abs() < 0.003);
+    assert_eq!(cache_bytes(&rig, "/cache"), 2 * 4 * 2 * 4);
+    rig.edit(&[set("/cache.index", Value::Int(1))]);
+    let tex = rig.cook_until_new("/cache", rig.version("/cache"));
+    assert_eq!(tex.format(), BYTE_FORMAT);
+    assert!((first_pixel(&gpu, &tex)[0] - 0.2).abs() < 0.003);
+    // Held 8-bit frames are state again.
+    let kept = rig.cooker.kept();
+    let [(_, Kept::State(items))] = kept.as_slice() else { panic!("{kept:?}") };
+    assert_eq!(items.len(), 2);
+    assert_eq!(gpu.errors().count, 0, "{:?}", gpu.errors());
 }

@@ -1,22 +1,28 @@
 //! `tex.cache`: keeps the last frames of its input on the GPU and outputs one of them, `index`
 //! frames back. While recording it takes a frame whenever the show time moves or the input
-//! changes; copies stay on the GPU, capped by a memory budget.
+//! changes; copies stay on the GPU, capped by a memory budget. The frames are kept in the
+//! `format` asked for, converted on the way in where the input has another.
 
 use std::collections::VecDeque;
 
 use penumbra_core::{Error, ParamSpec, Tick, Unit};
-use penumbra_gpu::{Gpu, Tex};
+use penumbra_gpu::{Gpu, Tex, TextureFormat};
 use penumbra_graph::{
     CookContext, CookError, Cooked, Data, DataKind, FnNodeType, NodeDesc, NodeTypes, Operator, StateItem,
 };
 
 use super::{gpu, waiting};
+use crate::on_gpu;
 
 const KIND: &str = "tex.cache";
 /// Most bytes one cache holds (a 1080p frame is about 16 MB, a 4K frame 66 MB).
 const BUDGET: u64 = 2 << 30;
 
 pub fn register(types: &mut NodeTypes) -> Result<(), Error> {
+    let format = super::format::param(&format!(
+        "{}. 8 keeps twice the frames in the same memory. A held 32f simulation state needs 32f here too",
+        super::format::DOC
+    ));
     types.register(FnNodeType::new(
         NodeDesc::new(KIND, "Keeps the last frames of its input and shows one from a few frames back: a delay, or a moment held")
             .stateful()
@@ -38,13 +44,15 @@ pub fn register(types: &mut NodeTypes) -> Result<(), Error> {
             .param(ParamSpec::bool("persist", true).more().doc(
                 "While not recording, keep the held frames in the state snapshots, so they survive a restart",
             ))
+            .param(format)
             .input("in", DataKind::Tex)
             .output("out", DataKind::Tex),
         || {
             Box::new(Cache { frames: VecDeque::new(), tick: None, record: true, persist: true })
                 as Box<dyn Operator>
         },
-    ))
+    )
+    .warm_up(on_gpu(|gpu| gpu.warm_copies())))
 }
 
 struct Cache {
@@ -56,22 +64,30 @@ struct Cache {
 }
 
 impl Cache {
-    fn take(&mut self, gpu: &Gpu, src: &Tex, length: usize) -> Result<(), CookError> {
+    /// Takes a copy of `src` in `format` as the newest frame.
+    fn take(&mut self, gpu: &Gpu, src: &Tex, length: usize, format: TextureFormat) -> Result<(), CookError> {
         let (w, h) = src.size();
-        // Frames of 32-bit floats stay 32-bit floats: a held simulation state keeps its values.
-        let format = src.format();
-        self.frames.retain(|t| t.size() == (w, h) && t.format() == format);
+        self.frames.retain(|t| t.size() == (w, h));
         self.frames.truncate(length);
-        let slot = if self.frames.len() == length {
-            match self.frames.pop_back() {
-                Some(t) => t,
-                None => Tex::new_in(gpu, w, h, format, KIND)?,
-            }
-        } else {
-            Tex::new_in(gpu, w, h, format, KIND)?
+        let reused = if self.frames.len() == length { self.frames.pop_back() } else { None };
+        let slot = match reused.filter(|t| t.format() == format) {
+            Some(t) => t,
+            None => Tex::new_in(gpu, w, h, format, KIND)?,
         };
         gpu.copy(src, &slot)?;
         self.frames.push_front(slot);
+        Ok(())
+    }
+
+    /// Brings every frame into `format`: after `format` changed while the cache holds, and after
+    /// a restart, since a state file gives back frames of 8 bits as half floats.
+    fn convert(&mut self, gpu: &Gpu, format: TextureFormat) -> Result<(), CookError> {
+        for frame in self.frames.iter_mut().filter(|t| t.format() != format) {
+            let (w, h) = frame.size();
+            let converted = Tex::new_in(gpu, w, h, format, KIND)?;
+            gpu.copy(frame, &converted)?;
+            *frame = converted;
+        }
         Ok(())
     }
 }
@@ -86,10 +102,13 @@ impl Operator for Cache {
         self.record = cx.bool("record")?;
         self.persist = cx.bool("persist")?;
         let wanted = usize::try_from(cx.int("length")?).unwrap_or(1).max(1);
+        let format = super::format::asked(cx, gpu)?;
         let src = cx.input_as::<Tex>(0);
         let mut length = wanted;
         if let Some(src) = src {
-            let fits = usize::try_from(BUDGET / src.bytes().max(1)).unwrap_or(usize::MAX).max(1);
+            let pixel = u64::from(format.block_copy_size(None).unwrap_or(8));
+            let frame = u64::from(src.width()) * u64::from(src.height()) * pixel;
+            let fits = usize::try_from(BUDGET / frame.max(1)).unwrap_or(usize::MAX).max(1);
             if fits < wanted {
                 cx.warn(format!(
                     "{wanted} frames of {}x{} exceed 2 GiB; keeping {fits}",
@@ -104,10 +123,11 @@ impl Operator for Cache {
             let due = self.tick != Some(tick) || cx.inputs_changed() || self.frames.is_empty();
             self.tick = Some(tick);
             if due && let Some(src) = src {
-                self.take(gpu, src, length)?;
+                self.take(gpu, src, length, format)?;
             }
         }
         self.frames.truncate(length);
+        self.convert(gpu, format)?;
         let Some(last) = self.frames.len().checked_sub(1) else { return Err(waiting(cx)) };
         let index = usize::try_from(cx.int("index")?).unwrap_or(0).min(last);
         let frame = self.frames.get(index).cloned().ok_or_else(|| waiting(cx))?;

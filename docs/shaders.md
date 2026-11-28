@@ -312,8 +312,8 @@ on unchanged, and its state file keeps the 32-bit values.
 
 - **Cost:** twice the memory, 16 bytes a pixel. Each pass writes twice the bytes, which matters
   for large pictures and many passes.
-- **Where it ends:** nodes that read the picture take it at full precision, and so does
-  `tex.cache`. `chan.from_tex` reads it back as half floats. Recordings, Spout, NDI, outputs
+- **Where it ends:** nodes that read the picture take it at full precision. A `tex.cache`
+  keeps it only with its own `format` at 32f. `chan.from_tex` reads it back as half floats. Recordings, Spout, NDI, outputs
   and thumbnails end in 8 or 16 bits anyway. `node.snapshot` computes its stats from the
   32-bit values.
 - **Display:** keep `16f` on the nodes that draw the state for the audience. Only the state
@@ -329,9 +329,19 @@ finer steps than bright ones. The next node still reads linear values. 8 is no u
 simulation state.
 
 **Other nodes.** The built-in single-pass nodes have the same `format` param: `tex.level`,
-`tex.noise`, `tex.composite`, `tex.constant` and the other filters and generators. A format
-other than 16f compiles once in the background. Until it is ready, the node writes the format
-it had before, 16f for a new node.
+`tex.noise`, `tex.composite`, `tex.constant` and the other filters and generators. So do
+`tex.blur`, `tex.erode`, `tex.dilate`, `tex.ramp`, `tex.text` and `tex.layer`. A node with
+several passes keeps 16f between them, and only its output takes the format. A format other
+than 16f compiles once in the background. Until it is ready, the node writes the format it had
+before, 16f for a new node.
+
+**Caches.** `tex.cache` keeps its frames in its own `format`, whatever its input writes. In 8 it
+keeps twice the frames in its 2 GiB. A held 32f simulation state needs 32f on the cache too.
+`tex.time_machine` has its own `precision` param for its frames instead.
+
+**Without the param.** `tex.image_file` keeps the precision of its file: an EXR of 32-bit
+floats stays 32f. `tex.null`, `tex.select`, `tex.switch` and `tex.feedback` pass their input on
+as it is. A switch's crossfade between two inputs is 16f. Renders, simulations, scans, mapping and live inputs keep their own formats.
 
 ## From Shadertoy and GLSL
 

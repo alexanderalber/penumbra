@@ -5,7 +5,7 @@
 //! new size rasterises, the last raster is drawn scaled to it, so dragging `size` follows the
 //! pointer every frame and sharpens a frame later.
 
-use std::sync::{Arc, Once, OnceLock};
+use std::sync::{Arc, LazyLock, Once, OnceLock};
 
 use effectcraft_text::kurbo::{Affine, BezPath, PathEl, Shape};
 use effectcraft_text::{Align, ParagraphStyle, TextStyle};
@@ -76,6 +76,7 @@ pub fn register(types: &mut NodeTypes) -> Result<(), Error> {
             .param(super::width_param().more())
             .param(super::height_param().more())
             .param(super::keep_size())
+            .param(super::format::param(super::format::DOC))
             .output("out", DataKind::Tex),
         || Box::new(Text::default()) as Box<dyn Operator>,
     )
@@ -118,8 +119,10 @@ fn warm_up(gpu: &Gpu) -> Result<(), Error> {
 }
 
 fn pass(gpu: &Gpu) -> Result<Arc<penumbra_gpu::Pass>, Error> {
-    gpu.cached_pass(TEXT, SOURCE, &pass_params())
+    gpu.cached_pass(TEXT, SOURCE, &PASS_PARAMS)
 }
+
+static PASS_PARAMS: LazyLock<Vec<ParamSpec>> = LazyLock::new(pass_params);
 
 /// What a raster depends on.
 #[derive(Clone, PartialEq)]
@@ -142,7 +145,7 @@ struct Raster {
 
 #[derive(Default)]
 struct Text {
-    pass: super::PassCell,
+    pass: super::format::FormatPass,
     slot: AsyncSlot<Arc<Raster>>,
     key: Option<Key>,
     current: Option<Arc<Raster>>,
@@ -196,8 +199,9 @@ impl Operator for Text {
             cx.warn(format!("font `{}` not found; using Inter", cx.text("font")?));
         }
         let (w, h) = (super::side(cx, "width")?, super::side(cx, "height")?);
-        let pass = self.pass.get(gpu, pass)?;
-        let target = self.ring.next(gpu, w, h, "tex.text")?;
+        let format = super::format::asked(cx, gpu)?;
+        let pass = self.pass.get(cx, gpu, TEXT, SOURCE, &PASS_PARAMS, format)?;
+        let target = self.ring.next_in(gpu, w, h, pass.format(), "tex.text")?;
         let anchor = Value::Vec2(raster.anchor);
         let size = cx.float("size")?.clamp(1.0, MAX_SIZE);
         let scale = Value::Float(if raster.size > 0.0 { size / raster.size } else { 1.0 });
@@ -212,7 +216,7 @@ impl Operator for Text {
     }
 
     fn job_status(&self) -> Option<JobStatus> {
-        Some(status(&self.slot))
+        self.pass.job_status().or_else(|| Some(status(&self.slot)))
     }
 }
 

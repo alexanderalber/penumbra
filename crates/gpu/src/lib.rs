@@ -871,6 +871,17 @@ impl Gpu {
         Ok(half)
     }
 
+    /// Compiles the passes [`Gpu::copy`] converts between formats with, so the first conversion
+    /// does not stall the thread that asks for it.
+    pub fn warm_copies(&self) -> Result<(), Error> {
+        for format in FORMATS {
+            if format != FLOAT_FORMAT || self.float_targets() {
+                self.cached_pass_in("format copy", HALF_COPY, &[], format)?;
+            }
+        }
+        Ok(())
+    }
+
     /// Copies `src` into `dst`, which must have the same size. A `src` of another format is
     /// converted on the way by a pass rendering into `dst` (rounded, or clamped to 0..1 for
     /// [`BYTE_FORMAT`]).
