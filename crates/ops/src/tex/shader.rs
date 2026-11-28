@@ -10,7 +10,7 @@ use std::sync::Arc;
 
 use penumbra_core::{Error, ParamSpec};
 use penumbra_gpu::header::{self, Header};
-use penumbra_gpu::{FLOAT_FORMAT, FORMAT, Gpu, Pass, PassInput, Tex, TexRing};
+use penumbra_gpu::{Pass, PassInput, Tex, TexRing, TextureFormat};
 use penumbra_graph::{
     AsyncSlot, CookContext, CookError, Cooked, Data, DataKind, Density, FileWatch, FnNodeType, JobStatus,
     NodeDef, NodeDesc, NodeTypes, Operator,
@@ -67,16 +67,9 @@ pub fn register(types: &mut NodeTypes) -> Result<(), Error> {
                     "While on, the output is in0 as it is and no pass runs, TouchDesigner's Bypass flag. Bind a simulation's pause to it: a step whose in0 is its own last frame then holds the picture and costs nothing. While in0 is unwired the shader runs as usual",
                 ),
         )
-        .param(
-            ParamSpec::choice("format", &["16f", "32f"])
-                .more()
-                .doc("Number format of the output, TouchDesigner's Pixel Format. Use 32f for simulation state that 16f rounds away. 32f takes twice the memory")
-                .choice_doc("16f", "half floats, about 3 decimal digits, like every other picture")
-                .choice_doc(
-                    "32f",
-                    "32-bit floats, about 7 decimal digits, in every pass. A GPU that cannot filter 32-bit floats gets 16f and a warning",
-                ),
-        )
+        .param(super::format::param(
+            "Number format of the output and of every pass, TouchDesigner's Pixel Format. Use 32f for simulation state that 16f rounds away. 32f takes twice the memory of 16f. 8 takes half and clips values to 0 to 1: no use for simulation state",
+        ))
         .input_run_of(
             "in",
             DataKind::Tex,
@@ -104,8 +97,8 @@ struct Shader {
     ring: TexRing,
     /// The passes before the last when `iterations` is above 1.
     middle: TexRing,
-    /// Whether the compile started last renders 32-bit floats.
-    asked: Option<bool>,
+    /// The format of the compile started last.
+    asked: Option<TextureFormat>,
     palettes: crate::palette::Palettes,
 }
 
@@ -125,13 +118,13 @@ impl Operator for Shader {
         }
         let gpu = super::gpu(cx)?;
         let path = cx.resolve_path(cx.text("file")?)?;
-        let float = wants_float(cx, gpu)?;
+        let format = super::format::asked(cx, gpu)?;
         let moved = self.watch.as_ref().is_none_or(|w| w.path() != path);
         // Only a new file name, a change on disk or another format recompiles; params, inputs
         // and time do not. The format is part of the pipeline.
         let changed = self.watch.as_ref().is_some_and(FileWatch::take_changed);
-        if moved || changed || self.asked != Some(float) {
-            self.asked = Some(float);
+        if moved || changed || self.asked != Some(format) {
+            self.asked = Some(format);
             if moved {
                 self.watch = Some(cx.watch_file(&path));
             }
@@ -154,7 +147,6 @@ impl Operator for Shader {
                         FIXED.join(", ")
                     ));
                 }
-                let format = if float { FLOAT_FORMAT } else { FORMAT };
                 let pass = Pass::compile_in(&gpu, &label, &source, &header.params, format).map_err(|e| e.0)?;
                 Ok(Compiled { pass: Arc::new(pass), header })
             }));
@@ -292,17 +284,4 @@ impl Operator for Shader {
         let custom = def.param(desc, "resolution").and_then(|v| v.as_str()) == Some("custom");
         custom || def.inputs.first().is_none_or(Option::is_none)
     }
-}
-
-/// Whether the output is to be 32-bit floats: `format` asks for them and the GPU can do it. A
-/// GPU that cannot filter or render 32-bit floats gets half floats, with a warning on the node.
-fn wants_float(cx: &CookContext<'_>, gpu: &Gpu) -> Result<bool, CookError> {
-    if cx.text("format")? != "32f" {
-        return Ok(false);
-    }
-    if gpu.float_targets() {
-        return Ok(true);
-    }
-    cx.warn("format 32f: this GPU cannot filter or render 32-bit floats, so the node writes 16f");
-    Ok(false)
 }

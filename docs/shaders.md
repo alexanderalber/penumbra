@@ -298,11 +298,11 @@ TouchDesigner runs a Feedback TOP loop once per frame. For several steps it offe
 passes for one shader, or copies of the step network side by side. `repeat` does the second
 without copies.
 
-## Precision: 16f or 32f
+## Precision: 8, 16f or 32f
 
-Every picture between nodes is RGBA in half floats (`16f`): about 3 decimal digits. Between 1
-and 2 the values lie 1/1024 apart. A simulation that keeps its state in a picture loses every
-change smaller than that. A wave equation then slowly loses its energy, and a temperature
+Every picture between nodes is RGBA in half floats (`16f`) by default: about 3 decimal
+digits. Between 1 and 2 the values lie 1/1024 apart. A simulation that keeps its state in a
+picture loses every change smaller than that. A wave equation then slowly loses its energy, and a temperature
 resting near 1 stops cooling.
 
 **`format` 32f.** Set the node's `format` (under "more"; TouchDesigner calls it Pixel Format)
@@ -320,6 +320,18 @@ on unchanged, and its state file keeps the 32-bit values.
   needs 32f.
 - **Fallback:** a GPU that cannot filter or render 32-bit floats gets `16f`, with a warning on
   the node. Most desktop and laptop GPUs can.
+
+**`format` 8.** 8 bits per channel take half the memory of 16f, 4 bytes a pixel. Use it for
+large pictures that stay between black and white: a background, a mask, a still layer. Values
+below 0 and above 1 are clipped. Brighter than white, negative values and data such as
+positions or displacement maps get lost. The values are stored sRGB-encoded, so dark tones keep
+finer steps than bright ones. The next node still reads linear values. 8 is no use for
+simulation state.
+
+**Other nodes.** The built-in single-pass nodes have the same `format` param: `tex.level`,
+`tex.noise`, `tex.composite`, `tex.constant` and the other filters and generators. A format
+other than 16f compiles once in the background. Until it is ready, the node writes the format
+it had before, 16f for a new node.
 
 ## From Shadertoy and GLSL
 
