@@ -229,6 +229,7 @@ pub const TAGS: &[(&str, &[&str])] = &[
     ("light.ambient", &["ambient light"]),
     ("light.environment", &["environment light"]),
     ("light.projector", &["projection mapping", "projector light"]),
+    ("mat.shader", &["glsl mat", "glsl", "material shader", "vertex shader", "custom"]),
     ("physics.bodies", &["actor", "simulation", "collision shape", "physics material"]),
     ("physics.field", &["force comp", "force", "wind", "attractor", "vortex", "impulse force", "simulation"]),
     (

@@ -3453,3 +3453,64 @@ fn a_wire_from_a_second_shader_output_survives_save_and_open() {
     assert_eq!(info["inputs"][1]["from"], "/a:out1", "{info}");
     assert_eq!(names("/a"), ["out", "out1"]);
 }
+
+/// A `mat.shader` keeps its file and the values of its file's params through save and open,
+/// and draws with its program again after.
+#[test]
+fn a_material_shader_survives_save_and_open() {
+    let f = Fixture::new("mat-shader");
+    let Some(gpu) = warp() else { return };
+    f.engine.attach_gpu(gpu).unwrap();
+    std::fs::write(
+        f.engine.session().dir().join("tint.wgsl"),
+        "// @param tint color = [1, 0, 0, 1]
+fn pn_surface(s: PnSurfaceIn) -> PnSurface {
+    var o = pn_material(s);
+    o.color = vec4f(params.tint.rgb, 1.0);
+    o.lighting = PN_UNLIT;
+    return o;
+}
+",
+    )
+    .unwrap();
+    for (path, kind, params) in [
+        ("/box", "geo.primitive", json!({})),
+        ("/look", "mat.shader", json!({"file": "tint.wgsl", "color": [0, 0, 1, 1], "tint": [0, 1, 0, 1]})),
+        ("/on", "geo.assign_material", json!({})),
+        ("/cam", "view.camera", json!({})),
+        ("/r", "tex.render", json!({"width": 64, "height": 48})),
+    ] {
+        f.call("node.create", json!({"path": path, "kind": kind, "params": params}));
+    }
+    for (from, to, input) in [("/box", "/on", 0), ("/look", "/on", 1), ("/on", "/r", 0), ("/cam", "/r", 3)] {
+        f.call("node.connect", json!({"from": from, "to": to, "input": input}));
+    }
+    // The program's green, not the plain blue it draws while compiling.
+    let green = |f: &Fixture| {
+        let deadline = Instant::now() + Duration::from_secs(60);
+        loop {
+            let r = f.call("node.snapshot", json!({"path": "/r"}));
+            let max = r["stats"]["max"].as_array().cloned().unwrap_or_default();
+            let at = |k: usize| max.get(k).and_then(Json::as_f64).unwrap_or(0.0);
+            if at(1) > 0.9 && at(2) < 0.1 {
+                return;
+            }
+            assert!(Instant::now() < deadline, "{r}");
+            std::thread::sleep(Duration::from_millis(50));
+        }
+    };
+    green(&f);
+    f.call("project.save", json!({}));
+    assert!(f.file().contains(r#""tint": "#), "{}", f.file());
+
+    let first = f.engine.session().file().to_path_buf();
+    let other = ScratchDir::unborn("engine-mat-shader-b");
+    f.call("project.new", json!({"dir": other.path()}));
+    let dir = first.parent().unwrap().to_path_buf();
+    f.call("project.open", json!({"dir": dir}));
+    green(&f);
+    let info = f.call("node.info", json!({"path": "/look"}));
+    assert_eq!(info["instance_params"][0]["name"], "tint", "{info}");
+    let problems = f.call("node.list", json!({"problems": true}));
+    assert_eq!(problems["nodes"].as_array().map_or(0, Vec::len), 0, "{problems}");
+}

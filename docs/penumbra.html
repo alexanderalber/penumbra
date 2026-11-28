@@ -2659,6 +2659,56 @@ fn main(@builtin(global_invocation_id) id: vec3u) {
 <p><strong>Other nodes.</strong> The built-in single-pass nodes have the same <code>format</code> param: <a class="ref" href="#tex.level"><code>tex.level</code></a>, <a class="ref" href="#tex.noise"><code>tex.noise</code></a>, <a class="ref" href="#tex.composite"><code>tex.composite</code></a>, <a class="ref" href="#tex.constant"><code>tex.constant</code></a> and the other filters and generators. So do <a class="ref" href="#tex.blur"><code>tex.blur</code></a>, <a class="ref" href="#tex.erode"><code>tex.erode</code></a>, <a class="ref" href="#tex.dilate"><code>tex.dilate</code></a>, <a class="ref" href="#tex.ramp"><code>tex.ramp</code></a>, <a class="ref" href="#tex.text"><code>tex.text</code></a> and <a class="ref" href="#tex.layer"><code>tex.layer</code></a>. A node with several passes keeps 16f between them, and only its output takes the format. A format other than 16f compiles once in the background. Until it is ready, the node writes the format it had before, 16f for a new node.</p>
 <p><strong>Caches.</strong> <a class="ref" href="#tex.cache"><code>tex.cache</code></a> keeps its frames in its own <code>format</code>, whatever its input writes. In 8 it keeps twice the frames in its 2 GiB. A held 32f simulation state needs 32f on the cache too. <a class="ref" href="#tex.time_machine"><code>tex.time_machine</code></a> has its own <code>precision</code> param for its frames instead.</p>
 <p><strong>Without the param.</strong> <a class="ref" href="#tex.image_file"><code>tex.image_file</code></a> keeps the precision of its file: an EXR of 32-bit floats stays 32f. <a class="ref" href="#tex.null"><code>tex.null</code></a>, <a class="ref" href="#tex.select"><code>tex.select</code></a>, <a class="ref" href="#tex.switch"><code>tex.switch</code></a> and <a class="ref" href="#tex.feedback"><code>tex.feedback</code></a> pass their input on as it is. A switch's crossfade between two inputs is 16f. Renders, simulations, scans, mapping and live inputs keep their own formats.</p>
+<h3 id="shaders-material-shaders">Material shaders</h3>
+<p><a class="ref" href="#mat.shader"><code>mat.shader</code></a> is a material whose look comes from a WGSL file, TouchDesigner's GLSL MAT. Put it on geometry with <a class="ref" href="#geo.assign_material"><code>geo.assign_material</code></a>, as any <code>mat</code> node. It reloads when saved and keeps the last good version running, as <a class="ref" href="#tex.shader"><code>tex.shader</code></a> does. This file raises a sphere's surface with noise and colours it by height, <code>bumps.wgsl</code>:</p>
+<pre><code class="lang-wgsl">// @param height float = 0.15 0..1
+// @param low color = [0.1, 0.2, 0.8, 1]
+// @param high color = [1, 0.85, 0.3, 1]
+fn pn_vertex(v: PnModelVertex) -&gt; PnModelVertex {
+    var o = v;
+    o.position += v.normal * params.height * pn_noise(v.position * 3.0, 0u);
+    return o;
+}
+fn pn_surface(s: PnSurfaceIn) -&gt; PnSurface {
+    var o = pn_material(s);
+    let t = clamp(0.5 + s.position.z, 0.0, 1.0);
+    o.color = vec4f(mix(params.low.rgb, params.high.rgb, t), 1.0);
+    return o;
+}
+</code></pre>
+<p><strong>The hooks.</strong> The file defines one of them or both. <code>pn_vertex</code> moves a vertex in the model's own space, before the geometry is placed and before copies (instances) are placed. <code>pn_surface</code> says how the surface looks at a pixel. Without either hook the node draws as its own params say.</p>
+<pre><code class="lang-wgsl">struct PnModelVertex { position: vec3f, normal: vec3f, uv: vec2f, instance: u32 }
+struct PnSurfaceIn {
+    uv: vec2f, position: vec3f,  // position in the world, metres, z up
+    normal: vec3f,               // unit, turned towards the viewer
+    view: vec3f,                 // unit, from the surface to the viewer
+    texture: vec4f,              // the texture input there, white without one
+    part: u32,
+}
+struct PnSurface {
+    color: vec4f,      // linear, premultiplied; alpha below 1 is see-through, 0 cuts the surface out
+    lighting: u32,     // PN_UNLIT, PN_PHONG or PN_PBR
+    normal: vec3f,     // the normal the lights see, in the world
+    emit: vec3f, specular: vec3f, shininess: f32, metallic: f32, roughness: f32,
+}
+</code></pre>
+<p><code>pn_material(s)</code> returns the surface the node's own params make: <code>color</code> times the texture, <code>lighting</code>, <code>specular</code> and the rest. Start from it and change what you need.</p>
+<p><strong>What else the file can use.</strong> <code>params.&lt;name&gt;</code> for every <code>// @param</code> line, <code>pn_time.seconds</code> and <code>pn_time.frame</code>, <code>pn_noise</code> and <code>pn_hash</code> as in the prelude above. Pictures wired to the inputs <code>pic0</code> to <code>pic3</code>: <code>textureSample(pic0, pn_repeat, s.uv)</code> in <code>pn_surface</code>, <code>textureSampleLevel(pic0, pn_clamp, v.uv, 0.0)</code> in <code>pn_vertex</code>. An unwired picture reads as white. A file that reads <code>pn_time</code> cooks every frame.</p>
+<p><strong>What follows by itself.</strong> Shadows fall from the moved shape and leave out what alpha cuts away. Copies from <a class="ref" href="#geo.instance"><code>geo.instance</code></a> or <a class="ref" href="#geo.tex_instance"><code>geo.tex_instance</code></a> each run the hooks; <code>v.instance</code> is the copy's number. The render's <code>data</code> output shows the moved shape and its distances.</p>
+<p><strong>Limits.</strong></p>
+<ul>
+<li>Lines drawn as ribbons (<a class="ref" href="#geo.from_pts"><code>geo.from_pts</code></a>) skip <code>pn_vertex</code>.
+</li>
+<li>The params take at most 256 bytes: 16 <code>vec4f</code>. Palette params are refused.
+</li>
+<li><code>// @dispatch</code> is refused: there is no compute <code>main</code>.
+</li>
+<li>The first compile takes a moment, up to seconds on Direct3D. Until then the geometry shows the node's own material, plainly. A render with <code>cull</code> on, with wireframes beside it, or without <code>antialias</code> needs further pipelines. They build in the background when first used, and the plain material stands in until they are ready.
+</li>
+<li>The node's own params cannot be names of <code>// @param</code> lines: <code>file</code>, <code>color</code>, <code>lighting</code>, <code>specular</code>, <code>shininess</code>, <code>metallic</code>, <code>roughness</code>, <code>emit</code>.
+</li>
+</ul>
+<p>A file that never compiled fails the node. Line numbers in the message count the lines of your file.</p>
 <h3 id="shaders-from-shadertoy-and-glsl">From Shadertoy and GLSL</h3>
 <p>A Shadertoy shader ports line by line. Shadertoy's template for a new shader, and the same in penumbra:</p>
 <pre><code class="lang-glsl">void mainImage(out vec4 fragColor, in vec2 fragCoord) {
@@ -4608,7 +4658,7 @@ claude mcp add penumbra -- C:\penumbra\penumbra-cli.exe --port 9881 mcp
 <tr><td><code>format</code></td><td>8 | 16f | 32f</td><td><code>&quot;16f&quot;</code></td><td></td><td>Number format of every output and of every pass, TouchDesigner's Pixel Format. Use 32f for simulation state that 16f rounds away. 32f takes twice the memory of 16f. 8 takes half and clips values to 0 to 1: no use for simulation state. All outputs share the format: 4 outputs fit in 8 or 16f, 2 in 32f<ul><li><code>8</code>: 8 bits per channel, sRGB-encoded so dark tones keep fine steps. Values below 0 and above 1 are clipped: brighter than white, negative values and data such as positions or displacement maps get lost</li><li><code>16f</code>: half floats, about 3 decimal digits, like every other picture</li><li><code>32f</code>: 32-bit floats, about 7 decimal digits. A GPU that cannot filter 32-bit floats gets 16f and a warning</li></ul></td></tr>
 </tbody>
 </table>
-<p class="mentions">Mentioned in: <a href="#scanning-5-faces-and-objects-scanscene">Scanning › 5. Faces and objects: scan.scene</a>, <a href="#shaders">Shaders</a>, <a href="#shaders-a-program-over-points-ptsshader">Shaders › A program over points (pts.shader)</a>, <a href="#shaders-several-steps-per-frame">Shaders › Several steps per frame</a>, <a href="#shaders-from-shadertoy-and-glsl">Shaders › From Shadertoy and GLSL</a>, <a href="#shaders-from-a-snippet-to-a-loop-that-moves-with-the-music">Shaders › From a snippet to a loop that moves with the music</a></p>
+<p class="mentions">Mentioned in: <a href="#scanning-5-faces-and-objects-scanscene">Scanning › 5. Faces and objects: scan.scene</a>, <a href="#shaders">Shaders</a>, <a href="#shaders-a-program-over-points-ptsshader">Shaders › A program over points (pts.shader)</a>, <a href="#shaders-several-steps-per-frame">Shaders › Several steps per frame</a>, <a href="#shaders-material-shaders">Shaders › Material shaders</a>, <a href="#shaders-from-shadertoy-and-glsl">Shaders › From Shadertoy and GLSL</a>, <a href="#shaders-from-a-snippet-to-a-loop-that-moves-with-the-music">Shaders › From a snippet to a loop that moves with the music</a></p>
 </div></details>
 <details class="entry node" id="tex.shape_content"><summary><code class="name">tex.shape_content</code><span class="sum">Animates the shapes of a tex.shapes one by one: pulses, light running along the outlines, ripples</span></summary>
 <div class="body">
@@ -6951,7 +7001,7 @@ claude mcp add penumbra -- C:\penumbra\penumbra-cli.exe --port 9881 mcp
 <ul>
 <li><code>out</code> <span class="kind">geo</span></li>
 </ul>
-<p class="mentions">Mentioned in: <a href="#concepts-nodes-families-and-data-kinds">Concepts › Nodes, families and data kinds</a>, <a href="#points-points-on-screen">Points › Points on screen</a>, <a href="#scripts-pictures-and-meshes">Scripts › Pictures and meshes</a></p>
+<p class="mentions">Mentioned in: <a href="#concepts-nodes-families-and-data-kinds">Concepts › Nodes, families and data kinds</a>, <a href="#points-points-on-screen">Points › Points on screen</a>, <a href="#shaders-material-shaders">Shaders › Material shaders</a>, <a href="#scripts-pictures-and-meshes">Scripts › Pictures and meshes</a></p>
 </div></details>
 <details class="entry node" id="geo.file"><summary><code class="name">geo.file</code><span class="sum">A 3D model from a file (OBJ, STL, glTF/GLB, FBX) with its parts; updates when the file changes. An animated FBX plays: parts move with their models, skinned characters bend with their bones</span></summary>
 <div class="body">
@@ -7009,7 +7059,7 @@ claude mcp add penumbra -- C:\penumbra\penumbra-cli.exe --port 9881 mcp
 <tr><td><code>orient</code></td><td>none | normal</td><td><code>&quot;none&quot;</code></td><td></td><td>copies: how each copy is turned<ul><li><code>none</code>: every copy keeps the model's own turn</li><li><code>normal</code>: each copy turns its +y to the point's <code>normal</code>, keeping +z up as far as it can</li></ul></td></tr>
 </tbody>
 </table>
-<p class="mentions">Mentioned in: <a href="#concepts-nodes-families-and-data-kinds">Concepts › Nodes, families and data kinds</a>, <a href="#points-what-a-pts-value-is">Points › What a pts value is</a>, <a href="#points-points-on-screen">Points › Points on screen</a>, <a href="#points-if-you-know-touchdesigner">Points › If you know TouchDesigner</a>, <a href="#points-particles">Points › Particles</a>, <a href="#points-soft-glowing-particles">Points › Soft, glowing particles</a>, <a href="#points-trails">Points › Trails</a>, <a href="#points-even-and-smooth-lines">Points › Even and smooth lines</a>, <a href="#points-lines-between-near-points-plexus">Points › Lines between near points (plexus)</a>, <a href="#points-a-picture-as-points">Points › A picture as points</a></p>
+<p class="mentions">Mentioned in: <a href="#concepts-nodes-families-and-data-kinds">Concepts › Nodes, families and data kinds</a>, <a href="#points-what-a-pts-value-is">Points › What a pts value is</a>, <a href="#points-points-on-screen">Points › Points on screen</a>, <a href="#points-if-you-know-touchdesigner">Points › If you know TouchDesigner</a>, <a href="#points-particles">Points › Particles</a>, <a href="#points-soft-glowing-particles">Points › Soft, glowing particles</a>, <a href="#points-trails">Points › Trails</a>, <a href="#points-even-and-smooth-lines">Points › Even and smooth lines</a>, <a href="#points-lines-between-near-points-plexus">Points › Lines between near points (plexus)</a>, <a href="#points-a-picture-as-points">Points › A picture as points</a>, <a href="#shaders-material-shaders">Shaders › Material shaders</a></p>
 </div></details>
 <details class="entry node" id="geo.instance"><summary><code class="name">geo.instance</code><span class="sum">Many copies of a model, each placed by a row of a table: a grid, a ring, a crowd of objects</span></summary>
 <div class="body">
@@ -7023,7 +7073,7 @@ claude mcp add penumbra -- C:\penumbra\penumbra-cli.exe --port 9881 mcp
 <ul>
 <li><code>out</code> <span class="kind">geo</span>: The copies; part ids continue from copy to copy</li>
 </ul>
-<p class="mentions">Mentioned in: <a href="#concepts-nodes-families-and-data-kinds">Concepts › Nodes, families and data kinds</a></p>
+<p class="mentions">Mentioned in: <a href="#concepts-nodes-families-and-data-kinds">Concepts › Nodes, families and data kinds</a>, <a href="#shaders-material-shaders">Shaders › Material shaders</a></p>
 </div></details>
 <details class="entry node" id="geo.merge"><summary><code class="name">geo.merge</code><span class="sum">Combines several pieces of geometry into one, to render them together</span></summary>
 <div class="body">
@@ -7113,7 +7163,7 @@ claude mcp add penumbra -- C:\penumbra\penumbra-cli.exe --port 9881 mcp
 <p>For a few copies placed by numbers (a table of positions), <a class="ref" href="#geo.instance"><code>geo.instance</code></a> is the simpler node.</p>
 <p>To add points into a picture instead (a trail that particles leave, a count per pixel), <a class="ref" href="#tex.scatter"><code>tex.scatter</code></a> is simpler: no camera, no material, exact sums.</p>
 </div>
-<p class="mentions">Mentioned in: <a href="#concepts-nodes-families-and-data-kinds">Concepts › Nodes, families and data kinds</a></p>
+<p class="mentions">Mentioned in: <a href="#concepts-nodes-families-and-data-kinds">Concepts › Nodes, families and data kinds</a>, <a href="#shaders-material-shaders">Shaders › Material shaders</a></p>
 </div></details>
 <details class="entry node" id="geo.text"><summary><code class="name">geo.text</code><span class="sum">Text as solid 3D letters: front, back and sides, with the holes in letters open. Upright, facing -y, centred on the origin</span></summary>
 <div class="body">
@@ -7199,7 +7249,7 @@ claude mcp add penumbra -- C:\penumbra\penumbra-cli.exe --port 9881 mcp
 </div>
 <div class="group" id="family-mat">
 <h3>mat</h3>
-<p class="kinds"><a href="#mat.constant">mat.constant</a> <a href="#mat.null">mat.null</a> <a href="#mat.occluder">mat.occluder</a> <a href="#mat.pbr">mat.pbr</a> <a href="#mat.phong">mat.phong</a> <a href="#mat.wireframe">mat.wireframe</a></p>
+<p class="kinds"><a href="#mat.constant">mat.constant</a> <a href="#mat.null">mat.null</a> <a href="#mat.occluder">mat.occluder</a> <a href="#mat.pbr">mat.pbr</a> <a href="#mat.phong">mat.phong</a> <a href="#mat.shader">mat.shader</a> <a href="#mat.wireframe">mat.wireframe</a></p>
 <details class="entry node" id="mat.constant"><summary><code class="name">mat.constant</code><span class="sum">A surface in its colour as it is, unaffected by light: the usual choice for projection content</span></summary>
 <div class="body">
 <p>A surface in its colour as it is, unaffected by light: the usual choice for projection content</p>
@@ -7299,6 +7349,36 @@ claude mcp add penumbra -- C:\penumbra\penumbra-cli.exe --port 9881 mcp
 <tr><td><code>emit</code></td><td>colour</td><td><code>[0, 0, 0, 1]</code></td><td></td><td>Light the surface gives off by itself; alpha is unused</td></tr>
 </tbody>
 </table>
+</div></details>
+<details class="entry node" id="mat.shader"><summary><code class="name">mat.shader</code><span class="sum">A material of your own, written in WGSL in a file: pn_vertex moves the vertices, pn_surface colours the surface. Reloads when saved; its <code>// @param</code> lines become params. Shadows, copies and the data output follow</span></summary>
+<div class="body">
+<p>A material of your own, written in WGSL in a file: pn_vertex moves the vertices, pn_surface colours the surface. Reloads when saved; its <code>// @param</code> lines become params. Shadows, copies and the data output follow</p>
+<p class="note">Declares further params per node, from its file or code.</p>
+<h4>Inputs</h4>
+<ul>
+<li><code>texture</code> <span class="kind">tex</span>: A picture the colour is multiplied by; pn_surface reads it as s.texture</li>
+<li><code>pic0 .. pic3</code> <span class="kind">tex</span>: Pictures the shader samples as pic0 to pic3: textureSample(pic0, pn_repeat, s.uv) in pn_surface, textureSampleLevel in pn_vertex. An unwired one reads as white. An input the shader reads stays shown while nothing is wired there Any number, up to 4: each one wired adds a free slot below it.</li>
+</ul>
+<h4>Outputs</h4>
+<ul>
+<li><code>out</code> <span class="kind">mat</span></li>
+</ul>
+<h4>Params</h4>
+<table class="params">
+<thead><tr><th>param</th><th>type</th><th>default</th><th>range</th><th>meaning</th></tr></thead>
+<tbody>
+<tr><td><code>file</code></td><td>file (wgsl)</td><td></td><td></td><td>The WGSL file, relative to the project directory; saving it reloads the node. It defines <code>fn pn_vertex(v: PnModelVertex) -&gt; PnModelVertex</code>, <code>fn pn_surface(s: PnSurfaceIn) -&gt; PnSurface</code>, or both</td></tr>
+<tr><td><code>color</code></td><td>colour</td><td><code>[1, 1, 1, 1]</code></td><td></td><td>Linear RGBA, straight alpha, times the texture input: the colour pn_material(s) starts from. The geometry shows it plainly until the shader has compiled</td></tr>
+<tr><td><code>lighting</code></td><td>unlit | phong | pbr</td><td><code>&quot;unlit&quot;</code></td><td></td><td>How pn_material(s) answers the lights; pn_surface may set another in its result's <code>lighting</code><ul><li><code>unlit</code>: the colour as it is, as mat.constant</li><li><code>phong</code>: a shiny highlight, as mat.phong; black without lights</li><li><code>pbr</code>: metal or plastic, rough or glossy, as mat.pbr; black without lights</li></ul></td></tr>
+<tr class="section"><th colspan="5">more</th></tr>
+<tr><td><code>specular</code></td><td>colour</td><td><code>[0.5, 0.5, 0.5, 1]</code></td><td></td><td>The highlight's colour with lighting phong; alpha is unused</td></tr>
+<tr><td><code>shininess</code></td><td>float</td><td><code>32</code></td><td>1 to 512 (soft, held within 1 to 4096)</td><td>With lighting phong: higher gives a smaller, sharper highlight</td></tr>
+<tr><td><code>metallic</code></td><td>float</td><td><code>0</code></td><td>0 to 1</td><td>With lighting pbr: 0 plastic, paint, glass; 1 metal, whose colour tints its reflections</td></tr>
+<tr><td><code>roughness</code></td><td>float</td><td><code>0.5</code></td><td>0 to 1</td><td>With lighting pbr: 0 a mirror, 1 matte</td></tr>
+<tr><td><code>emit</code></td><td>colour</td><td><code>[0, 0, 0, 1]</code></td><td></td><td>Light the surface gives off by itself; alpha is unused</td></tr>
+</tbody>
+</table>
+<p class="mentions">Mentioned in: <a href="#shaders-material-shaders">Shaders › Material shaders</a></p>
 </div></details>
 <details class="entry node" id="mat.wireframe"><summary><code class="name">mat.wireframe</code><span class="sum">Draws the edges of geometry as lines, the faces open, filled or hidden: a technical or retro look</span></summary>
 <div class="body">

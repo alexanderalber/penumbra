@@ -605,6 +605,22 @@ fn main() {
 ",
     )
     .unwrap();
+    std::fs::write(
+        dir.join("wobble.wgsl"),
+        "// @param lift float = 0.1
+fn pn_vertex(v: PnModelVertex) -> PnModelVertex {
+    var o = v;
+    o.position.z += params.lift * pn_noise(v.position * 3.0 + pn_time.seconds, 0u);
+    return o;
+}
+fn pn_surface(s: PnSurfaceIn) -> PnSurface {
+    var o = pn_material(s);
+    o.color = vec4f(o.color.rgb * textureSample(pic0, pn_repeat, s.uv).rgb, o.color.a);
+    return o;
+}
+",
+    )
+    .unwrap();
     let types = builtin_types().unwrap();
     let mut ops = vec![
         create("/feed", "tex.constant", &size()),
@@ -683,6 +699,7 @@ fn main() {
             "tex.face_content" => params.push(("face", "1".into())),
             "tex.shader" => params.push(("file", "rings.wgsl".into())),
             "pts.shader" => params.push(("file", "lift.wgsl".into())),
+            "mat.shader" => params.push(("file", "wobble.wgsl".into())),
             "pts.file" => params.push(("file", "cloud.xyz".into())),
             "tex.video_file" => params.push(("file", "bars.mp4".into())),
             "audio.file" => params.push(("file", "tone.wav".into())),
@@ -2926,6 +2943,7 @@ mod formats;
 mod geo;
 mod layers;
 mod liquid;
+mod mat_shader;
 mod mesh_out;
 mod palettes;
 mod pts;

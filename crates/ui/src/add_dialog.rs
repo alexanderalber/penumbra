@@ -1530,6 +1530,8 @@ mod tests {
             ("line mat", "geo.from_pts"),
             ("point sprite mat", "geo.from_pts"),
             ("glsl pop", "pts.shader"),
+            ("glsl mat", "mat.shader"),
+            ("material shader", "mat.shader"),
             ("top to pop", "pts.from_tex"),
             ("pop to top", "tex.from_pts"),
             ("sop to pop", "pts.from_geo"),

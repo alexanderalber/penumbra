@@ -434,6 +434,80 @@ keeps twice the frames in its 2 GiB. A held 32f simulation state needs 32f on th
 floats stays 32f. `tex.null`, `tex.select`, `tex.switch` and `tex.feedback` pass their input on
 as it is. A switch's crossfade between two inputs is 16f. Renders, simulations, scans, mapping and live inputs keep their own formats.
 
+## Material shaders
+
+`mat.shader` is a material whose look comes from a WGSL file, TouchDesigner's GLSL MAT. Put it
+on geometry with `geo.assign_material`, as any `mat` node. It reloads when saved and keeps the
+last good version running, as `tex.shader` does. This file raises a sphere's surface with noise
+and colours it by height, `bumps.wgsl`:
+
+```wgsl
+// @param height float = 0.15 0..1
+// @param low color = [0.1, 0.2, 0.8, 1]
+// @param high color = [1, 0.85, 0.3, 1]
+fn pn_vertex(v: PnModelVertex) -> PnModelVertex {
+    var o = v;
+    o.position += v.normal * params.height * pn_noise(v.position * 3.0, 0u);
+    return o;
+}
+fn pn_surface(s: PnSurfaceIn) -> PnSurface {
+    var o = pn_material(s);
+    let t = clamp(0.5 + s.position.z, 0.0, 1.0);
+    o.color = vec4f(mix(params.low.rgb, params.high.rgb, t), 1.0);
+    return o;
+}
+```
+
+**The hooks.** The file defines one of them or both. `pn_vertex` moves a vertex in the model's
+own space, before the geometry is placed and before copies (instances) are placed.
+`pn_surface` says how the surface looks at a pixel. Without either hook the node draws as its
+own params say.
+
+```wgsl
+struct PnModelVertex { position: vec3f, normal: vec3f, uv: vec2f, instance: u32 }
+struct PnSurfaceIn {
+    uv: vec2f, position: vec3f,  // position in the world, metres, z up
+    normal: vec3f,               // unit, turned towards the viewer
+    view: vec3f,                 // unit, from the surface to the viewer
+    texture: vec4f,              // the texture input there, white without one
+    part: u32,
+}
+struct PnSurface {
+    color: vec4f,      // linear, premultiplied; alpha below 1 is see-through, 0 cuts the surface out
+    lighting: u32,     // PN_UNLIT, PN_PHONG or PN_PBR
+    normal: vec3f,     // the normal the lights see, in the world
+    emit: vec3f, specular: vec3f, shininess: f32, metallic: f32, roughness: f32,
+}
+```
+
+`pn_material(s)` returns the surface the node's own params make: `color` times the texture,
+`lighting`, `specular` and the rest. Start from it and change what you need.
+
+**What else the file can use.** `params.<name>` for every `// @param` line, `pn_time.seconds`
+and `pn_time.frame`, `pn_noise` and `pn_hash` as in the prelude above. Pictures wired to the
+inputs `pic0` to `pic3`: `textureSample(pic0, pn_repeat, s.uv)` in `pn_surface`,
+`textureSampleLevel(pic0, pn_clamp, v.uv, 0.0)` in `pn_vertex`. An unwired picture reads as
+white. A file that reads `pn_time` cooks every frame.
+
+**What follows by itself.** Shadows fall from the moved shape and leave out what alpha cuts
+away. Copies from `geo.instance` or `geo.tex_instance` each run the hooks; `v.instance` is the
+copy's number. The render's `data` output shows the moved shape and its distances.
+
+**Limits.**
+
+- Lines drawn as ribbons (`geo.from_pts`) skip `pn_vertex`.
+- The params take at most 256 bytes: 16 `vec4f`. Palette params are refused.
+- `// @dispatch` is refused: there is no compute `main`.
+- The first compile takes a moment, up to seconds on Direct3D. Until then the geometry shows
+  the node's own material, plainly. A render with `cull` on, with wireframes beside it, or
+  without `antialias` needs further pipelines. They build in the background when first used,
+  and the plain material stands in until they are ready.
+- The node's own params cannot be names of `// @param` lines: `file`, `color`, `lighting`,
+  `specular`, `shininess`, `metallic`, `roughness`, `emit`.
+
+A file that never compiled fails the node. Line numbers in the message count the lines of your
+file.
+
 ## From Shadertoy and GLSL
 
 A Shadertoy shader ports line by line. Shadertoy's template for a new shader, and the same in
