@@ -663,6 +663,11 @@ pub struct Material {
     /// An occluder's black cover only: how much of the black shows, 0 to 1. Below 1 the picture
     /// under the render shows through; the occluder still hides what is behind it.
     pub opacity: f32,
+    /// A material program: WGSL hooks that move the vertices and say how the surface looks
+    /// ([`crate::render::program`]). `None`: the shading above. With a program the fields above
+    /// are what `pn_material` starts from, and how the material draws until the program has
+    /// every pipeline a render needs.
+    pub program: Option<crate::render::ProgramUse>,
 }
 
 impl Material {
@@ -681,6 +686,7 @@ impl Material {
             shadows: true,
             cover: false,
             opacity: 1.0,
+            program: None,
         }
     }
 }
