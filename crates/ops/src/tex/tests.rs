@@ -2922,6 +2922,7 @@ fn resolution_analysis_walks_back_from_the_projectors() {
 mod audio_spectrum;
 mod bodies;
 mod fluid;
+mod formats;
 mod geo;
 mod layers;
 mod liquid;

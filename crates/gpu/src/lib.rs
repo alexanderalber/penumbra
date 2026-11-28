@@ -72,6 +72,9 @@ pub use timing::{GpuSpent, GpuTimes, TimingState};
 pub use vram::Vram;
 pub use yuv::{MappedPlanes, PlaneLayout, YuvReader};
 
+/// The type of [`FORMAT`] and its siblings, for crates that keep a format without using wgpu.
+pub use wgpu::TextureFormat;
+
 /// The format of the textures flowing between nodes, unless a node asked for [`FLOAT_FORMAT`]
 /// or [`BYTE_FORMAT`].
 pub const FORMAT: wgpu::TextureFormat = wgpu::TextureFormat::Rgba16Float;

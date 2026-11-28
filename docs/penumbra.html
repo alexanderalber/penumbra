@@ -2577,8 +2577,8 @@ fn main() {
 </li>
 </ul>
 <p>TouchDesigner runs a Feedback TOP loop once per frame. For several steps it offers a GLSL TOP's passes for one shader, or copies of the step network side by side. <code>repeat</code> does the second without copies.</p>
-<h3 id="shaders-precision-16f-or-32f">Precision: 16f or 32f</h3>
-<p>Every picture between nodes is RGBA in half floats (<code>16f</code>): about 3 decimal digits. Between 1 and 2 the values lie 1/1024 apart. A simulation that keeps its state in a picture loses every change smaller than that. A wave equation then slowly loses its energy, and a temperature resting near 1 stops cooling.</p>
+<h3 id="shaders-precision-8-16f-or-32f">Precision: 8, 16f or 32f</h3>
+<p>Every picture between nodes is RGBA in half floats (<code>16f</code>) by default: about 3 decimal digits. Between 1 and 2 the values lie 1/1024 apart. A simulation that keeps its state in a picture loses every change smaller than that. A wave equation then slowly loses its energy, and a temperature resting near 1 stops cooling.</p>
 <p><strong><code>format</code> 32f.</strong> Set the node's <code>format</code> (under &quot;more&quot;; TouchDesigner calls it Pixel Format) to <code>32f</code> on the node that writes the state. Its output is then 32-bit floats: about 7 decimal digits. With <code>iterations</code> above 1, every pass is 32f. A <a class="ref" href="#tex.feedback"><code>tex.feedback</code></a> passes the 32f picture on unchanged, and its state file keeps the 32-bit values.</p>
 <ul>
 <li><strong>Cost:</strong> twice the memory, 16 bytes a pixel. Each pass writes twice the bytes, which matters for large pictures and many passes.
@@ -2590,6 +2590,8 @@ fn main() {
 <li><strong>Fallback:</strong> a GPU that cannot filter or render 32-bit floats gets <code>16f</code>, with a warning on the node. Most desktop and laptop GPUs can.
 </li>
 </ul>
+<p><strong><code>format</code> 8.</strong> 8 bits per channel take half the memory of 16f, 4 bytes a pixel. Use it for large pictures that stay between black and white: a background, a mask, a still layer. Values below 0 and above 1 are clipped. Brighter than white, negative values and data such as positions or displacement maps get lost. The values are stored sRGB-encoded, so dark tones keep finer steps than bright ones. The next node still reads linear values. 8 is no use for simulation state.</p>
+<p><strong>Other nodes.</strong> The built-in single-pass nodes have the same <code>format</code> param: <a class="ref" href="#tex.level"><code>tex.level</code></a>, <a class="ref" href="#tex.noise"><code>tex.noise</code></a>, <a class="ref" href="#tex.composite"><code>tex.composite</code></a>, <a class="ref" href="#tex.constant"><code>tex.constant</code></a> and the other filters and generators. A format other than 16f compiles once in the background. Until it is ready, the node writes the format it had before, 16f for a new node.</p>
 <h3 id="shaders-from-shadertoy-and-glsl">From Shadertoy and GLSL</h3>
 <p>A Shadertoy shader ports line by line. Shadertoy's template for a new shader, and the same in penumbra:</p>
 <pre><code class="lang-glsl">void mainImage(out vec4 fragColor, in vec2 fragCoord) {
@@ -2993,7 +2995,7 @@ claude mcp add penumbra -- C:\penumbra\penumbra-cli.exe --port 9881 mcp
 <tr><td><code>persist</code></td><td>bool</td><td><code>true</code></td><td></td><td>While not recording, keep the held frames in the state snapshots, so they survive a restart</td></tr>
 </tbody>
 </table>
-<p class="mentions">Mentioned in: <a href="#tracking-setting-up">Tracking › Setting up</a>, <a href="#shaders-precision-16f-or-32f">Shaders › Precision: 16f or 32f</a></p>
+<p class="mentions">Mentioned in: <a href="#tracking-setting-up">Tracking › Setting up</a>, <a href="#shaders-precision-8-16f-or-32f">Shaders › Precision: 8, 16f or 32f</a></p>
 </div></details>
 <details class="entry node" id="tex.channel_mix"><summary><code class="name">tex.channel_mix</code><span class="sum">Mixes the colour channels anew: swap red and blue, make grey from one channel, turn alpha into colour</span></summary>
 <div class="body">
@@ -3016,6 +3018,7 @@ claude mcp add penumbra -- C:\penumbra\penumbra-cli.exe --port 9881 mcp
 <tr><td><code>alpha</code></td><td>vec4</td><td><code>[0, 0, 0, 1]</code></td><td>-2 to 2 (soft)</td><td>How much of the input's r, g, b and a makes the output's alpha</td></tr>
 <tr class="section"><th colspan="5">more</th></tr>
 <tr><td><code>bias</code></td><td>vec4</td><td><code>[0, 0, 0, 0]</code></td><td>-1 to 1 (soft)</td><td>Added to r, g, b, a afterwards</td></tr>
+<tr><td><code>format</code></td><td>8 | 16f | 32f</td><td><code>&quot;16f&quot;</code></td><td></td><td>Number format of the output, TouchDesigner's Pixel Format. 16f suits most pictures. 8 takes half the memory and clips values to 0 to 1. 32f takes twice the memory. A mix that leaves 0 to 1 survives only in 16f and 32f<ul><li><code>8</code>: 8 bits per channel, sRGB-encoded so dark tones keep fine steps. Values below 0 and above 1 are clipped: brighter than white, negative values and data such as positions or displacement maps get lost</li><li><code>16f</code>: half floats, about 3 decimal digits, like every other picture</li><li><code>32f</code>: 32-bit floats, about 7 decimal digits. A GPU that cannot filter 32-bit floats gets 16f and a warning</li></ul></td></tr>
 </tbody>
 </table>
 </div></details>
@@ -3047,6 +3050,7 @@ claude mcp add penumbra -- C:\penumbra\penumbra-cli.exe --port 9881 mcp
 <tr class="section"><th colspan="5">more</th></tr>
 <tr><td><code>brightness</code></td><td>vec2</td><td><code>[0, 1]</code></td><td>0 to 1 (soft)</td><td>Brightness range (gamma-encoded luma) that can be keyed; outside it everything stays, e.g. highlights or near black</td></tr>
 <tr><td><code>brightness_softness</code></td><td>float</td><td><code>0.05</code></td><td>0 to 0.5 (soft)</td><td>Width of the partly transparent edges outside the brightness range</td></tr>
+<tr><td><code>format</code></td><td>8 | 16f | 32f</td><td><code>&quot;16f&quot;</code></td><td></td><td>Number format of the output, TouchDesigner's Pixel Format. 16f suits most pictures. 8 takes half the memory and clips values to 0 to 1. 32f takes twice the memory<ul><li><code>8</code>: 8 bits per channel, sRGB-encoded so dark tones keep fine steps. Values below 0 and above 1 are clipped: brighter than white, negative values and data such as positions or displacement maps get lost</li><li><code>16f</code>: half floats, about 3 decimal digits, like every other picture</li><li><code>32f</code>: 32-bit floats, about 7 decimal digits. A GPU that cannot filter 32-bit floats gets 16f and a warning</li></ul></td></tr>
 </tbody>
 </table>
 </div></details>
@@ -3068,9 +3072,11 @@ claude mcp add penumbra -- C:\penumbra\penumbra-cli.exe --port 9881 mcp
 <tbody>
 <tr><td><code>op</code></td><td>over | add | multiply | screen | subtract | difference | maximum | minimum | average | inside | outside | atop | overlay | color | luminosity</td><td><code>&quot;over&quot;</code></td><td></td><td>How each layer goes onto what lies below it: in1 onto in0, then in2 onto that, ...<ul><li><code>over</code>: the layer in front, covering by its alpha</li><li><code>add</code>: both summed: brighter, black adds nothing</li><li><code>multiply</code>: both multiplied: darker, white changes nothing</li><li><code>screen</code>: the opposite of multiply: lighter, black changes nothing</li><li><code>subtract</code>: the picture below minus the layer's colour</li><li><code>difference</code>: how far the colours differ, per channel</li><li><code>maximum</code>: the brighter of both, per channel</li><li><code>minimum</code>: the darker of both, per channel</li><li><code>average</code>: half of each</li><li><code>inside</code>: the layer only where the picture below is (its alpha)</li><li><code>outside</code>: the layer only where the picture below is not</li><li><code>atop</code>: the layer over the picture below, only where that is</li><li><code>overlay</code>: darkens the dark and brightens the bright parts of the picture below by the layer</li><li><code>color</code>: the layer's hue and saturation at the brightness below (tinting a grey picture)</li><li><code>luminosity</code>: the layer's brightness with the hue and saturation below</li></ul></td></tr>
 <tr><td><code>swap</code></td><td>bool</td><td><code>false</code></td><td></td><td>Swap the order of each step: the picture below onto the layer (TouchDesigner's Swap Operation Order)</td></tr>
+<tr class="section"><th colspan="5">more</th></tr>
+<tr><td><code>format</code></td><td>8 | 16f | 32f</td><td><code>&quot;16f&quot;</code></td><td></td><td>Number format of the output, TouchDesigner's Pixel Format. 16f suits most pictures. 8 takes half the memory and clips values to 0 to 1. 32f takes twice the memory<ul><li><code>8</code>: 8 bits per channel, sRGB-encoded so dark tones keep fine steps. Values below 0 and above 1 are clipped: brighter than white, negative values and data such as positions or displacement maps get lost</li><li><code>16f</code>: half floats, about 3 decimal digits, like every other picture</li><li><code>32f</code>: 32-bit floats, about 7 decimal digits. A GPU that cannot filter 32-bit floats gets 16f and a warning</li></ul></td></tr>
 </tbody>
 </table>
-<p class="mentions">Mentioned in: <a href="#concepts-inputs-and-nodes-that-cook-differently">Concepts › Inputs and nodes that cook differently</a>, <a href="#concepts-nodes-families-and-data-kinds">Concepts › Nodes, families and data kinds</a>, <a href="#audio-the-meters-as-a-picture">Audio › The meters as a picture</a>, <a href="#mapping-without-camera-masks-light-only-part-of-the-surface">Mapping without a camera › Masks: light only part of the surface</a>, <a href="#scanning-4-relief-scanrelief">Scanning › 4. Relief: scan.relief</a>, <a href="#scanning-7-the-network">Scanning › 7. The network</a>, <a href="#scanning-8-content-delivered-per-face">Scanning › 8. Content delivered per face</a>, <a href="#points-points-on-screen">Points › Points on screen</a>, <a href="#points-soft-glowing-particles">Points › Soft, glowing particles</a>, <a href="#shaders-from-a-snippet-to-a-loop-that-moves-with-the-music">Shaders › From a snippet to a loop that moves with the music</a></p>
+<p class="mentions">Mentioned in: <a href="#concepts-inputs-and-nodes-that-cook-differently">Concepts › Inputs and nodes that cook differently</a>, <a href="#concepts-nodes-families-and-data-kinds">Concepts › Nodes, families and data kinds</a>, <a href="#audio-the-meters-as-a-picture">Audio › The meters as a picture</a>, <a href="#mapping-without-camera-masks-light-only-part-of-the-surface">Mapping without a camera › Masks: light only part of the surface</a>, <a href="#scanning-4-relief-scanrelief">Scanning › 4. Relief: scan.relief</a>, <a href="#scanning-7-the-network">Scanning › 7. The network</a>, <a href="#scanning-8-content-delivered-per-face">Scanning › 8. Content delivered per face</a>, <a href="#points-points-on-screen">Points › Points on screen</a>, <a href="#points-soft-glowing-particles">Points › Soft, glowing particles</a>, <a href="#shaders-precision-8-16f-or-32f">Shaders › Precision: 8, 16f or 32f</a>, <a href="#shaders-from-a-snippet-to-a-loop-that-moves-with-the-music">Shaders › From a snippet to a loop that moves with the music</a></p>
 </div></details>
 <details class="entry node" id="tex.constant"><summary><code class="name">tex.constant</code><span class="sum">A picture in one colour: a background, a fill, a black to start from</span></summary>
 <div class="body">
@@ -3090,9 +3096,10 @@ claude mcp add penumbra -- C:\penumbra\penumbra-cli.exe --port 9881 mcp
 <tr><td><code>color</code></td><td>colour</td><td><code>[0, 0, 0, 1]</code></td><td></td><td>The colour, linear RGBA with straight alpha; above 1 is brighter than white</td></tr>
 <tr class="section"><th colspan="5">more</th></tr>
 <tr><td><code>keep_size</code></td><td>bool</td><td><code>false</code></td><td></td><td>res.optimize leaves width and height alone. For a deliberate resolution: a simulation, a pixel look</td></tr>
+<tr><td><code>format</code></td><td>8 | 16f | 32f</td><td><code>&quot;16f&quot;</code></td><td></td><td>Number format of the output, TouchDesigner's Pixel Format. 16f suits most pictures. 8 takes half the memory and clips values to 0 to 1. 32f takes twice the memory. A colour below 0 or above 1 survives only in 16f and 32f<ul><li><code>8</code>: 8 bits per channel, sRGB-encoded so dark tones keep fine steps. Values below 0 and above 1 are clipped: brighter than white, negative values and data such as positions or displacement maps get lost</li><li><code>16f</code>: half floats, about 3 decimal digits, like every other picture</li><li><code>32f</code>: 32-bit floats, about 7 decimal digits. A GPU that cannot filter 32-bit floats gets 16f and a warning</li></ul></td></tr>
 </tbody>
 </table>
-<p class="mentions">Mentioned in: <a href="#audio-the-meters-as-a-picture">Audio › The meters as a picture</a>, <a href="#points-soft-glowing-particles">Points › Soft, glowing particles</a>, <a href="#shaders-from-a-snippet-to-a-loop-that-moves-with-the-music">Shaders › From a snippet to a loop that moves with the music</a></p>
+<p class="mentions">Mentioned in: <a href="#audio-the-meters-as-a-picture">Audio › The meters as a picture</a>, <a href="#points-soft-glowing-particles">Points › Soft, glowing particles</a>, <a href="#shaders-precision-8-16f-or-32f">Shaders › Precision: 8, 16f or 32f</a>, <a href="#shaders-from-a-snippet-to-a-loop-that-moves-with-the-music">Shaders › From a snippet to a loop that moves with the music</a></p>
 </div></details>
 <details class="entry node" id="tex.contour"><summary><code class="name">tex.contour</code><span class="sum">Contour lines as on a map: a line wherever a channel (a height map, say) crosses a step of <code>interval</code></span></summary>
 <div class="body">
@@ -3139,6 +3146,8 @@ claude mcp add penumbra -- C:\penumbra\penumbra-cli.exe --port 9881 mcp
 <thead><tr><th>param</th><th>type</th><th>default</th><th>range</th><th>meaning</th></tr></thead>
 <tbody>
 <tr><td><code>cross</code></td><td>float</td><td><code>0.5</code></td><td>0 to 1 (soft)</td><td>Mix between the inputs: 0 is all a, 1 all b, 0.5 half each</td></tr>
+<tr class="section"><th colspan="5">more</th></tr>
+<tr><td><code>format</code></td><td>8 | 16f | 32f</td><td><code>&quot;16f&quot;</code></td><td></td><td>Number format of the output, TouchDesigner's Pixel Format. 16f suits most pictures. 8 takes half the memory and clips values to 0 to 1. 32f takes twice the memory<ul><li><code>8</code>: 8 bits per channel, sRGB-encoded so dark tones keep fine steps. Values below 0 and above 1 are clipped: brighter than white, negative values and data such as positions or displacement maps get lost</li><li><code>16f</code>: half floats, about 3 decimal digits, like every other picture</li><li><code>32f</code>: 32-bit floats, about 7 decimal digits. A GPU that cannot filter 32-bit floats gets 16f and a warning</li></ul></td></tr>
 </tbody>
 </table>
 <p class="mentions">Mentioned in: <a href="#audio-beats-of-a-sound-file">Audio › Beats of a sound file</a></p>
@@ -3213,6 +3222,7 @@ claude mcp add penumbra -- C:\penumbra\penumbra-cli.exe --port 9881 mcp
 <tr><td><code>midpoint</code></td><td>float</td><td><code>0.5</code></td><td>0 to 1 (soft)</td><td>Map value that does not push</td></tr>
 <tr class="section"><th colspan="5">more</th></tr>
 <tr><td><code>extend</code></td><td>hold | zero | repeat | mirror</td><td><code>&quot;hold&quot;</code></td><td></td><td>What shows where the picture is fetched from beyond the input's edges<ul><li><code>hold</code>: the edge pixels continue outwards</li><li><code>zero</code>: transparent black</li><li><code>repeat</code>: the input again, tiled</li><li><code>mirror</code>: the input again, mirrored, so the copies meet at the edges</li></ul></td></tr>
+<tr><td><code>format</code></td><td>8 | 16f | 32f</td><td><code>&quot;16f&quot;</code></td><td></td><td>Number format of the output, TouchDesigner's Pixel Format. 16f suits most pictures. 8 takes half the memory and clips values to 0 to 1. 32f takes twice the memory<ul><li><code>8</code>: 8 bits per channel, sRGB-encoded so dark tones keep fine steps. Values below 0 and above 1 are clipped: brighter than white, negative values and data such as positions or displacement maps get lost</li><li><code>16f</code>: half floats, about 3 decimal digits, like every other picture</li><li><code>32f</code>: 32-bit floats, about 7 decimal digits. A GPU that cannot filter 32-bit floats gets 16f and a warning</li></ul></td></tr>
 </tbody>
 </table>
 <p class="mentions">Mentioned in: <a href="#camera-motion">Camera › Motion</a></p>
@@ -3236,6 +3246,8 @@ claude mcp add penumbra -- C:\penumbra\penumbra-cli.exe --port 9881 mcp
 <tr><td><code>distance</code></td><td>float</td><td><code>1</code></td><td>0.5 to 8 px (soft)</td><td>Distance of the neighbours compared; larger finds broader, softer edges</td></tr>
 <tr><td><code>color</code></td><td>colour</td><td><code>[1, 1, 1, 1]</code></td><td></td><td>Colour of the edges</td></tr>
 <tr><td><code>mode</code></td><td>edges | alpha | over</td><td><code>&quot;edges&quot;</code></td><td></td><td>What the edges are drawn on<ul><li><code>edges</code>: on opaque black</li><li><code>alpha</code>: on transparent, to lay over something else</li><li><code>over</code>: over the input</li></ul></td></tr>
+<tr class="section"><th colspan="5">more</th></tr>
+<tr><td><code>format</code></td><td>8 | 16f | 32f</td><td><code>&quot;16f&quot;</code></td><td></td><td>Number format of the output, TouchDesigner's Pixel Format. 16f suits most pictures. 8 takes half the memory and clips values to 0 to 1. 32f takes twice the memory<ul><li><code>8</code>: 8 bits per channel, sRGB-encoded so dark tones keep fine steps. Values below 0 and above 1 are clipped: brighter than white, negative values and data such as positions or displacement maps get lost</li><li><code>16f</code>: half floats, about 3 decimal digits, like every other picture</li><li><code>32f</code>: 32-bit floats, about 7 decimal digits. A GPU that cannot filter 32-bit floats gets 16f and a warning</li></ul></td></tr>
 </tbody>
 </table>
 </div></details>
@@ -3330,7 +3342,7 @@ claude mcp add penumbra -- C:\penumbra\penumbra-cli.exe --port 9881 mcp
 <h5 id="tex.feedback-example">Example</h5>
 <p>The <code>feedback</code> example project: text drawn over a loop that zooms, turns, dims and shifts the hue of the last frame a little, so the text leaves trails that drift outwards and change colour.</p>
 </div>
-<p class="mentions">Mentioned in: <a href="#concepts-inputs-and-nodes-that-cook-differently">Concepts › Inputs and nodes that cook differently</a>, <a href="#glossary">Glossary</a>, <a href="#helpers-state">The Helpers window › State</a>, <a href="#shaders-several-steps-per-frame">Shaders › Several steps per frame</a>, <a href="#shaders-a-step-of-several-nodes">Shaders › A step of several nodes</a>, <a href="#shaders-precision-16f-or-32f">Shaders › Precision: 16f or 32f</a>, <a href="#shaders-from-shadertoy-and-glsl">Shaders › From Shadertoy and GLSL</a>, <a href="#shaders-from-a-snippet-to-a-loop-that-moves-with-the-music">Shaders › From a snippet to a loop that moves with the music</a></p>
+<p class="mentions">Mentioned in: <a href="#concepts-inputs-and-nodes-that-cook-differently">Concepts › Inputs and nodes that cook differently</a>, <a href="#glossary">Glossary</a>, <a href="#helpers-state">The Helpers window › State</a>, <a href="#shaders-several-steps-per-frame">Shaders › Several steps per frame</a>, <a href="#shaders-a-step-of-several-nodes">Shaders › A step of several nodes</a>, <a href="#shaders-precision-8-16f-or-32f">Shaders › Precision: 8, 16f or 32f</a>, <a href="#shaders-from-shadertoy-and-glsl">Shaders › From Shadertoy and GLSL</a>, <a href="#shaders-from-a-snippet-to-a-loop-that-moves-with-the-music">Shaders › From a snippet to a loop that moves with the music</a></p>
 </div></details>
 <details class="entry node" id="tex.fit"><summary><code class="name">tex.fit</code><span class="sum">Fits a picture into a frame of another size or shape: whole with bars, cropped to fill, or stretched</span></summary>
 <div class="body">
@@ -3355,6 +3367,7 @@ claude mcp add penumbra -- C:\penumbra\penumbra-cli.exe --port 9881 mcp
 <tr><td><code>sampling</code></td><td>linear | cubic | nearest</td><td><code>&quot;linear&quot;</code></td><td></td><td>How pixels are computed from the input when it is scaled<ul><li><code>linear</code>: soft and even: blends neighbours growing, averages shrinking</li><li><code>cubic</code>: sharper: edges stay crisp growing and shrinking, with a faint halo at hard ones</li><li><code>nearest</code>: each pixel takes one input pixel: blocky growing, flickers shrinking</li></ul></td></tr>
 <tr class="section"><th colspan="5">more</th></tr>
 <tr><td><code>keep_size</code></td><td>bool</td><td><code>false</code></td><td></td><td>res.optimize leaves width and height alone. For a deliberate resolution: a simulation, a pixel look</td></tr>
+<tr><td><code>format</code></td><td>8 | 16f | 32f</td><td><code>&quot;16f&quot;</code></td><td></td><td>Number format of the output, TouchDesigner's Pixel Format. 16f suits most pictures. 8 takes half the memory and clips values to 0 to 1. 32f takes twice the memory<ul><li><code>8</code>: 8 bits per channel, sRGB-encoded so dark tones keep fine steps. Values below 0 and above 1 are clipped: brighter than white, negative values and data such as positions or displacement maps get lost</li><li><code>16f</code>: half floats, about 3 decimal digits, like every other picture</li><li><code>32f</code>: 32-bit floats, about 7 decimal digits. A GPU that cannot filter 32-bit floats gets 16f and a warning</li></ul></td></tr>
 </tbody>
 </table>
 <p class="mentions">Mentioned in: <a href="#scripts-pictures-and-meshes">Scripts › Pictures and meshes</a></p>
@@ -3377,6 +3390,8 @@ claude mcp add penumbra -- C:\penumbra\penumbra-cli.exe --port 9881 mcp
 <tr><td><code>flip_x</code></td><td>bool</td><td><code>false</code></td><td></td><td>Mirror left to right: the left edge becomes the right</td></tr>
 <tr><td><code>flip_y</code></td><td>bool</td><td><code>false</code></td><td></td><td>Mirror top to bottom: the top edge becomes the bottom</td></tr>
 <tr><td><code>flop</code></td><td>bool</td><td><code>false</code></td><td></td><td>Swap the axes (transpose); the output is as wide as the input is high</td></tr>
+<tr class="section"><th colspan="5">more</th></tr>
+<tr><td><code>format</code></td><td>8 | 16f | 32f</td><td><code>&quot;16f&quot;</code></td><td></td><td>Number format of the output, TouchDesigner's Pixel Format. 16f suits most pictures. 8 takes half the memory and clips values to 0 to 1. 32f takes twice the memory<ul><li><code>8</code>: 8 bits per channel, sRGB-encoded so dark tones keep fine steps. Values below 0 and above 1 are clipped: brighter than white, negative values and data such as positions or displacement maps get lost</li><li><code>16f</code>: half floats, about 3 decimal digits, like every other picture</li><li><code>32f</code>: 32-bit floats, about 7 decimal digits. A GPU that cannot filter 32-bit floats gets 16f and a warning</li></ul></td></tr>
 </tbody>
 </table>
 </div></details>
@@ -3509,6 +3524,8 @@ claude mcp add penumbra -- C:\penumbra\penumbra-cli.exe --port 9881 mcp
 <tr><td><code>hue</code></td><td>float</td><td><code>0</code></td><td>-180 to 180° (soft)</td><td>Added to the hue: 120 turns red into green. Any angle works, the hue wraps around</td></tr>
 <tr><td><code>saturation</code></td><td>float</td><td><code>1</code></td><td>0 to 2 (soft)</td><td>Multiplies the saturation: 0 is grey, 1 unchanged, 2 more vivid (clipped at full)</td></tr>
 <tr><td><code>value</code></td><td>float</td><td><code>1</code></td><td>0 to 2 (soft)</td><td>Multiplies the value (the brightest channel): 0 is black, 2 twice as bright</td></tr>
+<tr class="section"><th colspan="5">more</th></tr>
+<tr><td><code>format</code></td><td>8 | 16f | 32f</td><td><code>&quot;16f&quot;</code></td><td></td><td>Number format of the output, TouchDesigner's Pixel Format. 16f suits most pictures. 8 takes half the memory and clips values to 0 to 1. 32f takes twice the memory<ul><li><code>8</code>: 8 bits per channel, sRGB-encoded so dark tones keep fine steps. Values below 0 and above 1 are clipped: brighter than white, negative values and data such as positions or displacement maps get lost</li><li><code>16f</code>: half floats, about 3 decimal digits, like every other picture</li><li><code>32f</code>: 32-bit floats, about 7 decimal digits. A GPU that cannot filter 32-bit floats gets 16f and a warning</li></ul></td></tr>
 </tbody>
 </table>
 </div></details>
@@ -3573,6 +3590,7 @@ claude mcp add penumbra -- C:\penumbra\penumbra-cli.exe --port 9881 mcp
 <tr><td><code>extend</code></td><td>hold | zero | repeat | mirror</td><td><code>&quot;zero&quot;</code></td><td></td><td>What shows where the picture is fetched from beyond the input's edges<ul><li><code>hold</code>: the edge pixels continue outwards</li><li><code>zero</code>: transparent black</li><li><code>repeat</code>: the input again, tiled</li><li><code>mirror</code>: the input again, mirrored, so the copies meet at the edges</li></ul></td></tr>
 <tr class="section"><th colspan="5">more</th></tr>
 <tr><td><code>center</code></td><td>vec2</td><td><code>[0.5, 0.5]</code></td><td>0 to 1 (soft)</td><td>Optical centre; 0, 0 is the top left</td></tr>
+<tr><td><code>format</code></td><td>8 | 16f | 32f</td><td><code>&quot;16f&quot;</code></td><td></td><td>Number format of the output, TouchDesigner's Pixel Format. 16f suits most pictures. 8 takes half the memory and clips values to 0 to 1. 32f takes twice the memory<ul><li><code>8</code>: 8 bits per channel, sRGB-encoded so dark tones keep fine steps. Values below 0 and above 1 are clipped: brighter than white, negative values and data such as positions or displacement maps get lost</li><li><code>16f</code>: half floats, about 3 decimal digits, like every other picture</li><li><code>32f</code>: 32-bit floats, about 7 decimal digits. A GPU that cannot filter 32-bit floats gets 16f and a warning</li></ul></td></tr>
 </tbody>
 </table>
 </div></details>
@@ -3598,9 +3616,11 @@ claude mcp add penumbra -- C:\penumbra\penumbra-cli.exe --port 9881 mcp
 <tr><td><code>brightness</code></td><td>float</td><td><code>1</code></td><td>0 to 4 (soft)</td><td>Multiplies the colour after contrast: 0 is black, 2 twice as bright</td></tr>
 <tr><td><code>invert</code></td><td>bool</td><td><code>false</code></td><td></td><td>1 minus the colour, after all the steps above; alpha stays</td></tr>
 <tr><td><code>opacity</code></td><td>float</td><td><code>1</code></td><td>0 to 1 (soft)</td><td>Multiplies alpha: 0 transparent, 1 as the input; fades a layer in a composite</td></tr>
+<tr class="section"><th colspan="5">more</th></tr>
+<tr><td><code>format</code></td><td>8 | 16f | 32f</td><td><code>&quot;16f&quot;</code></td><td></td><td>Number format of the output, TouchDesigner's Pixel Format. 16f suits most pictures. 8 takes half the memory and clips values to 0 to 1. 32f takes twice the memory<ul><li><code>8</code>: 8 bits per channel, sRGB-encoded so dark tones keep fine steps. Values below 0 and above 1 are clipped: brighter than white, negative values and data such as positions or displacement maps get lost</li><li><code>16f</code>: half floats, about 3 decimal digits, like every other picture</li><li><code>32f</code>: 32-bit floats, about 7 decimal digits. A GPU that cannot filter 32-bit floats gets 16f and a warning</li></ul></td></tr>
 </tbody>
 </table>
-<p class="mentions">Mentioned in: <a href="#shaders-from-a-snippet-to-a-loop-that-moves-with-the-music">Shaders › From a snippet to a loop that moves with the music</a></p>
+<p class="mentions">Mentioned in: <a href="#shaders-precision-8-16f-or-32f">Shaders › Precision: 8, 16f or 32f</a>, <a href="#shaders-from-a-snippet-to-a-loop-that-moves-with-the-music">Shaders › From a snippet to a loop that moves with the music</a></p>
 </div></details>
 <details class="entry node" id="tex.limit"><summary><code class="name">tex.limit</code><span class="sum">Keeps values within a range: clips them, or wraps or mirrors them back in (a ramp becomes repeating stripes)</span></summary>
 <div class="body">
@@ -3621,6 +3641,8 @@ claude mcp add penumbra -- C:\penumbra\penumbra-cli.exe --port 9881 mcp
 <tr><td><code>max</code></td><td>float</td><td><code>1</code></td><td>-1 to 2 (soft)</td><td>Highest value kept; at or below min everything becomes min</td></tr>
 <tr><td><code>mode</code></td><td>clamp | wrap | mirror</td><td><code>&quot;clamp&quot;</code></td><td></td><td>What happens to values outside min to max<ul><li><code>clamp</code>: they stop at min or max</li><li><code>wrap</code>: they start again from min: a ramp becomes a sawtooth</li><li><code>mirror</code>: they turn back: a ramp becomes a triangle wave</li></ul></td></tr>
 <tr><td><code>alpha</code></td><td>bool</td><td><code>false</code></td><td></td><td>Limit alpha the same way; off keeps the input's alpha</td></tr>
+<tr class="section"><th colspan="5">more</th></tr>
+<tr><td><code>format</code></td><td>8 | 16f | 32f</td><td><code>&quot;16f&quot;</code></td><td></td><td>Number format of the output, TouchDesigner's Pixel Format. 16f suits most pictures. 8 takes half the memory and clips values to 0 to 1. 32f takes twice the memory. A range beyond 0 to 1 survives only in 16f and 32f<ul><li><code>8</code>: 8 bits per channel, sRGB-encoded so dark tones keep fine steps. Values below 0 and above 1 are clipped: brighter than white, negative values and data such as positions or displacement maps get lost</li><li><code>16f</code>: half floats, about 3 decimal digits, like every other picture</li><li><code>32f</code>: 32-bit floats, about 7 decimal digits. A GPU that cannot filter 32-bit floats gets 16f and a warning</li></ul></td></tr>
 </tbody>
 </table>
 </div></details>
@@ -3864,6 +3886,8 @@ claude mcp add penumbra -- C:\penumbra\penumbra-cli.exe --port 9881 mcp
 <tr><td><code>row</code></td><td>float</td><td><code>0.5</code></td><td>0 to 1 (soft)</td><td>Height in the lookup texture that is read; 0 is the top</td></tr>
 <tr><td><code>palette</code></td><td>palette</td><td></td><td></td><td>A palette or colormap to read instead of the lut (a name, hex colours, or a number from a channel); empty reads the lut</td></tr>
 <tr><td><code>steps</code></td><td>bool</td><td><code>false</code></td><td></td><td>With a palette: equal bands, one per colour, instead of blending between them</td></tr>
+<tr class="section"><th colspan="5">more</th></tr>
+<tr><td><code>format</code></td><td>8 | 16f | 32f</td><td><code>&quot;16f&quot;</code></td><td></td><td>Number format of the output, TouchDesigner's Pixel Format. 16f suits most pictures. 8 takes half the memory and clips values to 0 to 1. 32f takes twice the memory<ul><li><code>8</code>: 8 bits per channel, sRGB-encoded so dark tones keep fine steps. Values below 0 and above 1 are clipped: brighter than white, negative values and data such as positions or displacement maps get lost</li><li><code>16f</code>: half floats, about 3 decimal digits, like every other picture</li><li><code>32f</code>: 32-bit floats, about 7 decimal digits. A GPU that cannot filter 32-bit floats gets 16f and a warning</li></ul></td></tr>
 </tbody>
 </table>
 <p class="mentions">Mentioned in: <a href="#concepts-nodes-families-and-data-kinds">Concepts › Nodes, families and data kinds</a>, <a href="#concepts-palettes">Concepts › Palettes</a>, <a href="#scanning-4-relief-scanrelief">Scanning › 4. Relief: scan.relief</a></p>
@@ -3921,6 +3945,8 @@ claude mcp add penumbra -- C:\penumbra\penumbra-cli.exe --port 9881 mcp
 <tbody>
 <tr><td><code>channel</code></td><td>luminance | red | green | blue | alpha</td><td><code>&quot;luminance&quot;</code></td><td></td><td>Channel of the matte that chooses; colour is read on black (premultiplied)<ul><li><code>luminance</code>: the brightness as the eye weighs it (Rec. 709)</li><li><code>red</code>: the red channel only</li><li><code>green</code>: the green channel only</li><li><code>blue</code>: the blue channel only</li><li><code>alpha</code>: the opacity</li></ul></td></tr>
 <tr><td><code>invert</code></td><td>bool</td><td><code>false</code></td><td></td><td>Black shows a, white b</td></tr>
+<tr class="section"><th colspan="5">more</th></tr>
+<tr><td><code>format</code></td><td>8 | 16f | 32f</td><td><code>&quot;16f&quot;</code></td><td></td><td>Number format of the output, TouchDesigner's Pixel Format. 16f suits most pictures. 8 takes half the memory and clips values to 0 to 1. 32f takes twice the memory<ul><li><code>8</code>: 8 bits per channel, sRGB-encoded so dark tones keep fine steps. Values below 0 and above 1 are clipped: brighter than white, negative values and data such as positions or displacement maps get lost</li><li><code>16f</code>: half floats, about 3 decimal digits, like every other picture</li><li><code>32f</code>: 32-bit floats, about 7 decimal digits. A GPU that cannot filter 32-bit floats gets 16f and a warning</li></ul></td></tr>
 </tbody>
 </table>
 </div></details>
@@ -3941,6 +3967,8 @@ claude mcp add penumbra -- C:\penumbra\penumbra-cli.exe --port 9881 mcp
 <tbody>
 <tr><td><code>method</code></td><td>luminance | average | maximum | red | green | blue | alpha</td><td><code>&quot;luminance&quot;</code></td><td></td><td>How the grey is made from the colour<ul><li><code>luminance</code>: brightness as the eye weighs it (Rec. 709): green counts most, blue least</li><li><code>average</code>: red, green and blue equally</li><li><code>maximum</code>: the brightest of red, green and blue</li><li><code>red</code>: the red channel only</li><li><code>green</code>: the green channel only</li><li><code>blue</code>: the blue channel only</li><li><code>alpha</code>: the opacity, as grey</li></ul></td></tr>
 <tr><td><code>opaque</code></td><td>bool</td><td><code>false</code></td><td></td><td>Alpha 1 instead of the input's</td></tr>
+<tr class="section"><th colspan="5">more</th></tr>
+<tr><td><code>format</code></td><td>8 | 16f | 32f</td><td><code>&quot;16f&quot;</code></td><td></td><td>Number format of the output, TouchDesigner's Pixel Format. 16f suits most pictures. 8 takes half the memory and clips values to 0 to 1. 32f takes twice the memory<ul><li><code>8</code>: 8 bits per channel, sRGB-encoded so dark tones keep fine steps. Values below 0 and above 1 are clipped: brighter than white, negative values and data such as positions or displacement maps get lost</li><li><code>16f</code>: half floats, about 3 decimal digits, like every other picture</li><li><code>32f</code>: 32-bit floats, about 7 decimal digits. A GPU that cannot filter 32-bit floats gets 16f and a warning</li></ul></td></tr>
 </tbody>
 </table>
 </div></details>
@@ -3995,9 +4023,10 @@ claude mcp add penumbra -- C:\penumbra\penumbra-cli.exe --port 9881 mcp
 <tr><td><code>lacunarity</code></td><td>float</td><td><code>2</code></td><td>1 to 4 (soft)</td><td>How much finer each octave is than the one before (2: twice the cells)</td></tr>
 <tr><td><code>translate</code></td><td>vec3</td><td><code>[0, 0, 0]</code></td><td></td><td>Position in the noise, in cells: x and y slide the picture, z morphs it as speed does</td></tr>
 <tr><td><code>alpha</code></td><td>float</td><td><code>1</code></td><td>0 to 1</td><td>Opacity of the whole picture; below 1, what lies under it in a composite shows through</td></tr>
+<tr><td><code>format</code></td><td>8 | 16f | 32f</td><td><code>&quot;16f&quot;</code></td><td></td><td>Number format of the output, TouchDesigner's Pixel Format. 16f suits most pictures. 8 takes half the memory and clips values to 0 to 1. 32f takes twice the memory. As a map for tex.displace or tex.remap, keep 16f or 32f: 8 rounds it to coarse, uneven steps and clips what amplitude and offset push below 0 or above 1<ul><li><code>8</code>: 8 bits per channel, sRGB-encoded so dark tones keep fine steps. Values below 0 and above 1 are clipped: brighter than white, negative values and data such as positions or displacement maps get lost</li><li><code>16f</code>: half floats, about 3 decimal digits, like every other picture</li><li><code>32f</code>: 32-bit floats, about 7 decimal digits. A GPU that cannot filter 32-bit floats gets 16f and a warning</li></ul></td></tr>
 </tbody>
 </table>
-<p class="mentions">Mentioned in: <a href="#concepts-nodes-families-and-data-kinds">Concepts › Nodes, families and data kinds</a>, <a href="#points-a-picture-as-points">Points › A picture as points</a></p>
+<p class="mentions">Mentioned in: <a href="#concepts-nodes-families-and-data-kinds">Concepts › Nodes, families and data kinds</a>, <a href="#points-a-picture-as-points">Points › A picture as points</a>, <a href="#shaders-precision-8-16f-or-32f">Shaders › Precision: 8, 16f or 32f</a></p>
 </div></details>
 <details class="entry node" id="tex.null"><summary><code class="name">tex.null</code><span class="sum">Passes its input on unchanged: a fixed point to look at, or for other nodes to refer to while the chain before it changes</span></summary>
 <div class="body">
@@ -4082,6 +4111,7 @@ claude mcp add penumbra -- C:\penumbra\penumbra-cli.exe --port 9881 mcp
 <tr><td><code>background</code></td><td>colour</td><td><code>[0, 0, 0, 0]</code></td><td></td><td>Colour around the shape; the default is transparent, for a composite over something else</td></tr>
 <tr class="section"><th colspan="5">more</th></tr>
 <tr><td><code>keep_size</code></td><td>bool</td><td><code>false</code></td><td></td><td>res.optimize leaves width and height alone. For a deliberate resolution: a simulation, a pixel look</td></tr>
+<tr><td><code>format</code></td><td>8 | 16f | 32f</td><td><code>&quot;16f&quot;</code></td><td></td><td>Number format of the output, TouchDesigner's Pixel Format. 16f suits most pictures. 8 takes half the memory and clips values to 0 to 1. 32f takes twice the memory<ul><li><code>8</code>: 8 bits per channel, sRGB-encoded so dark tones keep fine steps. Values below 0 and above 1 are clipped: brighter than white, negative values and data such as positions or displacement maps get lost</li><li><code>16f</code>: half floats, about 3 decimal digits, like every other picture</li><li><code>32f</code>: 32-bit floats, about 7 decimal digits. A GPU that cannot filter 32-bit floats gets 16f and a warning</li></ul></td></tr>
 </tbody>
 </table>
 </div></details>
@@ -4106,6 +4136,7 @@ claude mcp add penumbra -- C:\penumbra\penumbra-cli.exe --port 9881 mcp
 <tr class="section"><th colspan="5">more</th></tr>
 <tr><td><code>space</code></td><td>perceptual | linear</td><td><code>&quot;perceptual&quot;</code></td><td></td><td>Where the levels are evenly spaced<ul><li><code>perceptual</code>: to the eye (on the sRGB curve): even steps from black to white</li><li><code>linear</code>: in linear light: most levels look bright, few dark</li></ul></td></tr>
 <tr><td><code>alpha</code></td><td>bool</td><td><code>false</code></td><td></td><td>Snap alpha to the levels too; off keeps the input's alpha, so soft edges stay soft</td></tr>
+<tr><td><code>format</code></td><td>8 | 16f | 32f</td><td><code>&quot;16f&quot;</code></td><td></td><td>Number format of the output, TouchDesigner's Pixel Format. 16f suits most pictures. 8 takes half the memory and clips values to 0 to 1. 32f takes twice the memory<ul><li><code>8</code>: 8 bits per channel, sRGB-encoded so dark tones keep fine steps. Values below 0 and above 1 are clipped: brighter than white, negative values and data such as positions or displacement maps get lost</li><li><code>16f</code>: half floats, about 3 decimal digits, like every other picture</li><li><code>32f</code>: 32-bit floats, about 7 decimal digits. A GPU that cannot filter 32-bit floats gets 16f and a warning</li></ul></td></tr>
 </tbody>
 </table>
 </div></details>
@@ -4151,6 +4182,8 @@ claude mcp add penumbra -- C:\penumbra\penumbra-cli.exe --port 9881 mcp
 <thead><tr><th>param</th><th>type</th><th>default</th><th>range</th><th>meaning</th></tr></thead>
 <tbody>
 <tr><td><code>extend</code></td><td>hold | zero | repeat | mirror</td><td><code>&quot;hold&quot;</code></td><td></td><td>What shows where the map points outside 0 to 1<ul><li><code>hold</code>: the edge pixels continue outwards</li><li><code>zero</code>: transparent black</li><li><code>repeat</code>: the input again, tiled</li><li><code>mirror</code>: the input again, mirrored, so the copies meet at the edges</li></ul></td></tr>
+<tr class="section"><th colspan="5">more</th></tr>
+<tr><td><code>format</code></td><td>8 | 16f | 32f</td><td><code>&quot;16f&quot;</code></td><td></td><td>Number format of the output, TouchDesigner's Pixel Format. 16f suits most pictures. 8 takes half the memory and clips values to 0 to 1. 32f takes twice the memory<ul><li><code>8</code>: 8 bits per channel, sRGB-encoded so dark tones keep fine steps. Values below 0 and above 1 are clipped: brighter than white, negative values and data such as positions or displacement maps get lost</li><li><code>16f</code>: half floats, about 3 decimal digits, like every other picture</li><li><code>32f</code>: 32-bit floats, about 7 decimal digits. A GPU that cannot filter 32-bit floats gets 16f and a warning</li></ul></td></tr>
 </tbody>
 </table>
 <p class="mentions">Mentioned in: <a href="#scanning">Scanning</a>, <a href="#scanning-the-scan-button-texscan">Scanning › The scan button: tex.scan</a>, <a href="#scanning-1-scan-scancapture">Scanning › 1. Scan: scan.capture</a>, <a href="#scanning-7-the-network">Scanning › 7. The network</a>, <a href="#scanning-a-relief-from-scan-to-picture">Scanning › A relief from scan to picture</a></p>
@@ -4250,6 +4283,7 @@ claude mcp add penumbra -- C:\penumbra\penumbra-cli.exe --port 9881 mcp
 <tr><td><code>width</code></td><td>int</td><td><code>1920</code></td><td>1 to 16384 px</td><td>Width of the output in pixels (mode custom); res.optimize may change it to what the projectors need, unless keep_size is on</td></tr>
 <tr><td><code>height</code></td><td>int</td><td><code>1080</code></td><td>1 to 16384 px</td><td>Height of the output in pixels (mode custom); res.optimize may change it to what the projectors need, unless keep_size is on</td></tr>
 <tr><td><code>keep_size</code></td><td>bool</td><td><code>false</code></td><td></td><td>res.optimize leaves width and height alone. For a deliberate resolution: a simulation, a pixel look</td></tr>
+<tr><td><code>format</code></td><td>8 | 16f | 32f</td><td><code>&quot;16f&quot;</code></td><td></td><td>Number format of the output, TouchDesigner's Pixel Format. 16f suits most pictures. 8 takes half the memory and clips values to 0 to 1. 32f takes twice the memory<ul><li><code>8</code>: 8 bits per channel, sRGB-encoded so dark tones keep fine steps. Values below 0 and above 1 are clipped: brighter than white, negative values and data such as positions or displacement maps get lost</li><li><code>16f</code>: half floats, about 3 decimal digits, like every other picture</li><li><code>32f</code>: 32-bit floats, about 7 decimal digits. A GPU that cannot filter 32-bit floats gets 16f and a warning</li></ul></td></tr>
 </tbody>
 </table>
 <p class="mentions">Mentioned in: <a href="#scripts-pictures-and-meshes">Scripts › Pictures and meshes</a></p>
@@ -4304,6 +4338,7 @@ claude mcp add penumbra -- C:\penumbra\penumbra-cli.exe --port 9881 mcp
 <tr class="section"><th colspan="5">more</th></tr>
 <tr><td><code>keep_size</code></td><td>bool</td><td><code>true</code></td><td></td><td>res.optimize leaves width and height alone. For a deliberate resolution: a simulation, a pixel look</td></tr>
 <tr><td><code>level</code></td><td>float</td><td><code>1</code></td><td>0 to 1 (soft)</td><td>Brightness of the lit stripes; lower it only if the camera clips even with its exposure turned down</td></tr>
+<tr><td><code>format</code></td><td>8 | 16f | 32f</td><td><code>&quot;16f&quot;</code></td><td></td><td>Number format of the output, TouchDesigner's Pixel Format. 16f suits most pictures. 8 takes half the memory and clips values to 0 to 1. 32f takes twice the memory<ul><li><code>8</code>: 8 bits per channel, sRGB-encoded so dark tones keep fine steps. Values below 0 and above 1 are clipped: brighter than white, negative values and data such as positions or displacement maps get lost</li><li><code>16f</code>: half floats, about 3 decimal digits, like every other picture</li><li><code>32f</code>: 32-bit floats, about 7 decimal digits. A GPU that cannot filter 32-bit floats gets 16f and a warning</li></ul></td></tr>
 </tbody>
 </table>
 <p class="mentions">Mentioned in: <a href="#scanning-1-scan-scancapture">Scanning › 1. Scan: scan.capture</a></p>
@@ -4490,7 +4525,7 @@ claude mcp add penumbra -- C:\penumbra\penumbra-cli.exe --port 9881 mcp
 <tr><td><code>keep_size</code></td><td>bool</td><td><code>false</code></td><td></td><td>res.optimize leaves width and height alone. For a deliberate resolution: a simulation, a pixel look</td></tr>
 <tr><td><code>iterations</code></td><td>int</td><td><code>1</code></td><td>1 to 16 (soft, held within 1 to 64)</td><td>How often the shader runs per cook, TouchDesigner's Passes. From the second pass on, in0 is the pass before. The shader reads its pass as pn.iteration, from 0. For simulations that take several steps a frame. In a loop that a tex.feedback's <code>repeat</code> runs several times, pn.iteration counts on over the runs</td></tr>
 <tr><td><code>bypass</code></td><td>bool</td><td><code>false</code></td><td></td><td>While on, the output is in0 as it is and no pass runs, TouchDesigner's Bypass flag. Bind a simulation's pause to it: a step whose in0 is its own last frame then holds the picture and costs nothing. While in0 is unwired the shader runs as usual</td></tr>
-<tr><td><code>format</code></td><td>16f | 32f</td><td><code>&quot;16f&quot;</code></td><td></td><td>Number format of the output, TouchDesigner's Pixel Format. Use 32f for simulation state that 16f rounds away. 32f takes twice the memory<ul><li><code>16f</code>: half floats, about 3 decimal digits, like every other picture</li><li><code>32f</code>: 32-bit floats, about 7 decimal digits, in every pass. A GPU that cannot filter 32-bit floats gets 16f and a warning</li></ul></td></tr>
+<tr><td><code>format</code></td><td>8 | 16f | 32f</td><td><code>&quot;16f&quot;</code></td><td></td><td>Number format of the output and of every pass, TouchDesigner's Pixel Format. Use 32f for simulation state that 16f rounds away. 32f takes twice the memory of 16f. 8 takes half and clips values to 0 to 1: no use for simulation state<ul><li><code>8</code>: 8 bits per channel, sRGB-encoded so dark tones keep fine steps. Values below 0 and above 1 are clipped: brighter than white, negative values and data such as positions or displacement maps get lost</li><li><code>16f</code>: half floats, about 3 decimal digits, like every other picture</li><li><code>32f</code>: 32-bit floats, about 7 decimal digits. A GPU that cannot filter 32-bit floats gets 16f and a warning</li></ul></td></tr>
 </tbody>
 </table>
 <p class="mentions">Mentioned in: <a href="#scanning-5-faces-and-objects-scanscene">Scanning › 5. Faces and objects: scan.scene</a>, <a href="#shaders">Shaders</a>, <a href="#shaders-a-program-over-points-ptsshader">Shaders › A program over points (pts.shader)</a>, <a href="#shaders-several-steps-per-frame">Shaders › Several steps per frame</a>, <a href="#shaders-from-shadertoy-and-glsl">Shaders › From Shadertoy and GLSL</a>, <a href="#shaders-from-a-snippet-to-a-loop-that-moves-with-the-music">Shaders › From a snippet to a loop that moves with the music</a></p>
@@ -4524,6 +4559,7 @@ claude mcp add penumbra -- C:\penumbra\penumbra-cli.exe --port 9881 mcp
 <tr><td><code>duty</code></td><td>float</td><td><code>0.3</code></td><td>0 to 1 (soft)</td><td>Chase and ripple: lit part of each segment or ring</td></tr>
 <tr class="section"><th colspan="5">more</th></tr>
 <tr><td><code>softness</code></td><td>float</td><td><code>0.3</code></td><td>0 to 1 (soft)</td><td>Chase and ripple: how soft the ends of segments and rings are; 0 hard</td></tr>
+<tr><td><code>format</code></td><td>8 | 16f | 32f</td><td><code>&quot;16f&quot;</code></td><td></td><td>Number format of the output, TouchDesigner's Pixel Format. 16f suits most pictures. 8 takes half the memory and clips values to 0 to 1. 32f takes twice the memory<ul><li><code>8</code>: 8 bits per channel, sRGB-encoded so dark tones keep fine steps. Values below 0 and above 1 are clipped: brighter than white, negative values and data such as positions or displacement maps get lost</li><li><code>16f</code>: half floats, about 3 decimal digits, like every other picture</li><li><code>32f</code>: 32-bit floats, about 7 decimal digits. A GPU that cannot filter 32-bit floats gets 16f and a warning</li></ul></td></tr>
 </tbody>
 </table>
 <p class="mentions">Mentioned in: <a href="#mapping-without-camera-masks-light-only-part-of-the-surface">Mapping without a camera › Masks: light only part of the surface</a>, <a href="#scanning-7-the-network">Scanning › 7. The network</a></p>
@@ -4585,6 +4621,8 @@ claude mcp add penumbra -- C:\penumbra\penumbra-cli.exe --port 9881 mcp
 <tr><td><code>channel</code></td><td>luminance | red | green | blue | alpha</td><td><code>&quot;luminance&quot;</code></td><td></td><td>Channel whose slope is measured<ul><li><code>luminance</code>: the brightness as the eye weighs it (Rec. 709)</li><li><code>red</code>: the red channel only</li><li><code>green</code>: the green channel only</li><li><code>blue</code>: the blue channel only</li><li><code>alpha</code>: the opacity</li></ul></td></tr>
 <tr><td><code>strength</code></td><td>float</td><td><code>4</code></td><td>0 to 50 (soft)</td><td>Gain on the slope (value change per pixel); higher makes gentle slopes visible</td></tr>
 <tr><td><code>offset</code></td><td>float</td><td><code>0.5</code></td><td>0 to 1 (soft)</td><td>Value of a flat area; rising slopes lie above it, falling below. 0.5 suits tex.displace's midpoint</td></tr>
+<tr class="section"><th colspan="5">more</th></tr>
+<tr><td><code>format</code></td><td>8 | 16f | 32f</td><td><code>&quot;16f&quot;</code></td><td></td><td>Number format of the output, TouchDesigner's Pixel Format. 16f suits most pictures. 8 takes half the memory and clips values to 0 to 1. 32f takes twice the memory. As a map for tex.displace, keep 16f or 32f: 8 clips steep slopes and rounds the rest to coarse, uneven steps<ul><li><code>8</code>: 8 bits per channel, sRGB-encoded so dark tones keep fine steps. Values below 0 and above 1 are clipped: brighter than white, negative values and data such as positions or displacement maps get lost</li><li><code>16f</code>: half floats, about 3 decimal digits, like every other picture</li><li><code>32f</code>: 32-bit floats, about 7 decimal digits. A GPU that cannot filter 32-bit floats gets 16f and a warning</li></ul></td></tr>
 </tbody>
 </table>
 </div></details>
@@ -4690,6 +4728,8 @@ claude mcp add penumbra -- C:\penumbra\penumbra-cli.exe --port 9881 mcp
 <tr><td><code>channel</code></td><td>luminance | red | green | blue | alpha</td><td><code>&quot;luminance&quot;</code></td><td></td><td>Channel compared with the threshold<ul><li><code>luminance</code>: the brightness as the eye weighs it (Rec. 709)</li><li><code>red</code>: the red channel only</li><li><code>green</code>: the green channel only</li><li><code>blue</code>: the blue channel only</li><li><code>alpha</code>: the opacity</li></ul></td></tr>
 <tr><td><code>invert</code></td><td>bool</td><td><code>false</code></td><td></td><td>Pass what lies below the threshold instead</td></tr>
 <tr><td><code>output</code></td><td>mask | alpha</td><td><code>&quot;mask&quot;</code></td><td></td><td>What the node puts out<ul><li><code>mask</code>: white where a pixel passes, black elsewhere</li><li><code>alpha</code>: the input where it passes, transparent elsewhere</li></ul></td></tr>
+<tr class="section"><th colspan="5">more</th></tr>
+<tr><td><code>format</code></td><td>8 | 16f | 32f</td><td><code>&quot;16f&quot;</code></td><td></td><td>Number format of the output, TouchDesigner's Pixel Format. 16f suits most pictures. 8 takes half the memory and clips values to 0 to 1. 32f takes twice the memory<ul><li><code>8</code>: 8 bits per channel, sRGB-encoded so dark tones keep fine steps. Values below 0 and above 1 are clipped: brighter than white, negative values and data such as positions or displacement maps get lost</li><li><code>16f</code>: half floats, about 3 decimal digits, like every other picture</li><li><code>32f</code>: 32-bit floats, about 7 decimal digits. A GPU that cannot filter 32-bit floats gets 16f and a warning</li></ul></td></tr>
 </tbody>
 </table>
 </div></details>
@@ -4712,6 +4752,7 @@ claude mcp add penumbra -- C:\penumbra\penumbra-cli.exe --port 9881 mcp
 <tr><td><code>mirror</code></td><td>bool</td><td><code>false</code></td><td></td><td>Every other copy mirrored, so edges meet</td></tr>
 <tr class="section"><th colspan="5">more</th></tr>
 <tr><td><code>offset</code></td><td>vec2</td><td><code>[0, 0]</code></td><td>-1 to 1 (soft)</td><td>Shifts the pattern, in tiles: 0.5 moves it by half a copy</td></tr>
+<tr><td><code>format</code></td><td>8 | 16f | 32f</td><td><code>&quot;16f&quot;</code></td><td></td><td>Number format of the output, TouchDesigner's Pixel Format. 16f suits most pictures. 8 takes half the memory and clips values to 0 to 1. 32f takes twice the memory<ul><li><code>8</code>: 8 bits per channel, sRGB-encoded so dark tones keep fine steps. Values below 0 and above 1 are clipped: brighter than white, negative values and data such as positions or displacement maps get lost</li><li><code>16f</code>: half floats, about 3 decimal digits, like every other picture</li><li><code>32f</code>: 32-bit floats, about 7 decimal digits. A GPU that cannot filter 32-bit floats gets 16f and a warning</li></ul></td></tr>
 </tbody>
 </table>
 </div></details>
@@ -4767,6 +4808,7 @@ claude mcp add penumbra -- C:\penumbra\penumbra-cli.exe --port 9881 mcp
 <tr class="section"><th colspan="5">more</th></tr>
 <tr><td><code>pivot</code></td><td>vec2</td><td><code>[0.5, 0.5]</code></td><td>0 to 1 (soft)</td><td>The point rotate and scale turn and grow around, in image sizes: 0, 0 is the top left, 0.5, 0.5 the centre</td></tr>
 <tr><td><code>order</code></td><td>srt | str | rst | rts | tsr | trs</td><td><code>&quot;srt&quot;</code></td><td></td><td>The order of scale, rotate and translate. Each step also acts on what the steps before it did<ul><li><code>srt</code>: scale, rotate, translate: the move follows the screen axes, whatever the turn and size</li><li><code>str</code>: scale, translate, rotate: the move turns with rotate, so the picture circles the pivot</li><li><code>rst</code>: rotate, scale, translate: a non-uniform scale stretches along the screen axes and skews a turned picture</li><li><code>rts</code>: rotate, translate, scale: the move grows with scale, and a non-uniform scale skews a turned picture</li><li><code>tsr</code>: translate, scale, rotate: the move grows with scale and turns with rotate, circling the pivot</li><li><code>trs</code>: translate, rotate, scale: the move turns and grows, and a non-uniform scale skews a turned picture</li></ul></td></tr>
+<tr><td><code>format</code></td><td>8 | 16f | 32f</td><td><code>&quot;16f&quot;</code></td><td></td><td>Number format of the output, TouchDesigner's Pixel Format. 16f suits most pictures. 8 takes half the memory and clips values to 0 to 1. 32f takes twice the memory<ul><li><code>8</code>: 8 bits per channel, sRGB-encoded so dark tones keep fine steps. Values below 0 and above 1 are clipped: brighter than white, negative values and data such as positions or displacement maps get lost</li><li><code>16f</code>: half floats, about 3 decimal digits, like every other picture</li><li><code>32f</code>: 32-bit floats, about 7 decimal digits. A GPU that cannot filter 32-bit floats gets 16f and a warning</li></ul></td></tr>
 </tbody>
 </table>
 <p class="mentions">Mentioned in: <a href="#shaders-from-a-snippet-to-a-loop-that-moves-with-the-music">Shaders › From a snippet to a loop that moves with the music</a></p>
@@ -5413,7 +5455,7 @@ claude mcp add penumbra -- C:\penumbra\penumbra-cli.exe --port 9881 mcp
 </ol>
 <p>For &quot;has filled the screen&quot;, add a second <a class="ref" href="#chan.math"><code>chan.math</code></a> with <code>above</code> and combine both with <a class="ref" href="#chan.math"><code>chan.math</code></a> <code>max</code>.</p>
 </div>
-<p class="mentions">Mentioned in: <a href="#concepts-nodes-families-and-data-kinds">Concepts › Nodes, families and data kinds</a>, <a href="#shaders-a-step-of-several-nodes">Shaders › A step of several nodes</a>, <a href="#shaders-precision-16f-or-32f">Shaders › Precision: 16f or 32f</a>, <a href="#control-recording-a-headless-run">Control › Recording a headless run</a></p>
+<p class="mentions">Mentioned in: <a href="#concepts-nodes-families-and-data-kinds">Concepts › Nodes, families and data kinds</a>, <a href="#shaders-a-step-of-several-nodes">Shaders › A step of several nodes</a>, <a href="#shaders-precision-8-16f-or-32f">Shaders › Precision: 8, 16f or 32f</a>, <a href="#control-recording-a-headless-run">Control › Recording a headless run</a></p>
 </div></details>
 <details class="entry node" id="chan.http_in"><summary><code class="name">chan.http_in</code><span class="sum">A control page in the browser (a phone on the LAN) or another program sends JSON over HTTP or a WebSocket: every address a channel</span></summary>
 <div class="body">
@@ -9369,7 +9411,7 @@ node.bind {param: &quot;/sim.reset&quot;, from: &quot;/keys&quot;, channel: &quo
 <details class="entry command" id="node.snapshot"><summary><code class="name">node.snapshot</code><span class="sum">Cook a tex node (or a geo node: its picture) and write its output as PNG (8-bit sRGB)</span></summary>
 <div class="body">
 <p>Cook a tex node (or a geo node: its picture) and write its output as PNG (8-bit sRGB); {path, output?, file? (relative to the project; default in the temp directory), opaque? (true: the colour channels as stored, without alpha; on by itself when every pixel has alpha 0 and some colour)}</p>
-<p class="mentions">Mentioned in: <a href="#concepts-components">Concepts › Components</a>, <a href="#audio-the-meters-as-a-picture">Audio › The meters as a picture</a>, <a href="#shaders-on-windows-direct3d-12">Shaders › On Windows (Direct3D 12)</a>, <a href="#shaders-precision-16f-or-32f">Shaders › Precision: 16f or 32f</a>, <a href="#control-mcp-server">Control › MCP server</a>, <a href="#control-taking-turns">Control › Taking turns</a>, <a href="#control-looking-at-results">Control › Looking at results</a></p>
+<p class="mentions">Mentioned in: <a href="#concepts-components">Concepts › Components</a>, <a href="#audio-the-meters-as-a-picture">Audio › The meters as a picture</a>, <a href="#shaders-on-windows-direct3d-12">Shaders › On Windows (Direct3D 12)</a>, <a href="#shaders-precision-8-16f-or-32f">Shaders › Precision: 8, 16f or 32f</a>, <a href="#control-mcp-server">Control › MCP server</a>, <a href="#control-taking-turns">Control › Taking turns</a>, <a href="#control-looking-at-results">Control › Looking at results</a></p>
 </div></details>
 <details class="entry command" id="node.unbind"><summary><code class="name">node.unbind</code><span class="sum">Back to the param's stored value</span></summary>
 <div class="body">

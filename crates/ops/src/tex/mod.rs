@@ -18,6 +18,7 @@ pub mod face_content;
 mod filters;
 mod flow;
 pub(crate) mod fluid;
+pub(crate) mod format;
 mod image_file;
 mod layer;
 pub(crate) mod liquid;
@@ -56,8 +57,8 @@ use std::sync::Arc;
 use penumbra_core::{Curve, Error, ParamSpec, Unit, Value};
 use penumbra_gpu::{Gpu, Pass, PassInput, Tex, TexRing};
 use penumbra_graph::{
-    CookContext, CookError, Cooked, Data, DataKind, Density, FnNodeType, NodeDef, NodeDesc, NodeTypes,
-    Operator,
+    CookContext, CookError, Cooked, Data, DataKind, Density, FnNodeType, JobStatus, NodeDef, NodeDesc,
+    NodeTypes, Operator,
 };
 
 use crate::{gpu, on_gpu, waiting};
@@ -524,12 +525,17 @@ pub fn register(types: &mut NodeTypes) -> Result<(), Error> {
         let desc = b.desc.clone();
         let warm = b.clone();
         let fold = b.fold;
+        // The pass is compiled from `b.desc`, without `format`: the format is the pipeline's.
+        let doc = format_doc(&desc.kind);
+        let desc = desc.param(format::param(&doc));
         let ty = FnNodeType::new(desc, move || {
             Box::new(BuiltinOp {
                 palettes: Default::default(),
                 node: b.clone(),
-                pass: PassCell::default(),
+                pass: format::FormatPass::default(),
+                half: PassCell::default(),
                 ring: TexRing::new(),
+                middle: TexRing::new(),
                 animated: false,
                 sizes: None,
             }) as Box<dyn Operator>
@@ -595,28 +601,53 @@ impl PassCell {
     }
 }
 
+/// The `format` doc of a built-in: [`format::DOC`], and what 8 bits cost where the output is
+/// data more often than a picture.
+fn format_doc(kind: &str) -> String {
+    let note = match kind {
+        "tex.slope" => {
+            "As a map for tex.displace, keep 16f or 32f: 8 clips steep slopes and rounds the rest to coarse, uneven steps"
+        }
+        "tex.noise" => {
+            "As a map for tex.displace or tex.remap, keep 16f or 32f: 8 rounds it to coarse, uneven steps and clips what amplitude and offset push below 0 or above 1"
+        }
+        "tex.constant" => "A colour below 0 or above 1 survives only in 16f and 32f",
+        "tex.channel_mix" => "A mix that leaves 0 to 1 survives only in 16f and 32f",
+        "tex.limit" => "A range beyond 0 to 1 survives only in 16f and 32f",
+        _ => return format::DOC.to_string(),
+    };
+    format!("{}. {note}", format::DOC)
+}
+
 struct BuiltinOp {
     palettes: crate::palette::Palettes,
-    pass: PassCell,
+    pass: format::FormatPass,
+    /// The half-float pass for the steps between a fold's layers when the output is 8 bits:
+    /// a sum of layers may leave 0 to 1 on the way and come back.
+    half: PassCell,
     node: Arc<Builtin>,
     ring: TexRing,
+    /// A fold's 16f steps before its last when the output is 8 bits.
+    middle: TexRing,
     animated: bool,
     sizes: Option<Sizes>,
 }
 
 impl Operator for BuiltinOp {
     fn gpu_bytes(&self) -> u64 {
-        self.ring.bytes()
+        self.ring.bytes() + self.middle.bytes()
     }
 
     fn trim(&mut self) {
         self.ring.trim();
+        self.middle.trim();
     }
 
     fn cook(&mut self, cx: &CookContext<'_>) -> Result<Cooked, CookError> {
         let b = &*self.node;
         let gpu = gpu(cx)?;
-        let pass = self.pass.get(gpu, |gpu| gpu.cached_pass(&b.desc.kind, b.source, &b.desc.params))?;
+        let format = format::asked(cx, gpu)?;
+        let pass = self.pass.get(cx, gpu, &b.desc.kind, b.source, &b.desc.params, format)?;
         let inputs = inputs(cx);
         // Every layer hidden by `show`: nothing at the size of the last result, not that result.
         let hidden = b.fold && crate::show::all_hidden(cx);
@@ -649,26 +680,48 @@ impl Operator for BuiltinOp {
         } else {
             (0.0, 0)
         };
-        let mut target = self.ring.next(gpu, w, h, &b.desc.kind)?;
         let palettes = self.palettes.pass_values(cx, &b.desc.params);
         let param = |name: &str| palettes.get(name).cloned().or_else(|| cx.param(name).cloned());
         let fold = b.fold;
+        // A fold's further layers, each one more step after the first.
+        let layers: Vec<&Tex> = if fold {
+            (2..cx.def().inputs.len()).filter_map(|k| cx.input_as::<Tex>(k)).collect()
+        } else {
+            Vec::new()
+        };
+        // Every step but the last renders 16f where the output is 8 bits.
+        let middle = if layers.is_empty() || pass.format() != penumbra_gpu::BYTE_FORMAT {
+            pass.clone()
+        } else {
+            self.half.get(gpu, |gpu| gpu.cached_pass(&b.desc.kind, b.source, &b.desc.params))?
+        };
+        let step = |i: usize| if i == layers.len() { &pass } else { &middle };
+        // A ring holds textures of one format, so the 16f steps take their own.
+        let apart = middle.format() != pass.format();
+        let to_middle = |i: usize| i < layers.len() && apart;
+        let ring = if to_middle(0) { &mut self.middle } else { &mut self.ring };
+        let mut target = ring.next_in(gpu, w, h, step(0).format(), &b.desc.kind)?;
         let first = if fold { inputs.get(..2).unwrap_or(&inputs) } else { &inputs };
-        pass.render(gpu, &target, &PassInput { inputs: first, seconds, frame, param: &param })?;
-        if fold {
-            for k in 2..cx.def().inputs.len() {
-                let Some(layer) = cx.input_as::<Tex>(k) else { continue };
-                let next = self.ring.next(gpu, w, h, &b.desc.kind)?;
-                let pair = [Some(&target), Some(layer)];
-                pass.render(gpu, &next, &PassInput { inputs: &pair, seconds, frame, param: &param })?;
-                target = next;
-            }
+        step(0).render(gpu, &target, &PassInput { inputs: first, seconds, frame, param: &param })?;
+        for (i, layer) in layers.iter().enumerate() {
+            let ring = if to_middle(i + 1) { &mut self.middle } else { &mut self.ring };
+            let next = ring.next_in(gpu, w, h, step(i + 1).format(), &b.desc.kind)?;
+            let pair = [Some(&target), Some(*layer)];
+            step(i + 1).render(gpu, &next, &PassInput { inputs: &pair, seconds, frame, param: &param })?;
+            target = next;
+        }
+        if !apart {
+            self.middle.trim();
         }
         Ok(Cooked::Outputs(vec![Data::new(DataKind::Tex, target)]))
     }
 
     fn time_dependent(&self) -> Option<bool> {
         self.node.animated.map(|_| self.animated)
+    }
+
+    fn job_status(&self) -> Option<JobStatus> {
+        self.pass.job_status()
     }
 
     fn density(&self, def: &NodeDef, desc: &NodeDesc, input: usize) -> Density {
