@@ -178,10 +178,12 @@ impl Gpu {
     /// Copies `tex` to the CPU and waits for it. Blocks the calling thread for a few
     /// milliseconds (more on a software adapter), so call it off the cook thread; it may run
     /// concurrently with cooking.
-    /// A texture of [`crate::FLOAT_FORMAT`] reads back at full precision.
+    /// A texture of [`crate::FLOAT_FORMAT`] reads back at full precision, one of
+    /// [`crate::BYTE_FORMAT`] decoded from sRGB to linear.
     pub fn read(&self, tex: &Tex) -> Result<Pixels, Error> {
         let (width, height) = tex.size();
         let float = tex.format() == crate::FLOAT_FORMAT;
+        let byte = tex.format() == crate::BYTE_FORMAT;
         let row = u64::from(width) * u64::from(tex.pixel_bytes());
         let padded = row.div_ceil(256) * 256;
         let size = padded * u64::from(height);
@@ -246,6 +248,13 @@ impl Gpu {
                 }
                 continue;
             }
+            if byte {
+                for px in line.as_chunks::<4>().0 {
+                    let [r, g, b, a] = px.map(|v| f32::from(v) / 255.0);
+                    data.push([srgb_to_linear(r), srgb_to_linear(g), srgb_to_linear(b), a]);
+                }
+                continue;
+            }
             for px in line.as_chunks::<8>().0 {
                 let (halves, _) = px.as_chunks::<2>();
                 let mut c = [0f32; 4];
@@ -291,11 +300,12 @@ impl Gpu {
         self.read_async_as_stored(&textures, spare, ready)
     }
 
-    /// [`Gpu::read_async_reusing`] keeping every texture's own format: the rows of a texture of
+    /// [`Gpu::read_async_reusing`] keeping every texture's precision: the rows of a texture of
     /// [`crate::FLOAT_FORMAT`] are 32-bit floats ([`PendingRead::pixel_bytes`] says which). For
-    /// state files, where rounding a simulation's state to half floats would change it.
+    /// state files, where rounding a simulation's state to half floats would change it. A
+    /// texture of [`crate::BYTE_FORMAT`] comes as half floats, which hold every one of its values.
     pub fn read_async_exact(&self, textures: &[&Tex], spare: &mut ReadPool) -> Result<PendingRead, Error> {
-        self.read_async_as_stored(textures, spare, None)
+        self.read_async_exact_notify(textures, spare, None)
     }
 
     /// [`Gpu::read_async_exact`] calling `ready` once every buffer is mapped, as
@@ -306,7 +316,12 @@ impl Gpu {
         spare: &mut ReadPool,
         ready: Option<Arc<dyn Fn() + Send + Sync>>,
     ) -> Result<PendingRead, Error> {
-        self.read_async_as_stored(textures, spare, ready)
+        let mut kept = Vec::with_capacity(textures.len());
+        for tex in textures {
+            kept.push(if tex.format() == crate::BYTE_FORMAT { self.to_half(tex)? } else { (*tex).clone() });
+        }
+        let textures: Vec<&Tex> = kept.iter().collect();
+        self.read_async_as_stored(&textures, spare, ready)
     }
 
     fn read_async_as_stored(

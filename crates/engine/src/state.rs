@@ -1065,6 +1065,8 @@ fn items_of(list: Vec<StateItem>, limits: &StateLimits) -> Result<Vec<(ItemEntry
             StateItem::Data(d) => match d.kind() {
                 DataKind::Tex => {
                     let t = d.get::<Tex>().ok_or("a texture output without a texture")?;
+                    // A texture of 8 bits is kept as half floats (`read_async_exact` converts
+                    // it), which hold each of its values; it comes back as half floats.
                     let float = t.format() == penumbra_gpu::FLOAT_FORMAT;
                     (ItemEntry::Tex { width: t.width(), height: t.height(), float }, ItemOut::Data(d))
                 }

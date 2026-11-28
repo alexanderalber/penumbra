@@ -8,7 +8,9 @@
 //!   scan writes) are [`FLOAT_FORMAT`] instead, so they keep the precision of a sub-pixel
 //!   position, and so is the output of a pass compiled for it (simulation state,
 //!   [`Pass::compile_in`]): every pass samples them like the others, and readback and copies
-//!   turn them into [`FORMAT`] where they need it ([`Gpu::to_half`]);
+//!   turn them into [`FORMAT`] where they need it ([`Gpu::to_half`]). A node may also write
+//!   [`BYTE_FORMAT`] (8 bits, sRGB-encoded by the hardware, still linear to every pass) to save
+//!   memory, clamped to 0..1;
 //! - texture coordinates have their origin at the **top left**, `y` pointing down (as wgpu and
 //!   image files have it);
 //! - a node's resolution is fixed (a parameter or its input's), never derived from downstream.
@@ -70,15 +72,25 @@ pub use timing::{GpuSpent, GpuTimes, TimingState};
 pub use vram::Vram;
 pub use yuv::{MappedPlanes, PlaneLayout, YuvReader};
 
-/// The format of the textures flowing between nodes, unless a node asked for [`FLOAT_FORMAT`].
+/// The format of the textures flowing between nodes, unless a node asked for [`FLOAT_FORMAT`]
+/// or [`BYTE_FORMAT`].
 pub const FORMAT: wgpu::TextureFormat = wgpu::TextureFormat::Rgba16Float;
+
+/// The format of a node's output that asked for 8 bits a channel: a quarter of the memory of
+/// [`FLOAT_FORMAT`], half of [`FORMAT`]. The hardware encodes to sRGB on write and decodes on
+/// read, so passes still see linear light. Values are clamped to 0..1, so HDR is lost. Compute
+/// programs cannot write it (no storage binding for sRGB formats).
+pub const BYTE_FORMAT: wgpu::TextureFormat = wgpu::TextureFormat::Rgba8UnormSrgb;
+
+/// The formats a texture between nodes may have ([`Tex::new_in`], [`Pass::compile_in`]).
+pub const FORMATS: [wgpu::TextureFormat; 3] = [BYTE_FORMAT, FORMAT, FLOAT_FORMAT];
 
 /// The format of pictures loaded from files of 32-bit floats, where the device can filter it
 /// ([`Gpu::float_textures`]). Half floats space their values 1/2048 apart between 0.5 and 1, so a
 /// map position near the right edge of a 1920-pixel map would round by up to half a pixel.
 pub const FLOAT_FORMAT: wgpu::TextureFormat = wgpu::TextureFormat::Rgba32Float;
 
-/// Copies a texture into one of [`FORMAT`] the same size, texel by texel.
+/// Copies a texture into one of another format the same size, texel by texel.
 const HALF_COPY: &str = "@fragment
 fn main(v: PnVertex) -> @location(0) vec4f {
     return textureLoad(in0, vec2i(v.pos.xy), 0);
@@ -656,10 +668,7 @@ impl Gpu {
         params: &[penumbra_core::ParamSpec],
         format: wgpu::TextureFormat,
     ) -> Result<Arc<Pass>, Error> {
-        let mut key = pass::cache_key(source, params);
-        if format != FORMAT {
-            key ^= 0x9e37_79b9_7f4a_7c15;
-        }
+        let key = pass::cache_key_in(source, params, format);
         if let Some(p) = lock(&self.inner.passes).get(&key) {
             return Ok(p.clone());
         }
@@ -860,14 +869,19 @@ impl Gpu {
     }
 
     /// Copies `src` into `dst`, which must have the same size. A `src` of another format is
-    /// converted on the way (into a `dst` of [`FORMAT`]).
+    /// converted on the way by a pass rendering into `dst` (rounded, or clamped to 0..1 for
+    /// [`BYTE_FORMAT`]).
     pub fn copy(&self, src: &Tex, dst: &Tex) -> Result<(), Error> {
         if src.format() != dst.format() {
-            if dst.format() != FORMAT || src.size() != dst.size() {
-                return Err(Error::new("cannot copy a texture into one of another format or size"));
+            if src.size() != dst.size() {
+                return Err(Error::new("cannot copy a texture into one of another format and size"));
             }
-            let half = self.to_half(src)?;
-            return self.copy(&half, dst);
+            let pass = self.cached_pass_in("format copy", HALF_COPY, &[], dst.format())?;
+            return pass.render(
+                self,
+                dst,
+                &PassInput { inputs: &[Some(src)], seconds: 0.0, frame: 0, param: &|_: &str| None },
+            );
         }
         if src.size() != dst.size() {
             return Err(Error::new(format!(
