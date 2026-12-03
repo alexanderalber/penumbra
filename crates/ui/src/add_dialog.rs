@@ -754,7 +754,7 @@ impl AddDialog {
         let row: f32 = tabs.iter().map(|t| tab_widths(ui, t).iter().sum::<f32>()).sum::<f32>()
             + TAB_GAP * tabs.len().saturating_sub(1) as f32;
         let width = (columns as f32 * CELL.x).max(MIN_WIDTH).max(row);
-        let area = egui::Area::new(ui.id().with("add_dialog"))
+        let area = egui::Area::new(ui.scope_id().with("add_dialog"))
             .order(egui::Order::Foreground)
             .fixed_pos(self.screen)
             .constrain_to(ui.ctx().content_rect())
@@ -909,7 +909,7 @@ impl AddDialog {
             let (room, _) = ui.allocate_exact_size(FOOT, Sense::hover());
             match picture {
                 Some(picture) => {
-                    let size = picture.size_vec2();
+                    let size = picture.resolution_vec2();
                     let shown =
                         Rect::from_center_size(room.center(), size * (FOOT.x / size.x).min(FOOT.y / size.y));
                     let whole = Rect::from_min_max(pos2(0.0, 0.0), pos2(1.0, 1.0));
@@ -1213,7 +1213,7 @@ impl<'a> Grid<'a> {
             }
             let allowed = self.usable.allows(kind);
             let sense = if allowed { Sense::click() } else { Sense::hover() };
-            let r = ui.interact(cell, ui.id().with(("add", kind.as_str())), sense);
+            let r = ui.interact(cell, ui.scope_id().with(("add", kind.as_str())), sense);
             let label = if allowed { kind.clone() } else { format!("{kind} (only in a component)") };
             auto.add(format!("add.{kind}"), cell, label);
             let hit = self.usable.hit(kind, self.filter);
@@ -1287,7 +1287,7 @@ impl<'a> Grid<'a> {
             cell.right_center() - vec2(4.0 + CELL.y / 2.0, 0.0),
             vec2(CELL.y - 4.0, CELL.y - 4.0),
         );
-        let x = ui.interact(cross, ui.id().with(("remove", name)), Sense::click());
+        let x = ui.interact(cross, ui.scope_id().with(("remove", name)), Sense::click());
         auto.add(format!("add.remove.{name}"), cross, name);
         if r.hovered() || x.hovered() {
             if x.hovered() {

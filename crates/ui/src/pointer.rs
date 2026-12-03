@@ -72,7 +72,7 @@ impl Pointer {
             (i.pointer.latest_pos(), pressed)
         });
         self.rings.extend(pressed.into_iter().map(|p| (p, 0)));
-        let painter = ctx.layer_painter(LayerId::new(Order::Debug, egui::Id::new("penumbra pointer")));
+        let painter = ctx.layer_painter(LayerId::new(Order::Debug, egui::Id::unique("penumbra pointer")));
         for (at, age) in &mut self.rings {
             let t = *age as f32 / RING_FRAMES as f32;
             let alpha = ((1.0 - t) * 220.0) as u8;

@@ -52,7 +52,7 @@ pub fn visuals(claude: f32) -> egui::Visuals {
     v.window_fill = blue(v.window_fill);
     v.extreme_bg_color = blue(v.extreme_bg_color);
     v.faint_bg_color = blue(v.faint_bg_color);
-    v.code_bg_color = blue(v.code_bg_color);
+    v.code.bg_color = blue(v.code.bg_color);
     v.window_stroke.color = blue(v.window_stroke.color);
     for w in [
         &mut v.widgets.noninteractive,

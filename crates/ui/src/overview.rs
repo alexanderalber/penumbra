@@ -105,7 +105,7 @@ impl OverviewView {
             paint(&painter, shape);
         }
 
-        let response = ui.interact(rect, ui.id().with(("overview", node.id)), Sense::click_and_drag());
+        let response = ui.interact(rect, ui.scope_id().with(("overview", node.id)), Sense::click_and_drag());
         auto.add("viewer.overview", rect, "overview");
         let at = |p: egui::Pos2| layout.seconds_at([p.x, p.y]);
         if let Some(t) = response.hover_pos().and_then(at) {

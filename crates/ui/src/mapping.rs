@@ -335,7 +335,7 @@ impl MapEditor {
         }
 
         // Interaction: the whole viewer, so handles dragged past the picture stay reachable.
-        let response = ui.interact(area, ui.id().with("map_editor"), Sense::click_and_drag());
+        let response = ui.interact(area, ui.scope_id().with("map_editor"), Sense::click_and_drag());
         let pointer = response.interact_pointer_pos().or_else(|| response.hover_pos());
         let nearest = |at: Pos2| {
             handles

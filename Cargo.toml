@@ -52,16 +52,16 @@ ron = "0.12"
 log = "0.4"
 env_logger = { version = "0.11", default-features = false, features = ["auto-color", "humantime"] }
 
-# GPU and UI, pinned exactly. egui-wgpu 0.36.2
+# GPU and UI, pinned exactly. egui-wgpu 0.38.0
 # requires wgpu 30.0 and winit 0.30.13.
-egui = "=0.36.2"
-eframe = { version = "=0.36.2", default-features = false }
-egui-wgpu = "=0.36.2"
-egui_kittest = "=0.36.2"
-wgpu = "=30.0.1"
+egui = "=0.38.0"
+eframe = { version = "=0.38.0", default-features = false }
+egui-wgpu = "=0.38.0"
+egui_kittest = "=0.38.0"
+wgpu = "=30.0.2"
 # The WGSL front end wgpu itself uses; for shader errors with source lines, the uniform layout
 # of declared params and which bindings a shader reads.
-naga = { version = "=30.0.1", features = ["wgsl-in"] }
+naga = { version = "=30.0.2", features = ["wgsl-in"] }
 half = "2"
 # Plane samples as bytes for texture uploads (already in the tree through wgpu).
 bytemuck = "1"

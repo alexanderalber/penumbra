@@ -247,6 +247,7 @@ impl PenumbraApp {
             unit: egui::MouseWheelUnit::Point,
             delta: vec2(0.0, dy),
             phase: egui::TouchPhase::Move,
+            source: egui::MouseWheelSource::Wheel,
             modifiers,
         });
         Ok(Outcome::AfterInput)

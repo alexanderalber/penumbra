@@ -601,7 +601,7 @@ impl ModelMap {
         // One id per size, so the normal window comes back to where it was.
         let id = if self.large { "model_map_large" } else { "model_map_normal" };
         let mut window = egui::Window::new("Model mapping")
-            .id(egui::Id::new(id))
+            .id(egui::Id::unique(id))
             .open(&mut open)
             .collapsible(false)
             .resizable(false)
