@@ -994,7 +994,7 @@ fn poured_sand_forms_a_heap_at_its_angle_and_stays_at_rest() {
     // Two seconds at 0.04 x 1 heights^2 per second: 0.08. A pool of it would lie 0.06 deep.
     assert!(peak > 0.15, "{peak}");
     for flank in [left, right] {
-        assert!((28.0..42.0).contains(&flank), "flanks {left} {right}");
+        assert!((28.0..42.0).contains(&flank), "flanks {left} {right}, tops {tops:.3?}");
     }
     assert!(moved < 0.2 * dx, "the heap still moves: {moved}");
     assert!(mean_speed(&later_v, &later) < 0.01);

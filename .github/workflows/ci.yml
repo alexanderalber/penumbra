@@ -108,6 +108,17 @@ jobs:
           RUST_TEST_NOCAPTURE: "1"
         run: cargo xtask test
 
+      # A golden test that fails writes the picture it got to target/golden-out. Runners differ
+      # from the developer's machine (WARP, lavapipe), so that picture is the only way to see it.
+      - name: golden pictures
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: golden-out-${{ matrix.os }}
+          path: target/golden-out
+          if-no-files-found: ignore
+          retention-days: 14
+
       - name: layers
         if: runner.os == 'Windows'
         run: cargo xtask layers
