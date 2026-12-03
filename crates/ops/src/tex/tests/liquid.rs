@@ -993,8 +993,15 @@ fn poured_sand_forms_a_heap_at_its_angle_and_stays_at_rest() {
     );
     // Two seconds at 0.04 x 1 heights^2 per second: 0.08. A pool of it would lie 0.06 deep.
     assert!(peak > 0.15, "{peak}");
+    // At this coarse grid a flank is about a dozen columns wide. One late slide of a few grains
+    // flattens one flank and steepens the other by several degrees. Which side slides follows
+    // the float rounding of the shader compiler: WARP, lavapipe 26.0 and lavapipe 26.2 each
+    // lean differently from the same code. The angle of repose is the mean of both flanks.
+    // Each flank on its own only has to be a slope, neither flat nor a wall.
+    let mean = (left + right) / 2.0;
+    assert!((28.0..42.0).contains(&mean), "flanks {left} {right}, tops {tops:.3?}");
     for flank in [left, right] {
-        assert!((28.0..42.0).contains(&flank), "flanks {left} {right}, tops {tops:.3?}");
+        assert!((24.0..46.0).contains(&flank), "flanks {left} {right}, tops {tops:.3?}");
     }
     assert!(moved < 0.2 * dx, "the heap still moves: {moved}");
     assert!(mean_speed(&later_v, &later) < 0.01);
