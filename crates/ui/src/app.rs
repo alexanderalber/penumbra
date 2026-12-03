@@ -66,6 +66,9 @@ pub struct AppOptions {
     pub window: Option<PathBuf>,
 }
 
+/// A screenshot as egui hands it over, with the token of the [`Shot`] that asked for it.
+type ShotImage = (u64, Arc<egui::ColorImage>);
+
 struct Shot {
     token: u64,
     file: PathBuf,
@@ -102,6 +105,8 @@ pub struct PenumbraApp {
     drawn_pass: u64,
     input_waiters: Vec<Sender<Reply>>,
     shots: Vec<Shot>,
+    /// Where egui's screenshot callbacks hand over the picture, by the token of its [`Shot`].
+    shot_images: (Sender<ShotImage>, Receiver<ShotImage>),
     next_token: u64,
     message: Option<(String, Instant)>,
     /// How far the visuals were last turned towards Claude's blue (0 to 1, fading between).
@@ -237,6 +242,7 @@ impl PenumbraApp {
             drawn_pass: 0,
             input_waiters: Vec::new(),
             shots: Vec::new(),
+            shot_images: std::sync::mpsc::channel(),
             next_token: 1,
             message: None,
             themed: None,
@@ -1025,7 +1031,7 @@ impl PenumbraApp {
         // The blue fades in and out instead of switching at once.
         let fade = |id: &str, on: bool| {
             ctx.animate_bool_with_time_and_easing(
-                egui::Id::new(id),
+                egui::Id::unique(id),
                 on,
                 theme::FADE_SECONDS,
                 egui::emath::easing::cubic_in_out,
@@ -1093,7 +1099,7 @@ impl PenumbraApp {
         // (it maximizes just after opening) never change the share.
         let window_width = ui.available_width();
         let column_width = crate::layout::column_width(self.layout.column, window_width);
-        let column_id = egui::Id::new("column");
+        let column_id = panel_id(ui, "column");
         let stored = egui::Rect::from_min_size(
             egui::pos2(window.right() - column_width, window.top()),
             vec2(column_width, window.height()),
@@ -1101,7 +1107,7 @@ impl PenumbraApp {
         ui.ctx().data_mut(|d| {
             d.insert_persisted(column_id, egui::containers::panel::PanelState { outer_rect: stored })
         });
-        let column = egui::Panel::right(column_id)
+        let column = egui::Panel::right("column")
             .resizable(true)
             .default_size(column_width)
             .min_size(crate::layout::COLUMN_MIN)
@@ -1142,7 +1148,7 @@ impl PenumbraApp {
                 // `ui.options {viewer_aspect: "auto"}`) goes back to 16:9. The parameters above
                 // keep a minimum: in a low window the viewer is shorter instead.
                 let viewer_open = sections.viewer;
-                let viewer_id = egui::Id::new("viewer");
+                let viewer_id = panel_id(ui, "viewer");
                 let room = ui.available_rect_before_wrap();
                 let grab = ui.style().interaction.resize_grab_radius_side;
                 let (overhead, edge) = match self.viewer_frame {
@@ -1181,7 +1187,7 @@ impl PenumbraApp {
                             egui::containers::panel::PanelState { outer_rect: stored },
                         )
                     });
-                    egui::Panel::bottom(viewer_id)
+                    egui::Panel::bottom("viewer")
                         .resizable(true)
                         .default_size(viewer_height)
                         .min_size(crate::layout::VIEWER_MIN)
@@ -1804,22 +1810,15 @@ impl PenumbraApp {
                 shot.settle -= 1;
             } else if !shot.asked {
                 shot.asked = true;
-                ctx.send_viewport_cmd(egui::ViewportCommand::Screenshot(egui::UserData::new(shot.token)));
+                let (token, tx, repaint) = (shot.token, self.shot_images.0.clone(), ctx.clone());
+                ctx.request_screenshot(move |image| {
+                    // The app may have closed meanwhile; then nobody waits for the picture.
+                    tx.send((token, image)).ok();
+                    repaint.request_repaint();
+                });
             }
         }
-        let arrived: Vec<(u64, Arc<egui::ColorImage>)> = ctx.input(|i| {
-            i.raw
-                .events
-                .iter()
-                .filter_map(|e| match e {
-                    egui::Event::Screenshot { user_data, image, .. } => {
-                        let token = user_data.data.as_ref().and_then(|d| d.downcast_ref::<u64>()).copied()?;
-                        Some((token, image.clone()))
-                    }
-                    _ => None,
-                })
-                .collect()
-        });
+        let arrived: Vec<ShotImage> = self.shot_images.1.try_iter().collect();
         for (token, image) in arrived {
             if let Some(i) = self.shots.iter().position(|s| s.token == token) {
                 let shot = self.shots.remove(i);
@@ -1937,9 +1936,9 @@ enum Outcome {
 }
 
 fn save_png(file: &std::path::Path, image: &egui::ColorImage) -> Reply {
-    let [w, h] = image.size;
+    let [w, h] = image.resolution();
     let mut rgba = Vec::with_capacity(w * h * 4);
-    for c in &image.pixels {
+    for c in image.pixels() {
         rgba.extend_from_slice(&c.to_srgba_unmultiplied());
     }
     let png = penumbra_gpu::encode_png_rgba8(w as u32, h as u32, rgba).map_err(|e| e.0)?;
@@ -1950,6 +1949,12 @@ fn save_png(file: &std::path::Path, image: &egui::ColorImage) -> Reply {
     }
     std::fs::write(file, png).map_err(|e| format!("{}: {e}", file.display()))?;
     Ok(json!({"file": file.display().to_string(), "width": w, "height": h}))
+}
+
+/// The id egui gives the panel shown in `ui` under `salt`, which keys its stored size. egui does
+/// not expose it; the viewer and column tests fail when an egui update changes it.
+fn panel_id(ui: &egui::Ui, salt: &str) -> egui::Id {
+    ui.scope_id().with(salt)
 }
 
 /// The id of the resize handle egui gives the bottom panel `panel`. egui does not expose it;

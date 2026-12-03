@@ -609,7 +609,7 @@ impl RegionEditor {
             ui.ctx().request_repaint_after(std::time::Duration::from_millis(50));
         }
         let painter = ui.painter_at(area);
-        let response = ui.interact(area, ui.id().with("region_editor"), Sense::click_and_drag());
+        let response = ui.interact(area, ui.scope_id().with("region_editor"), Sense::click_and_drag());
         self.view.steer(ui, &response, area);
         let Some(pictures) = self.pictures.clone() else {
             let text = match &self.status {

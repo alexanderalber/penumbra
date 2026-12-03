@@ -293,7 +293,7 @@ impl ShapeEditor {
         let tags = shapes::tags(&list);
         let editable = input.can_edit && !input.fed_by_table() && parsed.is_ok();
 
-        let response = ui.interact(area, ui.id().with("shape_editor"), Sense::click_and_drag());
+        let response = ui.interact(area, ui.scope_id().with("shape_editor"), Sense::click_and_drag());
         self.view.steer(ui, &response, area);
         let pointer = response.interact_pointer_pos().or_else(|| response.hover_pos());
         // Hit testing: handles of the selected shape first, then shapes, last drawn on top.

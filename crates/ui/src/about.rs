@@ -215,7 +215,7 @@ impl About {
         }
         let mut open = true;
         let r = egui::Window::new("About penumbra")
-            .id(egui::Id::new("about_window"))
+            .id(egui::Id::unique("about_window"))
             .open(&mut open)
             .collapsible(false)
             .resizable(false)

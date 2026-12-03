@@ -439,7 +439,7 @@ mod cursor_tests {
     use egui::{Color32, Rect, Stroke, pos2, vec2};
 
     fn clipped(shape: egui::Shape) -> ClippedShape {
-        ClippedShape { clip_rect: Rect::EVERYTHING, shape }
+        ClippedShape::new(Rect::EVERYTHING, shape)
     }
 
     #[test]

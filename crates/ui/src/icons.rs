@@ -9,7 +9,7 @@
 //! The painter understands the SVG path subset the icons use (`M L H V Z A`, absolute and
 //! relative); anything else ends the path, it never panics.
 
-use egui::{Atom, Color32, Id, Pos2, Rect, Response, Shape, Stroke, Ui, Vec2, pos2, vec2};
+use egui::{Atom, Color32, Pos2, Rect, Response, Shape, Stroke, Ui, Vec2, pos2, vec2};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Icon {
@@ -102,7 +102,7 @@ pub fn paint(painter: &egui::Painter, rect: Rect, icon: Icon, color: Color32) {
 /// A button with an icon before its text. The icon takes the button's text colour (weak when
 /// disabled), as on the website.
 pub fn button(ui: &mut Ui, icon: Icon, text: &str) -> Response {
-    let id = Id::new(("icon", icon as u8, text));
+    let id = egui::IdSalt::new(("icon", icon as u8, text));
     let atom = Atom::custom(id, Vec2::splat(SIZE));
     let r = if text.is_empty() {
         egui::Button::new(atom).atom_ui(ui)

@@ -96,7 +96,7 @@ pub fn controls(
         let body = Rect::from_min_size(pos2(x, y + CAPTION), vec2(WIDTH, body_h));
         painter.rect_filled(body, CornerRadius::same(6), Color32::from_gray(38));
         let rect = node_controls::rect(body, ZOOM, 0.0);
-        let resp = ui.interact(rect, ui.id().with(("show_control", shown.id)), Sense::click_and_drag());
+        let resp = ui.interact(rect, ui.scope_id().with(("show_control", shown.id)), Sense::click_and_drag());
         auto.add(format!("show.control.{}", shown.path), rect, shown.kind.clone());
         let active = !control.bound();
         let param = shown.path.parse().ok().and_then(|p| ParamPath::new(p, Name::new("value").ok()?).ok());

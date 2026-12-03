@@ -761,7 +761,7 @@ impl Editor {
             let last = i + 1 == count;
             let galley = painter.layout_no_wrap(text.clone(), font.clone(), theme::TEXT);
             let rect = Rect::from_min_size(pos2(x, y), galley.size() + vec2(12.0, 6.0));
-            let r = ui.interact(rect, ui.id().with(("crumb", i)), Sense::click());
+            let r = ui.interact(rect, ui.scope_id().with(("crumb", i)), Sense::click());
             let fill = if last {
                 theme::family_color("comp").gamma_multiply(0.8)
             } else if r.hovered() {
@@ -1062,7 +1062,7 @@ impl Editor {
             }
             let Some(node) = net.node(g.id) else { continue };
             let path = net.path_of(g.id).map(|p| p.to_string()).unwrap_or_default();
-            let resp = ui.interact(g.rect, ui.id().with(("node", g.id)), Sense::click_and_drag());
+            let resp = ui.interact(g.rect, ui.scope_id().with(("node", g.id)), Sense::click_and_drag());
             auto.add(format!("node.{path}"), g.rect, node.kind.clone());
             if g.note {
                 let handle = self.note_resize(ui, g, input, &path, auto, actions);
@@ -1094,7 +1094,7 @@ impl Editor {
             if zoom > HEADER_TEXT_ZOOM {
                 let rect = help_rect(g.rect, zoom);
                 let help = ui
-                    .interact(rect, ui.id().with(("help", g.id)), Sense::click())
+                    .interact(rect, ui.scope_id().with(("help", g.id)), Sense::click())
                     .on_hover_text(format!("Documentation of {} in the browser", node.kind));
                 auto.add(format!("help.{path}"), rect, format!("documentation of {}", node.kind));
                 if help.clicked() {
@@ -1178,7 +1178,7 @@ impl Editor {
             ui.painter().layout_job(job)
         };
         let out = egui::TextEdit::multiline(&mut edit.text)
-            .id(ui.id().with(("note_edit", g.id)))
+            .id(ui.scope_id().with(("note_edit", g.id)))
             .frame(egui::Frame::NONE)
             .margin(egui::Margin::ZERO)
             .font(FontId::proportional(size))
@@ -1262,7 +1262,7 @@ impl Editor {
             text.push('\n');
             text.push_str(&port.doc);
         }
-        let id = ui.id().with(("port_tip", is_input, node, slot));
+        let id = ui.scope_id().with(("port_tip", is_input, node, slot));
         egui::Tooltip::always_open(ui.ctx().clone(), ui.layer_id(), id, egui::PopupAnchor::Pointer)
             .show(|ui| ui.label(text));
     }
@@ -1477,7 +1477,7 @@ impl Editor {
         let mut control = node_controls::of(node, input.types, input.status.get(&g.id), first)?;
         let body = Rect::from_min_max(pos2(g.rect.min.x, g.rect.min.y + HEADER * zoom), g.rect.max);
         let rect = node_controls::rect(body, zoom, control_margin(ui.painter(), g, zoom));
-        let resp = ui.interact(rect, ui.id().with(("control", g.id)), Sense::click_and_drag());
+        let resp = ui.interact(rect, ui.scope_id().with(("control", g.id)), Sense::click_and_drag());
         auto.add(format!("control.{path}"), rect, node.kind.clone());
         let active = !control.bound() && (input.can_edit || !control.edits());
         let param = net_param(input, g.id, "value");
@@ -2024,7 +2024,7 @@ impl Editor {
         let zoom = (g.rect.width() / g.graph.width().max(1.0)).max(0.01);
         let side = (14.0 * zoom).clamp(8.0, 20.0);
         let rect = Rect::from_min_max(g.rect.max - vec2(side, side), g.rect.max);
-        let resp = ui.interact(rect, ui.id().with(("note_size", g.id)), Sense::drag());
+        let resp = ui.interact(rect, ui.scope_id().with(("note_size", g.id)), Sense::drag());
         auto.add(format!("resize.{path}"), rect, "note size");
         let hot = resp.hovered() || resp.dragged();
         if !input.can_edit {
