@@ -208,13 +208,22 @@ For one line of arithmetic, `pts.math` takes the expression as a param instead o
 ## On Windows (Direct3D 12)
 
 On Windows penumbra draws with Direct3D 12. naga first checks the WGSL, then translates it to
-HLSL for Direct3D's compiler, FXC. Some shaders pass naga and fail in FXC or on the GPU:
+HLSL for one of Direct3D's compilers. The Windows package ships DXC (`dxcompiler.dll` beside
+`penumbra.exe`). Without that file penumbra uses the older FXC, which compiles a shader up to
+ten times slower the first time. The environment variable `WGPU_DX12_COMPILER=fxc` picks FXC on
+purpose, for a comparison. Some shaders pass naga and fail in the compiler or on the GPU:
 
-- **FXC refuses the shader.** The node then shows FXC's message. Its line numbers count lines of
+- **The compiler refuses the shader.** The node then shows its message. Its line numbers count lines of
   the HLSL, not of your file. The usual cause is a `return` inside `switch` cases or loops
   (`X3507: Not all control paths return a value`, `X4000`, `X8000`). Give the function one
   result variable, use `if` and `else if`, and `return` once at its end. A node that reads the
   refused one has no picture either; `node.snapshot` of it names the refused node.
+- **An array read by a loop index is slow under DXC.** A raymarcher kept a rotation per shape in
+  a `var<private>` array and read `slot_axes[i]` at every step: 13 ms a frame at 1920 x 1080
+  under DXC, 2.6 ms under FXC. A copy of the array inside the function was slower still. Work
+  the value out from `i` in the loop instead (place, turn, size from `i` and the time). The
+  same shader then took 2.3 ms under DXC. A palette colour costs more to work out again; one
+  array of colours cost little.
 - **`atan2(0.0, 0.0)` is NaN**, and NaN spreads through a feedback loop to every pixel. Guard
   it: `select(0.0, atan2(g.y, g.x), dot(g, g) > 1e-8)`.
 - **`pack2x16float` and `unpack2x16float` do not compile** (naga wants a capability penumbra does
