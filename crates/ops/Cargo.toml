@@ -40,8 +40,8 @@ tiny-skia.workspace = true
 
 [dev-dependencies]
 fbx-reader = { workspace = true, features = ["write"] }
-photocraft-codecs.workspace = true
-photocraft-psd.workspace = true
+craft-image-codecs.workspace = true
+craft-psd.workspace = true
 
 [lints]
 workspace = true

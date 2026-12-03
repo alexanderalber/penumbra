@@ -756,11 +756,11 @@ fn write_error(e: iso::Error) -> String {
 
 /// The encoders behind one interface: planes in, packets in file order out.
 enum Encoder {
-    H264(Box<filmcraft_h264enc::Encoder>),
+    H264(Box<craft_video::h264::Encoder>),
     Nvenc(Box<Nvenc>),
     ProRes {
-        encoder: filmcraft_prores::Encoder,
-        frame: Box<filmcraft_prores::Frame>,
+        encoder: craft_video::prores::Encoder,
+        frame: Box<craft_video::prores::Frame>,
         pool: Option<rayon::ThreadPool>,
     },
 }
@@ -789,13 +789,13 @@ impl Encoder {
         }
     }
 
-    /// FilmCraft's H.264 or ProRes encoder on the CPU.
+    /// The H.264 or ProRes encoder of craft-video, on the CPU.
     fn cpu(s: &Settings) -> Result<Self, String> {
-        use filmcraft_prores::Profile;
+        use craft_video::prores::Profile;
         let threads = s.threads.max(1);
         let profile = match s.codec {
             Codec::H264 => {
-                use filmcraft_h264enc as h;
+                use craft_video::h264 as h;
                 let mut cfg = h::EncoderConfig::new(s.width, s.height, s.fps.num, s.fps.den);
                 s.h264.apply(&mut cfg);
                 // A keyframe every 2 s, so a player can seek; no B-frames, so packets come in
@@ -814,7 +814,7 @@ impl Encoder {
             Codec::Prores4444 => Profile::P4444,
         };
         let layout = s.layout();
-        let mut cfg = filmcraft_prores::EncoderConfig::new(profile, s.width, s.height);
+        let mut cfg = craft_video::prores::EncoderConfig::new(profile, s.width, s.height);
         cfg.encode_alpha = layout.alpha;
         cfg.threads = true;
         let pool = rayon::ThreadPoolBuilder::new()
@@ -823,15 +823,16 @@ impl Encoder {
             .build()
             .map_err(|e| log::warn!("no own thread pool for the encoder, using the global one: {e}"))
             .ok();
-        let frame = filmcraft_prores::Frame::new(
+        let frame = craft_video::prores::Frame::new(
             s.width,
             s.height,
             profile.chroma(),
             layout.bits as u8,
             layout.alpha,
-        );
+        )
+        .map_err(|e| format!("cannot start the ProRes encoder: {e}"))?;
         Ok(Encoder::ProRes {
-            encoder: filmcraft_prores::Encoder::with_config(cfg),
+            encoder: craft_video::prores::Encoder::with_config(cfg),
             frame: Box::new(frame),
             pool,
         })
@@ -888,7 +889,7 @@ impl Encoder {
                 planes.read(timeout, &mut |b| {
                     started = Some(Instant::now());
                     let plane = |from: usize, to: usize| b.get(from..to).ok_or("the frame is too short");
-                    let yuv = filmcraft_h264enc::YuvFrame {
+                    let yuv = craft_video::h264::YuvFrame {
                         y: plane(oy, ou)?,
                         u: plane(ou, ov)?,
                         v: plane(ov, oa)?,
@@ -934,7 +935,7 @@ impl Encoder {
                     }
                     Ok(())
                 })?;
-                let pf: &filmcraft_prores::Frame = pf;
+                let pf: &craft_video::prores::Frame = pf;
                 let run = || encoder.encode(pf).map_err(|e| format!("ProRes: {e}"));
                 let data = match pool {
                     Some(p) => guarded(|| p.install(run))?,

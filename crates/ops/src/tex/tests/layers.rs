@@ -1,10 +1,10 @@
 //! `tex.layer` on WARP: a PSD built from code (a group, a mask, opacity, a hidden layer) and a
 //! layer directory of PNGs.
 
+use craft_psd::builder::{GroupSpec, LayerSpec, MaskSpec, PixelData, PsdBuilder};
+use craft_psd::layer::Rect;
 use penumbra_core::{Table, Value};
 use penumbra_graph::Port;
-use photocraft_psd::builder::{GroupSpec, LayerSpec, MaskSpec, PixelData, PsdBuilder};
-use photocraft_psd::layer::Rect;
 
 use super::{Rig, create, gpu, scratch, set};
 
@@ -114,8 +114,8 @@ fn a_layer_directory_stacks_its_images_by_name() {
     let png = |rgba: [u8; 4]| {
         let data: Vec<u8> = (0..64).flat_map(|_| rgba).collect();
         let img =
-            photocraft_codecs::Image::from_u8(8, 8, photocraft_codecs::ChannelLayout::Rgba, data).unwrap();
-        photocraft_codecs::encode(&img, photocraft_codecs::Format::Png, &Default::default()).unwrap()
+            craft_image_codecs::Image::from_u8(8, 8, craft_image_codecs::ChannelLayout::Rgba, data).unwrap();
+        craft_image_codecs::encode(&img, craft_image_codecs::Format::Png, &Default::default()).unwrap()
     };
     std::fs::write(layers.join("02_top.png"), png([255, 255, 255, 128])).unwrap();
     std::fs::write(layers.join("01_bottom.png"), png([255, 0, 0, 255])).unwrap();

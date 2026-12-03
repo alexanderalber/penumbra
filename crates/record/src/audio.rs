@@ -1,6 +1,6 @@
 //! Sound in a recording: a second track beside the picture.
 //!
-//! - **Codec by container:** an MP4 gets AAC-LC ([`AAC_BITRATE`], FilmCraft's encoder, the
+//! - **Codec by container:** an MP4 gets AAC-LC ([`AAC_BITRATE`], craft-audio's encoder, the
 //!   encoder delay hidden by an edit list), which every player opens. A MOV gets 24-bit PCM, the
 //!   format editing programs expect beside ProRes.
 //! - **Placement by sample number:** every [`AudioBlock`] says at which sample of the file it
@@ -149,13 +149,13 @@ pub(crate) struct Track {
     pub index: usize,
     pub rate: u32,
     placer: Placer,
-    aac: Option<Box<filmcraft_aac::Encoder>>,
+    aac: Option<Box<craft_audio::aac::Encoder>>,
     pub status: AudioStatus,
 }
 
 /// AAC can take these rates only.
 fn aac_rate(rate: u32) -> bool {
-    filmcraft_aac::SAMPLE_RATES.contains(&rate)
+    craft_audio::aac::SAMPLE_RATES.contains(&rate)
 }
 
 impl Track {
@@ -178,8 +178,12 @@ impl Track {
                 let most = u64::from(rate) * 6 * u64::from(channels);
                 let bps = u32::try_from(u64::from(AAC_BITRATE).min(most)).unwrap_or(AAC_BITRATE);
                 let enc = crate::writer::guarded(|| {
-                    filmcraft_aac::Encoder::new(filmcraft_aac::EncoderConfig::cbr(rate, AUDIO_CHANNELS, bps))
-                        .map_err(|e| format!("cannot start the AAC encoder: {e}"))
+                    craft_audio::aac::Encoder::new(craft_audio::aac::EncoderConfig::cbr(
+                        rate,
+                        AUDIO_CHANNELS,
+                        bps,
+                    ))
+                    .map_err(|e| format!("cannot start the AAC encoder: {e}"))
                 })?;
                 let entry = iso::SampleEntry::aac(enc.audio_specific_config(), channels, rate);
                 let mut config = iso::TrackConfig::new(entry, rate);
@@ -375,7 +379,7 @@ pub fn read(path: &std::path::Path) -> Result<Option<Sound>, String> {
     let mut channels: Vec<Vec<f32>> = Vec::new();
     let codec = match track.codec() {
         Some(iso::CodecConfig::Aac(cfg)) => {
-            let mut dec = filmcraft_aac::Decoder::new(&cfg.asc).map_err(|e| format!("AAC: {e}"))?;
+            let mut dec = craft_audio::aac::Decoder::new(&cfg.asc).map_err(|e| format!("AAC: {e}"))?;
             for i in 0..track.samples.len() {
                 let au = movie.read_sample(&file, index, i).map_err(|e| e.to_string())?;
                 let pcm = dec.decode(&au).map_err(|e| format!("AAC: {e}"))?;

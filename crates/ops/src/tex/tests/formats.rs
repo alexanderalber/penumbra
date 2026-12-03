@@ -177,8 +177,9 @@ fn kinds_with_their_own_passes_write_the_asked_format() {
     let layers = dir.join("layers");
     std::fs::create_dir_all(&layers).unwrap();
     let data: Vec<u8> = (0..8).flat_map(|_| [255u8, 128, 0, 255]).collect();
-    let img = photocraft_codecs::Image::from_u8(4, 2, photocraft_codecs::ChannelLayout::Rgba, data).unwrap();
-    let png = photocraft_codecs::encode(&img, photocraft_codecs::Format::Png, &Default::default()).unwrap();
+    let img =
+        craft_image_codecs::Image::from_u8(4, 2, craft_image_codecs::ChannelLayout::Rgba, data).unwrap();
+    let png = craft_image_codecs::encode(&img, craft_image_codecs::Format::Png, &Default::default()).unwrap();
     std::fs::write(layers.join("01_only.png"), png).unwrap();
     let size = [("width", Value::Int(4)), ("height", Value::Int(2))];
     // (kind, params, whether in0 is the constant)

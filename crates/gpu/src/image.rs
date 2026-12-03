@@ -1,4 +1,4 @@
-//! Image files into textures, through `photocraft-codecs`. PNG, JPEG, TIFF, WebP, EXR, HDR, BMP,
+//! Image files into textures, through `craft-image-codecs`. PNG, JPEG, TIFF, WebP, EXR, HDR, BMP,
 //! TGA, GIF, QOI, PNM; 8-bit, 16-bit and float.
 //!
 //! Integer samples are taken as sRGB-encoded and linearised; float samples (EXR, HDR, PFM) as
@@ -11,9 +11,9 @@
 //! hostile files, not panics: [`limits`] rejects anything too large from the header before a
 //! pixel buffer is allocated (the codecs' default lets a 66-byte PNG allocate 2 GB).
 
+use craft_image_codecs::{ChannelLayout, DecodeOptions, Image, Limits, SampleType};
 use half::f16;
 use penumbra_core::Error;
-use photocraft_codecs::{ChannelLayout, DecodeOptions, Image, Limits, SampleType};
 
 use crate::readback::srgb_to_linear;
 use crate::{Gpu, Tex};
@@ -102,7 +102,7 @@ pub fn decode_file_picture(path: &std::path::Path, max_side: u32) -> Result<Pict
 /// [`decode`], keeping 32-bit float samples as they are ([`Picture::Float`]).
 pub fn decode_picture(bytes: &[u8], max_side: u32) -> Result<Picture, Error> {
     let opts = DecodeOptions { limits: limits(max_side), keep_orientation: false };
-    let image = photocraft_codecs::decode_with(bytes, &opts).map_err(|e| Error::new(e.to_string()))?;
+    let image = craft_image_codecs::decode_with(bytes, &opts).map_err(|e| Error::new(e.to_string()))?;
     let premultiplied = stored_premultiplied(bytes, &image);
     if image.sample_type() != SampleType::F32 {
         return Ok(Picture::Half(to_linear(&image, premultiplied)?));
@@ -141,7 +141,7 @@ pub fn decode_file_data(path: &std::path::Path, max_side: u32) -> Result<Picture
 /// fit half floats exactly. Non-finite samples become 0, as in [`decode`].
 pub fn decode_data(bytes: &[u8], max_side: u32) -> Result<Picture, Error> {
     let opts = DecodeOptions { limits: limits(max_side), keep_orientation: false };
-    let image = photocraft_codecs::decode_with(bytes, &opts).map_err(|e| Error::new(e.to_string()))?;
+    let image = craft_image_codecs::decode_with(bytes, &opts).map_err(|e| Error::new(e.to_string()))?;
     let (width, height) = image.dimensions();
     let sample = image.sample_type();
     let source = format!(
@@ -155,7 +155,7 @@ pub fn decode_data(bytes: &[u8], max_side: u32) -> Result<Picture, Error> {
         }
     );
     let finite = |c: f32| if c.is_finite() { c } else { 0.0 };
-    let flat = image.to_rgba_f32();
+    let flat = image.to_rgba_f32(&opts.limits).map_err(|e| Error::new(e.to_string()))?;
     let rgba: Vec<[f32; 4]> = flat.as_chunks::<4>().0.iter().map(|c| c.map(finite)).collect();
     if rgba.len() as u64 != u64::from(width) * u64::from(height) {
         return Err(Error::new(format!("decoded {} pixels, expected {width} x {height}", rgba.len())));
@@ -169,7 +169,7 @@ pub fn decode_data(bytes: &[u8], max_side: u32) -> Result<Picture, Error> {
 
 pub fn decode(bytes: &[u8], max_side: u32) -> Result<Decoded, Error> {
     let opts = DecodeOptions { limits: limits(max_side), keep_orientation: false };
-    let image = photocraft_codecs::decode_with(bytes, &opts).map_err(|e| Error::new(e.to_string()))?;
+    let image = craft_image_codecs::decode_with(bytes, &opts).map_err(|e| Error::new(e.to_string()))?;
     to_linear(&image, stored_premultiplied(bytes, &image))
 }
 
@@ -178,8 +178,11 @@ pub fn decode(bytes: &[u8], max_side: u32) -> Result<Decoded, Error> {
 /// codec composites deep EXRs and un-premultiplies the result, so those come as straight alpha,
 /// as do all other formats (TIFF's associated alpha included).
 fn stored_premultiplied(bytes: &[u8], image: &Image) -> bool {
-    photocraft_codecs::detect(bytes) == Some(photocraft_codecs::Format::OpenExr)
-        && !image.warnings.iter().any(|w| matches!(w, photocraft_codecs::DecodeWarning::DeepFlattened { .. }))
+    craft_image_codecs::detect(bytes) == Some(craft_image_codecs::Format::OpenExr)
+        && !image
+            .warnings
+            .iter()
+            .any(|w| matches!(w, craft_image_codecs::DecodeWarning::DeepFlattened { .. }))
 }
 
 /// `image` as linear premultiplied half floats; `premultiplied` says its colour is so already.
@@ -262,7 +265,7 @@ pub fn decode_file_raw(path: &std::path::Path, max_side: u32, max_pixels: u64) -
     let mut limits = limits(max_side);
     limits.max_pixels = limits.max_pixels.min(max_pixels);
     let opts = DecodeOptions { limits, keep_orientation: false };
-    let image = photocraft_codecs::decode_with(&bytes, &opts)
+    let image = craft_image_codecs::decode_with(&bytes, &opts)
         .map_err(|e| Error::new(format!("{}: {e}", path.display())))?;
     let (width, height) = image.dimensions();
     let scale = match image.sample_type() {
@@ -270,7 +273,7 @@ pub fn decode_file_raw(path: &std::path::Path, max_side: u32, max_pixels: u64) -
         SampleType::U16 => 65535.0,
         SampleType::F16 | SampleType::F32 => 1.0,
     };
-    let flat = image.to_rgba_f32();
+    let flat = image.to_rgba_f32(&opts.limits).map_err(|e| Error::new(format!("{}: {e}", path.display())))?;
     let rgba: Vec<[f32; 4]> = flat.as_chunks::<4>().0.to_vec();
     if rgba.len() as u64 != u64::from(width) * u64::from(height) {
         return Err(Error::new(format!(
@@ -286,10 +289,10 @@ pub fn decode_file_raw(path: &std::path::Path, max_side: u32, max_pixels: u64) -
 pub fn encode_png_gray8(width: u32, height: u32, values: Vec<u8>) -> Result<Vec<u8>, Error> {
     let image = Image::from_u8(width, height, ChannelLayout::Gray, values)
         .map_err(|e| Error::new(format!("cannot build the image: {e}")))?;
-    photocraft_codecs::encode(
+    craft_image_codecs::encode(
         &image,
-        photocraft_codecs::Format::Png,
-        &photocraft_codecs::EncodeOptions::default(),
+        craft_image_codecs::Format::Png,
+        &craft_image_codecs::EncodeOptions::default(),
     )
     .map_err(|e| Error::new(format!("cannot encode the PNG: {e}")))
 }
@@ -299,10 +302,10 @@ pub fn encode_png_gray8(width: u32, height: u32, values: Vec<u8>) -> Result<Vec<
 pub fn encode_png_gray16(width: u32, height: u32, values: &[u16]) -> Result<Vec<u8>, Error> {
     let image = Image::from_u16(width, height, ChannelLayout::Gray, values)
         .map_err(|e| Error::new(format!("cannot build the image: {e}")))?;
-    photocraft_codecs::encode(
+    craft_image_codecs::encode(
         &image,
-        photocraft_codecs::Format::Png,
-        &photocraft_codecs::EncodeOptions::default(),
+        craft_image_codecs::Format::Png,
+        &craft_image_codecs::EncodeOptions::default(),
     )
     .map_err(|e| Error::new(format!("cannot encode the PNG: {e}")))
 }
@@ -312,10 +315,10 @@ pub fn encode_png_gray16(width: u32, height: u32, values: &[u16]) -> Result<Vec<
 pub fn encode_png_rgb16(width: u32, height: u32, values: &[u16]) -> Result<Vec<u8>, Error> {
     let image = Image::from_u16(width, height, ChannelLayout::Rgb, values)
         .map_err(|e| Error::new(format!("cannot build the image: {e}")))?;
-    photocraft_codecs::encode(
+    craft_image_codecs::encode(
         &image,
-        photocraft_codecs::Format::Png,
-        &photocraft_codecs::EncodeOptions::default(),
+        craft_image_codecs::Format::Png,
+        &craft_image_codecs::EncodeOptions::default(),
     )
     .map_err(|e| Error::new(format!("cannot encode the PNG: {e}")))
 }
@@ -326,10 +329,10 @@ pub fn encode_exr_rgba32f(width: u32, height: u32, rgba: &[[f32; 4]]) -> Result<
     let flat: Vec<f32> = rgba.iter().flatten().copied().collect();
     let image = Image::from_f32(width, height, ChannelLayout::Rgba, &flat)
         .map_err(|e| Error::new(format!("cannot build the image: {e}")))?;
-    photocraft_codecs::encode(
+    craft_image_codecs::encode(
         &image,
-        photocraft_codecs::Format::OpenExr,
-        &photocraft_codecs::EncodeOptions::default(),
+        craft_image_codecs::Format::OpenExr,
+        &craft_image_codecs::EncodeOptions::default(),
     )
     .map_err(|e| Error::new(format!("cannot encode the EXR: {e}")))
 }
@@ -340,7 +343,7 @@ pub fn encode_exr_rgba32f(width: u32, height: u32, rgba: &[[f32; 4]]) -> Result<
 /// picture already fits or `max_side` is 0.
 pub fn shrink_png(png: &[u8], max_side: u32) -> Result<Vec<u8>, Error> {
     let opts = DecodeOptions { limits: limits(16_384), keep_orientation: false };
-    let image = photocraft_codecs::decode_with(png, &opts).map_err(|e| Error::new(e.to_string()))?;
+    let image = craft_image_codecs::decode_with(png, &opts).map_err(|e| Error::new(e.to_string()))?;
     let (w, h) = image.dimensions();
     if max_side == 0 || w.max(h) <= max_side {
         return Ok(png.to_vec());
@@ -451,11 +454,11 @@ impl Gpu {
 mod tests {
     use super::*;
     use crate::testing::gpu;
-    use photocraft_codecs::{EncodeOptions, Format};
+    use craft_image_codecs::{EncodeOptions, Format};
 
     fn png16(w: u32, h: u32, samples: &[u16]) -> Vec<u8> {
         let img = Image::from_u16(w, h, ChannelLayout::Rgba, samples).unwrap();
-        photocraft_codecs::encode(&img, Format::Png, &EncodeOptions::default()).unwrap()
+        craft_image_codecs::encode(&img, Format::Png, &EncodeOptions::default()).unwrap()
     }
 
     #[test]
@@ -496,7 +499,7 @@ mod tests {
         assert_eq!(v, half);
         // The same pixels as a straight-alpha float TIFF are multiplied.
         let img = Image::from_f32(3, 1, ChannelLayout::Rgba, &px.concat()).unwrap();
-        let tiff = photocraft_codecs::encode(&img, Format::Tiff, &EncodeOptions::default()).unwrap();
+        let tiff = craft_image_codecs::encode(&img, Format::Tiff, &EncodeOptions::default()).unwrap();
         let Picture::Float(f) = decode_picture(&tiff, 64).unwrap() else {
             panic!("a float file stays 32-bit")
         };
@@ -507,16 +510,16 @@ mod tests {
     #[test]
     fn a_flattened_deep_exr_counts_as_straight_alpha() {
         let exr = encode_exr_rgba32f(1, 1, &[[0.4, 0.2, 0.1, 0.5]]).unwrap();
-        let mut image = photocraft_codecs::decode(&exr).unwrap();
+        let mut image = craft_image_codecs::decode(&exr).unwrap();
         assert!(stored_premultiplied(&exr, &image));
-        image.warnings.push(photocraft_codecs::DecodeWarning::DeepFlattened {
+        image.warnings.push(craft_image_codecs::DecodeWarning::DeepFlattened {
             format: Format::OpenExr,
             max_samples_per_pixel: 2,
         });
         assert!(!stored_premultiplied(&exr, &image));
         assert!(!stored_premultiplied(
             &png16(1, 1, &[0, 0, 0, 0]),
-            &photocraft_codecs::decode(&png16(1, 1, &[0; 4])).unwrap()
+            &craft_image_codecs::decode(&png16(1, 1, &[0; 4])).unwrap()
         ));
     }
 
@@ -557,7 +560,7 @@ mod tests {
         let png = crate::encode_png_rgba8(4, 2, rgba).unwrap();
         assert_eq!(shrink_png(&png, 4).unwrap(), png, "fits already");
         assert_eq!(shrink_png(&png, 0).unwrap(), png, "0 means no limit");
-        let small = photocraft_codecs::decode(&shrink_png(&png, 2).unwrap()).unwrap();
+        let small = craft_image_codecs::decode(&shrink_png(&png, 2).unwrap()).unwrap();
         assert_eq!(small.dimensions(), (2, 1));
         // The transparent green does not tint the red; alpha is the plain average.
         assert_eq!(small.to_rgba8(), [255, 0, 0, 128, 0, 0, 255, 255]);

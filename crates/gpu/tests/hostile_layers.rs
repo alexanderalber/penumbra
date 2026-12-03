@@ -39,9 +39,9 @@ static GLOBAL: Capped = Capped;
 mod fuzz {
     use std::panic::{AssertUnwindSafe, catch_unwind};
 
+    use craft_psd::builder::{GroupSpec, LayerSpec, MaskSpec, PixelData, PsdBuilder};
+    use craft_psd::layer::Rect;
     use penumbra_gpu::layers::Source;
-    use photocraft_psd::builder::{GroupSpec, LayerSpec, MaskSpec, PixelData, PsdBuilder};
-    use photocraft_psd::layer::Rect;
 
     use super::*;
 
@@ -49,7 +49,7 @@ mod fuzz {
         let solid = |w: u32, h: u32, c: [u8; 4]| PixelData::Rgba8((0..w * h).flat_map(|_| c).collect());
         let mut b = PsdBuilder::new(48, 32);
         if !rle {
-            b = b.compression(photocraft_psd::Compression::Raw);
+            b = b.compression(craft_psd::Compression::Raw);
         }
         b.push_layer(LayerSpec::new("bg", 0, 0, 48, 32, solid(48, 32, [1, 2, 3, 255])));
         b.begin_group(GroupSpec::new("g"));

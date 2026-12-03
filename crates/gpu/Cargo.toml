@@ -14,8 +14,8 @@ wgpu.workspace = true
 naga.workspace = true
 half.workspace = true
 bytemuck.workspace = true
-photocraft-codecs.workspace = true
-photocraft-psd.workspace = true
+craft-image-codecs.workspace = true
+craft-psd.workspace = true
 log.workspace = true
 serde_json.workspace = true
 

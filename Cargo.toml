@@ -52,7 +52,7 @@ ron = "0.12"
 log = "0.4"
 env_logger = { version = "0.11", default-features = false, features = ["auto-color", "humantime"] }
 
-# GPU and UI, pinned exactly (same versions as photocraft and effectcraft). egui-wgpu 0.36.2
+# GPU and UI, pinned exactly. egui-wgpu 0.36.2
 # requires wgpu 30.0 and winit 0.30.13.
 egui = "=0.36.2"
 eframe = { version = "=0.36.2", default-features = false }
@@ -65,33 +65,34 @@ naga = { version = "=30.0.1", features = ["wgsl-in"] }
 half = "2"
 # Plane samples as bytes for texture uploads (already in the tree through wgpu).
 bytemuck = "1"
+# The storytold codec libraries (craft-libs), all on the craft-libs revision that the filmcraft pin
+# below uses, so the tree holds one copy of each.
 # Image files incl. 16-bit and float.
-photocraft-codecs = { git = "https://github.com/storytold/photocraft", rev = "70c0911d4e34ece62036e5972a8ad548527582e4" }
+craft-image-codecs = { git = "https://github.com/storytold/craft-libs", rev = "a4db799563c9ccd7217e1731ec34c58f6ba57248" }
 # PSD and PSB layers (checks lengths before allocating).
-photocraft-psd = { git = "https://github.com/storytold/photocraft", rev = "70c0911d4e34ece62036e5972a8ad548527582e4" }
+craft-psd = { git = "https://github.com/storytold/craft-libs", rev = "a4db799563c9ccd7217e1731ec34c58f6ba57248" }
 # Text shaping, bidi, line breaking, bundled OFL fonts, glyph outlines (the text node; measured at
 # 0946660, later raised). Glyph outlines are filled by tiny-skia, the rasteriser effectcraft
 # itself uses.
-effectcraft-text = { git = "https://github.com/storytold/effectcraft", rev = "a41ff5015c6687db15a6f074a47b870b8f09fece" }
+effectcraft-text = { git = "https://github.com/storytold/effectcraft", rev = "ed525612b7e0714d1b1d9303263df9a3eb8654f7" }
 # Video files. Measured at 771b614; raised for the open-GOP seek fix.
-filmcraft-codecs = { git = "https://github.com/storytold/filmcraft", rev = "72831a4dc2ad79f43235bf0c175c9a58afdd67f0" }
-filmcraft-media = { git = "https://github.com/storytold/filmcraft", rev = "72831a4dc2ad79f43235bf0c175c9a58afdd67f0" }
-filmcraft-frame = { git = "https://github.com/storytold/filmcraft", rev = "72831a4dc2ad79f43235bf0c175c9a58afdd67f0" }
-filmcraft-color = { git = "https://github.com/storytold/filmcraft", rev = "72831a4dc2ad79f43235bf0c175c9a58afdd67f0" }
-filmcraft-time = { git = "https://github.com/storytold/filmcraft", rev = "72831a4dc2ad79f43235bf0c175c9a58afdd67f0" }
+filmcraft-codecs = { git = "https://github.com/storytold/filmcraft", rev = "98d72eb35e57040d51dccc17f6143d3745675f11" }
+filmcraft-media = { git = "https://github.com/storytold/filmcraft", rev = "98d72eb35e57040d51dccc17f6143d3745675f11" }
+filmcraft-frame = { git = "https://github.com/storytold/filmcraft", rev = "98d72eb35e57040d51dccc17f6143d3745675f11" }
+filmcraft-color = { git = "https://github.com/storytold/filmcraft", rev = "98d72eb35e57040d51dccc17f6143d3745675f11" }
+filmcraft-time = { git = "https://github.com/storytold/filmcraft", rev = "98d72eb35e57040d51dccc17f6143d3745675f11" }
 # The MP4/MOV sample tables for HAP, which FilmCraft does not decode; HAP's second stage is Snappy.
-filmcraft-isobmff = { git = "https://github.com/storytold/filmcraft", rev = "72831a4dc2ad79f43235bf0c175c9a58afdd67f0" }
+filmcraft-isobmff = { git = "https://github.com/storytold/filmcraft", rev = "98d72eb35e57040d51dccc17f6143d3745675f11" }
 snap = "1"
 # MIDI devices (WinMM on Windows, ALSA on Linux, CoreMIDI on macOS).
 midir = "0.11"
 # zlib for the arrays in FBX files (crates/fbx); already in the tree through flate2.
 miniz_oxide = "0.9.1"
-# Recording (crates/record): FilmCraft's encoders and its MP4/MOV writer, same pin as the decoders.
-# rayon is the thread pool both encoders use (already in the tree through FilmCraft).
-filmcraft-h264enc = { git = "https://github.com/storytold/filmcraft", rev = "72831a4dc2ad79f43235bf0c175c9a58afdd67f0" }
-filmcraft-prores = { git = "https://github.com/storytold/filmcraft", rev = "72831a4dc2ad79f43235bf0c175c9a58afdd67f0" }
-# The sound of MP4 recordings: FilmCraft's clean-room AAC-LC encoder (and its decoder in tests).
-filmcraft-aac = { git = "https://github.com/storytold/filmcraft", rev = "72831a4dc2ad79f43235bf0c175c9a58afdd67f0" }
+# Recording (crates/record): the H.264 and ProRes encoders, and the clean-room AAC-LC encoder for
+# the sound of MP4 recordings (its decoder in tests). rayon is the thread pool both video encoders
+# use (already in the tree through FilmCraft).
+craft-video = { git = "https://github.com/storytold/craft-libs", rev = "a4db799563c9ccd7217e1731ec34c58f6ba57248", features = ["h264-encode", "prores"] }
+craft-audio = { git = "https://github.com/storytold/craft-libs", rev = "a4db799563c9ccd7217e1731ec34c58f6ba57248", default-features = false, features = ["aac-encode", "aac-decode"] }
 rayon = "1"
 # The script node: embedded CPython through the stable ABI, so one pyhost library serves Python 3.12
 # and later. Only crates/pyhost uses it.
@@ -196,17 +197,12 @@ opt-level = 2
 # The CPU video encoders run per pixel on every recorded frame. At opt-level 2 alone they were
 # still well behind the release build (overflow checks and debug assertions stay on in a dev
 # profile), so a debug build dropped frames recording 1080p60 that a release build kept.
-[profile.dev.package.filmcraft-h264enc]
+[profile.dev.package.craft-video]
 opt-level = 3
 debug-assertions = false
 overflow-checks = false
 
-[profile.dev.package.filmcraft-prores]
-opt-level = 3
-debug-assertions = false
-overflow-checks = false
-
-[profile.dev.package.filmcraft-aac]
+[profile.dev.package.craft-audio]
 opt-level = 3
 debug-assertions = false
 overflow-checks = false

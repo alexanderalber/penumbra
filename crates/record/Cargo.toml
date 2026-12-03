@@ -11,11 +11,10 @@ publish.workspace = true
 penumbra-core.workspace = true
 # Decodes recordings to make loops of them.
 penumbra-video.workspace = true
-filmcraft-h264enc.workspace = true
-filmcraft-prores.workspace = true
+craft-video.workspace = true
 filmcraft-isobmff.workspace = true
 # The sound of MP4 recordings (AAC-LC).
-filmcraft-aac.workspace = true
+craft-audio.workspace = true
 rayon.workspace = true
 log.workspace = true
 serde.workspace = true

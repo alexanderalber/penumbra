@@ -143,8 +143,9 @@ fn every_picture_format_gives_its_values() {
     let dir = scratch("pts-formats");
     // 8 bits per channel, 3 by 2.
     let bytes: Vec<u8> = (0..6u8).flat_map(|i| [i * 40, 255 - i * 40, 7, 255]).collect();
-    let img = photocraft_codecs::Image::from_u8(3, 2, photocraft_codecs::ChannelLayout::Rgba, bytes).unwrap();
-    let png = photocraft_codecs::encode(&img, photocraft_codecs::Format::Png, &Default::default()).unwrap();
+    let img =
+        craft_image_codecs::Image::from_u8(3, 2, craft_image_codecs::ChannelLayout::Rgba, bytes).unwrap();
+    let png = craft_image_codecs::encode(&img, craft_image_codecs::Format::Png, &Default::default()).unwrap();
     std::fs::write(dir.join("p8.png"), png).unwrap();
     exr(&dir, "p32.exr", 3, &(0..6).map(|i| [i as f32 + 0.123_456_7, -1.5, 1e5, 0.5]).collect::<Vec<_>>());
     let ops = [
