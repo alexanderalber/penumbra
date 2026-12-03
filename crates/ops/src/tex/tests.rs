@@ -222,7 +222,7 @@ fn golden(name: &str, px: &Pixels) {
     }
     let bytes =
         std::fs::read(&file).unwrap_or_else(|e| panic!("{}: {e}; run `cargo xtask bless`", file.display()));
-    let want = photocraft_codecs::decode(&bytes).unwrap();
+    let want = craft_image_codecs::decode(&bytes).unwrap();
     let got = px.to_srgb8();
     assert_eq!(want.dimensions(), (px.width, px.height), "{name}: size");
     let want = want.to_rgba8();
@@ -250,8 +250,8 @@ fn write_png16(path: &Path) {
         }
     }
     let img =
-        photocraft_codecs::Image::from_u16(w, h, photocraft_codecs::ChannelLayout::Rgba, &samples).unwrap();
-    let png = photocraft_codecs::encode(&img, photocraft_codecs::Format::Png, &Default::default()).unwrap();
+        craft_image_codecs::Image::from_u16(w, h, craft_image_codecs::ChannelLayout::Rgba, &samples).unwrap();
+    let png = craft_image_codecs::encode(&img, craft_image_codecs::Format::Png, &Default::default()).unwrap();
     std::fs::write(path, png).unwrap();
 }
 
@@ -1190,9 +1190,9 @@ fn image_file_as_data_keeps_every_channel_where_alpha_is_0() {
         .unwrap();
     // A 16-bit PNG: as colour its samples are sRGB and premultiplied, as data they are n / 65535.
     let samples: Vec<u16> = (0..64u16).flat_map(|x| [x * 1000 + 7, 65535 - x, 12345, 0]).collect();
-    let img =
-        photocraft_codecs::Image::from_u16(64, 1, photocraft_codecs::ChannelLayout::Rgba, &samples).unwrap();
-    let png = photocraft_codecs::encode(&img, photocraft_codecs::Format::Png, &Default::default()).unwrap();
+    let img = craft_image_codecs::Image::from_u16(64, 1, craft_image_codecs::ChannelLayout::Rgba, &samples)
+        .unwrap();
+    let png = craft_image_codecs::encode(&img, craft_image_codecs::Format::Png, &Default::default()).unwrap();
     std::fs::write(dir.join("data.png"), png).unwrap();
     let mut rig = Rig::new(
         gpu,
@@ -1924,8 +1924,8 @@ fn write_noisy_rise(path: &Path, w: u32, h: u32) {
         }
     }
     let img =
-        photocraft_codecs::Image::from_u16(w, h, photocraft_codecs::ChannelLayout::Rgba, &samples).unwrap();
-    let png = photocraft_codecs::encode(&img, photocraft_codecs::Format::Png, &Default::default()).unwrap();
+        craft_image_codecs::Image::from_u16(w, h, craft_image_codecs::ChannelLayout::Rgba, &samples).unwrap();
+    let png = craft_image_codecs::encode(&img, craft_image_codecs::Format::Png, &Default::default()).unwrap();
     std::fs::write(path, png).unwrap();
 }
 
@@ -2064,8 +2064,8 @@ fn write_stepped_rise(path: &Path, w: u32, h: u32) {
         }
     }
     let img =
-        photocraft_codecs::Image::from_u16(w, h, photocraft_codecs::ChannelLayout::Rgba, &samples).unwrap();
-    let png = photocraft_codecs::encode(&img, photocraft_codecs::Format::Png, &Default::default()).unwrap();
+        craft_image_codecs::Image::from_u16(w, h, craft_image_codecs::ChannelLayout::Rgba, &samples).unwrap();
+    let png = craft_image_codecs::encode(&img, craft_image_codecs::Format::Png, &Default::default()).unwrap();
     std::fs::write(path, png).unwrap();
 }
 

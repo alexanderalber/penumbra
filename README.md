@@ -315,7 +315,7 @@ project.
 What a build needs:
 
 - Rust 1.95 or newer (`rust-version` in `Cargo.toml`).
-- Network on the first build: some dependencies (`photocraft`, `filmcraft`, `effectcraft`) are
+- Network on the first build: some dependencies (`craft-libs`, `filmcraft`, `effectcraft`) are
   git dependencies pinned to a revision, not crates.io releases.
 - On Windows, the Visual Studio Build Tools for Rust's MSVC toolchain. `rustup` offers to
   install them.
@@ -362,9 +362,10 @@ penumbra owes a lot to the [storytold](https://github.com/storytold) apps (photo
 effectcraft, filmcraft and their siblings). Its former name, lumencraft, followed their "-craft"
 naming, and many of its engineering conventions are borrowed from them: everything is a command,
 a JSON control channel, headless snapshots, the no-panic rule, `cargo xtask ci` as the commit
-gate. It also builds directly on several of their crates: `photocraft-codecs` and
-`photocraft-psd` for image files and PSD layers, `effectcraft-text` for text, and the
-`filmcraft-*` crates for video.
+gate. It also builds directly on several of their crates: from
+[craft-libs](https://github.com/storytold/craft-libs), `craft-image-codecs` and `craft-psd` for
+image files and PSD layers and `craft-video` and `craft-audio` for recording; `effectcraft-text`
+for text; and the `filmcraft-*` crates for video.
 The FBX reader follows the format knowledge of [ufbx](https://github.com/ufbx/ufbx) (Samuli
 Raivio) and [fbxcel](https://github.com/lo48576/fbxcel) (YOSHIOKA Takuma), and ufbx's test
 files check it.

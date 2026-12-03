@@ -5,9 +5,9 @@ use std::sync::OnceLock;
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::time::{Duration, Instant};
 
+use craft_image_codecs::{ChannelLayout, EncodeOptions, Format, Image};
 use half::f16;
 use penumbra_core::Error;
-use photocraft_codecs::{ChannelLayout, EncodeOptions, Format, Image};
 
 use crate::{Gpu, PollClock, Tex};
 
@@ -157,7 +157,7 @@ impl Pixels {
 pub fn encode_png_rgba8(width: u32, height: u32, rgba: Vec<u8>) -> Result<Vec<u8>, Error> {
     let image = Image::from_u8(width, height, ChannelLayout::Rgba, rgba)
         .map_err(|e| Error::new(format!("cannot build the image: {e}")))?;
-    photocraft_codecs::encode(&image, Format::Png, &EncodeOptions::default())
+    craft_image_codecs::encode(&image, Format::Png, &EncodeOptions::default())
         .map_err(|e| Error::new(format!("cannot encode the PNG: {e}")))
 }
 

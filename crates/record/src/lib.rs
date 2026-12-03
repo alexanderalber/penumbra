@@ -46,7 +46,7 @@ pub use wav::{SoundRecording, SoundStatus, WavFormat, WavSettings};
 pub use writer::{Recording, Settings, Sink};
 
 /// How hard the H.264 encoder works for each frame: the trade of speed against size and
-/// quality. FilmCraft's encoder runs on the CPU; how many frames per second it manages depends
+/// quality. craft-video's encoder runs on the CPU; how many frames per second it manages depends
 /// on the picture far more than on this.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash, Serialize)]
 #[serde(rename_all = "snake_case")]
@@ -80,8 +80,8 @@ impl H264Preset {
     }
 
     /// Sets profile, search, rate control and analysis in `cfg`.
-    pub(crate) fn apply(self, cfg: &mut filmcraft_h264enc::EncoderConfig) {
-        use filmcraft_h264enc as h;
+    pub(crate) fn apply(self, cfg: &mut craft_video::h264::EncoderConfig) {
+        use craft_video::h264 as h;
         match self {
             H264Preset::Fast => {
                 cfg.profile = h::Profile::Baseline;
@@ -111,7 +111,7 @@ pub enum H264Encoder {
     /// The graphics card's (NVIDIA NVENC) when there is one and it takes the size, else the CPU.
     #[default]
     Auto,
-    /// FilmCraft's encoder on the CPU.
+    /// craft-video's encoder on the CPU.
     Cpu,
     /// The graphics card's; a recording fails when it cannot have it.
     Gpu,

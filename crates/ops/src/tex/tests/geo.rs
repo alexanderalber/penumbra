@@ -1187,8 +1187,8 @@ fn write_sky(path: &Path) {
         }
     }
     let img =
-        photocraft_codecs::Image::from_u16(w, h, photocraft_codecs::ChannelLayout::Rgba, &samples).unwrap();
-    let png = photocraft_codecs::encode(&img, photocraft_codecs::Format::Png, &Default::default()).unwrap();
+        craft_image_codecs::Image::from_u16(w, h, craft_image_codecs::ChannelLayout::Rgba, &samples).unwrap();
+    let png = craft_image_codecs::encode(&img, craft_image_codecs::Format::Png, &Default::default()).unwrap();
     std::fs::write(path, png).unwrap();
 }
 

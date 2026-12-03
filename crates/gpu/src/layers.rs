@@ -1,4 +1,4 @@
-//! Layered pictures into textures: Photoshop files (PSD, PSB) through `photocraft-psd`, and layer
+//! Layered pictures into textures: Photoshop files (PSD, PSB) through `craft-psd`, and layer
 //! directories (a directory of image files, one layer each, bottom first by name).
 //!
 //! A [`Source`] is opened once (the PSD parsed, channel data still compressed; the directory
@@ -8,14 +8,14 @@
 //! mask go into alpha; blend modes are reported, not applied.
 //!
 //! Hostile files: the canvas and every layer are checked against [`MAX_PIXELS`] and the device's
-//! texture size before anything is decoded; `photocraft-psd` checks its own lengths.
+//! texture size before anything is decoded; `craft-psd` checks its own lengths.
 
 use std::path::{Path, PathBuf};
 
+use craft_psd::PsdFile;
+use craft_psd::tree::LayerNode;
 use half::f16;
 use penumbra_core::Error;
-use photocraft_psd::PsdFile;
-use photocraft_psd::tree::LayerNode;
 
 use crate::image::{Decoded, MAX_FILE_BYTES, MAX_PIXELS};
 use crate::readback::srgb_to_linear;
