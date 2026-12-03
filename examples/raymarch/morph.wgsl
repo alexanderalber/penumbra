@@ -30,16 +30,16 @@ const MAX_STEPS: i32 = 200;   // upper limit whatever `steps` says, for a bounde
 const SHADOW_STEPS: i32 = 18;
 const REACH: f32 = 22.0;
 
-// Values that hold for the whole pixel, worked out once in `main`.
+// Values that hold for the whole pixel, worked out once in `main`. A shape's place, turn, size
+// and form are worked out again from its number at each step instead of being kept in arrays:
+// on DirectX the DXC compiler makes an array read by a loop index several times slower, so
+// working them out is cheaper than reading them back. The colours stay in an array, since the
+// palette lookup costs more.
 var<private> time_now: f32;
 var<private> slot_count: i32;
-var<private> slot_pos: array<vec3f, 6>;
-var<private> slot_axes: array<mat3x3f, 6>;
+var<private> slot_spread: f32;
+var<private> slot_swell: f32;
 var<private> slot_colour: array<vec3f, 6>;
-var<private> slot_radius: array<f32, 6>;
-var<private> slot_kind_a: array<i32, 6>;
-var<private> slot_kind_b: array<i32, 6>;
-var<private> slot_kind_mix: array<f32, 6>;
 var<private> soft: f32;
 var<private> form_amount: f32;
 var<private> ripple_size: f32;
@@ -91,16 +91,30 @@ fn shape(kind: i32, q: vec3f, r: f32) -> f32 {
     return d;
 }
 
+// Distance from p to shape i: its place, turn, size and form at the current time.
+fn slot_distance(i: i32, p: vec3f) -> f32 {
+    let f = f32(i);
+    let t = time_now;
+    let a = t * (0.21 + 0.05 * f) + f * 2.399;
+    let b = t * (0.17 + 0.03 * f) + f * 1.3;
+    // Each shape swings in to the centre and out again, so the shapes keep meeting.
+    let reach = slot_spread * (0.65 + 0.35 * sin(t * (0.31 + 0.04 * f) + f * 1.9));
+    let pos = reach * vec3f(sin(a) * cos(b * 0.7), 0.75 * sin(b + f), cos(a) * cos(b * 0.7));
+    let q = rot_y(t * 0.4 + f) * rot_x(t * 0.33 + 2.1 * f) * (p - pos);
+    let r = (0.5 + 0.12 * sin(t * 0.7 + f * 1.7)) * slot_swell;
+    // Each shape holds its form, then changes to the next one over its last 30 %.
+    let cycle = t / 7.0 + f * 0.37;
+    let n = floor(cycle);
+    let solid = mix(shape(i32(n + f) % 5, q, r), shape(i32(n + f + 1.0) % 5, q, r), smoothstep(0.7, 1.0, cycle - n));
+    return mix(length(q) - r, solid, form_amount);
+}
+
 // Distance in x, and in rgb the colour of the shapes blended the same way as their surfaces.
 fn scene(p: vec3f) -> vec4f {
     var d = 1000.0;
     var col = vec3f(0.0);
     for (var i = 0; i < slot_count; i++) {
-        let q = slot_axes[i] * (p - slot_pos[i]);
-        let r = slot_radius[i];
-        let ball = length(q) - r;
-        let solid = mix(shape(slot_kind_a[i], q, r), shape(slot_kind_b[i], q, r), slot_kind_mix[i]);
-        let e = mix(ball, solid, form_amount);
+        let e = slot_distance(i, p);
         if i == 0 {
             d = e;
             col = slot_colour[i];
@@ -180,26 +194,10 @@ fn main(v: PnVertex) -> @location(0) vec4f {
     rim_b = pick(params.hue + 0.55);
     rim_c = pick(params.hue + 0.8);
 
+    slot_spread = spread;
+    slot_swell = 1.0 + 0.25 * energy;
     for (var i = 0; i < SLOTS; i++) {
-        let f = f32(i);
-        let a = t * (0.21 + 0.05 * f) + f * 2.399;
-        let b = t * (0.17 + 0.03 * f) + f * 1.3;
-        // Each shape swings in to the centre and out again, so the shapes keep meeting.
-        let reach = spread * (0.65 + 0.35 * sin(t * (0.31 + 0.04 * f) + f * 1.9));
-        slot_pos[i] = reach * vec3f(
-            sin(a) * cos(b * 0.7),
-            0.75 * sin(b + f),
-            cos(a) * cos(b * 0.7),
-        );
-        slot_axes[i] = rot_y(t * 0.4 + f) * rot_x(t * 0.33 + 2.1 * f);
-        slot_colour[i] = pick(params.hue + f / f32(slot_count));
-        slot_radius[i] = (0.5 + 0.12 * sin(t * 0.7 + f * 1.7)) * (1.0 + 0.25 * energy);
-        // Each shape holds its form, then changes to the next one over its last 30 %.
-        let cycle = t / 7.0 + f * 0.37;
-        let n = floor(cycle);
-        slot_kind_a[i] = i32(n + f) % 5;
-        slot_kind_b[i] = i32(n + f + 1.0) % 5;
-        slot_kind_mix[i] = smoothstep(0.7, 1.0, cycle - n);
+        slot_colour[i] = pick(params.hue + f32(i) / f32(slot_count));
     }
 
     let aspect = pn.resolution.x / pn.resolution.y;
