@@ -46,7 +46,7 @@ pub fn register(types: &mut NodeTypes) -> Result<(), Error> {
                         .choice_doc("cook", "their chains keep cooking as if chosen")
                         .choice_doc(
                             "skip",
-                            "only the chosen input's chain cooks; the others stand still. A particle system in a skipped chain carries on from where it stopped when it is chosen again",
+                            "only the chosen input's chain cooks; the others stand still. A particle system in a skipped chain carries on from where it stopped when it is chosen again. The editor's thumbnails of a skipped chain refresh once a second",
                         ),
                 )
                 .input_run("in", DataKind::Pts, 2, "The sets of points to choose from")

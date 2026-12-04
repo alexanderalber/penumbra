@@ -65,7 +65,8 @@ Each shader draws 1920 x 1080. `/screen` is an `out.projector` that is switched 
 
 On an RTX 3090 limited to 280 W, one frame at 1920 x 1080 costs about 2.5 ms for the tunnel, 5 ms
 for the morph and 3.3 ms for the fractal. `/looks` cooks only the look on show. During a crossfade
-it cooks two.
+it cooks two. The editor's thumbnails of the other looks refresh once a second. For a show, set the
+thumbnails to "when free" (right-click on empty canvas). Then the hidden looks cost nothing.
 
 To make a look cheaper:
 

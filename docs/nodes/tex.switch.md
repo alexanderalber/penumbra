@@ -31,6 +31,11 @@ chain cooks it in that frame, so a slow chain makes one frame late and a video m
 to catch up. A feedback loop, cache or time machine in a skipped chain carries on from where it
 stopped, not from where it would be by now.
 
+The editor's thumbnails of a skipped chain refresh once a second. So the editor costs a skipped
+chain one frame a second, and that frame can come late when the chain is slow. For a show with
+nothing to spare, set the thumbnails to "when free" or "never" (right-click on empty canvas).
+Then a skipped chain costs nothing at all.
+
 ## Example
 
 Scenes on the number keys: wire four scenes into `in0` to `in3`, add a `chan.keyboard_in` (its

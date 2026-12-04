@@ -54,7 +54,8 @@ explained [below](#bindings), references under [Paths](#paths).
   inputs they show. So do `geo.merge` and `tex.composite` with a `show` input: channel k of
   `show` says whether `in<k>` shows, and at 0 or below it does not. The chains behind the others
   stand still and cost nothing until they are shown again. A feedback loop, cache or time
-  machine there carries on from where it stopped.
+  machine there carries on from where it stopped. Their thumbnails in the editor refresh once a
+  second.
 - **Steering inputs.** `tex.sequence`'s `sequence` input and the `show` input of `geo.merge`
   and `tex.composite` decide which inputs are needed. So they cook first, before the inputs.
 - **Every frame (eager).** `chan.clock` and `chan.sequence` cook in every pass, wanted or not.
@@ -797,8 +798,9 @@ when free (nothing is cooked just for a thumbnail), or never. A live thumbnail c
 frame by default; the same menu lowers that to every 2nd, 3rd or 6th frame for large networks.
 Both are project settings (`thumbnails` and `thumbnail_every` in `project.ron`), so a change is
 undoable and travels with the project; `cook.thumbnails` over the control channel sets the same.
-A picture is only shown while it is up to date; an outdated one would be misleading. "Pause
-thumbnail" in a node's menu does the same for one node.
+The thumbnails of a chain that a node skips (a look a `tex.switch` with `inactive: skip` does
+not show) cook once a second at most. A picture is only shown while it is up to date; an
+outdated one would be misleading. "Pause thumbnail" in a node's menu does the same for one node.
 
 **Locking** a node (node menu, or the lock in the param panel) holds its current outputs: it no
 longer cooks, whatever happens upstream, and its inputs may even be removed. Locked outputs are
