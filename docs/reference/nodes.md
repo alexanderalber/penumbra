@@ -1208,7 +1208,7 @@ Outputs: `out` (tex).
 |---|---|---|---|---|
 | `index` | float | `0` | 0 to 7 (soft) | Which input goes out: the wired inputs counted from 0, gaps skipped. Past the last: the last |
 | `blend` | bool | `false` |  | Crossfade: a fractional index mixes the inputs either side (1.25: a quarter of the next). Off: it rounds down |
-| `inactive` | cook \| skip | `"cook"` |  | Whether the chains not shown keep running (switching is instant) or pause (they cost nothing); cook: their chains keep cooking as if shown; skip: only the shown input's chain cooks; the other chains stand still and cost nothing. Switching to a skipped input cooks its chain in that frame: a slow chain makes the frame late, a video may need a moment to catch up. A feedback loop, cache or time machine in a skipped chain carries on from where it stopped. An input counts as connected as soon as it is wired |
+| `inactive` | cook \| skip | `"cook"` |  | Whether the chains not shown keep running (switching is instant) or pause (they cost nothing); cook: their chains keep cooking as if shown; skip: only the shown input's chain cooks; the other chains stand still and cost nothing. Switching to a skipped input cooks its chain in that frame: a slow chain makes the frame late, a video may need a moment to catch up. A feedback loop, cache or time machine in a skipped chain carries on from where it stopped. The editor's thumbnails of a skipped chain refresh once a second. An input counts as connected as soon as it is wired |
 
 ### tex.text
 
@@ -2774,7 +2774,7 @@ Outputs: `out` (pts).
 | param | type | default | range | meaning |
 |---|---|---|---|---|
 | `index` | int | `0` | 0 to 7 (soft, held within 0 to 63) | Which input goes out: the wired inputs counted from 0, gaps skipped. Past the last: the last. Bind a channel to it to switch from the network |
-| `inactive` | cook \| skip | `"cook"` |  | Whether the chains not chosen keep running (switching is instant) or pause (they cost nothing); cook: their chains keep cooking as if chosen; skip: only the chosen input's chain cooks; the others stand still. A particle system in a skipped chain carries on from where it stopped when it is chosen again |
+| `inactive` | cook \| skip | `"cook"` |  | Whether the chains not chosen keep running (switching is instant) or pause (they cost nothing); cook: their chains keep cooking as if chosen; skip: only the chosen input's chain cooks; the others stand still. A particle system in a skipped chain carries on from where it stopped when it is chosen again. The editor's thumbnails of a skipped chain refresh once a second |
 
 ### pts.trail
 

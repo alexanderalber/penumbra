@@ -45,7 +45,8 @@ pub fn register(types: &mut NodeTypes) -> Result<(), Error> {
                     "only the shown input's chain cooks; the other chains stand still and cost nothing. \
                      Switching to a skipped input cooks its chain in that frame: a slow chain makes the \
                      frame late, a video may need a moment to catch up. A feedback loop, cache or time \
-                     machine in a skipped chain carries on from where it stopped. An input counts as \
+                     machine in a skipped chain carries on from where it stopped. The editor's \
+                     thumbnails of a skipped chain refresh once a second. An input counts as \
                      connected as soon as it is wired",
                 ),
         );

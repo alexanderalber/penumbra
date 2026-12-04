@@ -27,7 +27,10 @@
 //! Otherwise it is cooked only when dirty, at most once every [`ThumbnailPolicy::min_interval`]
 //! cook passes per node, and only while the frame has time left: until the pass has used
 //! [`THUMB_FRAME_SHARE`] of the frame period, and at least [`ThumbnailPolicy::budget`] for
-//! thumbnails however long the outputs took (round robin, so every thumbnail gets its turn). Pausing a
+//! thumbnails however long the outputs took (round robin, so every thumbnail gets its turn). A
+//! node that cooks only for a chain a node's choice passed over in this pass (the looks a
+//! `tex.switch` with `inactive: skip` does not show) gets its thumbnail cooked at most every
+//! [`SET_ASIDE_THUMB_EVERY`] passes, so the editor alone does not keep a skipped chain running. Pausing a
 //! node's thumbnail means the caller stops requesting it; the global switch is
 //! [`ThumbnailPolicy::mode`]; which pictures are still up to date without cooking is
 //! [`Cooker::current`]. Not to be confused with locking a node
@@ -443,6 +446,10 @@ impl Default for ThumbnailPolicy {
 /// Share of the frame period a pass may fill with thumbnail cooks: thumbnails stay smooth
 /// while the whole pass fits in the frame, and the rest of the period is margin for a slow cook.
 pub const THUMB_FRAME_SHARE: f64 = 0.75;
+
+/// Cook passes between two thumbnail cooks of a node that cooks only for a chain a node's choice
+/// passed over (a look a `tex.switch` skips): the slowest thumbnail rate, once a second at 60 fps.
+pub const SET_ASIDE_THUMB_EVERY: u32 = crate::network::MAX_THUMBNAIL_EVERY;
 
 /// Cook-time statistics of one node (shown as a tint in the editor, reported by `node.info`).
 #[derive(Clone, Copy, Debug, Default, PartialEq, Serialize)]
@@ -946,6 +953,9 @@ pub struct Cooker {
     repeat_of: BTreeMap<NodeId, usize>,
     /// Nodes are evaluated for thumbnails now, which does not count as use.
     for_thumbnails: bool,
+    /// The sources of inputs that a node's choice passed over for another input of the same
+    /// kind in this pass's cooks for the outputs ([`Cooker::set_aside_thumbnails`]).
+    set_aside: Vec<NodeId>,
     /// Time of the passes since the profile was last taken.
     spent: PassSpent,
     /// The clock waits for every frame ([`CookContext::exact_frames`]).
@@ -986,6 +996,7 @@ impl Cooker {
             repeats: Vec::new(),
             repeat_of: BTreeMap::new(),
             for_thumbnails: false,
+            set_aside: Vec::new(),
             spent: PassSpent::default(),
             exact: false,
             asked_panics: Mutex::new(Vec::new()),
@@ -1087,6 +1098,7 @@ impl Cooker {
             }
         }
         let synced = Instant::now();
+        self.set_aside.clear();
         self.find_reads(outputs, thumbnails, shown);
         let found = Instant::now();
         // A component that starts over does so before its nodes cook, so the picture of this
@@ -1183,6 +1195,7 @@ impl Cooker {
         }
         let start = Instant::now();
         let headroom = time.rate.period().mul_f64(THUMB_FRAME_SHARE);
+        let set_aside = self.set_aside_thumbnails();
         let first = self.thumb_cursor % n;
         for k in 0..n {
             let i = (first + k) % n;
@@ -1195,7 +1208,11 @@ impl Cooker {
             if self.thumbs.mode != ThumbnailMode::Always {
                 continue;
             }
-            let interval = u64::from(self.thumbs.min_interval);
+            let interval = if set_aside.contains(&id) {
+                u64::from(self.thumbs.min_interval.max(SET_ASIDE_THUMB_EVERY))
+            } else {
+                u64::from(self.thumbs.min_interval)
+            };
             if rt.last_thumb_pass.is_some_and(|p| self.pass.saturating_sub(p) < interval) {
                 report.thumbnails_deferred += 1;
                 continue;
@@ -1217,6 +1234,24 @@ impl Cooker {
             report.thumbnails.push(id);
         }
         self.thumb_cursor = first.wrapping_add(1);
+    }
+
+    /// The nodes that cook only for a chain a node's choice passed over in this pass (a
+    /// `tex.switch` skipping the looks not shown): the sources in [`Cooker::set_aside`] and what
+    /// they depend on, short of what cooked for the outputs anyway. Their thumbnails refresh at
+    /// most every [`SET_ASIDE_THUMB_EVERY`] passes, so a thumbnail alone does not keep a skipped
+    /// chain cooking at the full rate.
+    fn set_aside_thumbnails(&self) -> BTreeSet<NodeId> {
+        let mut found = BTreeSet::new();
+        let mut stack = self.set_aside.clone();
+        while let Some(id) = stack.pop() {
+            let Some(rt) = self.runtimes.get(&id) else { continue };
+            if rt.evaluated_pass == self.pass || !found.insert(id) {
+                continue;
+            }
+            stack.extend(rt.def.upstream().chain(self.current_refs(rt)));
+        }
+        found
     }
 
     /// Bring runtimes in line with the snapshot: drop deleted nodes, create new ones, flag
@@ -1753,6 +1788,7 @@ impl Cooker {
         let mut stack = vec![(root, Visit::Expand)];
         let mut expanded = BTreeSet::new();
         while let Some((id, visit)) = stack.pop() {
+            let mut set_aside = Vec::new();
             // The first node of a loop with several runs evaluated in this pass: the runs but
             // the last cook now.
             if matches!(visit, Visit::Expand)
@@ -1796,6 +1832,9 @@ impl Cooker {
                 Visit::Choose => {
                     stack.push((id, Visit::Cook));
                     let needed = self.needed(rt, &self.resolve_binds(rt));
+                    if !self.for_thumbnails {
+                        set_aside = passed_over(rt, needed.as_deref());
+                    }
                     rt.def
                         .inputs
                         .iter()
@@ -1805,6 +1844,7 @@ impl Cooker {
                         .collect()
                 }
             };
+            self.set_aside.append(&mut set_aside);
             // Reversed, so the first input is cooked first.
             stack.extend(upstream.into_iter().rev().map(|n| (n, Visit::Expand)));
         }
@@ -2879,6 +2919,27 @@ fn steering(rt: &Runtime) -> impl Iterator<Item = usize> + '_ {
         .map(|(i, _)| i)
 }
 
+/// The sources of a node's wired inputs that `mask` ([`Cooker::needed`]) passes over while it
+/// takes another input of the same kind: the looks a switch does not show. Not the inputs of a
+/// node that takes none of their kind, such as an inactive projector or a video out that does
+/// not record: nothing else is shown in their place.
+fn passed_over(rt: &Runtime, mask: Option<&[bool]>) -> Vec<NodeId> {
+    let Some(mask) = mask else { return Vec::new() };
+    let Some(ty) = rt.ty.as_ref() else { return Vec::new() };
+    let specs = &ty.desc().inputs;
+    let wired = |i: usize| {
+        let spec = specs.get(i).filter(|s| !s.previous && !s.steers)?;
+        let port = rt.def.inputs.get(i).copied().flatten()?;
+        Some((spec.kind, port.node, is_needed(Some(mask), i)))
+    };
+    let inputs: Vec<(DataKind, NodeId, bool)> = (0..rt.def.inputs.len()).filter_map(wired).collect();
+    inputs
+        .iter()
+        .filter(|(kind, _, needed)| !needed && inputs.iter().any(|(k, _, n)| *n && k == kind))
+        .map(|(_, node, _)| *node)
+        .collect()
+}
+
 /// Whether input `i` is needed by a mask from [`Cooker::needed`] (`None`: all are).
 fn is_needed(mask: Option<&[bool]>, i: usize) -> bool {
     mask.is_none_or(|m| m.get(i).copied().unwrap_or(true))
@@ -3661,6 +3722,45 @@ mod tests {
         }
         f.clock.advance(1);
         assert_eq!(f.cook_with(&[], &["/t", "/k"]).0, ["/t"]);
+    }
+
+    #[test]
+    fn thumbnails_of_a_skipped_chain_refresh_slowly() {
+        let mut f = Fixture::new(&[
+            create("/a", "test.time"),
+            create("/b", "test.time"),
+            create("/bb", "test.add"),
+            create("/free", "test.time"),
+            create("/p", "test.pick"),
+            connect("/b", "/bb", 0),
+            connect("/a", "/p", 0),
+            connect("/bb", "/p", 1),
+        ]);
+        f.set("/p.skip", Value::Bool(true));
+        let thumbs = ["/a", "/b", "/bb", "/free"];
+        let has = |cooked: &[String], n: &str| cooked.iter().any(|c| c == n);
+        let (cooked, _) = f.cook_with(&["/p"], &thumbs);
+        assert!(has(&cooked, "/b") && has(&cooked, "/bb"), "a first picture: {cooked:?}");
+        for _ in 1..SET_ASIDE_THUMB_EVERY {
+            f.clock.advance(1);
+            let (cooked, _) = f.cook_with(&["/p"], &thumbs);
+            assert!(has(&cooked, "/a") && has(&cooked, "/free"), "{cooked:?}");
+            assert!(!has(&cooked, "/b") && !has(&cooked, "/bb"), "the skipped chain cooked: {cooked:?}");
+        }
+        f.clock.advance(1);
+        let (cooked, _) = f.cook_with(&["/p"], &thumbs);
+        assert!(has(&cooked, "/b") && has(&cooked, "/bb"), "the slow refresh: {cooked:?}");
+
+        // Shown, the chain cooks every pass; a switch that skips nothing slows nothing.
+        f.set("/p.index", Value::Float(1.0));
+        f.clock.advance(1);
+        f.cook_with(&["/p"], &thumbs);
+        f.set("/p.skip", Value::Bool(false));
+        for _ in 0..3 {
+            f.clock.advance(1);
+            let (cooked, _) = f.cook_with(&["/p"], &thumbs);
+            assert!(["/a", "/b", "/bb", "/free"].iter().all(|n| has(&cooked, n)), "{cooked:?}");
+        }
     }
 
     #[test]
