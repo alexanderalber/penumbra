@@ -122,13 +122,17 @@ impl Shader {
             *slot = None;
             return Ok(Data::skipped(DataKind::Tex));
         }
-        if let Some(t) = slot.as_ref().filter(|t| t.size() == size && t.format() == format) {
-            return Ok(Data::new(DataKind::Tex, t.clone()));
+        // The same result as last time, so its readers do not recook.
+        if let Some(d) =
+            slot.as_ref().filter(|d| d.get::<Tex>().is_some_and(|t| t.size() == size && t.format() == format))
+        {
+            return Ok(d.clone());
         }
         // A new texture reads as zeros until something renders into it.
         let t = Tex::new_in(gpu, size.0, size.1, format, "tex.shader unwritten")?;
-        *slot = Some(t.clone());
-        Ok(Data::new(DataKind::Tex, t))
+        let d = Data::new(DataKind::Tex, t);
+        *slot = Some(d.clone());
+        Ok(d)
     }
 }
 
@@ -142,8 +146,8 @@ struct Shader {
     /// The passes before the last when `iterations` is above 1, one ring per output.
     middle: [TexRing; OUTPUTS],
     /// Transparent black for an output that something reads and the shader does not write,
-    /// never rendered into.
-    blank: [Option<Tex>; OUTPUTS],
+    /// never rendered into. Kept as the result handed out, so it stays the same result.
+    blank: [Option<Data>; OUTPUTS],
     /// The format of the compile started last.
     asked: Option<TextureFormat>,
     palettes: crate::palette::Palettes,
@@ -153,7 +157,9 @@ impl Operator for Shader {
     fn gpu_bytes(&self) -> u64 {
         let rings: u64 = self.rings.iter().chain(&self.middle).map(TexRing::bytes).sum();
         let scratch = self.current.as_ref().map_or(0, |c| c.pass.bytes());
-        rings + scratch + self.blank.iter().flatten().map(Tex::bytes).sum::<u64>()
+        rings
+            + scratch
+            + self.blank.iter().flatten().filter_map(Data::get::<Tex>).map(Tex::bytes).sum::<u64>()
     }
 
     fn trim(&mut self) {
@@ -217,19 +223,22 @@ impl Operator for Shader {
         }
 
         // Bypassed: in0 goes out unchanged, and out<k> is in<k>. The compile above still
-        // starts, so the shader is ready when bypass goes off.
+        // starts, so the shader is ready when bypass goes off. Each output is the very result
+        // its input holds, so readers recook only when that input changes.
+        let texture = |k: usize| cx.input(k).filter(|d| d.get::<Tex>().is_some());
         if cx.bool("bypass")?
-            && let Some(t) = cx.input_as::<Tex>(0)
+            && let Some(first) = texture(0)
+            && let Some(t) = first.get::<Tex>()
         {
             if let Some(e) = self.slot.error() {
                 cx.warn(format!("{e}\n(bypassed; the last version that compiled runs when bypass goes off)"));
             }
             let (w, h) = t.size();
             let format = t.format();
-            let mut outs = vec![Data::new(DataKind::Tex, t.clone())];
+            let mut outs = vec![first.clone()];
             for k in 1..OUTPUTS {
-                outs.push(match cx.input_as::<Tex>(k) {
-                    Some(t) => Data::new(DataKind::Tex, t.clone()),
+                outs.push(match texture(k) {
+                    Some(d) => d.clone(),
                     None => self.unwritten(cx, gpu, k, (w, h), format)?,
                 });
             }

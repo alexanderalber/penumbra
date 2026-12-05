@@ -279,6 +279,78 @@ fn bypass_holds_a_loop_and_runs_no_pass() {
     assert_eq!(px.get(0, 0).map(|p| p[0]), Some(3.0));
 }
 
+/// While bypassed, each output is the very result its input holds, and an output the shader
+/// does not write stays the same result too. So a reader of either cooks only when that result
+/// changes: a paused simulation costs its readers nothing.
+#[test]
+fn a_bypassed_shader_does_not_recook_its_readers() {
+    let Some(gpu) = gpu() else { return };
+    let dir = scratch("iter_bypass_readers");
+    std::fs::write(dir.join("nudge.wgsl"), NUDGE).unwrap();
+    let [one, n, _] = nudge("32f");
+    let reader = |path: &str, output: u32| {
+        [
+            create(path, "tex.level", &[]),
+            Op::Connect { from: "/n".parse().unwrap(), output, to: path.parse().unwrap(), input: 0 },
+        ]
+    };
+    let [a, to_a] = reader("/a", 0);
+    // Output 1: nudge writes out0 only, so out1 is the transparent stand-in.
+    let [b, to_b] = reader("/b", 1);
+    let ops = [
+        one,
+        n,
+        create("/loop", "tex.feedback", &[]),
+        connect("/one", "/loop", 0),
+        connect("/n", "/loop", 1),
+        connect("/loop", "/n", 0),
+        a,
+        to_a,
+        b,
+        to_b,
+    ];
+    let mut rig = Rig::new(gpu.clone(), Some(&dir), &ops);
+    rig.cook_until_new("/a", 0);
+    rig.cook_until_new("/b", 0);
+    let ids = [rig.id("/a"), rig.id("/b")];
+    let frame = |rig: &mut Rig| {
+        rig.clock.advance(1);
+        rig.cooker.cook(&rig.net, rig.clock.now(), &ids, &[]);
+    };
+    let cooks = |rig: &Rig, path: &str| rig.cooker.status(rig.id(path)).unwrap().stats.cooks;
+    let made = |rig: &Rig| gpu.read(&rig.tex("/n").unwrap()).unwrap().get(0, 0).unwrap()[0];
+
+    // Running: the loop moves every frame, so /a recooks; /b reads the stand-in, which holds.
+    frame(&mut rig);
+    let (a0, b0) = (cooks(&rig, "/a"), cooks(&rig, "/b"));
+    let before = made(&rig);
+    for _ in 0..3 {
+        frame(&mut rig);
+    }
+    assert!(made(&rig) > before, "the loop runs");
+    assert_eq!(cooks(&rig, "/a"), a0 + 3, "a reader of a moving loop cooks every frame");
+    assert_eq!(cooks(&rig, "/b"), b0, "the stand-in for an unwritten output stays the same result");
+
+    // Bypassed: one frame to take the loop's texture, then nothing changes downstream.
+    rig.edit(&[super::set("/n.bypass", Value::Bool(true))]);
+    frame(&mut rig);
+    let (a1, b1) = (cooks(&rig, "/a"), cooks(&rig, "/b"));
+    let held = made(&rig);
+    for _ in 0..5 {
+        frame(&mut rig);
+    }
+    assert_eq!(made(&rig), held, "bypassed, the loop stands");
+    assert_eq!(cooks(&rig, "/a"), a1, "a reader of a bypassed loop does not recook");
+    assert_eq!(cooks(&rig, "/b"), b1, "nor does a reader of an output passed through");
+
+    // On again: the readers follow the loop.
+    rig.edit(&[super::set("/n.bypass", Value::Bool(false))]);
+    frame(&mut rig);
+    frame(&mut rig);
+    assert!(made(&rig) > held, "on from where it stood");
+    assert!(cooks(&rig, "/a") > a1, "a reader follows the running loop again");
+}
+
 /// Cooks `/n` until its status satisfies `done`, with the clock moving; the last status.
 fn cook_until(
     rig: &mut Rig,
