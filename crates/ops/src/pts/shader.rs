@@ -152,6 +152,9 @@ impl Operator for Shader {
         if let Some(e) = problem {
             cx.warn(format!("{e}\n(running the last version that compiled)"));
         }
+        if let Some(w) = program.slow_reads() {
+            cx.warn(w);
+        }
         for name in cx.def().params.keys() {
             let name = name.as_str();
             if FIXED.contains(&name) {

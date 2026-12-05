@@ -430,6 +430,8 @@ pub struct Compute {
     uses: HashMap<String, Vec<String>>,
     /// Bind groups of `@group(2)` made lately, by the buffers they bind.
     groups: Arc<BufferGroups>,
+    /// The warning about arrays read by a loop index ([`crate::loop_reads`]), when there is one.
+    slow_reads: Option<String>,
 }
 
 /// The buffer bind groups of one [`Compute`]. [`Gpu::poll`] sweeps out the dead ones now and
@@ -459,13 +461,19 @@ impl BufferGroup {
     }
 }
 
+/// The whole WGSL a compute program compiles: `source` first, then the prelude and the params'
+/// struct.
+pub(crate) fn full_source(source: &str, params: &[ParamSpec]) -> String {
+    format!("{source}\n{PRELUDE}{SHARED}{}", pass::params_wgsl(params))
+}
+
 impl Compute {
     /// Compiles `source` with the prelude. `Err` with the compiler's message for WGSL that does
     /// not compile, for an entry point whose workgroup is larger than the device allows, and for
     /// bindings of the program's own that are no buffers in `@group(2)` at bindings 0 on without
     /// gaps, or more of them than the device binds.
     pub fn compile(gpu: &Gpu, label: &str, source: &str, params: &[ParamSpec]) -> Result<Self, Error> {
-        let full = format!("{source}\n{PRELUDE}{SHARED}{}", pass::params_wgsl(params));
+        let full = full_source(source, params);
         let module = naga::front::wgsl::parse_str(&full)
             .map_err(|e| Error::new(pass::ascii_frame(&e.emit_to_string_with_path(&full, label))))?;
         let info = naga::valid::Validator::new(naga::valid::ValidationFlags::all(), Default::default())
@@ -474,6 +482,7 @@ impl Compute {
         let (fields, uniform_size) = pass::layout(&module, params)?;
         let buffers = buffer_slots(gpu, &module, &full, label)?;
         let uses = global_uses(&module, &info);
+        let slow_reads = crate::loop_reads::check(&module, &info, &full, source.len());
         let layouts = gpu.compute_layouts();
         let limits = gpu.device().limits();
         let most = [
@@ -538,7 +547,14 @@ impl Compute {
             buffer_layout,
             uses,
             groups: gpu.buffer_groups(),
+            slow_reads,
         })
+    }
+
+    /// A warning for the person who wrote the program when its loops read several `var<private>`
+    /// or function arrays by a changing index: Direct3D's DXC compiler makes that slow.
+    pub fn slow_reads(&self) -> Option<&str> {
+        self.slow_reads.as_deref()
     }
 
     /// Whether function or entry point `function` reads or writes the global `global`, itself or

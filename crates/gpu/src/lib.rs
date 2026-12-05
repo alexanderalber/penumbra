@@ -29,6 +29,7 @@ pub mod geo;
 pub mod header;
 pub mod image;
 pub mod layers;
+pub(crate) mod loop_reads;
 pub mod pass;
 pub mod points;
 pub mod projection;

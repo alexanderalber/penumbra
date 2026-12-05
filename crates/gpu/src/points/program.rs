@@ -674,6 +674,11 @@ impl Program {
         self.compute.uses(MAIN, name)
     }
 
+    /// [`Compute::slow_reads`] of the program: several arrays its loops read by a changing index.
+    pub fn slow_reads(&self) -> Option<&str> {
+        self.compute.slow_reads()
+    }
+
     /// Whether `main` reads the time in any form.
     pub fn uses_time(&self) -> bool {
         ["time", "dt", "frame", "pn_time"].iter().any(|g| self.uses(g))
