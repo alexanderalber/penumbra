@@ -229,6 +229,14 @@ to the last, gaps included. GPU work outside the nodes is in neither: thumbnails
 editor, video in and out. On a GPU without timestamp queries (Apple GPUs) `gpu.state` says
 `unsupported` and `gpu_ms` stays null.
 
+**GPU time in the status bar.** A click on the cook time opens the last seconds as a plot. While
+this popup is open, the GPU is timed too. The plot gets a green line for the GPU time per frame,
+and the numbers below name the three nodes that take most of it. The status bar shows `gpu` beside
+`cook` as long as the timing runs. A GPU time near the frame time with a small cook time means
+the GPU is the limit: a lighter shader or a lower resolution helps there. `cook.meter` gives the
+same numbers; `{"time_gpu": 10}` keeps the timing on for 10 seconds. On a GPU without timestamp
+queries the popup says `unsupported`.
+
 ## When the GPU gives up
 
 penumbra stops creating GPU memory at 90 % of what Windows grants it, so a node asking for too

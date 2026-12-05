@@ -60,7 +60,7 @@ pub fn register(registry: &mut Registry, engine: &Arc<Engine>) {
     );
     add(
         "cook.meter",
-        "Pass times of the last 8 s: last, smoothed (1 s lag), median, 1 % high, max, cook thread busy; {samples?: [seconds ago, ms] per pass}",
+        "Pass times of the last 8 s: last, smoothed (1 s lag), median, 1 % high, max, cook thread busy; {samples?: [seconds ago, ms] per pass}. `gpu`: the same for the GPU time of each timed pass, summed over its nodes, and the 5 nodes with the most (null without timed passes; `state` unsupported where the GPU cannot time); {time_gpu?: seconds, at most 60} keeps GPU timing on that long",
         cook_meter,
     );
     add(
@@ -423,23 +423,43 @@ fn cook_meter(e: &Engine, p: &Json) -> Result<Json> {
     #[serde(deny_unknown_fields)]
     struct A {
         samples: Option<bool>,
+        time_gpu: Option<f64>,
     }
     let a: A = args(p)?;
+    if let Some(s) = a.time_gpu {
+        if !(s.is_finite() && (0.0..=GPU_TIMING.as_secs_f64()).contains(&s)) {
+            return Err("time_gpu is in seconds, 0 to 60".into());
+        }
+        e.keep_gpu_timing(Duration::from_secs_f64(s));
+    }
     let meter = e.cook_meter();
     let now = std::time::Instant::now();
     let mut out = serde_json::to_value(meter.summary(now)).map_err(|e| e.to_string())?;
+    let mut gpu = serde_json::to_value(meter.gpu_summary(now)).map_err(|e| e.to_string())?;
+    let ago = |s: &crate::meter::Sample| json!([now.saturating_duration_since(s.at).as_secs_f64(), s.ms]);
+    if let Some(o) = gpu.as_object_mut() {
+        let top: Vec<Json> = e
+            .gpu_top(METER_GPU_TOP)
+            .into_iter()
+            .map(|(path, kind, ms)| json!({"path": path, "kind": kind, "gpu_ms": round(ms)}))
+            .collect();
+        o.insert("nodes".into(), Json::Array(top));
+        if a.samples.unwrap_or(false) {
+            o.insert("samples".into(), meter.gpu_samples(now).map(ago).collect());
+        }
+    }
     if let Some(o) = out.as_object_mut() {
         o.insert("window_s".into(), json!(crate::meter::WINDOW.as_secs_f64()));
         if a.samples.unwrap_or(false) {
-            let samples: Vec<Json> = meter
-                .samples(now)
-                .map(|s| json!([now.saturating_duration_since(s.at).as_secs_f64(), s.ms]))
-                .collect();
-            o.insert("samples".into(), Json::Array(samples));
+            o.insert("samples".into(), meter.samples(now).map(ago).collect());
         }
+        o.insert("gpu".into(), gpu);
     }
     Ok(out)
 }
+
+/// Nodes `cook.meter` names with the most GPU time.
+pub const METER_GPU_TOP: usize = 5;
 
 fn system_load(e: &Engine, p: &Json) -> Result<Json> {
     no_args(p)?;

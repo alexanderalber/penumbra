@@ -103,7 +103,7 @@ Every command of the running app, as `penumbra-cli ctl <command>` or a control-c
 
 | command | |
 |---|---|
-| `cook.meter` | Pass times of the last 8 s: last, smoothed (1 s lag), median, 1 % high, max, cook thread busy; {samples?: [seconds ago, ms] per pass} |
+| `cook.meter` | Pass times of the last 8 s: last, smoothed (1 s lag), median, 1 % high, max, cook thread busy; {samples?: [seconds ago, ms] per pass}. `gpu`: the same for the GPU time of each timed pass, summed over its nodes, and the 5 nodes with the most (null without timed passes; `state` unsupported where the GPU cannot time); {time_gpu?: seconds, at most 60} keeps GPU timing on that long |
 | `cook.play` | Run or stop the show clock; {playing?} (default true) |
 | `cook.profile` | Where the frame time went since the last reset, in ms per frame: the steps of a frame, the steps of the cook pass, and the nodes under {under?} (default /) summed by its children, by kind and one by one (the {top?} most, default 30). A node's `cook_ms` is its operator's work, `visit_ms` adds what the scheduler spends on it, `gpu_ms` the GPU running its work (timed for a minute after each call unless {gpu?} is false; null where the GPU cannot time); {reset?} |
 | `cook.stats` | Cook pass timings since the last reset: passes, slowest pass, longest gap, late frames, stalls; {reset?} |
