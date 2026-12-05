@@ -581,6 +581,8 @@ pub struct Pass {
     format: wgpu::TextureFormat,
     /// Bind groups of the inputs used lately: making one costs about a fifth of a pass.
     inputs: Arc<InputGroups>,
+    /// The warning about arrays read by a loop index ([`crate::loop_reads`]), when there is one.
+    slow_reads: Option<String>,
 }
 
 /// What a [`Pass`] runs.
@@ -606,6 +608,13 @@ struct ComputePass {
 /// Output bind groups a compute pass keeps: its outputs circulate through two or three textures
 /// each.
 const OUTPUT_GROUPS: usize = 8;
+
+/// The whole WGSL a pass compiles: `source` first, so naga's line numbers are its lines, then
+/// the prelude, the params' struct and, for a compute `main`, its outputs in `storage`.
+pub(crate) fn full_source(source: &str, params: &[ParamSpec], storage: wgpu::TextureFormat) -> String {
+    let outputs = if has_compute(source) { storage_outputs(storage) } else { String::new() };
+    format!("{source}\n{PRELUDE}{outputs}{SHARED}{PRELUDE_REST}{}", params_wgsl(params))
+}
 
 /// Whether `source` has a compute entry point: `@compute` outside comments. Such a source gets
 /// the compute prelude, with the storage outputs; which stage `main` has decides the rest.
@@ -897,8 +906,7 @@ impl Pass {
         }
         let compute = has_compute(source);
         let storage = if format == BYTE_FORMAT { FORMAT } else { format };
-        let outputs = if compute { storage_outputs(storage) } else { String::new() };
-        let full = format!("{source}\n{PRELUDE}{outputs}{SHARED}{PRELUDE_REST}{}", params_wgsl(params));
+        let full = full_source(source, params, storage);
         let message = |text: String| {
             if compute { compute_hint(ascii_frame(&text), source) } else { ascii_frame(&text) }
         };
@@ -930,6 +938,7 @@ impl Pass {
                 .iter()
                 .any(|(h, g)| g.name.as_deref() == Some(name) && !info.get_entry_point(entry)[h].is_empty())
         };
+        let slow_reads = crate::loop_reads::check(&module, &info, &full, source.len());
         let uses_time = uses("pn_time");
         let mut uses_input: [bool; INPUTS] = std::array::from_fn(|i| uses(&format!("in{i}")));
         let (fields, uniform_size) = layout(&module, params)?;
@@ -1006,6 +1015,7 @@ impl Pass {
             writes,
             format,
             inputs: gpu.input_groups(),
+            slow_reads,
         })
     }
 
@@ -1043,6 +1053,12 @@ impl Pass {
 
     pub fn params(&self) -> &[ParamSpec] {
         &self.params
+    }
+
+    /// A warning for the person who wrote the shader when its loops read several `var<private>`
+    /// or function arrays by a changing index: Direct3D's DXC compiler makes that slow.
+    pub fn slow_reads(&self) -> Option<&str> {
+        self.slow_reads.as_deref()
     }
 
     /// Whether the shader reads `pn_time`.

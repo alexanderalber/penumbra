@@ -2964,6 +2964,7 @@ mod shader_compute;
 mod shader_inputs;
 mod shader_iterations;
 mod shader_outputs;
+mod shader_warnings;
 mod smoke;
 
 /// A grey camera frame of 32 x 16 pixels, luma `y` give or take `noise` codes at random. One

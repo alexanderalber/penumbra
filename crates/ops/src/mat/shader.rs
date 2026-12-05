@@ -198,6 +198,9 @@ impl Operator for MatShader {
                     }
                 }
             }
+            if let Some(w) = program.slow_reads() {
+                cx.warn(w);
+            }
             if let Some(e) = program.error() {
                 cx.warn(format!("{e}\n(drawing as the plain material where the shader is missing)"));
             }

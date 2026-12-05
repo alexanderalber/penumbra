@@ -223,7 +223,10 @@ purpose, for a comparison. Some shaders pass naga and fail in the compiler or on
   under DXC, 2.6 ms under FXC. A copy of the array inside the function was slower still. Work
   the value out from `i` in the loop instead (place, turn, size from `i` and the time). The
   same shader then took 2.3 ms under DXC. A palette colour costs more to work out again; one
-  array of colours cost little.
+  array of colours cost little. The cost grows with the number of arrays a loop reads this
+  way, not with their size. `tex.shader`, `mat.shader` and `pts.shader` warn from four reads
+  per index on, on every system: a matrix counts once per column, every other array once. The
+  warning names each array and the line of its first read.
 - **`atan2(0.0, 0.0)` is NaN**, and NaN spreads through a feedback loop to every pixel. Guard
   it: `select(0.0, atan2(g.y, g.x), dot(g, g) > 1e-8)`.
 - **`pack2x16float` and `unpack2x16float` do not compile** (naga wants a capability penumbra does

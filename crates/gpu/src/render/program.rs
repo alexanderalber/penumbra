@@ -85,6 +85,8 @@ pub struct MaterialProgram {
     vertex: bool,
     surface: bool,
     state: Arc<State>,
+    /// The warning about arrays read by a loop index ([`crate::loop_reads`]), when there is one.
+    slow_reads: Option<String>,
 }
 
 /// What background builds share with the program.
@@ -117,6 +119,25 @@ impl std::fmt::Debug for MaterialProgram {
             .field("surface", &self.surface)
             .finish_non_exhaustive()
     }
+}
+
+/// The whole WGSL a material program compiles: `source` first, so naga's line numbers are its
+/// lines, then stubs for the hooks it leaves out, the render shader, the prelude and the params.
+pub(crate) fn full_source(source: &str, params: &[ParamSpec]) -> String {
+    let mut full = String::with_capacity(source.len() + BODY.len() + PRELUDE.len() + SHARED.len() + 1024);
+    full.push_str(source);
+    full.push('\n');
+    if !defines(source, "pn_vertex") {
+        full.push_str(VERTEX_STUB);
+    }
+    if !defines(source, "pn_surface") {
+        full.push_str(SURFACE_STUB);
+    }
+    full.push_str(BODY);
+    full.push_str(PRELUDE);
+    full.push_str(SHARED);
+    full.push_str(&params_wgsl(params));
+    full
 }
 
 /// Whether `source` defines `fn <name>` outside comments.
@@ -206,19 +227,7 @@ impl MaterialProgram {
         }
         let vertex = defines(source, "pn_vertex");
         let surface = defines(source, "pn_surface");
-        let mut full = String::with_capacity(source.len() + BODY.len() + PRELUDE.len() + SHARED.len() + 1024);
-        full.push_str(source);
-        full.push('\n');
-        if !vertex {
-            full.push_str(VERTEX_STUB);
-        }
-        if !surface {
-            full.push_str(SURFACE_STUB);
-        }
-        full.push_str(BODY);
-        full.push_str(PRELUDE);
-        full.push_str(SHARED);
-        full.push_str(&params_wgsl(params));
+        let full = full_source(source, params);
         let lines = source.lines().count();
         let message = |text: String| Error::new(hints(ascii_frame(&text), label, lines));
         let module = naga::front::wgsl::parse_str(&full)
@@ -227,6 +236,7 @@ impl MaterialProgram {
             .validate(&module)
             .map_err(|e| message(e.emit_to_string_with_path(&full, label)))?;
         let (fields, size) = layout(&module, params)?;
+        let slow_reads = crate::loop_reads::check(&module, &info, &full, source.len());
         if size > PARAM_BYTES {
             return Err(Error::new(format!(
                 "{label}: the params take {size} bytes; a material program has {PARAM_BYTES} (16 vec4f)"
@@ -255,6 +265,7 @@ impl MaterialProgram {
             pictures: std::array::from_fn(|k| uses(&format!("pic{k}"))),
             vertex,
             surface,
+            slow_reads,
             state: Arc::new(State {
                 module: shader,
                 built: Mutex::new(HashMap::new()),
@@ -289,6 +300,12 @@ impl MaterialProgram {
     /// The `// @param`s it was compiled with.
     pub fn params(&self) -> &[ParamSpec] {
         &self.params
+    }
+
+    /// A warning for the person who wrote the shader when its loops read several `var<private>`
+    /// or function arrays by a changing index: Direct3D's DXC compiler makes that slow.
+    pub fn slow_reads(&self) -> Option<&str> {
+        self.slow_reads.as_deref()
     }
 
     /// Whether it reads `pn_time`: a material using it changes every frame.

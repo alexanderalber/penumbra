@@ -2527,7 +2527,7 @@ fn main() {
 <ul>
 <li><strong>The compiler refuses the shader.</strong> The node then shows its message. Its line numbers count lines of the HLSL, not of your file. The usual cause is a <code>return</code> inside <code>switch</code> cases or loops (<code>X3507: Not all control paths return a value</code>, <code>X4000</code>, <code>X8000</code>). Give the function one result variable, use <code>if</code> and <code>else if</code>, and <code>return</code> once at its end. A node that reads the refused one has no picture either; <a class="ref" href="#node.snapshot"><code>node.snapshot</code></a> of it names the refused node.
 </li>
-<li><strong>An array read by a loop index is slow under DXC.</strong> A raymarcher kept a rotation per shape in a <code>var&lt;private&gt;</code> array and read <code>slot_axes[i]</code> at every step: 13 ms a frame at 1920 x 1080 under DXC, 2.6 ms under FXC. A copy of the array inside the function was slower still. Work the value out from <code>i</code> in the loop instead (place, turn, size from <code>i</code> and the time). The same shader then took 2.3 ms under DXC. A palette colour costs more to work out again; one array of colours cost little.
+<li><strong>An array read by a loop index is slow under DXC.</strong> A raymarcher kept a rotation per shape in a <code>var&lt;private&gt;</code> array and read <code>slot_axes[i]</code> at every step: 13 ms a frame at 1920 x 1080 under DXC, 2.6 ms under FXC. A copy of the array inside the function was slower still. Work the value out from <code>i</code> in the loop instead (place, turn, size from <code>i</code> and the time). The same shader then took 2.3 ms under DXC. A palette colour costs more to work out again; one array of colours cost little. The cost grows with the number of arrays a loop reads this way, not with their size. <a class="ref" href="#tex.shader"><code>tex.shader</code></a>, <a class="ref" href="#mat.shader"><code>mat.shader</code></a> and <a class="ref" href="#pts.shader"><code>pts.shader</code></a> warn from four reads per index on, on every system: a matrix counts once per column, every other array once. The warning names each array and the line of its first read.
 </li>
 <li><strong><code>atan2(0.0, 0.0)</code> is NaN</strong>, and NaN spreads through a feedback loop to every pixel. Guard it: <code>select(0.0, atan2(g.y, g.x), dot(g, g) &gt; 1e-8)</code>.
 </li>
@@ -4660,7 +4660,7 @@ claude mcp add penumbra -- C:\penumbra\penumbra-cli.exe --port 9881 mcp
 <tr><td><code>format</code></td><td>8 | 16f | 32f</td><td><code>&quot;16f&quot;</code></td><td></td><td>Number format of every output and of every pass, TouchDesigner's Pixel Format. Use 32f for simulation state that 16f rounds away. 32f takes twice the memory of 16f. 8 takes half and clips values to 0 to 1: no use for simulation state. All outputs share the format: 4 outputs fit in 8 or 16f, 2 in 32f<ul><li><code>8</code>: 8 bits per channel, sRGB-encoded so dark tones keep fine steps. Values below 0 and above 1 are clipped: brighter than white, negative values and data such as positions or displacement maps get lost</li><li><code>16f</code>: half floats, about 3 decimal digits, like every other picture</li><li><code>32f</code>: 32-bit floats, about 7 decimal digits. A GPU that cannot filter 32-bit floats gets 16f and a warning</li></ul></td></tr>
 </tbody>
 </table>
-<p class="mentions">Mentioned in: <a href="#scanning-5-faces-and-objects-scanscene">Scanning › 5. Faces and objects: scan.scene</a>, <a href="#shaders">Shaders</a>, <a href="#shaders-a-program-over-points-ptsshader">Shaders › A program over points (pts.shader)</a>, <a href="#shaders-several-steps-per-frame">Shaders › Several steps per frame</a>, <a href="#shaders-material-shaders">Shaders › Material shaders</a>, <a href="#shaders-from-shadertoy-and-glsl">Shaders › From Shadertoy and GLSL</a>, <a href="#shaders-from-a-snippet-to-a-loop-that-moves-with-the-music">Shaders › From a snippet to a loop that moves with the music</a></p>
+<p class="mentions">Mentioned in: <a href="#scanning-5-faces-and-objects-scanscene">Scanning › 5. Faces and objects: scan.scene</a>, <a href="#shaders">Shaders</a>, <a href="#shaders-a-program-over-points-ptsshader">Shaders › A program over points (pts.shader)</a>, <a href="#shaders-on-windows-direct3d-12">Shaders › On Windows (Direct3D 12)</a>, <a href="#shaders-several-steps-per-frame">Shaders › Several steps per frame</a>, <a href="#shaders-material-shaders">Shaders › Material shaders</a>, <a href="#shaders-from-shadertoy-and-glsl">Shaders › From Shadertoy and GLSL</a>, <a href="#shaders-from-a-snippet-to-a-loop-that-moves-with-the-music">Shaders › From a snippet to a loop that moves with the music</a></p>
 </div></details>
 <details class="entry node" id="tex.shape_content"><summary><code class="name">tex.shape_content</code><span class="sum">Animates the shapes of a tex.shapes one by one: pulses, light running along the outlines, ripples</span></summary>
 <div class="body">
@@ -6887,7 +6887,7 @@ claude mcp add penumbra -- C:\penumbra\penumbra-cli.exe --port 9881 mcp
 <tr><td><code>file</code></td><td>file (wgsl)</td><td></td><td></td><td>The WGSL file, relative to the project directory; saving it reloads the node. <code>// @write position</code> lines name the attributes, <code>fn main()</code> runs once per point. <code>// @neighbors 0.2</code> lets it walk the points within 0.2 m of each point</td></tr>
 </tbody>
 </table>
-<p class="mentions">Mentioned in: <a href="#points-if-you-know-touchdesigner">Points › If you know TouchDesigner</a>, <a href="#shaders-a-program-over-points-ptsshader">Shaders › A program over points (pts.shader)</a></p>
+<p class="mentions">Mentioned in: <a href="#points-if-you-know-touchdesigner">Points › If you know TouchDesigner</a>, <a href="#shaders-a-program-over-points-ptsshader">Shaders › A program over points (pts.shader)</a>, <a href="#shaders-on-windows-direct3d-12">Shaders › On Windows (Direct3D 12)</a></p>
 </div></details>
 <details class="entry node" id="pts.smooth"><summary><code class="name">pts.smooth</code><span class="sum">Smooths each line: every point moves towards its neighbours on its line, so corners round off and jitter calms down</span></summary>
 <div class="body">
@@ -7381,7 +7381,7 @@ claude mcp add penumbra -- C:\penumbra\penumbra-cli.exe --port 9881 mcp
 <tr><td><code>emit</code></td><td>colour</td><td><code>[0, 0, 0, 1]</code></td><td></td><td>Light the surface gives off by itself; alpha is unused</td></tr>
 </tbody>
 </table>
-<p class="mentions">Mentioned in: <a href="#shaders-material-shaders">Shaders › Material shaders</a></p>
+<p class="mentions">Mentioned in: <a href="#shaders-on-windows-direct3d-12">Shaders › On Windows (Direct3D 12)</a>, <a href="#shaders-material-shaders">Shaders › Material shaders</a></p>
 </div></details>
 <details class="entry node" id="mat.wireframe"><summary><code class="name">mat.wireframe</code><span class="sum">Draws the edges of geometry as lines, the faces open, filled or hidden: a technical or retro look</span></summary>
 <div class="body">
