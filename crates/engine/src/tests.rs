@@ -1632,6 +1632,7 @@ fn nothing_is_saved_before_the_saved_state_was_read() {
     let m = f.call("cook.meter", json!({"samples": true}));
     assert!(m["passes"].as_u64().unwrap() > 0 && m["smoothed_ms"].as_f64().unwrap() > 0.0, "{m}");
     assert_eq!(m["passes"].as_u64(), m["samples"].as_array().map(|s| s.len() as u64), "{m}");
+    assert_eq!((&m["gpu"]["state"], &m["gpu"]["smoothed_ms"]), (&json!("no GPU"), &Json::Null), "{m}");
     let prof = f.call("cook.profile", json!({"reset": true}));
     assert!(prof["frames"].as_u64().unwrap() > 0 && prof["passes"].as_u64().unwrap() > 0, "{prof}");
     assert!(
@@ -1695,6 +1696,53 @@ fn cook_profile_times_the_gpu_per_node_while_asked() {
     // Switched off, it says so and stops measuring.
     let off = f.call("cook.profile", json!({"gpu": false, "reset": true}));
     assert_eq!(off["gpu"]["state"], "on", "the state before the call: {off}");
+    let after = f.call("cook.profile", json!({"gpu": false}));
+    assert_eq!(after["gpu"]["state"], "off", "{after}");
+}
+
+#[test]
+fn cook_meter_shows_gpu_time_only_while_asked() {
+    let f = Fixture::new("gpu-meter");
+    let gpu = match penumbra_gpu::Gpu::headless(penumbra_gpu::AdapterChoice::Software) {
+        Ok(g) => g,
+        Err(e) if cfg!(windows) => panic!("WARP must exist on Windows: {e}"),
+        Err(_) => return,
+    };
+    let supported = gpu.timing_state() != penumbra_gpu::TimingState::Unsupported;
+    f.engine.attach_gpu(gpu).unwrap();
+    f.call(
+        "node.create",
+        json!({"path": "/n", "kind": "tex.noise", "params": {"width": 256, "height": 256, "speed": 1}}),
+    );
+    f.call("node.watch", json!({"path": "/n"}));
+    eventually("a cook", || f.call("node.info", json!({"path": "/n"}))["status"]["has_output"] == true);
+    let m = f.call("cook.meter", json!({}));
+    let off = if supported { "off" } else { "unsupported" };
+    assert_eq!(m["gpu"]["state"], off, "{m}");
+    assert_eq!((&m["gpu"]["passes"], &m["gpu"]["smoothed_ms"]), (&json!(0), &Json::Null), "no fake 0: {m}");
+    assert!(f.fail("cook.meter", json!({"time_gpu": 61})).contains("0 to 60"));
+    if !supported {
+        let m = f.call("cook.meter", json!({"time_gpu": 5}));
+        assert_eq!(
+            (&m["gpu"]["state"], &m["gpu"]["smoothed_ms"]),
+            (&json!("unsupported"), &Json::Null),
+            "{m}"
+        );
+        return;
+    }
+    let mut m = Json::Null;
+    eventually("timed passes", || {
+        m = f.call("cook.meter", json!({"time_gpu": 5, "samples": true}));
+        m["gpu"]["passes"].as_u64().is_some_and(|n| n >= 3)
+    });
+    assert_eq!(m["gpu"]["state"], "on", "{m}");
+    assert!(m["gpu"]["smoothed_ms"].as_f64().is_some_and(|ms| ms > 0.0), "{m}");
+    assert_eq!(m["gpu"]["nodes"][0]["path"], "/n", "{m}");
+    assert_eq!(m["gpu"]["nodes"][0]["kind"], "tex.noise", "{m}");
+    assert_eq!(m["gpu"]["samples"].as_array().map(Vec::len), m["gpu"]["passes"].as_u64().map(|n| n as usize));
+    // The meter's timing leaves cook.profile's sums alone and is cut short by `gpu: false`.
+    let prof = f.call("cook.profile", json!({"gpu": false}));
+    assert!(prof["gpu"]["frames"].as_u64().is_some_and(|n| n >= 3), "{prof}");
     let after = f.call("cook.profile", json!({"gpu": false}));
     assert_eq!(after["gpu"]["state"], "off", "{after}");
 }

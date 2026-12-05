@@ -68,7 +68,7 @@ pub use scatter::{Scatter, ScatterDead, ScatterEdge, ScatterSettings, ScatterUni
 pub use shapes::{STILL, ShapeMode, ShapePoly, Shapes, shape_random};
 pub use stack::Stack;
 pub use tex::{Tex, TexRing, texture_bytes, unique_bytes, view_bytes};
-pub use timing::{GpuSpent, GpuTimes, TimingState};
+pub use timing::{GpuPass, GpuSpent, GpuTimes, TimingState};
 pub use vram::Vram;
 pub use yuv::{MappedPlanes, PlaneLayout, YuvReader};
 

@@ -85,9 +85,31 @@ pub struct GpuTimes {
     pub lost: u64,
 }
 
+/// GPU time of one timed cook pass, for a meter over the last seconds ([`Gpu::take_gpu_passes`]).
+#[derive(Clone, Debug, PartialEq)]
+pub struct GpuPass {
+    /// When timing of the pass began: about when the cook pass started.
+    pub at: Instant,
+    /// Each node's GPU time in the pass, in id order. Empty for a pass without GPU work.
+    pub nodes: Vec<(NodeId, Duration)>,
+}
+
+impl GpuPass {
+    /// The GPU time of every node in the pass.
+    pub fn total(&self) -> Duration {
+        self.nodes.iter().map(|(_, d)| *d).sum()
+    }
+}
+
+/// Passes [`Gpu::take_gpu_passes`] keeps for its caller; older ones are dropped when nobody takes
+/// them.
+const KEPT_PASSES: usize = 512;
+
 /// One query set and the buffers its timestamps travel through.
 struct Slot {
     serial: u64,
+    /// When the slot opened for a pass.
+    opened: Instant,
     set: wgpu::QuerySet,
     resolve: wgpu::Buffer,
     read: wgpu::Buffer,
@@ -130,6 +152,8 @@ struct State {
     span: Duration,
     untimed: u64,
     lost: u64,
+    /// Passes that arrived since the last [`Gpu::take_gpu_passes`], oldest first.
+    passes: std::collections::VecDeque<GpuPass>,
 }
 
 impl Timing {
@@ -256,6 +280,29 @@ impl Gpu {
         self.end_timing(false);
     }
 
+    /// Keeps GPU timing on at least until `until`, from the next cook pass on; a later end set by
+    /// [`Gpu::time_gpu_until`] stays. For a meter that times while someone looks at it. Any thread.
+    pub fn keep_timing_until(&self, until: Instant) {
+        let timing = &self.inner.timing;
+        if !timing.supported {
+            return;
+        }
+        let mut st = lock(&timing.inner);
+        if st.until.is_none_or(|t| t < until) {
+            st.until = Some(until);
+        }
+    }
+
+    /// The timed passes that arrived since the last call, oldest first, each with its GPU time
+    /// per node. Independent of [`Gpu::take_gpu_times`] and its reset. Keeps at most the last
+    /// 512 passes between two calls.
+    pub fn take_gpu_passes(&self) -> Vec<GpuPass> {
+        if !self.inner.timing.supported {
+            return Vec::new();
+        }
+        lock(&self.inner.timing.inner).passes.drain(..).collect()
+    }
+
     /// Ends the timing of a cook pass: the open slot's timestamps are resolved into a buffer
     /// that maps once the GPU got there, and a slot opens for the next pass while timing stays
     /// on. Never waits. The cook thread calls it at the end of every pass, before the pass's
@@ -277,6 +324,7 @@ impl Gpu {
                 Some(slot) if slot.pairs.is_empty() => {
                     if pass {
                         st.frames += 1;
+                        st.keep(GpuPass { at: slot.opened, nodes: Vec::new() });
                     }
                     st.spare.push(slot);
                     None
@@ -311,6 +359,7 @@ impl Gpu {
         let mut st = lock(&timing.inner);
         if let Some(mut slot) = open {
             slot.pairs.clear();
+            slot.opened = Instant::now();
             st.open = Some(slot);
         }
         timing.on.store(on, Ordering::Relaxed);
@@ -356,6 +405,7 @@ impl Gpu {
         let (slot, error) = penumbra_core::cooking::outside(|| {
             self.scoped(|| Slot {
                 serial,
+                opened: Instant::now(),
                 set: device.create_query_set(&wgpu::QuerySetDescriptor {
                     label: Some("gpu timing"),
                     ty: wgpu::QueryType::Timestamp,
@@ -405,7 +455,7 @@ impl Gpu {
                     if let Ok(view) = f.slot.read.get_mapped_range(0..bytes) {
                         let ticks: Vec<u64> = bytemuck::pod_collect_to_vec(&view);
                         drop(view);
-                        st.add(&f.slot.pairs, &ticks, period);
+                        st.add(f.slot.opened, &f.slot.pairs, &ticks, period);
                     } else {
                         st.lost += 1;
                     }
@@ -442,10 +492,19 @@ impl Gpu {
 }
 
 impl State {
-    /// Adds one pass's timestamps: `ticks` holds a start and an end per pair.
-    fn add(&mut self, pairs: &[Option<NodeId>], ticks: &[u64], period: f64) {
+    /// Keeps a pass for [`Gpu::take_gpu_passes`].
+    fn keep(&mut self, pass: GpuPass) {
+        if self.passes.len() >= KEPT_PASSES {
+            self.passes.pop_front();
+        }
+        self.passes.push_back(pass);
+    }
+
+    /// Adds the timestamps of the pass that began `at`: `ticks` holds a start and an end per pair.
+    fn add(&mut self, at: Instant, pairs: &[Option<NodeId>], ticks: &[u64], period: f64) {
         let mut first = u64::MAX;
         let mut last = 0;
+        let mut pass: Vec<(NodeId, Duration)> = Vec::new();
         for (node, t) in pairs.iter().zip(ticks.as_chunks::<2>().0) {
             let (Some(node), [start, end]) = (node, t) else { continue };
             let Some(d) = end.checked_sub(*start) else { continue };
@@ -458,7 +517,13 @@ impl State {
             let spent = self.nodes.entry(*node).or_default();
             spent.encoders += 1;
             spent.time += time;
+            match pass.iter_mut().find(|(id, _)| id == node) {
+                Some((_, d)) => *d += time,
+                None => pass.push((*node, time)),
+            }
         }
+        pass.sort_by_key(|(id, _)| *id);
+        self.keep(GpuPass { at, nodes: pass });
         if let Some(d) = last.checked_sub(first) {
             self.span += Duration::from_secs_f64(d as f64 * period / 1e9);
         }
@@ -538,12 +603,18 @@ mod tests {
         let t = arrived(&gpu, 1);
         let encoders: Vec<(NodeId, u64)> = t.nodes.iter().map(|(id, s)| (*id, s.encoders)).collect();
         assert_eq!(encoders, [(NodeId(1), 2), (NodeId(2), 2)], "{t:?}");
+        let passes = gpu.take_gpu_passes();
+        let ids: Vec<Vec<NodeId>> =
+            passes.iter().map(|p| p.nodes.iter().map(|(id, _)| *id).collect()).collect();
+        assert_eq!(ids, [vec![NodeId(1), NodeId(2)]], "{passes:?}");
+        assert!(gpu.take_gpu_passes().is_empty(), "taken");
         let sum: Duration = t.nodes.iter().map(|(_, s)| s.time).sum();
         assert!(t.span >= sum.mul_f64(0.5), "the span covers the timed work: {t:?}");
         assert_eq!((t.untimed, t.lost), (0, 0));
         // A pass without GPU work counts at no time.
         gpu.end_timing_frame();
         assert_eq!(arrived(&gpu, 2).nodes, t.nodes);
+        assert_eq!(gpu.take_gpu_passes().iter().map(|p| p.nodes.len()).collect::<Vec<_>>(), [0]);
         // Off: nothing is stamped any more.
         gpu.time_gpu_until(None);
         assert_eq!(gpu.timing_state(), TimingState::Off);
@@ -650,6 +721,24 @@ mod tests {
     }
 
     #[test]
+    fn keeping_timing_on_starts_with_the_next_pass_and_never_shortens() {
+        let Some(gpu) = gpu() else { return };
+        if gpu.timing_state() == TimingState::Unsupported {
+            return;
+        }
+        let now = Instant::now();
+        gpu.keep_timing_until(now + Duration::from_secs(60));
+        assert_eq!(gpu.timing_state(), TimingState::Off, "from the next pass on");
+        gpu.end_timing_frame();
+        assert_eq!(gpu.timing_state(), TimingState::On);
+        gpu.time_gpu_until(Some(now + Duration::from_secs(120)));
+        gpu.keep_timing_until(now + Duration::from_secs(1));
+        assert_eq!(lock(&gpu.inner.timing.inner).until, Some(now + Duration::from_secs(120)));
+        gpu.time_gpu_until(None);
+        assert_eq!(gpu.timing_state(), TimingState::Off);
+    }
+
+    #[test]
     fn a_device_without_timestamps_times_nothing_and_works() {
         let Ok(gpu) = Gpu::headless_without_timestamps(crate::AdapterChoice::Software) else { return };
         assert_eq!(gpu.timing_state(), TimingState::Unsupported);
@@ -665,6 +754,10 @@ mod tests {
         gpu.poll();
         let t = gpu.take_gpu_times(false);
         assert_eq!((t.state, t.frames, t.nodes.len()), (TimingState::Unsupported, 0, 0));
+        gpu.keep_timing_until(Instant::now() + Duration::from_secs(60));
+        gpu.end_timing_frame();
+        assert_eq!(gpu.timing_state(), TimingState::Unsupported);
+        assert!(gpu.take_gpu_passes().is_empty());
         let [r, ..] = gpu.read(&target).unwrap().get(1, 1).unwrap();
         assert_eq!(r, 0.5);
         assert_eq!(gpu.errors().count, 0, "{:?}", gpu.errors().last);
@@ -676,13 +769,23 @@ mod tests {
         let (a, b) = (NodeId(1), NodeId(2));
         // Ticks of 1 ns: a 100, b 50, a again 25, a voided pair, one ending before it starts.
         let ticks = [1000, 1100, 1100, 1150, 1200, 1225, 0, 5, 900, 800];
-        st.add(&[Some(a), Some(b), Some(a), None, Some(b)], &ticks, 1.0);
+        let t0 = Instant::now();
+        st.add(t0, &[Some(a), Some(b), Some(a), None, Some(b)], &ticks, 1.0);
         assert_eq!(st.frames, 1);
         assert_eq!(st.nodes[&a], GpuSpent { encoders: 2, time: Duration::from_nanos(125) });
         assert_eq!(st.nodes[&b], GpuSpent { encoders: 1, time: Duration::from_nanos(50) });
         assert_eq!(st.span, Duration::from_nanos(225));
         // A pass without valid pairs counts, at no span.
-        st.add(&[None], &[1, 2], 1.0);
+        st.add(t0, &[None], &[1, 2], 1.0);
         assert_eq!((st.frames, st.span), (2, Duration::from_nanos(225)));
+        // The meter's view: each pass on its own, by node.
+        let passes: Vec<GpuPass> = st.passes.drain(..).collect();
+        let first = vec![(a, Duration::from_nanos(125)), (b, Duration::from_nanos(50))];
+        assert_eq!(passes, [GpuPass { at: t0, nodes: first }, GpuPass { at: t0, nodes: vec![] }]);
+        assert_eq!(passes[0].total(), Duration::from_nanos(175));
+        for _ in 0..KEPT_PASSES + 10 {
+            st.add(t0, &[], &[], 1.0);
+        }
+        assert_eq!(st.passes.len(), KEPT_PASSES, "nobody took them: the oldest go");
     }
 }

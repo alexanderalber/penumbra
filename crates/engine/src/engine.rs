@@ -579,7 +579,14 @@ impl CookState {
         self.stats.add(started, self.last.elapsed, due, self.clock.now().rate.period());
         // The whole pass, not only the cooking: outputs, free views and publishing take from
         // the same frame.
-        lock(&self.view.meter).add(started, started.elapsed());
+        let took = started.elapsed();
+        let gpu_passes = self.gpu.as_ref().map(|g| (g.timing_state(), g.take_gpu_passes()));
+        let mut meter = lock(&self.view.meter);
+        meter.add(started, took);
+        meter.set_gpu_state(gpu_passes.as_ref().map(|(state, _)| *state));
+        for p in gpu_passes.iter().flat_map(|(_, passes)| passes) {
+            meter.add_gpu(p.at, &p.nodes);
+        }
     }
 
     /// Writes the entries that bindings of choices with presets changed to in this pass, each
@@ -1538,6 +1545,34 @@ impl Engine {
     /// The smoothed pass time in milliseconds, `None` before the first pass.
     pub fn cook_smoothed(&self) -> Option<f64> {
         lock(&self.view.meter).smoothed()
+    }
+
+    /// The smoothed GPU time per pass in milliseconds while GPU timing runs: `None` once the
+    /// newest timed pass is older than 2 s ([`CookMeter::gpu_smoothed`]), so a number that stopped
+    /// being measured does not stay on show.
+    pub fn gpu_smoothed(&self) -> Option<f64> {
+        lock(&self.view.meter).gpu_smoothed(Instant::now(), Duration::from_secs(2))
+    }
+
+    /// Keeps GPU timing on for `for_` from now, for the meter; a longer time set by
+    /// `cook.profile` stays. Nothing happens without a GPU or where it cannot time its work.
+    pub fn keep_gpu_timing(&self, for_: Duration) {
+        if let Some(g) = self.gpu() {
+            g.keep_timing_until(Instant::now() + for_);
+        }
+    }
+
+    /// The `n` nodes with the most GPU time per timed pass in the meter's window, the most first:
+    /// path, kind and milliseconds. Nodes deleted since are left out.
+    pub fn gpu_top(&self, n: usize) -> Vec<(String, String, f64)> {
+        let top = lock(&self.view.meter).gpu_top(Instant::now(), n);
+        if top.is_empty() {
+            return Vec::new();
+        }
+        let net = self.session().doc().snapshot();
+        top.into_iter()
+            .filter_map(|(id, ms)| Some((net.path_of(id)?.to_string(), net.node(id)?.kind.clone(), ms)))
+            .collect()
     }
 
     /// The project's state directory.
