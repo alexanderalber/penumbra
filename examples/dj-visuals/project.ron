@@ -1,0 +1,68 @@
+// penumbra project. Written by the app about a second after each change; while the app
+// runs, edits to this file are merged into the open project.
+(
+    version: 2,
+    nodes: {
+        "/about_rhythm": (kind: "ui.note", params: {"height": 175, "text": "# Rhythm\n`dj` hears Pioneer and AlphaTheta players on the network. `mic` and `ear` find the beat in the sound.\n- While the DJ gear sends beats (`linked` is 1), `rhythm` takes its beat. Otherwise it takes the microphone's\n- `smooth` gives loudness and bass, from the microphone only", "width": 760}, pos: [0.0, -200.0]),
+        "/about_looks": (kind: "ui.note", params: {"height": 175, "text": "# Looks\n- `tunnel`: a ring on every beat flies outward and changes colour\n- `cloud`: smoke through a palette, pushed by the bass, a flash on every beat\n- `stripes`: bands that move one step per bar, a flash on the first beat of a bar\nDrag `look` (also on the show screen): 0, 1, 2. Between two numbers they crossfade", "width": 760}, pos: [1400.0, -300.0]),
+        "/about_status": (kind: "ui.note", params: {"height": 115, "text": "# Status\n`status` says where the beat comes from and the tempo. It is not part of `out`: view it on a second screen during the sound check", "width": 560}, pos: [0.0, 620.0]),
+
+        "/dj": (kind: "chan.prolink_in", pos: [0.0, 0.0]),
+        "/mic": (kind: "audio.device_in", pos: [0.0, 260.0]),
+        "/ear": (kind: "chan.beat_analysis", inputs: {"audio": "mic"}, pos: [200.0, 260.0]),
+        "/dj_rhythm": (kind: "chan.select", params: {"channels": "beat bar tick bar_beat bpm"}, inputs: {"in": "dj"}, pos: [400.0, 0.0]),
+        "/linked": (kind: "chan.select", params: {"channels": "linked"}, inputs: {"in": "dj"}, pos: [400.0, 130.0]),
+        "/mic_rhythm": (kind: "chan.select", params: {"channels": "beat bar tick bar_beat bpm"}, inputs: {"in": "ear"}, pos: [400.0, 260.0]),
+        "/not_linked": (kind: "chan.math", params: {"op": "below", "b": 0.5}, inputs: {"a": "linked"}, pos: [600.0, 130.0]),
+        "/from_dj": (kind: "chan.math", params: {"op": "multiply"}, inputs: {"a": "dj_rhythm", "b": "linked"}, pos: [600.0, 0.0]),
+        "/from_mic": (kind: "chan.math", params: {"op": "multiply"}, inputs: {"a": "mic_rhythm", "b": "not_linked"}, pos: [600.0, 260.0]),
+        "/rhythm": (kind: "chan.math", params: {"op": "add"}, inputs: {"a": "from_dj", "b": "from_mic"}, pos: [800.0, 130.0]),
+        "/sound": (kind: "chan.select", params: {"channels": "level low"}, inputs: {"in": "ear"}, pos: [400.0, 400.0]),
+        "/smooth": (kind: "chan.filter", params: {"fall": 0.4, "rise": 0.03}, inputs: {"in": "sound"}, pos: [600.0, 400.0]),
+
+        "/tick": (kind: "chan.select", params: {"channels": "tick"}, inputs: {"in": "rhythm"}, pos: [1000.0, 0.0]),
+        "/flash": (kind: "chan.envelope", params: {"mode": "trigger", "attack": 0.0, "decay": 0.2, "sustain": 0.0, "release": 0.0}, inputs: {"in": "tick"}, pos: [1200.0, 0.0]),
+        "/ring_flash": (kind: "chan.envelope", params: {"mode": "trigger", "attack": 0.0, "decay": 0.06, "sustain": 0.0, "release": 0.0}, inputs: {"in": "tick"}, pos: [1200.0, -130.0]),
+        "/punch": (kind: "chan.math", params: {"op": "add", "b": 0.6}, inputs: {"a": "flash"}, pos: [1400.0, 0.0]),
+        "/bar_beat": (kind: "chan.select", params: {"channels": "bar_beat"}, inputs: {"in": "rhythm"}, pos: [1000.0, 130.0]),
+        "/first_beat": (kind: "chan.math", params: {"op": "equal", "b": 0.0}, inputs: {"a": "bar_beat"}, pos: [1200.0, 130.0]),
+        "/bar_tick": (kind: "chan.math", params: {"op": "multiply"}, inputs: {"a": "tick", "b": "first_beat"}, pos: [1400.0, 130.0]),
+        "/bar_flash": (kind: "chan.envelope", params: {"mode": "trigger", "attack": 0.0, "decay": 0.5, "sustain": 0.0, "release": 0.0}, inputs: {"in": "bar_tick"}, pos: [1600.0, 130.0]),
+        "/bar_punch": (kind: "chan.math", params: {"op": "add", "b": 0.5}, inputs: {"a": "bar_flash"}, pos: [1800.0, 130.0]),
+        "/bar": (kind: "chan.select", params: {"channels": "bar"}, inputs: {"in": "rhythm"}, pos: [1000.0, 260.0]),
+        "/zoom": (kind: "chan.math", params: {"op": "add", "b": 1.0}, inputs: {"a": "smooth"}, pos: [800.0, 400.0]),
+        "/hue": (kind: "chan.lfo", params: {"amplitude": 35.0, "name": "hue", "offset": 0.0, "rate": 0.01}, pos: [1000.0, 400.0]),
+
+        "/ring": (kind: "tex.primitive", params: {"shape": "polygon", "sides": 6, "size": [0.22, 0.22], "fill": [0.0, 0.0, 0.0, 0.0], "border": 10.0, "border_color": [1.0, 0.2, 0.55, 1.0], "softness": 2.0}, pos: [2000.0, -160.0]),
+        "/ring_lit": (kind: "tex.level", inputs: {"in": "ring"}, binds: {"brightness": "ring_flash:tick"}, pos: [2200.0, -160.0]),
+        "/trail": (kind: "tex.feedback", inputs: {"initial": "ring_lit", "previous": "tunnel"}, pos: [2400.0, -40.0]),
+        "/tunnel_zoom": (kind: "tex.transform", params: {"scale": [1.035, 1.035], "rotate": 0.4, "extend": "zero"}, pos: [2600.0, -40.0], inputs: {"in": "trail"}),
+        "/tunnel_turn": (kind: "tex.hsv", params: {"hue": 3.0}, inputs: {"in": "tunnel_zoom"}, pos: [2800.0, -40.0]),
+        "/tunnel_fade": (kind: "tex.level", params: {"brightness": 0.965, "opacity": 0.965}, inputs: {"in": "tunnel_turn"}, pos: [3000.0, -40.0]),
+        "/tunnel": (kind: "tex.composite", params: {"op": "add"}, inputs: {"in0": "tunnel_fade", "in1": "ring_lit"}, pos: [3200.0, -160.0]),
+        "/black": (kind: "tex.constant", pos: [3200.0, -320.0]),
+        "/tunnel_out": (kind: "tex.composite", params: {"op": "over"}, inputs: {"in0": "black", "in1": "tunnel"}, pos: [3400.0, -160.0]),
+
+        "/cloud": (kind: "tex.noise", params: {"amplitude": 1.0, "frequency": 2.0, "octaves": 4, "offset": 0.25, "roughness": 0.55, "speed": 0.3}, pos: [2000.0, 120.0]),
+        "/cloud_colour": (kind: "tex.lookup", params: {"palette": "magma"}, inputs: {"in": "cloud"}, pos: [2200.0, 120.0]),
+        "/cloud_tint": (kind: "tex.hsv", params: {"saturation": 1.2}, inputs: {"in": "cloud_colour"}, binds: {"hue": "hue:hue"}, pos: [2400.0, 120.0]),
+        "/cloud_pump": (kind: "tex.transform", params: {"extend": "mirror"}, inputs: {"in": "cloud_tint"}, binds: {"scale.0": "zoom:low", "scale.1": "zoom:low"}, pos: [2600.0, 120.0]),
+        "/cloud_lit": (kind: "tex.level", inputs: {"in": "cloud_pump"}, binds: {"brightness": "punch:tick"}, pos: [3000.0, 120.0]),
+
+        "/bands": (kind: "tex.ramp", params: {"keys": "0 0 0 0\n0.45 0 0 0\n0.5 1 0.25 0.6\n0.95 1 0.25 0.6\n1 0 0 0"}, pos: [2000.0, 320.0]),
+        "/bands_tile": (kind: "tex.tile", params: {"repeat": [6.0, 1.0]}, inputs: {"in": "bands"}, binds: {"offset.0": "bar:bar"}, pos: [2200.0, 320.0]),
+        "/bands_tint": (kind: "tex.hsv", inputs: {"in": "bands_tile"}, binds: {"hue": "hue:hue"}, pos: [2400.0, 320.0]),
+        "/stripes": (kind: "tex.level", inputs: {"in": "bands_tint"}, binds: {"brightness": "bar_punch:tick"}, pos: [3000.0, 320.0]),
+
+        "/look": (kind: "chan.slider", params: {"label": "look: tunnel, cloud, stripes", "max": 2.0, "name": "look", "show": true}, pos: [3400.0, -320.0]),
+        "/looks": (kind: "tex.switch", params: {"blend": true, "inactive": "skip"}, inputs: {"in0": "tunnel_out", "in1": "cloud_lit", "in2": "stripes"}, binds: {"index": "look:look"}, pos: [3650.0, 100.0]),
+        "/out": (kind: "tex.null", inputs: {"in": "looks"}, pos: [3850.0, 100.0]),
+        "/screen": (kind: "out.projector", params: {"active": false, "window": true}, inputs: {"in": "out"}, pos: [4050.0, 100.0]),
+
+        "/source_dj": (kind: "tex.text", params: {"text": "beat from the DJ gear", "size": 64.0, "position": [0.5, 0.4]}, pos: [0.0, 760.0]),
+        "/source_mic": (kind: "tex.text", params: {"text": "beat from the microphone", "size": 64.0, "position": [0.5, 0.4]}, pos: [0.0, 880.0]),
+        "/source": (kind: "tex.switch", inputs: {"in0": "source_mic", "in1": "source_dj"}, binds: {"index": "linked:linked"}, pos: [200.0, 820.0]),
+        "/tempo": (kind: "tex.text", params: {"size": 96.0, "position": [0.5, 0.6], "style": "Bold"}, binds: {"text": (node: "rhythm", channel: "bpm", format: "{.1} BPM")}, pos: [200.0, 960.0]),
+        "/status": (kind: "tex.composite", params: {"op": "over"}, inputs: {"in0": "black", "in1": "source", "in2": "tempo"}, pos: [400.0, 880.0]),
+    },
+)
