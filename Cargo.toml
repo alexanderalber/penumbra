@@ -33,6 +33,7 @@ penumbra-osc = { path = "crates/osc" }
 penumbra-output = { path = "crates/output" }
 penumbra-physics = { path = "crates/physics" }
 penumbra-project = { path = "crates/project" }
+penumbra-prolink = { path = "crates/prolink" }
 penumbra-record = { path = "crates/record" }
 penumbra-screen = { path = "crates/screen" }
 penumbra-spout = { path = "crates/spout" }

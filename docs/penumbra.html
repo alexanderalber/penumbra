@@ -82,6 +82,8 @@ details.target { outline: 2px solid var(--accent); }
 </li>
 <li><a href="#audio">Audio</a>: reacting to sound (levels, onsets, tempo, beat and bar), and making it with ready-made instruments.
 </li>
+<li><a href="#dj-link">DJ gear</a>: tempo, beat and bar from Pioneer and AlphaTheta players and mixers on the network (Pro DJ Link) with <a class="ref" href="#chan.prolink_in"><code>chan.prolink_in</code></a>.
+</li>
 <li><a href="#dmx">DMX</a>: driving lights through the Enttec Open DMX USB, Art-Net, sACN or DDP, and receiving Art-Net or sACN from a lighting desk.
 </li>
 <li><a href="#serial-udp-tcp">Serial, UDP and TCP</a>: numbers and text from an Arduino, a sensor or another program as channels, and channels sent back, as lines, JSON or bytes.
@@ -128,9 +130,9 @@ details.target { outline: 2px solid var(--accent); }
 </ul>
 </section>
 <nav class="toc">
-<p><b>Guides</b> <a href="#getting-started">Getting started</a> <a href="#concepts">Concepts</a> <a href="#glossary">Glossary</a> <a href="#helpers">The Helpers window</a> <a href="#audio">Audio</a> <a href="#dmx">DMX</a> <a href="#serial-udp-tcp">Serial, UDP and TCP</a> <a href="#recording">Recording</a> <a href="#spout">Spout</a> <a href="#ndi">NDI</a> <a href="#screen">Screen and window capture</a> <a href="#camera">Camera</a> <a href="#tracking">Tracking</a> <a href="#mapping-without-camera">Mapping without a camera</a> <a href="#scanning">Scanning</a> <a href="#navigation">Looking around in 3D</a> <a href="#points">Points</a> <a href="#simulations">Simulations</a> <a href="#shaders">Shaders</a> <a href="#scripts">Scripts</a> <a href="#control">Control</a></p>
+<p><b>Guides</b> <a href="#getting-started">Getting started</a> <a href="#concepts">Concepts</a> <a href="#glossary">Glossary</a> <a href="#helpers">The Helpers window</a> <a href="#audio">Audio</a> <a href="#dj-link">DJ gear</a> <a href="#dmx">DMX</a> <a href="#serial-udp-tcp">Serial, UDP and TCP</a> <a href="#recording">Recording</a> <a href="#spout">Spout</a> <a href="#ndi">NDI</a> <a href="#screen">Screen and window capture</a> <a href="#camera">Camera</a> <a href="#tracking">Tracking</a> <a href="#mapping-without-camera">Mapping without a camera</a> <a href="#scanning">Scanning</a> <a href="#navigation">Looking around in 3D</a> <a href="#points">Points</a> <a href="#simulations">Simulations</a> <a href="#shaders">Shaders</a> <a href="#scripts">Scripts</a> <a href="#control">Control</a></p>
 <p><b><a href="#nodes">Nodes</a></b> <a href="#family-tex">tex</a> <a href="#family-chan">chan</a> <a href="#family-audio">audio</a> <a href="#family-table">table</a> <a href="#family-pts">pts</a> <a href="#family-geo">geo</a> <a href="#family-mat">mat</a> <a href="#family-light">light</a> <a href="#family-view">view</a> <a href="#family-vol">vol</a> <a href="#family-physics">physics</a> <a href="#family-script">script</a> <a href="#family-out">out</a> <a href="#family-comp">comp</a> <a href="#family-node">node</a> <a href="#family-ui">ui</a> <a href="#family-component-ports">Component ports</a></p>
-<p><b><a href="#commands">Commands</a></b> <a href="#group-general">general</a> <a href="#group-app">app</a> <a href="#group-audio">audio</a> <a href="#group-audio_file_out">audio_file_out</a> <a href="#group-beats">beats</a> <a href="#group-blob_track">blob_track</a> <a href="#group-calib">calib</a> <a href="#group-camera">camera</a> <a href="#group-chan">chan</a> <a href="#group-comp">comp</a> <a href="#group-cook">cook</a> <a href="#group-dmx">dmx</a> <a href="#group-edit">edit</a> <a href="#group-geo">geo</a> <a href="#group-gpu">gpu</a> <a href="#group-help">help</a> <a href="#group-history">history</a> <a href="#group-http">http</a> <a href="#group-job">job</a> <a href="#group-keyboard">keyboard</a> <a href="#group-mesh_out">mesh_out</a> <a href="#group-midi">midi</a> <a href="#group-mouse">mouse</a> <a href="#group-ndi">ndi</a> <a href="#group-net">net</a> <a href="#group-node">node</a> <a href="#group-osc">osc</a> <a href="#group-output">output</a> <a href="#group-palette">palette</a> <a href="#group-project">project</a> <a href="#group-projector">projector</a> <a href="#group-render">render</a> <a href="#group-res">res</a> <a href="#group-scan">scan</a> <a href="#group-screen">screen</a> <a href="#group-script">script</a> <a href="#group-shapes">shapes</a> <a href="#group-show">show</a> <a href="#group-spacenav">spacenav</a> <a href="#group-spout">spout</a> <a href="#group-state">state</a> <a href="#group-system">system</a> <a href="#group-table">table</a> <a href="#group-table_out">table_out</a> <a href="#group-text">text</a> <a href="#group-ui">ui</a> <a href="#group-video">video</a> <a href="#group-video_file">video_file</a> <a href="#group-video_in">video_in</a> <a href="#group-video_out">video_out</a> <a href="#group-view">view</a></p>
+<p><b><a href="#commands">Commands</a></b> <a href="#group-general">general</a> <a href="#group-app">app</a> <a href="#group-audio">audio</a> <a href="#group-audio_file_out">audio_file_out</a> <a href="#group-beats">beats</a> <a href="#group-blob_track">blob_track</a> <a href="#group-calib">calib</a> <a href="#group-camera">camera</a> <a href="#group-chan">chan</a> <a href="#group-comp">comp</a> <a href="#group-cook">cook</a> <a href="#group-dmx">dmx</a> <a href="#group-edit">edit</a> <a href="#group-geo">geo</a> <a href="#group-gpu">gpu</a> <a href="#group-help">help</a> <a href="#group-history">history</a> <a href="#group-http">http</a> <a href="#group-job">job</a> <a href="#group-keyboard">keyboard</a> <a href="#group-mesh_out">mesh_out</a> <a href="#group-midi">midi</a> <a href="#group-mouse">mouse</a> <a href="#group-ndi">ndi</a> <a href="#group-net">net</a> <a href="#group-node">node</a> <a href="#group-osc">osc</a> <a href="#group-output">output</a> <a href="#group-palette">palette</a> <a href="#group-project">project</a> <a href="#group-projector">projector</a> <a href="#group-prolink">prolink</a> <a href="#group-render">render</a> <a href="#group-res">res</a> <a href="#group-scan">scan</a> <a href="#group-screen">screen</a> <a href="#group-script">script</a> <a href="#group-shapes">shapes</a> <a href="#group-show">show</a> <a href="#group-spacenav">spacenav</a> <a href="#group-spout">spout</a> <a href="#group-state">state</a> <a href="#group-system">system</a> <a href="#group-table">table</a> <a href="#group-table_out">table_out</a> <a href="#group-text">text</a> <a href="#group-ui">ui</a> <a href="#group-video">video</a> <a href="#group-video_file">video_file</a> <a href="#group-video_in">video_in</a> <a href="#group-video_out">video_out</a> <a href="#group-view">view</a></p>
 </nav>
 <section id="guides">
 <h2>Guides</h2>
@@ -1048,6 +1050,53 @@ water      15
 <li><a class="ref" href="#chan.trail"><code>chan.trail</code></a> after the analysis keeps its last seconds as samples; the viewer and the trail's own body plot them with a lane per channel, so <code>bpm</code> does not flatten the levels.
 </li>
 <li>The level meters in Helpers should stay out of the red. A microphone close to the speakers clips; turn down its gain.
+</li>
+</ul>
+</div></details>
+<details class="entry guide" id="dj-link"><summary><span class="name">DJ gear: Pro DJ Link</span></summary>
+<div class="body">
+<p><a class="ref" href="#chan.prolink_in"><code>chan.prolink_in</code></a> gives tempo, beat and bar from Pioneer and AlphaTheta DJ gear on the network: CDJ and XDJ players and DJM mixers. The players send their beats themselves. The beat therefore holds through breakdowns and quiet intros, and no microphone is needed.</p>
+<p>The channels are named as those of <a class="ref" href="#chan.beat_analysis"><code>chan.beat_analysis</code></a> (<code>bpm</code>, <code>beat</code>, <code>tick</code>, <code>bar</code>, <code>bar_beat</code>). A patch made for the sound analysis works with the DJ gear when one node replaces the other.</p>
+<h3 id="dj-link-connecting">Connecting</h3>
+<ol>
+<li>Connect this computer with a LAN cable to the DJ network: the mixer's LINK port, the players' switch, or the LINK port of a standalone unit.
+</li>
+<li>Turn the players on. Load a track that rekordbox has analysed: only such tracks send beats.
+</li>
+<li>Add <a class="ref" href="#chan.prolink_in"><code>chan.prolink_in</code></a> (Tab &gt; chan &gt; prolink_in). Its <code>devices</code> output lists every device heard within a few seconds.
+</li>
+</ol>
+<p>Without a DHCP server the players pick an address of their own (169.254.x.x). Windows does the same on a cable without DHCP.</p>
+<p>The first time, Windows asks whether penumbra may use the network. Allow it, and tick public networks too: Windows counts a cable straight to DJ gear without DHCP as a public network. If the question was answered with no, the <code>devices</code> table stays empty. Allow penumbra under Windows Security &gt; Firewall &gt; Allow an app through firewall.</p>
+<p>rekordbox on the same computer holds the ports penumbra needs (UDP 50000 to 50002). The node then says which port it cannot open. Close rekordbox, or run penumbra on another computer.</p>
+<h3 id="dj-link-which-device-is-followed">Which device is followed</h3>
+<p>With <code>player</code> at 0 the node follows the tempo master: the player whose MASTER button is lit, or the mixer when it is master. With <code>join</code> on (the default), penumbra announces itself to the players as device 7. The players then send which deck plays, which is master and which is on air. With <code>join</code> off, penumbra only listens. The beats still come, but the master is guessed: a mixer's beats if there are any, otherwise the player that has played longest.</p>
+<p>A number from 1 to 6 in <code>player</code> follows that player, whatever the master. <code>following</code> reads the number of the device followed.</p>
+<p>If another device already uses number 7 (Beat Link Trigger, for example), the node warns. Set <code>number</code> (in the <code>more</code> section) to a free one.</p>
+<h3 id="dj-link-what-the-channels-mean">What the channels mean</h3>
+<table>
+<thead><tr><th>Channel</th><th>Meaning</th></tr></thead>
+<tbody>
+<tr><td><code>bpm</code></td><td>Tempo of the device followed, with its pitch fader in</td></tr>
+<tr><td><code>beat</code>, <code>bar</code></td><td>Rise from 0 to 1 over a beat and over a bar of 4 beats</td></tr>
+<tr><td><code>tick</code></td><td>1 in the frame a beat begins</td></tr>
+<tr><td><code>bar_beat</code></td><td>The beat within the bar, 0 to 3, as the player counts it from rekordbox's beat grid</td></tr>
+<tr><td><code>playing</code>, <code>on_air</code></td><td>The device followed plays; its channel fader is up (needs <code>join</code>)</td></tr>
+<tr><td><code>linked</code></td><td>1 while its beats arrive</td></tr>
+<tr><td><code>pitch</code>, <code>track_bpm</code></td><td>Pitch fader in percent, the track's own tempo</td></tr>
+<tr><td><code>pN_playing</code>, <code>pN_master</code>, <code>pN_on_air</code>, <code>pN_bpm</code></td><td>The same per player, <code>N</code> its number</td></tr>
+</tbody>
+</table>
+<p><code>offset</code> moves beat and bar ahead by milliseconds, to make up for the projector's delay. Set it by eye: flash something on <code>tick</code> and raise <code>offset</code> until the flash meets the kick.</p>
+<h3 id="dj-link-trying-it-without-dj-gear">Trying it without DJ gear</h3>
+<p><a class="ref" href="#prolink.simulate"><code>prolink.simulate {players: 2, bpm: 124}</code></a> starts two simulated players inside penumbra. Player 1 is master. <a class="ref" href="#prolink.simulate"><code>prolink.simulate {players: 0}</code></a> stops them. <a class="ref" href="#prolink.status"><code>prolink.status</code></a> shows the ports, the devices heard and the keep-alive sent.</p>
+<h3 id="dj-link-limits">Limits</h3>
+<ul>
+<li>Track titles, waveforms and the players' song structure (phrases) are not read.
+</li>
+<li>Some all-in-one units (Opus Quad, parts of the XDJ-RX series) speak Pro DJ Link only in part, or only to rekordbox over USB. The <code>devices</code> table shows whether a unit is heard. If it is not, use the <a href="#audio-tempo-and-beat">sound analysis</a>.
+</li>
+<li>penumbra has not yet been tried with real DJ gear. A report of what works helps.
 </li>
 </ul>
 </div></details>
@@ -5002,7 +5051,7 @@ claude mcp add penumbra -- C:\penumbra\penumbra-cli.exe --port 9881 mcp
 </div>
 <div class="group" id="family-chan">
 <h3>chan</h3>
-<p class="kinds"><a href="#chan.audio_envelope">chan.audio_envelope</a> <a href="#chan.audio_pitch">chan.audio_pitch</a> <a href="#chan.audio_spectrum">chan.audio_spectrum</a> <a href="#chan.beat_analysis">chan.beat_analysis</a> <a href="#chan.beat_grid">chan.beat_grid</a> <a href="#chan.button">chan.button</a> <a href="#chan.clock">chan.clock</a> <a href="#chan.constant">chan.constant</a> <a href="#chan.data_in">chan.data_in</a> <a href="#chan.derivative">chan.derivative</a> <a href="#chan.dmx_in">chan.dmx_in</a> <a href="#chan.dropdown">chan.dropdown</a> <a href="#chan.envelope">chan.envelope</a> <a href="#chan.feedback">chan.feedback</a> <a href="#chan.filter">chan.filter</a> <a href="#chan.from_pts">chan.from_pts</a> <a href="#chan.from_table">chan.from_table</a> <a href="#chan.from_tex">chan.from_tex</a> <a href="#chan.http_in">chan.http_in</a> <a href="#chan.integrator">chan.integrator</a> <a href="#chan.keyboard_in">chan.keyboard_in</a> <a href="#chan.lfo">chan.lfo</a> <a href="#chan.math">chan.math</a> <a href="#chan.merge">chan.merge</a> <a href="#chan.midi_in">chan.midi_in</a> <a href="#chan.mouse_in">chan.mouse_in</a> <a href="#chan.noise">chan.noise</a> <a href="#chan.null">chan.null</a> <a href="#chan.osc_in">chan.osc_in</a> <a href="#chan.rename">chan.rename</a> <a href="#chan.select">chan.select</a> <a href="#chan.sequence">chan.sequence</a> <a href="#chan.slider">chan.slider</a> <a href="#chan.spacemouse_in">chan.spacemouse_in</a> <a href="#chan.trail">chan.trail</a></p>
+<p class="kinds"><a href="#chan.audio_envelope">chan.audio_envelope</a> <a href="#chan.audio_pitch">chan.audio_pitch</a> <a href="#chan.audio_spectrum">chan.audio_spectrum</a> <a href="#chan.beat_analysis">chan.beat_analysis</a> <a href="#chan.beat_grid">chan.beat_grid</a> <a href="#chan.button">chan.button</a> <a href="#chan.clock">chan.clock</a> <a href="#chan.constant">chan.constant</a> <a href="#chan.data_in">chan.data_in</a> <a href="#chan.derivative">chan.derivative</a> <a href="#chan.dmx_in">chan.dmx_in</a> <a href="#chan.dropdown">chan.dropdown</a> <a href="#chan.envelope">chan.envelope</a> <a href="#chan.feedback">chan.feedback</a> <a href="#chan.filter">chan.filter</a> <a href="#chan.from_pts">chan.from_pts</a> <a href="#chan.from_table">chan.from_table</a> <a href="#chan.from_tex">chan.from_tex</a> <a href="#chan.http_in">chan.http_in</a> <a href="#chan.integrator">chan.integrator</a> <a href="#chan.keyboard_in">chan.keyboard_in</a> <a href="#chan.lfo">chan.lfo</a> <a href="#chan.math">chan.math</a> <a href="#chan.merge">chan.merge</a> <a href="#chan.midi_in">chan.midi_in</a> <a href="#chan.mouse_in">chan.mouse_in</a> <a href="#chan.noise">chan.noise</a> <a href="#chan.null">chan.null</a> <a href="#chan.osc_in">chan.osc_in</a> <a href="#chan.prolink_in">chan.prolink_in</a> <a href="#chan.rename">chan.rename</a> <a href="#chan.select">chan.select</a> <a href="#chan.sequence">chan.sequence</a> <a href="#chan.slider">chan.slider</a> <a href="#chan.spacemouse_in">chan.spacemouse_in</a> <a href="#chan.trail">chan.trail</a></p>
 <details class="entry node" id="chan.audio_envelope"><summary><code class="name">chan.audio_envelope</code><span class="sum">How loud a sound is now, per channel, as a number to bind: rises with the sound in attack and falls in release</span></summary>
 <div class="body">
 <p>How loud a sound is now, per channel, as a number to bind: rises with the sound in attack and falls in release</p>
@@ -5125,7 +5174,7 @@ claude mcp add penumbra -- C:\penumbra\penumbra-cli.exe --port 9881 mcp
 <tr><td><code>keep_size</code></td><td>bool</td><td><code>false</code></td><td></td><td>res.optimize leaves the width and height of the meters output alone</td></tr>
 </tbody>
 </table>
-<p class="mentions">Mentioned in: <a href="#getting-started-the-viewer">Getting started › The viewer</a>, <a href="#concepts-inputs-and-nodes-that-cook-differently">Concepts › Inputs and nodes that cook differently</a>, <a href="#concepts-nodes-families-and-data-kinds">Concepts › Nodes, families and data kinds</a>, <a href="#concepts-midi-controllers">Concepts › MIDI controllers</a>, <a href="#audio">Audio</a>, <a href="#audio-sound-is-its-own-family">Audio › Sound is its own family</a>, <a href="#audio-setting-up">Audio › Setting up</a>, <a href="#audio-beats-of-a-sound-file">Audio › Beats of a sound file</a>, <a href="#ndi-receiving-texndi_in">NDI › Receiving: tex.ndi_in</a>, <a href="#shaders-from-a-snippet-to-a-loop-that-moves-with-the-music">Shaders › From a snippet to a loop that moves with the music</a></p>
+<p class="mentions">Mentioned in: <a href="#getting-started-the-viewer">Getting started › The viewer</a>, <a href="#concepts-inputs-and-nodes-that-cook-differently">Concepts › Inputs and nodes that cook differently</a>, <a href="#concepts-nodes-families-and-data-kinds">Concepts › Nodes, families and data kinds</a>, <a href="#concepts-midi-controllers">Concepts › MIDI controllers</a>, <a href="#audio">Audio</a>, <a href="#audio-sound-is-its-own-family">Audio › Sound is its own family</a>, <a href="#audio-setting-up">Audio › Setting up</a>, <a href="#audio-beats-of-a-sound-file">Audio › Beats of a sound file</a>, <a href="#dj-link">DJ gear</a>, <a href="#ndi-receiving-texndi_in">NDI › Receiving: tex.ndi_in</a>, <a href="#shaders-from-a-snippet-to-a-loop-that-moves-with-the-music">Shaders › From a snippet to a loop that moves with the music</a></p>
 </div></details>
 <details class="entry node" id="chan.beat_grid"><summary><code class="name">chan.beat_grid</code><span class="sum">The beats and bars of the sound file an audio.file plays, found ahead of time, as numbers to animate with</span></summary>
 <div class="body">
@@ -5875,6 +5924,29 @@ claude mcp add penumbra -- C:\penumbra\penumbra-cli.exe --port 9881 mcp
 </tbody>
 </table>
 <p class="mentions">Mentioned in: <a href="#concepts-shows">Concepts › Shows</a>, <a href="#concepts-video-clips-on-cue">Concepts › Video clips on cue</a>, <a href="#helpers-osc">The Helpers window › OSC</a>, <a href="#serial-udp-tcp">Serial, UDP and TCP</a>, <a href="#control">Control</a></p>
+</div></details>
+<details class="entry node" id="chan.prolink_in"><summary><code class="name">chan.prolink_in</code><span class="sum">Tempo, beat and bar from Pioneer and AlphaTheta players and mixers on the network (Pro DJ Link): CDJs, XDJs, DJM mixers</span></summary>
+<div class="body">
+<p>Tempo, beat and bar from Pioneer and AlphaTheta players and mixers on the network (Pro DJ Link): CDJs, XDJs, DJM mixers</p>
+<h4>Inputs</h4>
+<p>none</p>
+<h4>Outputs</h4>
+<ul>
+<li><code>out</code> <span class="kind">chan</span>: Channels to bind: bpm (with the pitch in), beat and bar rise from 0 to 1, tick is 1 in the frame a beat begins, bar_beat counts the beats in the bar from 0, beats since the device's first beat; playing, on_air, pitch (percent), track_bpm of the device followed, following (its number, 0 for none), linked (1 while its beats come). Per player n: pn_playing, pn_master, pn_on_air, pn_bpm</li>
+<li><code>devices</code> <span class="kind">table</span>: Every device heard: number, name, kind, address, playing, master, on air, bpm</li>
+</ul>
+<h4>Params</h4>
+<table class="params">
+<thead><tr><th>param</th><th>type</th><th>default</th><th>range</th><th>meaning</th></tr></thead>
+<tbody>
+<tr><td><code>player</code></td><td>int</td><td><code>0</code></td><td>0 to 6 (soft, held within 0 to 64)</td><td>The device to follow: 0 is the tempo master, 1 to 6 a player by the number on its screen, 33 a mixer</td></tr>
+<tr><td><code>offset</code></td><td>float</td><td><code>0</code></td><td>-200 to 200 (soft, held within -5000 to 5000)</td><td>Milliseconds to move beat and bar ahead by, to make up for the projector's delay. Negative values move them later</td></tr>
+<tr><td><code>join</code></td><td>bool</td><td><code>true</code></td><td></td><td>Announce this computer to the players as a device of its own, so they send which plays, which is master and which is on air. Off: only listen; the beat still comes, and the master is guessed</td></tr>
+<tr class="section"><th colspan="5">more</th></tr>
+<tr><td><code>number</code></td><td>int</td><td><code>7</code></td><td>1 to 16 (soft, held within 1 to 32)</td><td>The device number this computer announces with join on. Take one no player or mixer uses: players have 1 to 6</td></tr>
+</tbody>
+</table>
+<p class="mentions">Mentioned in: <a href="#dj-link">DJ gear</a>, <a href="#dj-link-connecting">DJ gear › Connecting</a></p>
 </div></details>
 <details class="entry node" id="chan.rename"><summary><code class="name">chan.rename</code><span class="sum">Renames channels by <code>from=to</code> pairs, so they match what other nodes and bindings expect</span></summary>
 <div class="body">
@@ -9703,6 +9775,23 @@ node.bind {param: &quot;/sim.reset&quot;, from: &quot;/keys&quot;, channel: &quo
 <div class="body">
 <p>Switch the test pattern of every out.projector at once (its <code>test</code> and <code>test_pattern</code> params, one undo step): {on (true: the pattern instead of the input, false: the input again), pattern? (align: cells, centre cross, circle and edge, for keystone and alignment | focus: one-pixel checkers and lines at the corners and the centre | motion: bars and a frame strip moving on each presented frame, with the frame and late counts, for stutter and dropped frames after the GPU | fields: full white, red, green, blue, black, projectors in turn, for dead pixels; unchanged when left out), projectors? (paths, default all)}. One projector showing a pattern draws it white; several draw in colours that keep overlapping ones apart</p>
 <p class="mentions">Mentioned in: <a href="#helpers-test-patterns">The Helpers window › Test patterns</a>, <a href="#mapping-without-camera-from-the-control-channel">Mapping without a camera › From the control channel</a></p>
+</div></details>
+</div>
+<div class="group" id="group-prolink">
+<h3>prolink</h3>
+<details class="entry command" id="prolink.inject"><summary><code class="name">prolink.inject</code><span class="sum">Take in a Pro DJ Link datagram as if it had arrived: {port (50000, 50001 or 50002), bytes: [81, 115, ...], from? (IPv4, default 127.0.0.1)}. For replaying a capture</span></summary>
+<div class="body">
+<p>Take in a Pro DJ Link datagram as if it had arrived: {port (50000, 50001 or 50002), bytes: [81, 115, ...], from? (IPv4, default 127.0.0.1)}. For replaying a capture</p>
+</div></details>
+<details class="entry command" id="prolink.simulate"><summary><code class="name">prolink.simulate</code><span class="sum">Simulated Pro DJ Link players inside penumbra, for trying a project without DJ gear: {players? (1 to 4, 0 stops; default 1), bpm? (default 128), pitch? (percent, default 0)}. Player 1 is the tempo master</span></summary>
+<div class="body">
+<p>Simulated Pro DJ Link players inside penumbra, for trying a project without DJ gear: {players? (1 to 4, 0 stops; default 1), bpm? (default 128), pitch? (percent, default 0)}. Player 1 is the tempo master</p>
+<p class="mentions">Mentioned in: <a href="#dj-link-trying-it-without-dj-gear">DJ gear › Trying it without DJ gear</a></p>
+</div></details>
+<details class="entry command" id="prolink.status"><summary><code class="name">prolink.status</code><span class="sum">Pro DJ Link: the ports listened on, the devices heard (number, name, kind, address, playing, master, on air, bpm), the keep-alive this computer sends to join, simulated players</span></summary>
+<div class="body">
+<p>Pro DJ Link: the ports listened on, the devices heard (number, name, kind, address, playing, master, on air, bpm), the keep-alive this computer sends to join, simulated players</p>
+<p class="mentions">Mentioned in: <a href="#dj-link-trying-it-without-dj-gear">DJ gear › Trying it without DJ gear</a></p>
 </div></details>
 </div>
 <div class="group" id="group-render">

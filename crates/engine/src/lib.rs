@@ -39,6 +39,7 @@ pub mod pictures;
 pub mod projector;
 pub mod projector_stored;
 pub mod projects;
+pub mod prolink;
 pub mod scan;
 pub mod scan_align;
 pub mod scan_capture;
@@ -93,6 +94,7 @@ pub fn engine_registry(engine: &Arc<Engine>) -> Registry {
     osc::register(&mut registry, engine);
     http::register(&mut registry, engine);
     midi::register(&mut registry, engine);
+    prolink::register(&mut registry, engine);
     keyboard::register(&mut registry, engine);
     buttons::register(&mut registry, engine);
     mouse::register(&mut registry, engine);

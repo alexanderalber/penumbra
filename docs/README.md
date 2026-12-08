@@ -14,6 +14,8 @@ offline: [penumbra.html](penumbra.html), which the `?` on every node opens.
   OSC, HTTP, audio.
 - [Audio](audio.md): reacting to sound (levels, onsets, tempo, beat and bar), and making it
   with ready-made instruments.
+- [DJ gear](dj-link.md): tempo, beat and bar from Pioneer and AlphaTheta players and mixers
+  on the network (Pro DJ Link) with `chan.prolink_in`.
 - [DMX](dmx.md): driving lights through the Enttec Open DMX USB, Art-Net, sACN or DDP, and
   receiving Art-Net or sACN from a lighting desk.
 - [Serial, UDP and TCP](serial-udp-tcp.md): numbers and text from an Arduino, a sensor or another
