@@ -59,6 +59,9 @@ by eye: flash something on `tick` and raise `offset` until the flash meets the k
 
 ## Trying it without DJ gear
 
+The example `dj-visuals` (folder button > Examples) has three looks that follow the DJ gear,
+and the microphone when there is none.
+
 `prolink.simulate {players: 2, bpm: 124}` starts two simulated players inside penumbra. Player
 1 is master. `prolink.simulate {players: 0}` stops them. `prolink.status` shows the ports, the
 devices heard and the keep-alive sent.
