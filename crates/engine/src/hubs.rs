@@ -25,6 +25,7 @@ use penumbra_ops::chan::controls::Buttons;
 use penumbra_ops::keyboard::Keyboard;
 use penumbra_ops::mouse::Mouse;
 use penumbra_ops::tex::scan::Scans;
+use penumbra_prolink::Link as ProlinkHub;
 use penumbra_record::Hub as RecordHub;
 use penumbra_spacenav::SpaceNav;
 
@@ -54,6 +55,8 @@ pub struct Hubs {
     pub http: HttpHub,
     /// MIDI devices (`chan.midi_in`, `out.midi`); hands its controls to the OSC hub's learn.
     pub midi: MidiHub,
+    /// Pro DJ Link (`chan.prolink_in`): the players' and mixers' tempo and beats.
+    pub prolink: ProlinkHub,
     pub audio: AudioHub,
     /// The audio outputs: one bus per device the `out.audio` nodes play on.
     pub audio_out: AudioOutputs,
@@ -89,6 +92,8 @@ impl Hubs {
         Hubs {
             http: HttpHub::new(osc.clone()),
             midi: MidiHub::new(osc.clone()),
+            // The engine's own tests open no port on the network.
+            prolink: if cfg!(test) { ProlinkHub::offline() } else { ProlinkHub::new() },
             osc: Arc::new(OscShared::new(osc, keyboard.clone(), spacenav.clone())),
             audio: AudioHub::new(),
             // The engine's own tests play into buses without a device, never on a speaker.
@@ -111,12 +116,13 @@ impl Hubs {
     /// Every hub, in the order they shut down. Recordings come first: when the app closes, the
     /// cook thread has dropped its nodes and every recording is finishing its file, which the
     /// shutdown waits for.
-    pub fn all(&self) -> [&dyn DeviceHub; 17] {
+    pub fn all(&self) -> [&dyn DeviceHub; 18] {
         // Destructured so that a field missing here does not compile.
         let Hubs {
             osc,
             http,
             midi,
+            prolink,
             audio,
             audio_out,
             dmx,
@@ -137,6 +143,7 @@ impl Hubs {
             osc.as_ref(),
             http,
             midi,
+            prolink,
             audio,
             audio_out,
             dmx,
@@ -200,6 +207,16 @@ impl DeviceHub for MidiHub {
 
     fn shutdown(&self) {
         MidiHub::shutdown(self);
+    }
+}
+
+impl DeviceHub for ProlinkHub {
+    fn provide(&self, cooker: &mut Cooker) {
+        cooker.provide(self.clone());
+    }
+
+    fn shutdown(&self) {
+        ProlinkHub::shutdown(self);
     }
 }
 
@@ -416,6 +433,7 @@ mod tests {
         assert!(cooker.resource::<HttpHub>().is_some());
         assert!(cooker.resource::<NetHub>().is_some());
         assert!(cooker.resource::<MidiHub>().is_some());
+        assert!(cooker.resource::<ProlinkHub>().is_some());
         assert!(cooker.resource::<AudioHub>().is_some());
         assert!(cooker.resource::<AudioOutputs>().is_some());
         assert!(cooker.resource::<DmxHub>().is_some());

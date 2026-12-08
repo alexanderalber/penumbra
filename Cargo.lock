@@ -3916,6 +3916,7 @@ dependencies = [
  "penumbra-ops",
  "penumbra-osc",
  "penumbra-project",
+ "penumbra-prolink",
  "penumbra-record",
  "penumbra-screen",
  "penumbra-script",
@@ -4041,6 +4042,7 @@ dependencies = [
  "penumbra-net",
  "penumbra-osc",
  "penumbra-physics",
+ "penumbra-prolink",
  "penumbra-record",
  "penumbra-screen",
  "penumbra-script",
@@ -4096,6 +4098,16 @@ dependencies = [
  "ron",
  "serde",
  "serde_json",
+]
+
+[[package]]
+name = "penumbra-prolink"
+version = "0.11.0"
+dependencies = [
+ "log",
+ "penumbra-core",
+ "serde",
+ "windows-sys 0.61.2",
 ]
 
 [[package]]

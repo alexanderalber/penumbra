@@ -1357,7 +1357,7 @@ Outputs:
 
 [chan.audio_envelope](#chanaudio_envelope), [chan.audio_pitch](#chanaudio_pitch), [chan.audio_spectrum](#chanaudio_spectrum), [chan.beat_analysis](#chanbeat_analysis), [chan.beat_grid](#chanbeat_grid), [chan.button](#chanbutton), [chan.clock](#chanclock), [chan.constant](#chanconstant), [chan.derivative](#chanderivative), [chan.dropdown](#chandropdown), [chan.envelope](#chanenvelope), [chan.feedback](#chanfeedback), [chan.filter](#chanfilter), [chan.from_pts](#chanfrom_pts), [chan.from_table](#chanfrom_table), [chan.from_tex](#chanfrom_tex), [chan.integrator](#chanintegrator), [chan.lfo](#chanlfo), [chan.math](#chanmath), [chan.merge](#chanmerge), [chan.noise](#channoise), [chan.null](#channull), [chan.rename](#chanrename), [chan.select](#chanselect), [chan.sequence](#chansequence), [chan.slider](#chanslider), [chan.trail](#chantrail)
 
-*inputs:* [chan.data_in](#chandata_in), [chan.dmx_in](#chandmx_in), [chan.http_in](#chanhttp_in), [chan.keyboard_in](#chankeyboard_in), [chan.midi_in](#chanmidi_in), [chan.mouse_in](#chanmouse_in), [chan.osc_in](#chanosc_in), [chan.spacemouse_in](#chanspacemouse_in)
+*inputs:* [chan.data_in](#chandata_in), [chan.dmx_in](#chandmx_in), [chan.http_in](#chanhttp_in), [chan.keyboard_in](#chankeyboard_in), [chan.midi_in](#chanmidi_in), [chan.mouse_in](#chanmouse_in), [chan.osc_in](#chanosc_in), [chan.prolink_in](#chanprolink_in), [chan.spacemouse_in](#chanspacemouse_in)
 
 ### chan.audio_envelope
 
@@ -1931,6 +1931,24 @@ Outputs:
 | `addresses` | text | `"*"` |  | Space-separated OSC patterns of the addresses to keep as channels: `/1/* /xy`; `*` all; `^/ping` leaves an address out |
 | `triggers` | text |  |  | Space-separated OSC patterns of addresses that are presses, such as a desk's GO: `/go`. Their channel is 1 for one frame per press, then 0. A press is a message without a number or with 0.5 or more, so `/go 1` and `/go` count and `/go 0` does not. A sender that also sends `/go 0` presses again only after its next `/go 0`, so a held button that is sent again counts once. Two presses within one frame come out one after the other |
 | `params` | bool | `false` |  | Also set the params the addresses name: `/scene/speed 0.5` sets /scene.speed (live, outside the undo history). For continuous control, bind params to the channels instead |
+
+### chan.prolink_in
+
+Tempo, beat and bar from Pioneer and AlphaTheta players and mixers on the network (Pro DJ Link): CDJs, XDJs, DJM mixers
+
+Inputs: none.
+
+Outputs:
+
+- `out` (chan): Channels to bind: bpm (with the pitch in), beat and bar rise from 0 to 1, tick is 1 in the frame a beat begins, bar_beat counts the beats in the bar from 0, beats since the device's first beat; playing, on_air, pitch (percent), track_bpm of the device followed, following (its number, 0 for none), linked (1 while its beats come). Per player n: pn_playing, pn_master, pn_on_air, pn_bpm
+- `devices` (table): Every device heard: number, name, kind, address, playing, master, on air, bpm
+
+| param | type | default | range | meaning |
+|---|---|---|---|---|
+| `player` | int | `0` | 0 to 6 (soft, held within 0 to 64) | The device to follow: 0 is the tempo master, 1 to 6 a player by the number on its screen, 33 a mixer |
+| `offset` | float | `0` | -200 to 200 (soft, held within -5000 to 5000) | Milliseconds to move beat and bar ahead by, to make up for the projector's delay. Negative values move them later |
+| `join` | bool | `true` |  | Announce this computer to the players as a device of its own, so they send which plays, which is master and which is on air. Off: only listen; the beat still comes, and the master is guessed |
+| `number` *(more)* | int | `7` | 1 to 16 (soft, held within 1 to 32) | The device number this computer announces with join on. Take one no player or mixer uses: players have 1 to 6 |
 
 ### chan.rename
 

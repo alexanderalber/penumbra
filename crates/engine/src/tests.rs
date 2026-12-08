@@ -1753,6 +1753,9 @@ mod osc_tests;
 #[path = "midi_tests.rs"]
 mod midi_tests;
 
+#[path = "prolink_tests.rs"]
+mod prolink_tests;
+
 #[path = "http_tests.rs"]
 mod http_tests;
 

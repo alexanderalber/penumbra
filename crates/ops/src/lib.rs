@@ -21,6 +21,7 @@ pub mod note;
 pub mod osc;
 pub mod out;
 pub mod palette;
+pub mod prolink;
 pub mod pts;
 pub mod readback;
 pub mod res;
@@ -62,6 +63,7 @@ pub fn register(types: &mut NodeTypes) -> Result<(), Error> {
     mouse::register(types)?;
     note::register(types)?;
     osc::register(types)?;
+    prolink::register(types)?;
     rigid::register(types)?;
     out::register(types)?;
     pts::register(types)?;
@@ -192,6 +194,22 @@ pub const TAGS: &[(&str, &[&str])] = &[
     ("chan.http_in", &["web server", "websocket"]),
     ("chan.integrator", &["speed"]),
     ("chan.math", &["function", "limit", "quantize", "round", "ceil", "floor"]),
+    (
+        "chan.prolink_in",
+        &[
+            "pro dj link",
+            "prodj",
+            "pioneer",
+            "alphatheta",
+            "cdj",
+            "xdj",
+            "djm",
+            "rekordbox",
+            "beat link",
+            "dj",
+            "tempo master",
+        ],
+    ),
     ("chan.spacemouse_in", &["joystick"]),
     ("audio.file", &["audio file in"]),
     ("table.file", &["file in"]),

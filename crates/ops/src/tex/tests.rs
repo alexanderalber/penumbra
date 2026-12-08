@@ -139,6 +139,15 @@ impl Rig {
         midi.inject("test", &[0xB0, 1, 64], None);
         midi.capture("test");
         cooker.provide(midi);
+        // No port opens; one player is heard, so the node has nothing to warn about.
+        let prolink = penumbra_prolink::Link::offline();
+        let ip = std::net::Ipv4Addr::new(169, 254, 0, 1);
+        prolink.inject(
+            penumbra_prolink::packet::ANNOUNCE_PORT,
+            &penumbra_prolink::packet::make::announce(1, "CDJ-3000", ip),
+            ip,
+        );
+        cooker.provide(prolink);
         // The tests share one software adapter; a busy machine can keep a frame's readback
         // waiting for longer than a recording would in a show.
         let record = penumbra_record::Hub::with_planes_timeout(Duration::from_secs(60));

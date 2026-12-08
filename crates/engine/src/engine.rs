@@ -1451,6 +1451,11 @@ impl Engine {
         &self.hubs.midi
     }
 
+    /// Pro DJ Link: the listeners of the `chan.prolink_in` nodes and the simulated players.
+    pub fn prolink(&self) -> &penumbra_prolink::Link {
+        &self.hubs.prolink
+    }
+
     /// The audio inputs.
     pub fn audio(&self) -> &AudioHub {
         &self.hubs.audio

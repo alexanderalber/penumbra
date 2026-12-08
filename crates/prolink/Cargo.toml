@@ -1,0 +1,24 @@
+[package]
+name = "penumbra-prolink"
+description = "Pro DJ Link in: the tempo, beats and bars of Pioneer and AlphaTheta players and mixers on the LAN, read from their UDP packets, optionally as a device of its own so the players send their status. No GPU, no UI."
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+rust-version.workspace = true
+publish.workspace = true
+
+[dependencies]
+penumbra-core.workspace = true
+log.workspace = true
+serde.workspace = true
+
+[target.'cfg(windows)'.dependencies]
+windows-sys = { workspace = true, features = [
+    "Win32_Foundation",
+    "Win32_NetworkManagement_IpHelper",
+    "Win32_NetworkManagement_Ndis",
+    "Win32_Networking_WinSock",
+] }
+
+[lints]
+workspace = true
