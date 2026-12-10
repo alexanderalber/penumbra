@@ -63,6 +63,18 @@ fn controls_become_channels_learn_binds_them_and_the_clock_is_a_tempo() {
     let bpm = value(&f, "/in", "bpm").unwrap_or(0.0);
     assert!((bpm - 125.0).abs() < 0.5, "{bpm}");
     assert_eq!(value(&f, "/in", "playing"), Some(1.0));
+    // No message says the clocks fell silent: the node still notices.
+    eventually("silent clocks stop playing", || {
+        value(&f, "/in", "playing") == Some(0.0) && value(&f, "/in", "clock") == Some(0.0)
+    });
+    // A stop does too, while the clocks go on.
+    inject(&f, &[0xFA]);
+    for i in 0..30 {
+        f.engine.midi().inject("Test Pads", &[0xF8], Some(10_000_000 + i * 20_000));
+    }
+    eventually("clocks again", || value(&f, "/in", "playing") == Some(1.0));
+    inject(&f, &[0xFC, 0xF8]);
+    eventually("the stop heard", || value(&f, "/in", "playing") == Some(0.0));
     let status = f.call("midi.status", json!({}));
     let input = &status["inputs"][0];
     assert_eq!(

@@ -167,6 +167,9 @@ struct MidiIn {
     notes: BTreeMap<(String, Control), NoteSeen>,
     /// The whole beat at the last cook, for `tick`.
     last_beat: Option<i64>,
+    /// `playing` and `clock` at the last cook: a stop or the clocks falling silent change them
+    /// without a new message.
+    last_clock: Option<(bool, bool)>,
 }
 
 fn fract(x: f64) -> f64 {
@@ -194,15 +197,18 @@ impl Operator for MidiIn {
         let clock = inputs.iter().find(|s| s.clock.clocks > 0).map(|s| s.clock);
         let pulsing = self.notes.values().any(|n| n.pulsed);
         let seen = (versions, pattern.clone(), per_bar);
+        let clock_now = clock.map(|c| (c.playing, c.ticking));
         if !cx.params_changed()
             && !cx.first_cook()
             && !pulsing
             && clock.is_none_or(|c| !c.playing)
+            && clock_now == self.last_clock
             && self.seen.as_ref() == Some(&seen)
         {
             return Ok(Cooked::Unchanged);
         }
         self.seen = Some(seen);
+        self.last_clock = clock_now;
         // The clock's channels always fit: the devices' stop short of them.
         let mut devices = Made::new(MAX_CHANNELS - if clock.is_some() { CLOCK_CHANNELS.len() } else { 0 });
         let mut taken: BTreeMap<String, String> = BTreeMap::new();
@@ -276,8 +282,9 @@ impl Operator for MidiIn {
                 push((*name).to_string(), v, "the clock", &mut beat);
             }
             devices.channels.extend(beat.channels);
-            // The beat glides between clocks, and `tick` falls again at the next frame.
-            again |= c.playing || tick;
+            // The beat glides between clocks, and `tick` falls again at the next frame. While
+            // clocks arrive, a later cook must see them fall silent: no message says so.
+            again |= c.playing || c.ticking || tick;
         }
         if again {
             cx.waker().wake();
