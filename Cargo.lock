@@ -3807,7 +3807,7 @@ dependencies = [
 
 [[package]]
 name = "penumbra"
-version = "0.11.0"
+version = "0.12.0"
 dependencies = [
  "eframe",
  "egui",
@@ -3831,7 +3831,7 @@ dependencies = [
 
 [[package]]
 name = "penumbra-audio"
-version = "0.11.0"
+version = "0.12.0"
 dependencies = [
  "cpal",
  "log",
@@ -3844,7 +3844,7 @@ dependencies = [
 
 [[package]]
 name = "penumbra-calib"
-version = "0.11.0"
+version = "0.12.0"
 dependencies = [
  "nalgebra 0.34.2",
  "penumbra-core",
@@ -3854,7 +3854,7 @@ dependencies = [
 
 [[package]]
 name = "penumbra-camera"
-version = "0.11.0"
+version = "0.12.0"
 dependencies = [
  "log",
  "penumbra-core",
@@ -3864,7 +3864,7 @@ dependencies = [
 
 [[package]]
 name = "penumbra-cli"
-version = "0.11.0"
+version = "0.12.0"
 dependencies = [
  "penumbra-core",
  "penumbra-engine",
@@ -3878,7 +3878,7 @@ dependencies = [
 
 [[package]]
 name = "penumbra-core"
-version = "0.11.0"
+version = "0.12.0"
 dependencies = [
  "serde",
  "serde_json",
@@ -3886,7 +3886,7 @@ dependencies = [
 
 [[package]]
 name = "penumbra-dmx"
-version = "0.11.0"
+version = "0.12.0"
 dependencies = [
  "log",
  "penumbra-core",
@@ -3897,7 +3897,7 @@ dependencies = [
 
 [[package]]
 name = "penumbra-engine"
-version = "0.11.0"
+version = "0.12.0"
 dependencies = [
  "half",
  "log",
@@ -3930,7 +3930,7 @@ dependencies = [
 
 [[package]]
 name = "penumbra-gpu"
-version = "0.11.0"
+version = "0.12.0"
 dependencies = [
  "bytemuck",
  "craft-image-codecs",
@@ -3947,7 +3947,7 @@ dependencies = [
 
 [[package]]
 name = "penumbra-graph"
-version = "0.11.0"
+version = "0.12.0"
 dependencies = [
  "arc-swap",
  "log",
@@ -3958,7 +3958,7 @@ dependencies = [
 
 [[package]]
 name = "penumbra-http"
-version = "0.11.0"
+version = "0.12.0"
 dependencies = [
  "log",
  "penumbra-core",
@@ -3969,7 +3969,7 @@ dependencies = [
 
 [[package]]
 name = "penumbra-mesh"
-version = "0.11.0"
+version = "0.12.0"
 dependencies = [
  "fbx-reader",
  "penumbra-core",
@@ -3978,7 +3978,7 @@ dependencies = [
 
 [[package]]
 name = "penumbra-midi"
-version = "0.11.0"
+version = "0.12.0"
 dependencies = [
  "log",
  "midir",
@@ -3989,7 +3989,7 @@ dependencies = [
 
 [[package]]
 name = "penumbra-ndi"
-version = "0.11.0"
+version = "0.12.0"
 dependencies = [
  "half",
  "libloading 0.8.9",
@@ -4001,7 +4001,7 @@ dependencies = [
 
 [[package]]
 name = "penumbra-net"
-version = "0.11.0"
+version = "0.12.0"
 dependencies = [
  "penumbra-core",
  "serde",
@@ -4011,7 +4011,7 @@ dependencies = [
 
 [[package]]
 name = "penumbra-nn"
-version = "0.11.0"
+version = "0.12.0"
 dependencies = [
  "half",
  "rayon",
@@ -4020,7 +4020,7 @@ dependencies = [
 
 [[package]]
 name = "penumbra-ops"
-version = "0.11.0"
+version = "0.12.0"
 dependencies = [
  "craft-image-codecs",
  "craft-psd",
@@ -4059,7 +4059,7 @@ dependencies = [
 
 [[package]]
 name = "penumbra-osc"
-version = "0.11.0"
+version = "0.12.0"
 dependencies = [
  "log",
  "penumbra-core",
@@ -4068,7 +4068,7 @@ dependencies = [
 
 [[package]]
 name = "penumbra-output"
-version = "0.11.0"
+version = "0.12.0"
 dependencies = [
  "log",
  "penumbra-core",
@@ -4083,14 +4083,14 @@ dependencies = [
 
 [[package]]
 name = "penumbra-physics"
-version = "0.11.0"
+version = "0.12.0"
 dependencies = [
  "rapier3d",
 ]
 
 [[package]]
 name = "penumbra-project"
-version = "0.11.0"
+version = "0.12.0"
 dependencies = [
  "log",
  "penumbra-core",
@@ -4102,7 +4102,7 @@ dependencies = [
 
 [[package]]
 name = "penumbra-prolink"
-version = "0.11.0"
+version = "0.12.0"
 dependencies = [
  "log",
  "penumbra-core",
@@ -4112,14 +4112,14 @@ dependencies = [
 
 [[package]]
 name = "penumbra-pyhost"
-version = "0.11.0"
+version = "0.12.0"
 dependencies = [
  "pyo3",
 ]
 
 [[package]]
 name = "penumbra-record"
-version = "0.11.0"
+version = "0.12.0"
 dependencies = [
  "craft-audio",
  "craft-video",
@@ -4135,7 +4135,7 @@ dependencies = [
 
 [[package]]
 name = "penumbra-screen"
-version = "0.11.0"
+version = "0.12.0"
 dependencies = [
  "penumbra-gpu",
  "penumbra-spout",
@@ -4147,7 +4147,7 @@ dependencies = [
 
 [[package]]
 name = "penumbra-script"
-version = "0.11.0"
+version = "0.12.0"
 dependencies = [
  "libloading 0.8.9",
  "log",
@@ -4160,7 +4160,7 @@ dependencies = [
 
 [[package]]
 name = "penumbra-spacenav"
-version = "0.11.0"
+version = "0.12.0"
 dependencies = [
  "hidapi",
  "log",
@@ -4170,7 +4170,7 @@ dependencies = [
 
 [[package]]
 name = "penumbra-spout"
-version = "0.11.0"
+version = "0.12.0"
 dependencies = [
  "half",
  "log",
@@ -4182,7 +4182,7 @@ dependencies = [
 
 [[package]]
 name = "penumbra-system"
-version = "0.11.0"
+version = "0.12.0"
 dependencies = [
  "libc",
  "libloading 0.8.9",
@@ -4195,11 +4195,11 @@ dependencies = [
 
 [[package]]
 name = "penumbra-track"
-version = "0.11.0"
+version = "0.12.0"
 
 [[package]]
 name = "penumbra-ui"
-version = "0.11.0"
+version = "0.12.0"
 dependencies = [
  "eframe",
  "egui",
@@ -4235,7 +4235,7 @@ dependencies = [
 
 [[package]]
 name = "penumbra-video"
-version = "0.11.0"
+version = "0.12.0"
 dependencies = [
  "filmcraft-codecs",
  "filmcraft-color",
@@ -6939,7 +6939,7 @@ checksum = "e450f9b2ed1dff33c94c12589a87338689467b9c4f5d8a5710bd09a847d2c8a7"
 
 [[package]]
 name = "xtask"
-version = "0.11.0"
+version = "0.12.0"
 
 [[package]]
 name = "y4m"
