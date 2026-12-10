@@ -60,7 +60,8 @@ by eye: flash something on `tick` and raise `offset` until the flash meets the k
 ## Trying it without DJ gear
 
 The example `dj-visuals` (folder button > Examples) plays the show of the example
-`music-synthwave` to the DJ gear, and to the microphone when there is none.
+`music-synthwave` to the DJ gear. Without DJ gear it follows a MIDI clock, and the microphone
+when there is neither.
 
 `prolink.simulate {players: 2, bpm: 124}` starts two simulated players inside penumbra. Player
 1 is master. `prolink.simulate {players: 0}` stops them. `prolink.status` shows the ports, the

@@ -3,15 +3,26 @@
 The synthwave show of the example [music-synthwave](../music-synthwave/README.md), live to a DJ's
 music. Look at `/out`.
 
-The beat comes from the DJ gear when penumbra hears it on the network: Pioneer and AlphaTheta
-players and mixers (Pro DJ Link, see [docs/dj-link.md](../../docs/dj-link.md)). Without DJ gear
-it comes from the microphone. The switch happens by itself.
+The beat comes from one of three places, the first one that has it:
+
+1. The DJ gear on the network: Pioneer and AlphaTheta players and mixers (Pro DJ Link, see
+   [docs/dj-link.md](../../docs/dj-link.md)).
+2. A MIDI clock: from DJ software that sends one, or from a mixer with a MIDI output.
+3. The microphone.
+
+The switch happens by itself.
 
 ## Trying it
 
 Without DJ gear, start simulated players: `prolink.simulate {players: 2, bpm: 124}` (over the
 control channel or the MCP server). `/status` then reads "beat from the DJ gear" and the tempo.
 `prolink.simulate {players: 0}` stops them, and the beat comes from the microphone again.
+
+With a MIDI clock: plug the MIDI interface or the mixer's USB cable into this computer, and turn
+on the clock output of the software or mixer. `/status` reads "beat from the MIDI clock" while
+clocks arrive and the clock is not stopped. `midi.status` lists the MIDI inputs penumbra sees.
+On the computer that also runs the DJ software, a virtual MIDI cable such as loopMIDI carries
+the clock from one program to the other.
 
 With DJ gear: connect the computer by LAN cable to the mixer's LINK port or the players' switch.
 Load a track that rekordbox has analysed and press play. `/dj`'s `devices` output lists what
@@ -22,9 +33,10 @@ penumbra hears.
 
 ## How it is built
 
-**Rhythm.** `/dj` (a `chan.prolink_in`) and `/ear` (a `chan.beat_analysis` on `/mic`) give
-the same channels: `beat`, `bar`, `tick`, `bar_beat`, `bpm`. `/rhythm` takes the DJ gear's
-channels while `linked` on `/dj` is 1, and the microphone's otherwise.
+**Rhythm.** `/dj` (a `chan.prolink_in`), `/midi` (a `chan.midi_in`) and `/ear` (a
+`chan.beat_analysis` on `/mic`) give the same channels: `beat`, `bar`, `tick`, `bar_beat`, `bpm`.
+`/rhythm` takes the DJ gear's channels while `linked` on `/dj` is 1. Otherwise it takes the MIDI
+clock's while `playing` on `/midi` is 1, and the microphone's when neither is.
 
 **The show.** `/synthwave` holds the whole network of music-synthwave, without its song: two
 stages and 15 elements, copied under `library/`. Every 16 bars one row of the arrangement table
@@ -48,6 +60,12 @@ View it on a second screen during the sound check.
 
 **Cost.** About 5 ms per frame at 1920 x 1080 on an RTX 3090, and about 1.2 GB of GPU memory
 (measured for music-synthwave). The shaders compile on the first open, which takes a while.
+
+## Without MIDI
+
+`/midi` shows an error when the computer has no MIDI input. Nothing else changes. `/midi` listens
+to every MIDI input. If it takes a controller the DJ software needs, set `device` on `/midi` to
+part of the clock source's name.
 
 ## Without a microphone
 
