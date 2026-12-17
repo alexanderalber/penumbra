@@ -21,7 +21,7 @@ use std::sync::Arc;
 use penumbra_core::{Curve, Error, ParamSpec, Value};
 use penumbra_gpu::geo::{Mat4, Model, normal_matrix, transform};
 use penumbra_gpu::points::{Attr, AttrType, Points};
-use penumbra_gpu::{Buffer, BufferRing, Dispatch, Geo, Gpu, Out, Step};
+use penumbra_gpu::{Buffer, BufferRing, Dispatch, Geo, Gpu, KeptCompute, Out, Step};
 use penumbra_graph::{
     AsyncSlot, CookContext, CookError, Cooked, Data, DataKind, FnNodeType, JobStatus, NodeDesc, NodeTypes,
     Operator,
@@ -264,6 +264,7 @@ struct FromGeo {
     worlds: Option<Buffer>,
     /// The placed positions and normals that go out.
     placed: [BufferRing; 2],
+    place: KeptCompute,
 }
 
 impl FromGeo {
@@ -315,7 +316,7 @@ impl FromGeo {
             let input =
                 Dispatch { volumes: &[], pictures: &[], data: None, seconds: 0.0, frame: 0, param: &param };
             let (w, h) = (n.clamp(1, ROW), n.div_ceil(n.clamp(1, ROW)));
-            gpu.cached_compute("pts from_geo place", PLACE, &place_params())?.run_with(
+            self.place.get(gpu, "pts from_geo place", || PLACE.to_owned(), place_params)?.run_with(
                 gpu,
                 &[item.buffer(), position.buffer(), normal.buffer(), &table, &placed, &turned],
                 &[Step { entry: "place", out: Out::grid(w, h), input: &input }],

@@ -10,9 +10,9 @@
 //! builds a grid over its input every cook ([`NearGrid`]).
 
 use penumbra_core::{Error, ParamSpec};
-use penumbra_gpu::Tex;
 use penumbra_gpu::points::near::NearGrid;
 use penumbra_gpu::points::program::{self, Header, Radius, Shape, Spec};
+use penumbra_gpu::{Chain, Tex};
 use penumbra_graph::{
     AsyncSlot, CookContext, CookError, Cooked, Data, DataKind, FileWatch, FnNodeType, JobStatus, NodeDesc,
     NodeTypes, Operator,
@@ -183,7 +183,9 @@ impl Operator for Shader {
             return Err(CookError::Pending);
         }
         let param = |name: &str| cx.param(name).cloned();
-        // The grid the program walks, built over the points it runs on.
+        // The grid the program walks, built over the points it runs on, and the program: one
+        // command encoder.
+        let mut chain = Chain::new("pts shader");
         let grid = match near.filter(|_| program.generated().walks_neighbors()) {
             None => None,
             Some(decl) => {
@@ -203,10 +205,20 @@ impl Operator for Shader {
                 if let Some(w) = penumbra_gpu::points::near::lowered(decl.cap, points.count().at_most()) {
                     cx.warn(format!("@neighbors: {}", w.replace("`max_per_cell`", "the cap")));
                 }
-                self.grid.build(gpu, points, radius as f32, decl.cap)?
+                self.grid.build_in(&mut chain, gpu, points, radius as f32, decl.cap)?
             }
         };
-        let out = self.compiling.run_near(cx, gpu, &program, points, &param, &pictures, grid.as_ref())?;
+        let out = self.compiling.run_near(
+            cx,
+            &mut chain,
+            gpu,
+            &program,
+            points,
+            &param,
+            &pictures,
+            grid.as_ref(),
+        )?;
+        chain.run(gpu)?;
         Ok(Cooked::Outputs(vec![Data::new(DataKind::Pts, out)]))
     }
 

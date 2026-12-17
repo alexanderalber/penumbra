@@ -68,7 +68,7 @@ use penumbra_core::{Error, ParamSpec, Value};
 
 use super::{Attr, AttrType, Points, canonical, default_of, valid_name};
 use crate::compute::{Compute, Dispatch, Out, PRELUDE_STORAGE_BUFFERS, Step};
-use crate::{Buffer, BufferRing, Gpu, Tex};
+use crate::{Buffer, BufferRing, Chain, Gpu, Tex};
 
 /// The entry point a program gets.
 pub const ENTRY: &str = "pn_points";
@@ -716,6 +716,24 @@ impl Program {
         run: &Run<'_>,
         near: Option<&super::near::Near>,
     ) -> Result<Points, Error> {
+        let mut chain = Chain::new(&self.generated.label);
+        let out = self.run_near_in(&mut chain, gpu, input, outputs, run, near)?;
+        chain.run(gpu)?;
+        Ok(out)
+    }
+
+    /// [`Program::run_near`] as a step of `chain`: the grid's build can go into the same
+    /// command encoder ([`super::near::NearGrid::build_in`]). The points come back before the
+    /// chain runs; their buffers hold the result once it has.
+    pub fn run_near_in(
+        &self,
+        chain: &mut Chain,
+        gpu: &Gpu,
+        input: &Points,
+        outputs: &mut Outputs,
+        run: &Run<'_>,
+        near: Option<&super::near::Near>,
+    ) -> Result<Points, Error> {
         let g = &self.generated;
         if !g.fits(input) {
             return Err(Error::new(format!("{}: the program was made for other attributes", g.label)));
@@ -774,8 +792,9 @@ impl Program {
         };
         if n > 0 {
             let (w, h) = grid(n);
-            self.compute.run_with(
+            chain.add(
                 gpu,
+                &self.compute,
                 &buffers,
                 &[Step { entry: ENTRY, out: Out::grid(w, h), input: &dispatch }],
             )?;

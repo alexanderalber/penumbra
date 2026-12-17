@@ -42,7 +42,7 @@ use std::fmt::Write as _;
 use penumbra_core::{Error, ParamSpec, Value};
 
 use super::{AttrType, Points};
-use crate::{Buffer, Chain, Dispatch, Gpu, Out, Step};
+use crate::{Buffer, Chain, Dispatch, Gpu, KeptCompute, Out, Step};
 
 /// Fewest and most bits of the bucket table: 64 buckets to about four million.
 pub const MIN_TABLE_BITS: u32 = 6;
@@ -696,6 +696,9 @@ pub struct NearGrid {
     points: Option<Buffer>,
     crowded: Option<Buffer>,
     dummy: Option<Buffer>,
+    build: KeptCompute,
+    sort: KeptCompute,
+    scan: KeptCompute,
 }
 
 /// Compiles the build's passes, so the first search does not wait for them.
@@ -788,7 +791,7 @@ impl NearGrid {
         let header = points.count().header_for(gpu)?;
         let inv = 1.0 / (layout * CELL_MARGIN);
 
-        let build = gpu.cached_compute("pts near build", &build_source(), &build_params())?;
+        let build = self.build.get(gpu, "pts near build", build_source, build_params)?;
         let param = |name: &str| match name {
             "n" => Some(Value::Int(i64::from(n))),
             "mask" => Some(Value::Int(i64::from(table - 1))),
@@ -811,7 +814,7 @@ impl NearGrid {
 
         // Keys hold bits + 1 bits: the last value says "in no bucket".
         let passes = (bits + 1).div_ceil(8);
-        let sort = gpu.cached_compute("pts near sort", &sort_source(), &sort_params())?;
+        let sort = self.sort.get(gpu, "pts near sort", sort_source, sort_params)?;
         let row = tiles.min(PER_ROW);
         let over_tiles = Out::Size([row * TILE, tiles.div_ceil(row), 1]);
         let scanned = tiles * 256;
@@ -884,7 +887,7 @@ impl NearGrid {
         let sums = grown(gpu, &mut self.sums, u64::from(blocks) * 4, "pts scan sums")?;
         let total = sized(gpu, &mut self.total, 16, "pts scan total")?;
         let row = blocks.min(PER_ROW);
-        let scan = gpu.cached_compute("pts scan", &scan_source(), &scan_params())?;
+        let scan = self.scan.get(gpu, "pts scan", scan_source, scan_params)?;
         let param = |name: &str| match name {
             "scan_n" => Some(Value::Int(i64::from(n))),
             "scan_blocks" => Some(Value::Int(i64::from(blocks))),

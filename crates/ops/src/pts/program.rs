@@ -12,7 +12,7 @@ use penumbra_core::{ParamSpec, Value};
 use penumbra_gpu::points::near::Near;
 use penumbra_gpu::points::program::{self, Generated, Outputs, Program, Run, Shape, Spec};
 use penumbra_gpu::points::{AttrType, Points};
-use penumbra_gpu::{Gpu, Tex};
+use penumbra_gpu::{Chain, Gpu, Tex};
 use penumbra_graph::{AsyncSlot, CookContext, CookError, JobStatus};
 use penumbra_mesh::Bounds;
 
@@ -260,15 +260,19 @@ impl Compiling {
         param: &dyn Fn(&str) -> Option<Value>,
         pictures: &[Option<&Tex>],
     ) -> Result<Points, CookError> {
-        self.run_near(cx, gpu, program, input, param, pictures, None)
+        let (seconds, frame, dt) = time(cx, program.uses_time());
+        let run = Run { seconds, frame, dt, param, pictures };
+        Ok(program.run(gpu, input, &mut self.outputs, &run)?)
     }
 
-    /// [`Compiling::run`] for a program that may walk neighbours: `near` is the grid over
-    /// `input`.
+    /// [`Compiling::run`] for a program that may walk neighbours, as a step of `chain`: `near`
+    /// is the grid over `input`, built into the same chain. The points are ready once the chain
+    /// has run.
     #[allow(clippy::too_many_arguments)]
     pub(crate) fn run_near(
         &mut self,
         cx: &CookContext<'_>,
+        chain: &mut Chain,
         gpu: &Gpu,
         program: &Program,
         input: &Points,
@@ -278,7 +282,7 @@ impl Compiling {
     ) -> Result<Points, CookError> {
         let (seconds, frame, dt) = time(cx, program.uses_time());
         let run = Run { seconds, frame, dt, param, pictures };
-        Ok(program.run_near(gpu, input, &mut self.outputs, &run, near)?)
+        Ok(program.run_near_in(chain, gpu, input, &mut self.outputs, &run, near)?)
     }
 
     pub(crate) fn bytes(&self) -> u64 {

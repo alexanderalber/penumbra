@@ -55,8 +55,8 @@ pub use buffer::{Buffer, BufferKey, BufferRead, BufferRing};
 pub use canvas::{Canvas, Paint};
 pub use chain::Chain;
 pub use compute::{
-    BufferSlot, Compute, DataBlock, Dispatch, Medium, MediumShape, Out, Step, Target, VOLUME_FORMAT, Volume,
-    VolumeRing,
+    BufferSlot, Compute, DataBlock, Dispatch, KeptCompute, Medium, MediumShape, Out, Step, Target,
+    VOLUME_FORMAT, Volume, VolumeRing,
 };
 pub use deferred::{Deferral, Done};
 pub use geo::{Geo, Mat};

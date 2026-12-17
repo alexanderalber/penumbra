@@ -13,7 +13,7 @@ use penumbra_core::{Curve, Error, ParamSpec, Value};
 use penumbra_gpu::points::near::{self, MAX_PER_CELL, NearGrid};
 use penumbra_gpu::points::program::check_name;
 use penumbra_gpu::points::{Attr, AttrType, Reports, canonical, default_of};
-use penumbra_gpu::{Buffer, BufferRing, Dispatch, Gpu, Out, Step};
+use penumbra_gpu::{Buffer, BufferRing, Chain, Dispatch, Gpu, KeptCompute, Out, Step};
 use penumbra_graph::{
     CookContext, CookError, Cooked, Data, DataKind, FnNodeType, NodeDesc, NodeTypes, Operator,
 };
@@ -233,6 +233,8 @@ fn warm_up(gpu: &Gpu) -> Result<(), Error> {
 struct Neighbor {
     grid: NearGrid,
     rings: Vec<(String, BufferRing)>,
+    /// The pass for the average it was compiled for.
+    pass: Option<(Average, KeptCompute)>,
     /// The count of points past the cap of their cube, read back for the warning, by the search
     /// it came from: the bits of `distance` and the cap.
     crowded: Reports<(u32, u32)>,
@@ -311,7 +313,9 @@ impl Operator for Neighbor {
             }
         };
         self.rings.retain(|(n, _)| [COUNT, COHESION, SEPARATION, out_name.as_str()].contains(&n.as_str()));
-        let near = self.grid.build(gpu, points, distance, cap)?;
+        // The grid, the pass and the readback go into one command encoder.
+        let mut chain = Chain::new("pts neighbor");
+        let near = self.grid.build_in(&mut chain, gpu, points, distance, cap)?;
         let search = (distance.to_bits(), cap);
         if let Some(near) = &near {
             let n = near.at_most();
@@ -329,7 +333,13 @@ impl Operator for Neighbor {
             }
             buffers.push(near.cells());
             buffers.push(near.points());
-            let program = gpu.cached_compute(label(average), &source(average), &params())?;
+            if self.pass.as_ref().is_none_or(|(a, _)| *a != average) {
+                self.pass = Some((average, KeptCompute::new()));
+            }
+            let program = match &mut self.pass {
+                Some((_, kept)) => kept.get(gpu, label(average), || source(average), params)?,
+                None => gpu.cached_compute(label(average), &source(average), &params())?,
+            };
             let param = |name: &str| match name {
                 "n" => Some(Value::Int(i64::from(n))),
                 "separation" => Some(Value::Float(f64::from(apart))),
@@ -338,8 +348,9 @@ impl Operator for Neighbor {
             let input =
                 Dispatch { volumes: &[], pictures: &[], data: None, seconds: 0.0, frame: 0, param: &param };
             let w = n.clamp(1, 1 << 16);
-            program.run_with(
+            chain.add(
                 gpu,
+                &program,
                 &buffers,
                 &[Step { entry: "neighbor", out: Out::grid(w, n.div_ceil(w)), input: &input }],
             )?;
@@ -347,8 +358,9 @@ impl Operator for Neighbor {
             let from = points.attr("position").map(|a| a.buffer().clone());
             let mut keys: Vec<&Buffer> = vec![&header];
             keys.extend(from.as_ref());
-            self.crowded.read(gpu, near.crowded(), &search, &keys, Some(wake(cx)));
+            self.crowded.read_in(&mut chain, gpu, near.crowded(), &search, &keys, Some(wake(cx)));
         }
+        chain.run(gpu)?;
         let lowered = near::lowered(cap, points.count().at_most());
         let was_lowered = lowered.is_some();
         if let Some(w) = lowered {
