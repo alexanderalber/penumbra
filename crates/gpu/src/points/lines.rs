@@ -33,7 +33,7 @@ use super::{
     Attr, AttrType, Count, HEADER_BYTES, LINE, POSITION, Points, Reports, Strips, Wake, capacity_for,
     most_elements,
 };
-use crate::{Buffer, BufferRing, Dispatch, Gpu, Out, Step};
+use crate::{Buffer, BufferRing, Dispatch, Gpu, KeptCompute, Out, Step};
 
 /// Points per row of a dispatch grid.
 const ROW: u32 = 1 << 16;
@@ -845,6 +845,11 @@ pub struct Resampler {
     /// Where the last resampling knew its count on the CPU: the points that came out and the
     /// points all lines wanted.
     known: Option<(u32, u32)>,
+    measure: KeptCompute,
+    scan: KeptCompute,
+    place: KeptCompute,
+    /// The mix passes by the number of attributes they carry, less one.
+    mixes: Vec<KeptCompute>,
 }
 
 impl Resampler {
@@ -949,7 +954,7 @@ impl Resampler {
         let input =
             Dispatch { volumes: &[], pictures: &[], data: None, seconds: 0.0, frame: 0, param: &param };
         let measure =
-            gpu.cached_compute("pts lines measure", &format!("{LAYOUT}{MEASURE}"), &measure_params())?;
+            self.measure.get(gpu, "pts lines measure", || format!("{LAYOUT}{MEASURE}"), measure_params)?;
         let over_blocks = Out::Size([row * 256, rows, 1]);
         let walk = [Step { entry: "walk", out: grid(n), input: &input }];
         let sum = [
@@ -965,7 +970,7 @@ impl Resampler {
             &[position.buffer(), &runs, &cum, &lens, &want, &carried, &count_in],
             measuring,
         )?;
-        let scan = gpu.cached_compute("pts lines scan", SCAN, &scan_params())?;
+        let scan = self.scan.get(gpu, "pts lines scan", || SCAN.to_owned(), scan_params)?;
         scan.run_with(
             gpu,
             &[&want, &sums, &offsets, &header],
@@ -976,7 +981,7 @@ impl Resampler {
                 Step { entry: "fit", out: Out::range(1), input: &input },
             ],
         )?;
-        let place = gpu.cached_compute("pts lines place", &format!("{LAYOUT}{PLACE}"), &place_params())?;
+        let place = self.place.get(gpu, "pts lines place", || format!("{LAYOUT}{PLACE}"), place_params)?;
         place.run_with(
             gpu,
             &[&offsets, &want, &lens, &cum, &runs, &map, &line, &header, &count_in],
@@ -993,7 +998,13 @@ impl Resampler {
                 outs.push(self.next(gpu, a.name(), u64::from(capacity) * a.ty().stride())?);
             }
             let k = group.len();
-            let program = gpu.cached_compute("pts lines mix", &mix_source(k), &mix_params(k))?;
+            if self.mixes.len() < k {
+                self.mixes.resize_with(k, KeptCompute::new);
+            }
+            let program = match self.mixes.get_mut(k - 1) {
+                Some(kept) => kept.get(gpu, "pts lines mix", || mix_source(k), || mix_params(k))?,
+                None => gpu.cached_compute("pts lines mix", &mix_source(k), &mix_params(k))?,
+            };
             let mut buffers: Vec<&Buffer> = vec![&map, &header];
             for (a, o) in group.iter().zip(&outs) {
                 buffers.push(a.buffer());
@@ -1115,6 +1126,7 @@ pub struct Smoother {
     ring: BufferRing,
     spare: Option<Buffer>,
     none: Option<Buffer>,
+    program: KeptCompute,
 }
 
 /// What one smoothing does.
@@ -1185,7 +1197,7 @@ impl Smoother {
         let runs_list: Vec<(&[&Buffer], &[Step<'_>])> =
             sets.iter().map(|b| (b.as_slice(), steps.as_slice())).collect();
         let program =
-            gpu.cached_compute("pts lines smooth", &format!("{LAYOUT}{SMOOTH}"), &smooth_params())?;
+            self.program.get(gpu, "pts lines smooth", || format!("{LAYOUT}{SMOOTH}"), smooth_params)?;
         program.run_many(gpu, &runs_list)?;
         points.with_attr(Attr::new(POSITION, AttrType::Vec3, out)?).map(|p| p.with_bounds(points.bounds()))
     }

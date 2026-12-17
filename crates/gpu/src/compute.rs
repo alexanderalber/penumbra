@@ -1181,6 +1181,40 @@ impl Layouts {
 /// Compiled programs by source and params, for [`Gpu::cached_compute`].
 pub(crate) type Cache = HashMap<u64, Arc<Compute>>;
 
+/// A program from [`Gpu::cached_compute`], kept by the node state that runs it every cook.
+/// The first call compiles or looks the program up; later calls hand it back without building
+/// its source or hashing it, which costs a few microseconds per program and cook.
+#[derive(Default)]
+pub struct KeptCompute {
+    /// The device the program was compiled on, and the program.
+    kept: Option<(Weak<crate::Inner>, Arc<Compute>)>,
+}
+
+impl KeptCompute {
+    pub fn new() -> Self {
+        Self::default()
+    }
+
+    /// The program for `source` and `params`, compiled on `gpu`. The two closures run only on
+    /// the first call, and again when `gpu` is another device than the one before.
+    pub fn get<P: AsRef<[ParamSpec]>>(
+        &mut self,
+        gpu: &Gpu,
+        label: &str,
+        source: impl FnOnce() -> String,
+        params: impl FnOnce() -> P,
+    ) -> Result<Arc<Compute>, Error> {
+        if let Some((device, program)) = &self.kept
+            && std::ptr::eq(device.as_ptr(), Arc::as_ptr(&gpu.inner))
+        {
+            return Ok(program.clone());
+        }
+        let program = gpu.cached_compute(label, &source(), params().as_ref())?;
+        self.kept = Some((Arc::downgrade(&gpu.inner), program.clone()));
+        Ok(program)
+    }
+}
+
 const ATLAS: &str = r#"
 // A volume's slices side by side, `cols` to a row, slice 0 at the top left.
 @compute @workgroup_size(8, 8, 1)
@@ -1353,6 +1387,29 @@ fn slice(@builtin(global_invocation_id) id: vec3u) {
 
     fn params() -> Vec<ParamSpec> {
         vec![ParamSpec::float("gain", 1.0)]
+    }
+
+    #[test]
+    fn a_kept_program_is_the_cached_one_and_builds_its_source_once() {
+        let Some(gpu) = gpu() else { return };
+        let mut kept = KeptCompute::new();
+        let mut built = 0;
+        for _ in 0..3 {
+            let program = kept
+                .get(
+                    &gpu,
+                    "pattern",
+                    || {
+                        built += 1;
+                        PATTERN.to_owned()
+                    },
+                    params,
+                )
+                .unwrap();
+            let cached = gpu.cached_compute("pattern", PATTERN, &params()).unwrap();
+            assert!(Arc::ptr_eq(&program, &cached));
+        }
+        assert_eq!(built, 1);
     }
 
     #[test]

@@ -19,12 +19,13 @@
 //! whatever the buffers held before.
 
 use std::fmt::Write as _;
+use std::sync::Arc;
 
 use penumbra_core::{Error, ParamSpec, Value};
 
 use super::program::storage_budget;
 use super::{Attr, Count, HEADER_BYTES, Points, Seen};
-use crate::{Buffer, BufferRing, Dispatch, Gpu, Out, Step};
+use crate::{Buffer, BufferRing, Compute, Dispatch, Gpu, KeptCompute, Out, Step};
 
 /// Points per block of the prefix sum: 256 threads of 4 points each.
 pub const BLOCK: u32 = 1024;
@@ -170,6 +171,21 @@ pub(super) fn gather_params(k: usize) -> Vec<ParamSpec> {
 }
 
 /// Most attributes one gather moves on `gpu`: two storage buffers each, besides the map.
+/// The gather pass for `k` attributes, kept in `kept` by `k`.
+pub(super) fn gather_program(
+    kept: &mut Vec<KeptCompute>,
+    gpu: &Gpu,
+    k: usize,
+) -> Result<Arc<Compute>, Error> {
+    if kept.len() < k {
+        kept.resize_with(k, KeptCompute::new);
+    }
+    match k.checked_sub(1).and_then(|i| kept.get_mut(i)) {
+        Some(slot) => slot.get(gpu, "pts gather", || gather_source(k), || gather_params(k)),
+        None => gpu.cached_compute("pts gather", &gather_source(k), &gather_params(k)),
+    }
+}
+
 pub fn attrs_per_pass(gpu: &Gpu) -> usize {
     (storage_budget(gpu).saturating_sub(1) / 2).max(1) as usize
 }
@@ -185,6 +201,9 @@ pub struct Compactor {
     last: Option<Seen>,
     /// No readback of the count: the caller changes the count again and reads it itself.
     quiet: bool,
+    scan: KeptCompute,
+    /// The gather passes by the number of attributes they carry, less one.
+    gathers: Vec<KeptCompute>,
 }
 
 impl Compactor {
@@ -223,7 +242,7 @@ impl Compactor {
         let before = points.count().header_for(gpu)?;
         let row = blocks.min(BLOCKS_PER_ROW);
         let rows = blocks.div_ceil(row);
-        let scan = gpu.cached_compute("pts compact", SCAN, &scan_params())?;
+        let scan = self.scan.get(gpu, "pts compact", || SCAN.to_owned(), scan_params)?;
         let param = |name: &str| match name {
             "n" => Some(Value::Int(i64::from(n))),
             "blocks" => Some(Value::Int(i64::from(blocks))),
@@ -260,8 +279,7 @@ impl Compactor {
                 };
                 outs.push(ring.next(gpu, bytes, &format!("pts {}", a.name()))?);
             }
-            let program =
-                gpu.cached_compute("pts gather", &gather_source(group.len()), &gather_params(group.len()))?;
+            let program = gather_program(&mut self.gathers, gpu, group.len())?;
             let mut buffers: Vec<&Buffer> = vec![&map, &header];
             for (a, out) in group.iter().zip(&outs) {
                 buffers.push(a.buffer());

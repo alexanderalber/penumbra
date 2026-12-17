@@ -20,10 +20,10 @@
 
 use penumbra_core::{Error, ParamSpec, Value};
 
-use super::compact::{attrs_per_pass, gather_params, gather_source};
+use super::compact::{attrs_per_pass, gather_params, gather_program, gather_source};
 use super::near::{self, NearGrid, grid, sized};
 use super::{Attr, AttrType, Count, HEADER_BYTES, Points, Reports, Strips, Wake};
-use crate::{Buffer, BufferRing, Chain, Dispatch, Gpu, Out, Step};
+use crate::{Buffer, BufferRing, Chain, Dispatch, Gpu, KeptCompute, Out, Step};
 
 /// The length of a line in metres.
 pub const SPAN: &str = "span";
@@ -522,6 +522,13 @@ pub struct Pairer {
     none: Option<Buffer>,
     headers: BufferRing,
     rings: Vec<(String, BufferRing)>,
+    choose: KeptCompute,
+    cutter: KeptCompute,
+    counter: KeptCompute,
+    emit: KeptCompute,
+    finish: KeptCompute,
+    /// The gather passes by the number of attributes they carry, less one.
+    gathers: Vec<KeptCompute>,
     /// The headers read back, for the count shown and for what the node says.
     reports: Reports<Settings>,
 }
@@ -610,13 +617,13 @@ impl Pairer {
         let key_buffer = keys.map_or(&none, |a| a.buffer());
         chain.add(
             gpu,
-            &*gpu.cached_compute("pts proximity choose", &choose_source(), &params())?,
+            &*self.choose.get(gpu, "pts proximity choose", choose_source, params)?,
             &[key_buffer, &chosen, &chosen_n, &count_now, near.cells(), near.points()],
             &step("choose"),
         )?;
         chain.add(
             gpu,
-            &*gpu.cached_compute("pts proximity cut", &cut_source(), &params())?,
+            &*self.cutter.get(gpu, "pts proximity cut", cut_source, params)?,
             &[key_buffer, &chosen, &chosen_n, &tally, &cut, &count_now],
             &[
                 Step { entry: "clear", out: Out::range(3 * CUT_BINS), input: &input },
@@ -628,14 +635,14 @@ impl Pairer {
         )?;
         chain.add(
             gpu,
-            &*gpu.cached_compute("pts proximity count", &count_source(), &params())?,
+            &*self.counter.get(gpu, "pts proximity count", count_source, params)?,
             &[key_buffer, &chosen, &chosen_n, &counts, &kept, &count_now, &cut],
             &step("count"),
         )?;
         self.grid.scan_in(&mut chain, gpu, &counts, n)?;
         chain.add(
             gpu,
-            &*gpu.cached_compute("pts proximity emit", &emit_source(), &params())?,
+            &*self.emit.get(gpu, "pts proximity emit", emit_source, params)?,
             &[&chosen, &kept, &counts, position.buffer(), &map, &span, &span01, &count_now],
             &step("emit"),
         )?;
@@ -643,7 +650,7 @@ impl Pairer {
             self.grid.total().cloned().ok_or_else(|| Error::new("the sum of the lines is missing"))?;
         chain.add(
             gpu,
-            &*gpu.cached_compute("pts proximity finish", FINISH, &params())?,
+            &*self.finish.get(gpu, "pts proximity finish", || FINISH.to_owned(), params)?,
             &[&total, near.crowded(), &cut, &header],
             &[Step { entry: "finish", out: Out::range(1), input: &input }],
         )?;
@@ -698,8 +705,7 @@ impl Pairer {
             if ends == 0 {
                 continue;
             }
-            let program =
-                gpu.cached_compute("pts gather", &gather_source(group.len()), &gather_params(group.len()))?;
+            let program = gather_program(&mut self.gathers, gpu, group.len())?;
             let param = |name: &str| match name {
                 "n" => Some(Value::Int(i64::from(ends))),
                 s => s

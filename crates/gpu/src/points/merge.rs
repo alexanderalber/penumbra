@@ -33,7 +33,7 @@ use penumbra_core::{Error, ParamSpec, Value};
 use penumbra_mesh::Bounds;
 
 use super::{Attr, AttrType, Count, HEADER_BYTES, Points, Seen, Strips, default_of, most_elements};
-use crate::{Buffer, BufferRing, Dispatch, Gpu, Out, Step};
+use crate::{Buffer, BufferRing, Dispatch, Gpu, KeptCompute, Out, Step};
 
 /// Most sets one merge takes.
 pub const MAX_INPUTS: usize = 64;
@@ -186,6 +186,7 @@ pub struct Merger {
     none: Option<Buffer>,
     /// The count of the last merge, which the next one's display follows.
     last: Option<Seen>,
+    program: KeptCompute,
 }
 
 impl Merger {
@@ -270,7 +271,7 @@ impl Merger {
                 b
             }
         };
-        let program = gpu.cached_compute("pts merge", MERGE, &params())?;
+        let program = self.program.get(gpu, "pts merge", || MERGE.to_owned(), params)?;
         let header = if on_gpu { Some(self.headers.next(gpu, HEADER_BYTES, "pts count")?) } else { None };
         let banded =
             sets.len() > 1 && sets.iter().all(|(_, p)| p.attr("id").is_some_and(|a| a.ty() == AttrType::U32));

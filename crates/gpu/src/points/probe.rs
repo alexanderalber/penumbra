@@ -14,7 +14,7 @@
 use penumbra_core::{Error, ParamSpec, Value};
 
 use super::{AttrType, Points, canonical, default_of};
-use crate::{Buffer, BufferRing, Dispatch, Gpu, Out, Step};
+use crate::{Buffer, BufferRing, Dispatch, Gpu, KeptCompute, Out, Step};
 
 /// `vec4f`s before the first point's value.
 pub const HEAD: u64 = 4;
@@ -171,6 +171,7 @@ pub struct Probe {
     none: Option<Buffer>,
     /// The buffers it fills, reused once nobody reads them any more.
     outs: BufferRing,
+    program: KeptCompute,
 }
 
 impl Probe {
@@ -226,7 +227,7 @@ impl Probe {
         };
         let input =
             Dispatch { volumes: &[], pictures: &[], data: None, seconds: 0.0, frame: 0, param: &param };
-        let program = gpu.cached_compute("pts probe", SOURCE, &params())?;
+        let program = self.program.get(gpu, "pts probe", || SOURCE.to_owned(), params)?;
         let mut steps = Vec::new();
         if first > 0 {
             steps.push(Step { entry: "pts_first", out: Out::range(first), input: &input });
