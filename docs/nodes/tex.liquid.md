@@ -1,29 +1,34 @@
 ## What it is for
 
-`tex.liquid` shows a liquid from the side, in the picture's plane. Liquid pours in from emitters
-or starts as a shape, falls, splashes, pools at the bottom and runs over the edges when they are
-open. Take it for water poured over a projection, text that melts into a pool, or a level that
-fills up. The same node also simulates sand and snow, alone or together with the liquid.
+Use `tex.liquid` for water that falls, splashes and collects in a pool. You see the
+liquid from the side. It can start in a shape, pour from emitters or flow out through
+open edges. The same node simulates sand and snow, alone or mixed with liquid.
 
-`tex.fluid` is the other fluid: smoke or ink that fills the whole picture and swirls. Take
-`tex.liquid` when there is a surface, so the liquid has a top, falls and comes to rest.
+For smoke or ink swirling in a fluid that fills the entire image, use `tex.fluid`.
+Choose `tex.liquid` when you need a visible surface, such as the rising water level
+in a container.
 
 ## A first network
 
-1. Add a `tex.liquid` and a `tex.liquid_emitter`.
-2. Wire the emitter's `out` into `emitter0` of the liquid.
+1. Add `tex.liquid` and `tex.liquid_emitter`.
+2. Connect the emitter's `out` to `emitter0` on `tex.liquid`.
 3. Play the show. A stream falls from near the top left and forms a pool at the bottom.
-4. To start with a shape instead: wire a `tex.text` (white text on black) into `fill` and set
-   `reset` on and off. The letters are made of water and collapse into a pool.
-5. To pour onto something: wire a white shape on black into `obstacles`, for example a
-   `tex.text`. The liquid lands on the letters, fills their hollows and runs off their sides.
+
+Try using a `tex.text` node with white letters on a black background in two ways.
+
+- Connect it to `fill` and toggle `reset` on and off. The letters start out as water
+  and collapse into a pool.
+- Connect it to `obstacles`. Water from the emitter lands on the letters, fills their
+  hollows and runs off their sides.
 
 ## Units
 
-All numbers are in the picture's units. Positions are shares of the picture from its top left,
-so 0.5, 0.5 is the middle. Lengths are picture heights. Speeds are picture heights per second,
-with y down. `gravity` 3.27 is the earth's gravity when the picture shows 3 m of height. For a
-picture of a glass 30 cm high, 32.7 makes the liquid move like water in that glass.
+Positions are fractions of the image width and height, measured from the top left.
+The centre is (0.5, 0.5) and y increases downwards. Lengths are in image heights and
+speeds in image heights per second.
+
+To simulate Earth's gravity, divide 9.81 by the height of the scene in metres. Set
+`gravity` to 3.27 for a scene 3 m tall or 32.7 for a 30 cm glass that fills the image.
 
 ## Inputs
 

@@ -1,12 +1,14 @@
 ## What it adds up
 
-Each input channel is a rate per second, and the output channel of the same name is its sum over
-time: a speed in, a position out. A constant 0.25 rises by a quarter per second; a channel that
-swings around 0 wanders back and forth.
+`chan.integrator` accumulates each input channel over time. For example, if the input
+is a velocity in metres per second, the output is displacement in metres. A constant
+input of 0.25 adds 0.25 each second. An input that alternates between positive and
+negative values moves the output back and forth. Each output keeps its input's name.
 
-Every cook adds the input's current value times the time since the last cook, so frames in which
-nothing asked for the node still count, with the value it had when it cooked again. A channel that
-holds many samples (a trail, audio) is summed sample by sample at its own rate instead.
+For a single value per frame, the node multiplies the current value by the time since
+the last evaluation and adds the result to the running total. If the node skipped frames,
+the current value applies to the whole interval. For channels with multiple samples,
+such as a trail or audio, the node integrates each sample at the channel's own rate.
 
 ## Limits
 
@@ -15,11 +17,14 @@ holds many samples (a trail, audio) is summed sample by sample at its own rate i
 - `limit: clamp` stops at `min` and `max`.
 - `limit: none` keeps adding without end.
 
-The sum starts at 0, brought into the range by `limit` (with `clamp` and 0 outside the range, at
-its nearest end). `reset` holds it there while on; a seek back in time, `node.reset` or R start it over as well.
+The initial value is 0, adjusted according to `limit`. For example, if the range excludes
+0 and `limit` is `clamp`, the initial value is the endpoint nearest 0. Turning on `reset`
+holds the output at its initial value. Seeking backwards, running `node.reset` or
+pressing R also resets the total.
 
 ## Example
 
-Spin something at a speed the music sets: a `chan.beat_analysis` level through `chan.math` (scale
-it to degrees per second) into `chan.integrator` with `limit: loop`, `min` 0, `max` 360, and bind a
-rotation param to the output.
+To make an object spin faster as the music gets louder, use `chan.math` to scale the
+`level` channel from `chan.beat_analysis` to degrees per second. Feed the result into
+`chan.integrator` with `limit: loop`, `min` 0 and `max` 360. Bind the object's rotation
+to the output.

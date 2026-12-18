@@ -1,15 +1,17 @@
 ## What it counts
 
-Each output channel is how fast the input channel of the same name changes: a position in, a
-speed out. A channel that rises by 2 every second gives 2 with `per: second`, and 2/60 with
-`per: frame` at 60 frames per second. `chan.integrator` does the opposite.
+`chan.derivative` measures how fast each input changes and keeps the channel names.
+For example, the derivative of position is velocity. If a value increases by 2 every
+second, the output is 2 with `per: second` or 2/60 with `per: frame` at 60 frames per
+second. `chan.integrator` performs the inverse operation.
 
-A channel with one value per frame is compared with its value at the last cook, over the time
-between. A channel with many samples is compared sample by sample; `per: frame` then counts per
-sample. The first value gives 0.
+For a channel with one value per frame, the node compares the current value with the
+previous one and accounts for the time between evaluations. For a channel with several
+samples per frame, it compares consecutive samples. In that case, `per: frame` gives
+the change per sample. The first output value is 0.
 
 ## Spikes
 
-A jump in the input, such as a scene switch or a tracker losing its blob, gives one large value.
-`limit: clamp` keeps the output within `min` and `max`. A `chan.filter` before this node calms a
-jittery input, which otherwise turns into a jittery speed.
+If you switch scenes or a tracker loses a blob, the sudden change in position can produce
+a spike in velocity. Set `limit` to `clamp` to keep the result between `min` and `max`.
+If the input jitters, smooth it with `chan.filter` before taking the derivative.

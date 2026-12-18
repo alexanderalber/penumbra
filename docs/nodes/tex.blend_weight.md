@@ -1,28 +1,33 @@
 ## What it is for
 
-Where two projectors light the same surface, each shows only its share of the picture, so the
-overlap is not twice as bright. `scan.blend` measures those shares as `weight_N.png`, one per
-projector; this node applies one of them to the picture a projector gets, after the picture has
-been moved into that projector's pixels (`tex.remap`).
+When two projectors show the same image on the same surface, the overlap can be twice as
+bright as the rest. `scan.blend` calculates how much light each projector should contribute
+at each pixel. It saves one weight map (`weight_N.png`) per projector.
+
+First use `tex.remap` to align the image with the projector's pixels. Then use
+`tex.blend_weight` to apply that projector's weight map.
 
 ## Smooth and detail
 
-In `smooth` mode the whole picture is multiplied by the weight: a cross-fade from one projector
-to the other. That is right for areas of colour and soft light. But two projectors never agree
-to the pixel, so a thin line, an outline, a grid or text in the overlap shows up twice, a pixel
-or two apart, each copy at half brightness.
+Use `smooth` for broad areas of colour and soft light. Each projector multiplies the
+image by its blend weight. If the projections are even a pixel or two out of alignment,
+you may see two copies of a thin line, grid or letter. At the midpoint of the blend,
+each copy is half as bright.
 
-In `detail` mode the picture is split in two. Its blurred version (radius `size`) is weighted by
-the blend weight as before; what the blur took away, the lines and edges, is weighted by the
-detail weight wired into `detail`: `scan.blend`'s `detail_N.png`, which is 1 where this projector
-is the sharpest of those lighting the spot and 0 elsewhere. So every line comes from one
-projector only and stays crisp, while brightness still crosses over smoothly.
+For sharp edges and text, select `detail` and connect the projector's `detail_N.png`
+from `scan.blend` to the `detail` input. This map is 1 wherever this projector gives
+the sharpest image and 0 elsewhere.
+
+The node blurs the image with radius `size` and applies the usual blend weight to the
+blurred image. It then applies the detail map to the difference between the original
+and the blurred image. Only one projector draws the fine detail at any given pixel,
+while the overall brightness still changes smoothly across the overlap.
+
+Without a `detail` input, the node warns you and uses the same weights as `smooth`.
 
 ## Choosing size
 
-`size` is where small ends, in projector pixels. Take a little more than the projectors disagree
-by (8 is a good start). Larger does no harm to the lines, but light cannot be negative: where a
-thin dark gap lies right beside something bright, the other projector's blurred share fills a
-faint halo into it, and that halo is as wide as `size`.
-
-Without a `detail` input, detail mode weights like smooth mode and says so in a warning.
+Set `size` slightly larger than the alignment error in projector pixels. Try 8 to start.
+A larger radius preserves sharp lines but can widen the faint halo in a narrow dark gap
+next to a bright area. The other projector still contributes blurred light in the gap,
+and the projector drawing the detail can't subtract that light.

@@ -1,8 +1,8 @@
 ## Copies from pictures
 
-Draws one copy of the input geometry per texel of the `position` picture, entirely on the GPU, so
-tens of thousands of copies stay cheap and can move every frame. Copy `i` reads texel
-`(i % width, i / width)` of each picture:
+`geo.tex_instance` draws one copy of the input geometry for every texel in `position`.
+The GPU reads the transforms directly from textures, so you can move tens of thousands
+of copies each frame. Copy `i` uses texel `(i % width, i / width)` from each texture.
 
 | input | what its rgb does to the copy |
 |---|---|
@@ -11,18 +11,18 @@ tens of thousands of copies stay cheap and can move every frame. Copy `i` reads 
 | `aim` | turns its +y towards that direction, keeping +z up |
 | `color` | multiplies its colour |
 
-The pictures are read as numbers, not as colours to look at, and values above 1 are kept: make
-them with a `tex.shader`, or from channels with `tex.from_chan`, which writes a row per channel and
-a pixel per sample.
+The node treats the RGB components as numeric data and preserves values above 1.
+Generate the textures with `tex.shader` or convert channels with `tex.from_chan`,
+which writes one row per channel and one pixel per sample.
 
 ## The extent box
 
-Since the positions never leave the GPU, penumbra cannot see where the copies are. `extent` is half
-the side of a box around the origin that holds them all; framing a view and the shadow maps of
-lights use that box. Copies outside it may lose their shadows or fall outside a framed view, so set
-it to the size of what the copies fill.
+The positions stay on the GPU. To frame the view and calculate shadow maps, penumbra
+uses a cube centred at the origin as an estimate of the space the copies occupy.
+Set `extent` to half the side length of a cube large enough to contain all the copies.
+Copies outside the cube may lose their shadows or fall outside the framed view.
 
-For a few copies placed by numbers (a table of positions), `geo.instance` is the simpler node.
+If you only need a few copies and already have a table of positions, use `geo.instance`.
 
-To add points into a picture instead (a trail that particles leave, a count per pixel),
-`tex.scatter` is simpler: no camera, no material, exact sums.
+To count points per pixel or draw particle trails, use `tex.scatter`. It can sum point
+counts exactly without a camera or material.

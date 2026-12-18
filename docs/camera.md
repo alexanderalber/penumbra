@@ -1,46 +1,48 @@
 # Camera
 
-`tex.video_in` shows a live camera: a capture card such as the Elgato Cam Link behind a camera's
-HDMI output, or a webcam. Tracking (blobs, laser spots) will build on it.
+Use `tex.video_in` to capture video from a webcam or a camera connected to an HDMI capture
+card such as the Elgato Cam Link. To follow people, hands or spots of light in the video,
+see [Tracking](tracking.md).
 
 ## Setting up
 
-1. Add a `tex.video_in` (Tab > tex > video_in). With `device` empty it opens the first camera of
-   the machine. The `...` menu beside `device` lists the cameras; part of a name typed in works
-   too, e.g. `Cam Link`.
-2. `mode` picks size, rate and pixel format. Empty (`auto` in the menu) takes the largest size
-   the camera offers at its highest rate. The `...` menu beside `mode` lists the modes of the
-   camera `device` picks; a partial mode works too: `@30` (any size at 30 fps), `1280x720`,
-   `YUY2`.
+1. Add `tex.video_in` (Tab > tex > video_in). By default the node opens the first camera
+   on the system. To choose another, use the `...` menu next to `device` or type part of
+   its name, such as `Cam Link`.
+2. Use the `...` menu next to `mode` to choose a resolution, frame rate and pixel format.
+   Leave the field empty (`auto`) for the largest resolution available at the camera's
+   highest frame rate. You can also specify just one requirement, such as `@30` for
+   30 fps at any resolution, `1280x720` or `YUY2`.
 
-The node recooks when a frame arrives, not on the show clock, so the picture stays live while
-the show is paused. It always shows the newest frame; frames that arrive while nothing looks at
-the node are skipped, never queued up. If the camera goes away (a pulled cable), the node keeps
-its last picture with a warning, and the camera is opened again every two seconds until it is
-back.
+The feed stays live when you pause the show. The node updates when a frame arrives and
+displays the latest frame. If nothing uses the feed, the node skips frames without queuing
+them. If you unplug the camera, the node displays the last frame and a warning. It tries
+to reconnect every two seconds.
 
-A frame identical to the one before, byte for byte, is skipped. A camera sending 30p over a
-60 Hz HDMI signal (common: a Cam Link then reports 59.94 fps) repeats every frame, and the
-repeats would make motion and averaging see a still picture every other frame. Such a camera
-gives about 30 new pictures a second; set the camera's HDMI output to 60p for 60.
+The node skips frames that are byte-for-byte identical to the previous one. For example,
+a camera sending 30p over a 60 Hz HDMI connection repeats each frame. A Cam Link may
+report 59.94 fps, but only about 30 frames per second are new. Including the duplicates
+would give a motion reading of zero every other frame and skew the average. For 60 new
+frames per second, set the camera's HDMI output to 60p.
 
-A camera can be open in one program at a time on most systems: if another program (OBS, the
-camera app, a browser) holds it, the node reports that the camera cannot be opened.
+If the node can't open the camera, check whether OBS, a browser or another application is
+using it. On most systems only one program at a time can open a camera.
 
 ## Modes and colours
 
-Only modes with 8-bit Y'CbCr pixels are read: NV12, I420, YUY2, UYVY. The menu lists the others
-(MJPEG, RGB, 10-bit) greyed out. Frames are converted on the GPU, as video files are; the
-camera's rearranging costs the capture thread a few milliseconds per 1080p frame.
+The node reads four 8-bit Y'CbCr formats (NV12, I420, YUY2 and UYVY). Other formats,
+including MJPEG, RGB and 10-bit modes, appear greyed out in the menu. Rearranging the
+pixel data takes the capture thread a few milliseconds per 1080p frame. As with video
+files, colour conversion runs on the GPU.
 
-A camera set to "60 fps" usually sends 59.94 (60000/1001); `@60` matches it. A Cam Link 4K fed
-1080p60 offers exactly that size and rate, as NV12, I420 or YUY2: the camera's HDMI output
-decides, not penumbra.
+`@60` also matches 59.94 fps (60000/1001), the rate many cameras use for "60 fps".
+The camera's HDMI output determines which modes a Cam Link 4K offers. For example,
+with a 1080p60 signal, the card offers 1080p60 in NV12, I420 or YUY2.
 
-`range` (under "more") says whether black is code 16 (limited, normal for video) or 0 (full).
-`auto` believes the camera and assumes limited when it does not say. Washed-out blacks and
-dull whites mean limited is assumed for a full-range signal; set `range` to `full`. Crushed
-blacks mean the opposite.
+If blacks look grey or shadow detail disappears, check `range` under "more". Match it to
+the camera's Y'CbCr output. In `limited` range, black is 16 and white is 235. In `full`
+range, black is 0 and white is 255. The default, `auto`, uses the range the camera reports
+and assumes `limited` if the camera doesn't specify one.
 
 ## The `info` output
 
@@ -52,9 +54,10 @@ blacks mean the opposite.
 | `frames` | frames received since the camera was opened |
 | `dropped` | frames lost before they reached penumbra, judged by gaps in the camera's timestamps |
 
-`delay_ms` and `age_ms` cover only the part inside the computer. The camera's own processing,
-its HDMI output and the capture card come before the driver's timestamp and are not in them;
-measuring the whole path from light to projector needs the projector filmed by the camera.
+`delay_ms` and `age_ms` exclude the camera's internal processing, HDMI transmission
+and capture card latency. All three precede the driver's timestamp. To measure the
+full delay from a change in the scene to the projected image, film the projection
+with the camera.
 
 ## Commands
 
@@ -62,52 +65,58 @@ measuring the whole path from light to projector needs the projector filmed by t
 delay, error), `video_in.config {enabled}` switches all cameras off and on for this run. See the
 [command reference](reference/commands.md).
 
-Camera input exists on Windows (Media Foundation) so far; on other systems the node reports
-that it is not built there yet.
+Camera input currently requires Windows (Media Foundation). On other systems the node
+reports that camera capture is unavailable.
 
 ## Noise
 
-A camera in a dark room is noisy, and the noise flickers into whatever reads the picture
-(tracking, a feedback, a projection of the camera itself). `tex.denoise` behind the
-`tex.video_in` calms it: where the picture is still it averages over about `frames` frames;
-where it moves (a change beyond `motion`) it shows the new frame at once and smooths that
-within the frame instead (`spatial`), keeping edges. Raise `motion` when the noise still
-flickers; lower it, or lower `frames`, when moving things leave trails. It costs about half a
-millisecond per 1080p frame.
+In a dark room, camera noise can make the projected image flicker or cause false detections
+in a tracker. Connect `tex.video_in` to `tex.denoise`. In still areas, the node averages
+successive frames. When the change exceeds `motion`, the node uses the new frame
+immediately and smooths neighbouring pixels within that frame (`spatial`) while preserving
+edges. This takes about half a millisecond per 1080p frame.
 
-Brightness noise (grain) and colour noise (coloured speckles) have their own strengths:
-`frames` and `spatial` for the brightness, `color_frames` and `color_spatial` for the colour.
-Colour can usually take more than brightness before the picture looks soft. `frames` is not a
-count of frames kept but how fast the average follows (each new frame weighs `1 / frames`), so
-fractions such as 2.5 are meaningful, and a channel can drive it smoothly.
+- If noise still flickers, raise `motion`. If moving objects leave trails, lower `motion`
+  or `frames`.
+- For grain, adjust `frames` and `spatial`. For coloured speckles, adjust `color_frames`
+  and `color_spatial`. You can usually smooth colour more than brightness before the
+  image looks soft.
+- `frames` controls how quickly the average responds. Each new frame has a weight of
+  `1 / frames`, so fractional values such as 2.5 work. You can vary it continuously
+  with a channel.
 
 ## Motion
 
-`tex.optical_flow` behind the `tex.video_in` (or behind a `tex.denoise`) measures how far each
-part of the picture moved since the previous frame. Its output is a small picture, `size` wide
-(320 by default, under "more"), whose red and green are the motion in image sizes per frame:
-red to the right, green downwards (x in widths, y in heights), negative the other way; blue is 0,
-so a still picture is black. With `confidence` (under "more") blue says instead how well the
-motion there is pinned down (0 to 1): a plain wall cannot show which way it moves, an edge only
-across itself.
+Connect `tex.video_in` or `tex.denoise` to `tex.optical_flow` to measure how far each
+part of the image moved between frames. Turn on `colors` to see the result. Hue shows
+direction and brightness shows speed. Motion of 1/80 of the image width per frame gives
+full brightness.
 
-The numbers are not for looking at; turn on `colors` to see the motion as colours, direction as
-hue and speed as brightness (full at 1/80 of the width per frame). `threshold` fades out motion
-slower than that, in pixels at the analysed size per frame, so camera noise does not shimmer;
-a still camera picture moves by 0.05 to 0.15 of those pixels by noise alone.
+With `colors` off, the node outputs a motion map. Under "more", `size` sets its width
+(default 320 pixels). Red measures horizontal motion in image widths per frame and green
+measures vertical motion in image heights per frame. Positive values mean right or down.
+Blue is zero unless you enable `confidence` under "more". It then ranges from 0 to 1
+and indicates how reliably the node could estimate motion at that pixel.
 
-Motion can only be measured where the picture has something to follow: edges and texture. On
-plain parts (skin, a shirt, a wall) the raw measurement is unsure and noisy. `fill` spreads the
-motion found at the edges into the plain parts of the same thing, not across edges into the
-background; each round reaches twice as far (4 rounds: about 30 pixels at the analysed size).
-More rounds make a large plain thing move as one; 0 shows the raw measurement.
+- **Suppress noise.** Even a stationary camera can show apparent motion of 0.05 to 0.15
+  pixels per frame due to noise. `threshold` fades out slower motion below the specified
+  speed. Both figures use pixels at the analysis resolution.
+- **Fill in uniform areas.** A plain wall gives no clues about motion. A straight edge
+  reveals only motion perpendicular to it. `fill` propagates motion from edges into
+  uniform areas of the same object while respecting boundaries with the background.
+  Each round doubles the distance covered. Four rounds reach about 30 pixels at the
+  analysis resolution. Increase the number of rounds for large uniform objects, or
+  set it to 0 to inspect the raw estimates.
 
-Where a pixel's content was in the previous frame is its position minus the motion, so a
-`tex.displace` with `midpoint` 0 and `weight` -1, -1 pulls the previous frame onto the current
-one, and a positive weight pushes the picture along with the motion.
+To find a pixel's previous position, subtract its motion from its current position.
+For example, use `tex.displace` with `midpoint` set to 0 and `weight` set to -1, -1
+to align the previous frame with the current one. Positive weights move the image
+in the direction of motion.
 
-Under "more": `levels` (each doubles the fastest motion it follows), `iterations` (refining steps per level) and
-`window` (the neighbourhood each pixel is judged from: larger is smoother, smaller keeps small
-moving things apart). With the defaults it costs about 3 ms per new frame on the CPU, most of it
-handing its passes (two per level, one per iteration and level, one per `fill` round) to the GPU; the GPU's part
-is small.
+Under "more", each additional `levels` step doubles the maximum speed the node can
+track. `iterations` sets the number of refinements per level. A larger `window` gives
+smoother results. A smaller one helps distinguish nearby moving objects.
+
+At the default settings, processing takes about 3 ms of CPU time per new frame. Most of
+that time goes into submitting work to the GPU (two passes per level, one per iteration
+at each level and one per `fill` round). The GPU itself takes little time.

@@ -1,36 +1,39 @@
 # Recording
 
-`out.video` (Tab > system > video) records its input to a movie file: the show as it runs,
-for documentation, for an edit, or to play back later with `tex.video_file`.
+Use `out.video` (Tab > out > video) to record a show as it runs. You can edit the
+recording, share it or play it back in penumbra with `tex.video_file`.
 
 ## Recording
 
-1. Add an `out.video` and connect the picture to record, usually what feeds the projector.
-2. Press **record** at the top of its params (or call `video_out.start {path}`). The row beside
-   the button shows the file, the length so far, frames written and dropped, and how fast the
-   encoder runs. **stop** (or `video_out.stop {path}`) finishes the file.
-3. To start and stop from a channel (an OSC button, a timer, a beat), bind `record`: turning it
-   on starts a new file, turning it off finishes it.
+1. Connect the image you want to record to `out.video`. Usually this is the same image
+   you send to the projector.
+2. Press **record** at the top of the parameter panel or run `video_out.start {path}`.
+   The status row shows the filename, elapsed time, frames written and dropped, and
+   encoder speed.
+3. Press **stop** or run `video_out.stop {path}` to finish writing the file.
 
-The `record` param is the one switch: the button and the two commands turn it on and off, as
-an ordinary edit (undo undoes it, so undoing a start stops the recording). While a channel
-drives `record`, the button is greyed and the commands refuse. A project always opens with
-`record` off, whatever was saved, so opening a project never starts a recording by itself.
-When a recording cannot start or ends with an error, the node shows why and does not try again
-until `record` turns off and on.
+**File location.** Leave `file` empty to save to `recordings/<node name>.mp4` (or `.mov`)
+in the project folder. If the file exists, the next recording gets a suffix such as
+`<name>_2` or `<name>_3`. Check the status row for the actual filename. If you omit the
+extension, the codec determines it.
 
-While `record` is off, the `out.video` does not cook its picture. A chain that only the
-`out.video` takes costs nothing between recordings: a view of the room for judging a show, say.
-That chain starts cooking in the frame the recording starts. A video file in it may need a frame
-or two to catch up, and those frames are counted as dropped.
+**Stopping safely.** Deleting the node, closing the project or quitting the app also
+finishes the recording. The app waits up to 5 seconds on shutdown. A crash or power
+failure can leave the file unplayable.
 
-`file` empty records to `recordings/<node name>.mp4` (or `.mov`) in the project folder. A
-file that exists is never overwritten: the next recording goes to `<name>_2`, `<name>_3`, ...
-and the status says which. A name without an extension gets the codec's.
+**Automatic recording.** Bind `record` to a channel from an OSC button, timer or beat
+tracker. Switching the channel on starts a new file and switching it off finishes the
+file. While the binding is active, the button is disabled and the commands return an
+error. Otherwise both the button and the commands edit `record` like any other
+parameter. Undoing a start stops the recording.
 
-The file is finished when recording stops, and also when the node is deleted, the project
-closed or the app quit (closing waits up to 5 seconds for that). A file whose recording was cut
-off by a crash or a power failure is not playable; recordings are meant to be stopped.
+Projects always open with `record` off, regardless of the saved value. If recording fails,
+the node displays the reason. Switch `record` off and on to retry.
+
+**Between recordings.** While `record` is off, the node doesn't request video frames.
+A branch used only for recording, such as a separate view of the room, stays idle until
+the first frame of a recording. A video file on that branch may take a frame or two to
+catch up. The recorder counts those frames as dropped.
 
 ## Codecs
 
@@ -41,11 +44,11 @@ off by a crash or a power failure is not playable; recordings are meant to be st
 | `prores_422_hq` | MOV | editing at a higher quality | up to about 55 MB/s |
 | `prores_4444` | MOV | with transparency: alpha kept, 4:4:4, 12 bits | up to about 83 MB/s |
 
-`h264` is encoded on the graphics card when this machine has an NVIDIA card (see
-[H.264 on the graphics card](#h264-on-the-graphics-card)), else on the CPU. ProRes is always
-encoded on the CPU. On the CPU, FilmCraft's encoders (pure Rust) do the work, and how fast
-depends on how busy the picture is far more than on anything else. Measured on a Ryzen 7
-5800X3D (8 cores, 16 threads) at 1920 x 1080 with 14 encoder threads, outside the show:
+By default, `h264` uses [NVIDIA hardware encoding](#h264-on-the-graphics-card) when
+available. Otherwise it uses the CPU. ProRes always uses the CPU. The speed of FilmCraft's
+Rust CPU encoders depends heavily on image complexity. The measurements below used a
+Ryzen 7 5800X3D (8 cores, 16 threads), 14 encoder threads and 1920 x 1080 frames,
+with no show running.
 
 | picture | `h264` | `prores_422` | `prores_422_hq` | `prores_4444` |
 |---|---|---|---|---|
@@ -53,28 +56,27 @@ depends on how busy the picture is far more than on anything else. Measured on a
 | busy (the curl-noise example) | 81 fps | 46 fps | 42 fps | 29 fps |
 | very busy (a zooming Mandelbrot set) | 88 fps | 48 fps | 44 fps | 26 fps |
 
-(`h264` there with `preset` balanced.) Inside the running show the encoder shares the CPU:
-`prores_422_hq` managed about 39 frames per second of the curl-noise example and dropped 40 %
-of the frames. The cook thread took about 0.4 ms more per frame while recording. So: `h264`
-for recording a busy show in real time, ProRes for calm pictures, smaller sizes or lower rates.
+The H.264 measurements used the `balanced` preset. During a show the encoder shares
+the CPU with the rest of the application. In a live test with the curl-noise example,
+`prores_422_hq` encoded about 39 frames per second and dropped 40 % of the frames.
+Recording added about 0.4 ms per frame to the cook thread. For complex scenes in real
+time, try `h264`. ProRes works best with simpler images, smaller frames or lower rates.
 
 ## Sound
 
-`audio` says where the file's sound comes from:
+The `audio` parameter selects the source for the soundtrack.
 
-- `auto` (default): the `audio` input while something is wired to it, else `all`. A project
-  without the input records as before.
-- `input`: the sound wired to the `audio` input. No `out.audio` is needed, so a chain records
-  without playing on the speakers. An `audio.file` wired only to `out.video` still plays on the
-  show clock. Nothing wired: the file has no sound, and the node warns.
-- `all`: what every `out.audio` plays, added up as the speakers get it. That is after each
-  node's room, `level`, `mute` and limiter. `audio.mute` silences the room only; the file keeps
-  the sound. A project without an `out.audio` records no sound track.
-- `off`: no sound.
+- `auto` (default) uses `input` if the `audio` input is connected and `all` otherwise.
+- `input` records the signal connected to `audio`. You can record without playing anything
+  through the speakers. An `audio.file` connected only to `out.video` still follows the
+  show clock. If nothing is connected, the node displays a warning and records silent video.
+- `all` mixes the output of every `out.audio` after each node's room effect, `level`,
+  `mute` and limiter. The global `audio.mute` command silences only the speakers.
+  If the project has no `out.audio` nodes, the recording has no audio track.
+- `off` omits the audio track.
 
-The chain on the `audio` input cooks while `audio` takes it (`auto` with a wire, `input`), also
-between recordings. A sound file on it keeps its place in time that way. With `all` or `off`
-the chain costs nothing.
+When the recorder uses its `audio` input, it continues to process audio between recordings
+so playback stays in sync. With `all` or `off`, it doesn't request audio from that input.
 
 For sound without a picture, `out.audio_file` writes a WAV file (see
 [Recording sound to a file](audio.md#recording-sound-to-a-file)).
@@ -84,18 +86,21 @@ For sound without a picture, `out.audio_file` writes a WAV file (see
 | `h264` (MP4) | AAC-LC, 320 kbit/s, stereo | every player opens it |
 | ProRes (MOV) | PCM, 24 bits, stereo, uncompressed | editing programs expect it beside ProRes |
 
-The sound is always two channels: a mono source is on both, a third channel and up are left
-out. Its rate is the rate of the first sound recorded, usually 48 000 Hz. Sound at another rate
-later in the take is left out, counted and warned about. AAC takes only the standard rates
-(44 100, 48 000 and others); at another rate an MP4 records no sound and the status says why,
-a MOV takes any rate.
+The recorder writes stereo. It duplicates mono across both channels and discards any
+channels beyond the first two. The first audio block sets the sample rate, usually
+48,000 Hz. The recorder skips and counts later blocks at other rates and displays a
+warning. AAC supports only standard sample rates, including 44,100 and 48,000 Hz. At an
+unsupported rate, MP4 omits the audio track and the status explains why. MOV accepts
+any rate.
 
-**Picture and sound stay together.** Each frame of sound goes into the file at its show time,
-counted from the same start as the pictures. Dropped frames cost no sound. A pause records
-neither. A jump back or more than a second ahead continues both without a gap. A jump forward
-of less than a second leaves the same time in both: the picture holds a frame, the sound gets
-silence (or the sound for the skipped time, for jumps up to half a second). An MP4's sound ends
-up to 21 ms after its last picture: AAC comes in blocks of 1024 samples.
+**Synchronisation.** Audio and video use the same show clock. Dropping video frames
+doesn't interrupt the audio. Pausing the clock pauses both.
+
+- After a jump backwards or more than one second forwards, recording continues without a gap.
+- For a forward jump of less than one second, the video holds the previous frame. Audio
+  fills the gap with silence or, for jumps up to half a second, the skipped audio.
+- MP4 audio can extend up to 21 ms beyond the final frame because AAC uses blocks of
+  1024 samples.
 
 `video_out.status` shows the sound under `audio`: `codec`, `rate`, `sources` (the `out.audio`
 nodes playing, or 1 for a wired `audio` input; 0 records no sound), `seconds`, and the samples
@@ -110,16 +115,19 @@ of silence put in or left out at jumps.
 - `cpu`: always on the CPU, with `threads` threads.
 - `gpu`: always on the graphics card. Without one, the recording fails and says why.
 
-The card has an encoding engine of its own, so the show's rendering hardly notices it. It keeps
-up where the CPU does not: the 2-hour music video of a synthwave stage at 2560 x 1440 and
-60 fps dropped 26 % of its frames on the CPU and none on the card. The status row says
-`GPU encoder` or `CPU encoder`. With `auto` on the CPU, hovering the row tells why the card was
-not used: no NVIDIA card, a driver older than 531, a size outside the card's limits, or every
-encoder session of the card in use (a GeForce card has a few).
+NVENC uses dedicated hardware, so encoding has little effect on rendering. In one test,
+a two-hour recording of a synthwave stage at 2560 x 1440 and 60 fps dropped 26 % of
+frames on the CPU and none on the GPU.
 
-Measured on an RTX 3090 at 80 % of its power limit (280 W), 300 frames of moving bands with noise at
-2560 x 1440, outside the show (`video_out.status` `encoder_fps` counts only the recording
-thread's own time, so for the card the rate the file got is the measure):
+The status row shows `GPU encoder` or `CPU encoder`. If `auto` uses the CPU, hover over
+the row to find out why. Possible causes include a missing NVIDIA card, a driver older
+than 531, an unsupported resolution or a lack of free encoder sessions. GeForce cards
+support only a few concurrent sessions.
+
+The following test used an RTX 3090 at 80 % of its power limit (280 W) and 300 frames of
+moving bands with noise at 2560 x 1440, with no show running. The GPU figures measure
+frames written per second because `encoder_fps` in `video_out.status` measures only the
+recording thread's own time.
 
 | `preset` | card: frames per second | card: file | CPU: frames per second | CPU: file |
 |---|---|---|---|---|
@@ -134,7 +142,7 @@ B-frames. Every preset keeps up there; they trade file size for detail.
 
 ### H.264 presets
 
-`preset` trades the H.264 encoder's speed against size and quality:
+For CPU encoding, `preset` controls the balance between speed, file size and quality.
 
 - `fast` (default): Baseline profile, constant quality 23, the encoder's quickest search. The
   files are no larger (often smaller) than balanced's; fine detail is a little softer.
@@ -158,12 +166,14 @@ two. With 8 a curl-noise recording dropped a third of its frames.
 
 ## When the encoder falls behind
 
-Recording never makes the show wait. Each frame is converted on the GPU and read back without
-waiting; a few frames queue up for the encoder. When the encoder is slower than the frames come,
-the queue fills and frames are **dropped**: the status and the node's warning count them, and in
-the file the frame before lasts longer instead, so the recording keeps time with the show. To
-drop fewer, use `h264` with `preset` fast for busy pictures, record at a lower `rate` or a
-smaller size (`size` fixed, `width` and `height`), or give the encoder more `threads`.
+If the encoder falls behind, the show continues. The GPU converts frames and transfers
+them to a short queue without blocking playback. When the queue fills, the recorder
+drops frames. The status row and node warning show how many. The previous frame stays
+on screen longer in the file to keep the recording in sync.
+
+For fewer drops, try `h264` with the `fast` preset, lower `rate` or reduce the resolution
+(set `size` to `fixed` and adjust `width` and `height`). For CPU encoding, increasing
+`threads` may also help.
 
 ## Rate, time and size
 
@@ -223,5 +233,6 @@ over black; ProRes 4444 keeps the alpha channel.
 
 ## Not yet
 
-There is no hardware encoder (NVENC) yet. A recording takes one sound: the `audio` input or the
-sum of every `out.audio`. To record both, mix them with `audio.mix` and wire that into the input.
+A recording can use either the `audio` input or the combined output of every `out.audio`
+node. To include both sources, mix their signals with `audio.mix` and connect the result
+to the recorder's `audio` input.

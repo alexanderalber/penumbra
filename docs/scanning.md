@@ -1,47 +1,61 @@
 # Scanning: projecting onto objects
 
-A camera films the projectors' structured light patterns; from those pictures penumbra learns
-which camera pixel each projector pixel lands on. That is enough to find objects standing in
-front of a wall, to give each projector a mask and a blend weight for them, and to draw content
-once, in the camera's picture, so it lands on every object the same way in every projector.
+Draw the content once in the camera image. If two projectors cover the same object, both
+should put the same part of the image on it. To align them, each projector displays a
+series of structured light patterns while the camera records the scene. The scan maps
+projector pixels to camera pixels. It also provides the measurements needed to mask
+individual objects and blend overlapping projections.
 
-A mostly flat object (a relief panel) needs no reference scan: `scan.relief` turns one scan
-per projector into height maps and light masks. Nor does a scene of flat faces with objects
-among them (boxes, a floor, a wall, a pumpkin on a crate): `scan.scene` finds every face and
-every object in one scan per projector, and rectifies any face of known aspect; `scan.regions`
-groups its faces into one region per crate front, side or lid and switches the floor off.
-Content delivered per face (a clip per crate front) gets a template per face from
-`scan.face_template` and lands on its face through `tex.face_content`.
+Choose a method based on the surface.
 
-Without a camera, corners and a mesh dragged by eye do the job on flat and gently curved
-surfaces: [Mapping without a camera](mapping-without-camera.md).
+- **Objects in front of a wall.** Scan the empty wall first. Put the objects in place,
+  scan again and use `scan.objects` to identify their outlines.
+- **A mostly flat relief panel.** `scan.relief` produces height maps and light masks
+  from one scan per projector.
+- **Flat faces mixed with other objects**, such as a pumpkin on a crate. `scan.scene`
+  detects faces and objects in one scan per projector. If you know a face's aspect ratio,
+  you can also get a front view of it. Use `scan.regions` to group faces into areas such
+  as the front, side and lid of each crate and leave the floor dark.
+- **A separate clip for each face.** Give the designer a template from `scan.face_template`.
+  Use `tex.face_content` to project the finished clip onto the corresponding face.
 
-Everything here is a command (see [Control](control.md)); the results are plain files in the
-project, read by `tex.image_file`. Nothing of it runs per frame: during the show what remains is a
-`tex.remap` lookup and a multiply per projector.
+For flat or gently curved surfaces, you can also
+[map without a camera](mapping-without-camera.md) by adjusting corners and a mesh by eye.
 
-Paths in the commands are relative to the project directory. The last section walks through
-the whole chain once, from an empty project to a relief lit by two projectors.
+Each step is available as a [command](control.md). Paths are relative to the project
+directory. The commands save the results as files that `tex.image_file` can read.
+During the show, applying the scan takes just a `tex.remap` lookup and a multiplication
+per projector. The final section shows how to light a relief with two projectors,
+starting with an empty project.
 
 ## The scan button: `tex.scan`
 
-The quickest way: one `tex.scan` node per projector. Its params name the `projector`
-(`out.projector`), the `camera` (`tex.video_in`), the `folder` scans go to (`scan`, the
-projector's scan is the folder named after its path inside, `scan/proj_a`) and, optionally, the
-`mapper` (`tex.mapper`) feeding the projector. Under *more*: `settle`, `level`, `second_level`
-(0, off: a second pass at that level, see "Two levels" below), `fill`, `coding` and `gamma` (see
-"Finer than a pixel" below), as for `scan.capture` below.
+Add one `tex.scan` node per projector. Set these parameters on each node.
 
-The **scan** button in its param panel scans the projectors of every `tex.scan` naming the same
-camera, one after another; then, if every one of them names its mapper, lines them up
-(`scan.align`, one undo step), and writes blend weights and smoothed maps into the scan folders
-(`scan.blend`). The show keeps running meanwhile: the projectors being scanned show the
-patterns, the others black, and everything else keeps cooking. While it runs, the param panel
-shows the step and a progress bar (the node a bar along its bottom edge) and **cancel** stops it
-before the next picture; the files of earlier scans stay. How it ended stays in the param
-panel; a failure shows on the node too, and goes to the log.
+- `projector` identifies the `out.projector` node.
+- `camera` identifies the `tex.video_in` node. Use the same camera for all projectors
+  you want to scan together.
+- `folder` sets the parent directory for the results. With the default `scan`, the scan
+  for `/proj_a` goes into `scan/proj_a`.
+- `mapper` optionally identifies the `tex.mapper` that feeds the projector. Set it on
+  every node if you want automatic alignment.
 
-The node's outputs are the scan, held until the next one replaces it:
+Under *more*, `settle`, `level`, `second_level`, `fill`, `coding` and `gamma` work as
+in `scan.capture` below. A nonzero `second_level` adds a second pass at that brightness
+(see "Two levels"). For `coding` and `gamma`, see "Finer than a pixel".
+
+Click **scan** on any of these nodes. The scan runs on each projector that shares the
+camera, one at a time. While one projector displays patterns, the others display black.
+The rest of the network keeps running. If all the nodes specify a mapper, `scan.align`
+aligns the projections in one undo step. `scan.blend` writes blend weights and smoothed
+maps to the scan folders.
+
+The parameter panel shows the current step and progress. A bar along the bottom of the
+node also shows progress. Click **cancel** to stop before the next image. Files from
+earlier scans remain available. The final status stays in the panel. Errors also appear
+on the node and in the log.
+
+Each node retains these outputs until a new scan replaces them.
 
 | output | what |
 |---|---|
@@ -49,45 +63,51 @@ The node's outputs are the scan, held until the next one replaces it:
 | `weight` | the blend weight (1 everywhere for a projector alone, or before a blend); multiply the projector's picture by it |
 | `scene` | the scene as the projector sees it, for drawing or tracing masks |
 
-They are read from the files in the scan folder, so a project opened later has them without
-scanning again, and they follow the files: a rerun of `scan.blend` with masks and
-`"into_scans": true` (see below) gives the nodes those weights. Nothing of it runs per frame.
+You can reopen the project without scanning again. The nodes read the files in the scan
+folders and pick up changes to them. For example, rerun `scan.blend` with masks and
+`"into_scans": true` to update the weights.
 
-The same as a command: `scan.run` (every `tex.scan`, or `{"nodes": [...]}`; `"wait": true`
-returns the report when done), `scan.status` and `scan.cancel`:
+From the control channel, use `scan.run` to scan all `tex.scan` nodes or pass
+`{"nodes": [...]}` to select a subset. Set `"wait": true` to receive a report when the scan finishes.
+Use `scan.status` to check progress and `scan.cancel` to stop.
 
     penumbra-cli ctl scan.run '{"nodes": ["/scan_a", "/scan_b"], "wait": true}'
 
-The steps after the scan (relief, objects) stay commands: their results (heights, masks) are
-files for `tex.image_file`, written by the sections below from the same scan folders.
+Use the commands below to extract heights and object masks from the same scan folders.
+Load their output files with `tex.image_file`.
 
 ## 1. Scan: `scan.capture`
 
-The room dark, the camera's exposure fixed (no auto exposure, no DRO / auto HDR) and not
-clipping white, nothing moving, the camera running as a `tex.video_in` node. Then
+Darken the room and keep the scene still. Connect the camera through `tex.video_in`.
+Disable auto exposure, DRO and auto HDR. Set a fixed exposure low enough to avoid clipping
+the whites. Then run the capture command.
 
     penumbra-cli ctl scan.capture '{"camera": "/cam", "projectors": ["/proj_a", "/proj_b"]}'
 
-scans one projector after the other (without `projectors`: every active `out.projector`). The
-projector being scanned shows the patterns, every other active projector black (also those not
-listed, whose light would fall on the scene); what they show is replaced on
-the output board, the network is not changed, and when the command ends (however it ends) they
-show their pictures again. The patterns are drawn in the projector's own pixels, past its
-colour correction (a projector dimmed by `projector.match` still shows full contrast). Each
-projector takes 54 pictures at 1920 x 1080, about a quarter of a second each: Gray-code
-stripes plus sines (see "Finer than a pixel" below). Plain Gray code (`"coding": "gray"`) takes
-2 + 2 (log2 width + log2 height) pictures, 46 at 1920 x 1080.
+The command scans one projector at a time. Omit `projectors` to scan every active
+`out.projector`. All other active projectors display black, even those outside the list,
+so their light doesn't interfere. Only the displayed output changes. The network stays
+intact and the projectors resume their previous output even if the command fails.
 
-A picture is taken once the pattern was presented, the camera's latency (measured below, plus a
-frame) and `settle` (s, 0.05) passed, the camera's picture changed from the one taken before
-(stripes finer than the camera resolves change nothing it sees: those once twice the latency
-passed), and two camera frames in a row agree
-(`verify`, on; at most `retries`, 3, frames may disagree before the picture is taken anyway,
-with a warning). The latency is measured on
-the way, from black to white and white to black, and reported as `latency_ms` (`rise`, `fall`):
-the time from the output window presenting a change to the first camera frame showing it. The
-coarsest stripes are checked: where the projector reaches, pattern and inverse must differ
-clearly, otherwise the pair is taken again once.
+The patterns use the projector's native pixels and bypass colour correction. A projector
+dimmed by `projector.match` still displays the patterns at full contrast. At 1920 x 1080,
+the default scan captures 54 images per projector at about a quarter of a second each.
+It combines Gray-code stripes with sine waves (see "Finer than a pixel"). Plain Gray code
+(`"coding": "gray"`) takes 2 + 2 (log2 width + log2 height) images, 46 at 1920 x 1080.
+
+**Timing.** During the scan, penumbra measures how long it takes for a change in the output
+window to appear in the first camera frame. The report lists both transitions under
+`latency_ms`, from black to white (`rise`) and white to black (`fall`).
+
+After displaying each pattern, penumbra waits for the measured latency plus one frame and
+a settling time (`settle`, 0.05 seconds by default). It checks that the image has changed
+since the last capture. Very fine stripes may be invisible to the camera. If the image
+doesn't change, capture can proceed once twice the measured latency has elapsed.
+
+With `verify` enabled (the default), two consecutive camera frames must agree.
+After `retries` disagreements (default 3), penumbra captures the image anyway and issues
+a warning. For the coarsest stripes, the pattern and its inverse should differ clearly
+where the projector illuminates the scene. If they don't, penumbra retries the pair once.
 
 The results go into `out` (default `scan/`), one folder per projector named by its path
 (`/proj_a` is `scan/proj_a/`):
@@ -192,49 +212,61 @@ writes them into `scan/a/decoded/`. That folder is a scan like the ones `scan.ca
 
 ## 2. Line projectors up: `scan.align`
 
-Projectors standing side by side (or one above the other) on one surface, each feeding from a
-`tex.mapper` of the same content:
+Use `scan.align` when several projectors cover one flat surface. Feed the same content
+into a separate `tex.mapper` for each projector. List the scans and their corresponding
+mappers in the same order.
 
     penumbra-cli ctl scan.align '{"scans": ["scan/proj_a", "scan/proj_b"], "mappers": ["/map_a", "/map_b"]}'
 
-fits per scan a homography from camera pixels to projector positions (robustly, outliers
-dropped; `error_px` says how well it fits), which gives each projector's frame in the camera's
-picture. The content is the rectangle, in the camera's axes, from the left edge of the leftmost
-frame to the right edge of the rightmost, between the lowest top edge and the highest bottom
-edge (for projectors one above the other, `layout` column, the same turned: top to bottom,
-between the innermost left and right edges). Each mapper gets its projector's share of it as
-`region` (its frame's left to right edge, the outer ones to the content's edge), the corners of that share as `corner_tl` ...
-`corner_bl` and `fit` stretch, all as one undo step. The content's `aspect` (camera pixels)
-is in the reply: content of that aspect fills it without distortion. Where the frames overlap,
-the mappers' soft edges blend.
+The command fits a homography for each projector. This transformation maps camera pixels
+to projector positions and locates each projector's frame in the camera image. The fit
+excludes outliers. Check `error_px` to see how closely it matches the measurements.
 
-The camera should look at the surface roughly square-on: the content is a rectangle in its
-picture. On a surface that is not flat the homography fits only roughly (a warning gives the
-median error); if the frames share no rectangle, the error lists each frame in the camera and
-its fit error. A camera turned by a quarter, upside down or mirrored is fine (`camera_turned` says
-which); projectors turned against each other are not. `apply: false`, or no `mappers`, only
-reports. A mesh warp on a mapper stays and moves the aligned picture (a warning says so).
+The content occupies a rectangle in the camera image, so aim the camera roughly square-on
+at the surface.
+
+- For side-by-side projectors, the rectangle spans the full width of the frames. Its top
+  is the lowest top edge and its bottom is the highest bottom edge.
+- For projectors stacked vertically, set `layout` to `column`. The rectangle spans the
+  full height between the innermost left and right edges.
+
+Each mapper gets the part of the rectangle its projector covers (`region`), the four
+corner positions (`corner_tl` through `corner_bl`) and `fit` set to `stretch`. You can
+undo these changes in one step. Match the content's aspect ratio to the reported `aspect`
+(in camera pixels) to avoid distortion. The mappers blend overlapping areas with soft edges.
+
+A curved surface only approximately fits a homography. A warning reports the median error.
+If the frames share no rectangle, the error lists each frame and its fit error.
+The camera image may be rotated by a quarter turn, upside down or mirrored (`camera_turned`
+reports the orientation). The projectors must share an orientation.
+
+Set `apply: false` or omit `mappers` to inspect the report without changing the network.
+Any existing mesh warp still affects the aligned image. The command warns you about it.
 
 ## 3. Objects: `scan.objects`
 
-Scan every projector twice: once of the empty scene (the wall alone, the **reference**), once
-with the objects in place (`scan.capture` with `"out": "wall"`, then with the default `scan`).
-Camera and projectors must not move in between.
+Run `scan.capture` twice for each projector. First scan the empty wall with `"out": "wall"`
+to create the **reference**. Then put the objects in place and scan again using the default
+`scan` folder. Keep the camera and projectors fixed between scans.
 
     penumbra-cli ctl scan.objects '{"projectors": [
         {"reference": "wall/proj_a", "scan": "scan/proj_a"},
         {"reference": "wall/proj_b", "scan": "scan/proj_b"}]}'
 
-Because the camera sits beside each projector's lens, a projector pixel landing on something
-nearer than the wall shows up somewhere else in the camera picture: the parallax. On the wall it
-moves by a few camera pixels of noise, on an object by tens to hundreds. Where it moves more
-than `threshold` (camera pixels, 25) is the objects' silhouette, cleaned up and with pieces
-smaller than `min_area` (projector pixels, 1/256 of the projector) dropped. Where the parallax
-jumps by more than `split` camera pixels per projector pixel (2), one object ends and another
-at another depth begins: the silhouette is cut there into parts, which then grow back over the
-cut. Pixels near the silhouette's edge (closer than `rim`, 25 projector pixels) that were only
-filled in by the decode (no measured pixel within `unmeasured`, 4 projector pixels) are dropped:
-that light would land on the wall behind, or on something too dark to decode.
+The camera and projector view the scene from different positions. When a projector pixel
+hits an object closer than the wall, its position in the camera image shifts. This is
+parallax. On the wall, noise causes shifts of a few pixels. On objects the shift can be
+tens or hundreds of pixels.
+
+- `threshold` sets the minimum shift for including a pixel in the silhouette (default 25
+  camera pixels). The command removes pieces smaller than `min_area`, by default 1/256
+  of the projector's pixel count.
+- `split` separates objects at different depths. Where parallax changes by more than
+  2 camera pixels per projector pixel by default, the command cuts the silhouette and
+  then extends each part back over the cut.
+- Near the edge (`rim`, 25 projector pixels), the command discards interpolated pixels
+  with no measurement within `unmeasured` (4 projector pixels). Otherwise the light
+  might hit the wall behind the object or a surface too dark to decode.
 
 Parts of different projectors that cover the same camera pixels, or that continue each other
 past a projector's frame edge, are one object. Objects are numbered by their height in the
@@ -257,23 +289,27 @@ one object at an angle to each other usually stay one part.
 
 ## 4. Relief: `scan.relief`
 
-For a mostly flat object, a relief panel filling most of each projector's frame, one scan per
-projector is enough; no scan of the empty scene is needed:
+If a mostly flat relief panel fills most of each projector's frame, scan it once per
+projector. You can leave the panel in place throughout.
 
     penumbra-cli ctl scan.relief '{"scans": ["scan/proj_a", "scan/proj_b"]}'
 
-Per projector a homography from projector to camera pixels is fitted robustly (reweighted,
-Cauchy) to the measured pixels: the panel's plane. Whatever stands out of the plane lands
-beside where the homography predicts, by its parallax, along the direction between camera and
-projector; that residual is the height, in camera pixels of parallax (not millimetres, and not
-quite the same scale everywhere: the parallax per millimetre grows towards the near side of the
-field). Before that the panel is cut out from the wall or floor around it, which would tilt the
-plane: where the residual (filled in from the nearest measured pixel, median filtered) jumps by
-more than `jump` (camera pixels per projector pixel, 4), one surface ends; the largest piece is
-the panel, and the plane is fitted again on it alone, twice. Pixels without a measurement
-(the camera is coarser than the projector, self-shadows) get their height from their
-neighbours, in the projector's own pixels. The plane takes up any tilt of the panel and also
-the broadest part of the relief itself: a panel that is one big dome comes out flatter.
+The height map measures parallax in **camera pixels**. The same physical height produces
+more parallax on the near side of the panel, so there is no single conversion factor to
+millimetres. A broad curve such as a dome can look flatter because the fitted plane
+accounts for some of the curve as well as the tilt of the panel.
+
+For each projector, the command fits a homography from projector to camera pixels using
+Cauchy reweighting. This predicts where each pixel would appear on a flat panel. A raised
+feature shifts the pixel along the direction between camera and projector. That shift
+is the height measurement.
+
+The wall or floor around the panel could tilt the fitted plane. To isolate the panel,
+the command fills gaps in the residuals from the nearest measurement and applies a median
+filter. A change greater than `jump` (4 camera pixels per projector pixel) marks a surface
+boundary. The largest piece is the panel. The command refits the plane twice using just
+that piece. Where shadows or limited camera resolution leave gaps in the measurements,
+heights come from neighbouring pixels in projector coordinates.
 
 The light mask is the panel with its holes filled, so unmeasured self-shadows inside stay lit.
 Pixels without a measurement are lit only inside the outline of the measured panel pixels:
@@ -341,23 +377,24 @@ at the same height in every projector.
 
 ## 5. Faces and objects: `scan.scene`
 
-A scene built of flat faces, such as boxes or crates on a floor in front of a wall, with
-objects among them that are not flat, needs no reference scan either:
+Use `scan.scene` for a mix of flat faces and curved objects, such as crates and a pumpkin
+on a floor in front of a wall. One scan per projector is enough.
 
     penumbra-cli ctl scan.scene '{"scans": ["scan/proj_a", "scan/proj_b"]}'
 
-A flat face maps its projector pixels to camera pixels by a homography of its own, so every
-face of the scene is one fit, and whatever is not flat fits none. Per projector the fits are
-found one after the other (RANSAC: hypotheses from four nearby measured pixels, the best
-refined over all pixels it explains within `tolerance`, camera pixels, 2), each fit's pixels
-are taken out and the search goes on among the rest, until the best fit left holds no face of
-`min_plane` (a share of the measured pixels, 0.002). A fit's pixels that do not touch are faces
-of their own: the tops of two crates standing side by side at one height are one fit and two
-faces (`group` in the reply tells which faces came from one fit). When that search ends, a
-second, rough one goes on among the rest with 2.5 times the tolerance: some faces decode
-noisier than others (a top seen at a grazing angle, a glossy lid, a surface lit by the light
-the walls next to it throw back), and their median error comes out at 1 to 2.5 pixels instead
-of 0.6.
+A homography describes how projector pixels on a plane map to camera pixels. Two crate
+lids at the same height may fit the same plane. If their pixels form separate patches,
+the command reports two faces. The `group` field shows which faces share a fit.
+
+For each projector, the command searches for planes with RANSAC. It proposes a fit from
+four nearby measured pixels and refines the best proposal using all pixels within
+`tolerance` (2 camera pixels). It removes the matching pixels and repeats the search
+until the best remaining fit contains no face large enough to meet `min_plane`
+(0.002 of all measured pixels).
+
+A second pass uses 2.5 times the tolerance on the remaining pixels. This helps with glossy
+lids, surfaces seen at a shallow angle and light reflected from nearby walls. Their median
+error can be 1 to 2.5 pixels compared with 0.6 on easier surfaces.
 
 A patch of a curved surface can be flat within the tolerance. Such a patch is dropped when a
 smooth bowl explains its error better than the decode's noise does (`bend` in the reply: the
@@ -524,15 +561,15 @@ landscape would, so the content after it can be built before the real scan exist
 
 ### 5.1 Regions: `scan.regions`
 
-The face search splits what a person sees as one surface: a Euro crate's front falls apart into
-its panels and the rib strips between them (the ribs stand a centimetre or two proud, a plane of
-their own), a slightly bulged panel into two fits with a ragged border between them, and every
-face's edge is as ragged as the decode there. Content that colours "each crate front" wants
-regions instead: one per part of the scene, with clean edges, and the floor left dark.
+A crate front may need a single video even though the scan detects several faces. On a
+Euro crate, the ribs protrude a centimetre or two and form a separate plane. A slightly
+bulging panel can also split into two faces with an uneven boundary. Group the faces
+into a **region** to give the whole front a clean outline and a single piece of content.
+Leave areas such as the floor out of the region to keep them dark.
 
-Which faces belong together the geometry cannot tell: two crates standing side by side or
-stacked have coplanar fronts, separated by a seam much like a rib groove. So the grouping is
-given, by pixels of the camera picture, and `scan.regions` does the rest:
+The scan alone can't reliably distinguish a groove between ribs from the seam between
+two crates whose fronts lie in the same plane. Specify a few pixels in the camera image
+to tell `scan.regions` which faces belong together.
 
     penumbra-cli ctl scan.regions '{"scene": "scene", "edit": [{"op": "merge",
         "at": [[300, 600], [280, 520], [160, 600]], "name": "left crate"}]}'
@@ -678,12 +715,16 @@ framed as the camera sees it.
 
 ## 6. Blend: `scan.blend`
 
-Where two projectors light the same spot it is twice as bright, and any misregistration
-doubles. `scan.blend` gives each projector a weight: where another projector also lands on the
-same camera pixel (inside its mask), the weight falls towards the projector's own frame edge,
-`d_self / (d_self + d_other)` with `d` the distance to the frame edge capped at `ramp`
-(projector pixels, 200); elsewhere 1; blurred by `blur` (3), 0 outside the mask. The weights
-of all projectors at one camera pixel add up to 1; the reply says how closely.
+Where two projectors illuminate the same spot, the image can look twice as bright.
+If the images don't line up, you may also see double edges. `scan.blend` assigns each
+projector a weight so that the weights at each camera pixel sum to 1. The report shows
+how closely the result meets that target.
+
+Inside a mask, a projector has weight 1 wherever it is the only one covering a pixel.
+Where two projectors overlap, the weight is `d_self / (d_self + d_other)`. Each `d` is
+the distance to that projector's frame edge, capped at `ramp` (200 projector pixels).
+This fades each image towards its own edge. The command smooths the weights with `blur`
+(default 3). The weight outside the mask is 0.
 
     penumbra-cli ctl scan.blend '{"scans": ["scan/proj_a", "scan/proj_b"],
         "masks": ["objects/labels_0.png", "objects/labels_1.png"]}'
@@ -729,7 +770,7 @@ above how far the projectors disagree; much larger only widens that halo.
 
 ## 7. The network
 
-Content is made once, in the camera's picture, and each projector takes its share:
+Create the content once in camera coordinates, then remap it for each projector.
 
 1. `tex.shapes` with the camera's size as `width` and `height`; a `tex.image_file` of
    `objects/objects_camera.png` beside it, then
@@ -761,9 +802,9 @@ and a black lift to each `out.projector`.
 
 ## 8. Content delivered per face
 
-A video designer often delivers one clip per surface: an MP4 or ProRes for the left crate's
-front, another for the lid. penumbra gives the designer a frame to paint in for each face, and
-puts the delivered clip back onto that face.
+If you have a separate MP4 or ProRes clip for each surface, such as a crate front and its
+lid, give the designer a template for each face. You can then project each finished clip
+onto the matching face.
 
 **The faces.** `scan.faces` lists the faces of a scene by the names the commands and the node
 take. A region of `scan.regions` goes by its name ("pumpkin crate, lid"), or by `region 3`
@@ -826,9 +867,9 @@ them, and the delivered clips stay as they are.
 
 ## A relief from scan to picture
 
-These steps light a relief with two projectors stacked one above the other, from an empty
-project to the picture on the object. They come in the order they are done at the object. Each
-is a command (see [Control](control.md)) or a button.
+This example starts with an empty project and lights a relief with two projectors, one
+above the other. Follow the steps in order at the installation. Each step uses either
+a [command](control.md) or a button.
 
 **0. A project.**
 

@@ -1,19 +1,19 @@
 # Points
 
-The `pts` nodes work on points on the GPU: particles, point clouds, trails, a plexus of lines,
-a flock. They are penumbra's counterpart to TouchDesigner's POPs. The example
-[particles](../examples/particles/README.md) shows the main recipe in one network: open it from
-**Examples** in the folder menu.
+Use `pts` nodes to create and update points on the GPU. You can draw particles, point
+clouds, trails or networks of lines, or simulate a flock. If you know TouchDesigner,
+these nodes correspond to POPs. To see a working network, open the
+[particles example](../examples/particles/README.md) under **Examples** in the folder menu.
 
 ## What a `pts` value is
 
-**Points with attributes.** A `pts` value is a list of points. Each point carries named
-attributes: `position` always, and `normal`, `color`, `scale`, `uv`, `velocity`, `age` and others
-where a node gives them. Every attribute is a buffer on the GPU with one value per point. A node
-that changes one attribute passes the others on untouched, so a long chain stays cheap.
+**Points with attributes.** A `pts` value is a list of points. Every point has a `position`.
+Nodes can add other attributes such as `normal`, `color`, `scale`, `uv`, `velocity` and `age`.
+Each attribute occupies a separate GPU buffer with one value per point. A node that
+changes one attribute can pass the other buffers through unchanged.
 
-**Names.** Attribute names are words. TouchDesigner's names work wherever you type an
-attribute name and mean the same attribute:
+**Names.** Wherever you enter an attribute name, you can use the corresponding
+TouchDesigner name. Both names refer to the same attribute.
 
 | penumbra | TouchDesigner | | penumbra | TouchDesigner |
 |---|---|---|---|---|
@@ -46,15 +46,16 @@ back from the GPU, a frame or two late.
 
 ## Points on screen
 
-Four nodes give a picture:
+To draw a sphere of 5,000 white dots, connect four nodes.
 
-1. `pts.generate`: `shape` `sphere`, `count` 5000.
-2. `geo.from_pts`, wired from it: a small disc that faces the camera at every point.
-3. `tex.render`, wired from `geo.from_pts` into `geo`. Set `background` to black.
-4. `view.camera` into `camera` of `tex.render`, `position` [0, -3, 0.5].
+1. Add `pts.generate`. Set `shape` to `sphere` and `count` to 5000.
+2. Connect it to `geo.from_pts`. This places a small disc facing the camera at each point.
+3. Connect `geo.from_pts` to the `geo` input of `tex.render`. Set `background` to black.
+4. Add `view.camera`, set `position` to [0, -3, 0.5] and connect it to the `camera` input
+   of `tex.render`.
 
-The viewer shows a ball of white dots. Click `geo.from_pts` instead: the viewer shows its points
-in 3D, without a camera.
+Select `tex.render` to see the sphere. Select `geo.from_pts` to inspect the points in 3D
+without using the render camera.
 
 `geo.from_pts` draws every point with `tex.render`, as any geometry: a material through
 `geo.assign_material` colours the dots, lights and shadows act on them, `geo.merge` puts them
@@ -121,25 +122,26 @@ What a TouchDesigner user trips over:
 
 ## Particles
 
-`pts.particles` makes points that are born, move, age and die. They are born on the points of
-its `source` input.
+Use `pts.particles` to emit particles from the points connected to its `source` input.
+For example, you can build a fountain by launching particles upwards from a small disc.
 
-1. `pts.generate`: `shape` `circle`, `fill` `inside`, `size` [0.3, 0.3, 0.3]: a small disc to
-   be born on.
-2. `pts.particles`, its `source` wired from the generator: `rate` 2000 (births a second),
-   `life` 1, `velocity` [0, 0, 4], `spread` 0.8, `gravity` [0, 0, -9.81].
-3. Draw them: `geo.from_pts` with `size` 0.015, `tex.render`, a `view.camera` at
-   [0, -6, 0.5].
+1. Add `pts.generate`. Set `shape` to `circle`, `fill` to `inside` and `size` to [0.3, 0.3, 0.3].
+2. Connect the generator to `source` on `pts.particles`. Set `rate` to 2000 particles
+   per second, `life` to 1, `velocity` to [0, 0, 4], `spread` to 0.8 and `gravity` to
+   [0, 0, -9.81].
+3. Draw the particles with `geo.from_pts` (`size` 0.015) and `tex.render`. Position the
+   `view.camera` at [0, -6, 0.5].
 
-A fountain rises and falls. `max` is the most particles at once (100 000 by default): births
-that do not fit are dropped. Each particle carries `id`, `age`, `life`, `velocity`, `force` and
-every attribute of the point it was born on. Particles stay in the order they were born, oldest
-first.
+You should see a fountain rise and fall. The `max` parameter limits the number of live
+particles to 100,000 by default. Once you reach the limit, no new particles appear until
+space becomes available. Each particle has `id`, `age`, `life`, `velocity` and `force`
+attributes and inherits the attributes of its source point. The list is ordered from
+oldest to youngest.
 
 ### A force in the loop
 
-Wire the particles into the forces, the last force into a `pts.null`, and the null back into
-the `previous` input of `pts.particles`:
+Connect `pts.particles` to the first force node. Connect the last force node to a `pts.null`,
+then connect the null back to the `previous` input of `pts.particles`.
 
 ```
 pts.generate -> pts.particles -> pts.noise -> pts.force -> pts.null --+
@@ -216,8 +218,8 @@ merge land on top of each other. Put all systems into one `pts.merge` (up to 64 
 
 ## Trails
 
-`pts.trail` puts a line behind every point through the places it had over the last frames:
-TouchDesigner's Trail POP with a Line MAT.
+Use `pts.trail` to draw a line through each point's recent positions. In TouchDesigner,
+the equivalent is a Trail POP with a Line MAT.
 
 ```
 pts.particles ... pts.null -> pts.trail -> pts.math -> geo.from_pts (mode lines)
@@ -343,29 +345,33 @@ each point takes a colour or a number from a picture, at its `uv` or its positio
 
 ## Time
 
-Particles, trails and `pts.feedback` take one step per frame, as long as the frame. While the
-show stands still they stand still. Stepped frame by frame (`cook.step`), the same steps give
-the same particles. `reset` starts them over, as do `node.reset` and the reset of a component
-they sit in. `warm_up` on `pts.particles` simulates that many seconds ahead at the start,
-without the loop's forces.
+Particles, trails and `pts.feedback` advance once per frame, using the frame duration as
+the time step. Pausing the show pauses them too. With `cook.step` you can reproduce the
+same particles by advancing through the same sequence of time steps.
+
+To start over, use `reset`, run `node.reset` or reset the enclosing component. Set
+`warm_up` on `pts.particles` to simulate a specified number of seconds before the first
+frame. The warm-up skips the forces in the feedback loop.
 
 ## Limits
 
-- **Drawing is the cost.** The programs over points are cheap: noise over a million points
-  takes about 0.2 ms a frame. A million sprites take about 2 ms, soft and added ones about
-  1.2 ms. Sprites of many pixels each are bound by fill rate: a million discs of about 16
-  pixels took 22 ms. All at 1920 x 1080 with 4x antialiasing, on an RTX 3090 at a 280 W power
-  limit. The show laptop's RTX 3060 mobile is presumably three to four times slower.
-- **Each node costs CPU time.** Every node in a chain takes some 0.05 to 1 ms of CPU time per
-  frame whatever the number of points: the [particles](../examples/particles/README.md) example, 25
-  nodes, takes 4 to 6 ms a frame on the desktop above, most of it CPU.
-- **A crowd slows the neighbour search.** `pts.proximity` and `pts.neighbor` look at no more than
-  `max_per_cell` points of each cube around a point; a million points in a small box still
-  take tens to hundreds of milliseconds a frame. The nodes lower the cap themselves for large counts, with a
-  warning.
-- **The first cook compiles.** A new node of a kind takes up to a few seconds to compile its
-  program the first time; until then it is pending, and the show runs on.
-- **Not built:** collisions with geometry (Ray POP), meshes made from points, sorting, caching
-  frames, groups. Lines have no round caps and no least width in pixels.
+- **Rendering.** On an RTX 3090 with a 280 W power limit at 1920 x 1080 and 4x
+  antialiasing, computing noise for a million points took about 0.2 ms per frame.
+  Drawing a million sprites took about 2 ms, or about 1.2 ms for soft sprites with
+  additive blending. Larger sprites can hit the GPU's fill-rate limit. A million
+  discs of about 16 pixels took 22 ms. The estimate for the show laptop's RTX 3060
+  mobile is three to four times as long.
+- **CPU time.** Each node costs about 0.05 to 1 ms of CPU time per frame regardless of
+  point count. On the same desktop, the 25-node [particles example](../examples/particles/README.md)
+  took 4 to 6 ms per frame, mostly on the CPU.
+- **Dense clusters.** `pts.proximity` and `pts.neighbor` examine at most `max_per_cell`
+  points in each neighbouring cube. Even with this limit, a million points in a small
+  box can take tens to hundreds of milliseconds per frame. At high point counts the
+  nodes reduce the limit automatically and display a warning.
+- **Compilation.** The first node of a given type can take a few seconds to compile its
+  GPU program. The node stays pending while the rest of the show runs.
+- **Missing features.** There is no support for collisions with geometry (Ray POP), building
+  meshes from points, sorting, frame caching or groups. Lines have no round caps or
+  minimum width in pixels.
 - **Tested on Windows with Direct3D 12 only.** The GPU programs use atomics, workgroup memory and
   indirect draws, which have not run on Metal (macOS) or Vulkan (Linux) yet.

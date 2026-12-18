@@ -1,26 +1,29 @@
 # Serial, UDP and TCP
 
-`chan.data_in` (Tab > chan > data_in) reads numbers and text from a serial port, UDP or TCP: an
-Arduino on a USB cable, a sensor on the network, another program. Each name becomes a channel to
-bind params to, and the last messages become a table. `out.data` (Tab > out > data)
-goes the other way: it sends channels and table rows. For OSC use `chan.osc_in` and
-`out.osc`; for DMX see [DMX](dmx.md).
+Use `chan.data_in` (Tab > chan > data_in) to read numbers and text from an Arduino
+connected by USB, a network sensor or another program. You can bind parameters to the
+numeric channels and inspect recent messages in a table. Use `out.data` (Tab > out > data)
+to send channels and table rows over the same transports. For OSC use `chan.osc_in`
+and `out.osc`. For lighting protocols see [DMX](dmx.md).
 
 ## Reading
 
-1. Add a `chan.data_in` and pick the `transport`:
-   - `udp`: datagrams sent to `port` (default 7000).
-   - `tcp_listen`: penumbra is the server on `port`; programs connect and send. Up to 16 clients at once.
-   - `tcp_connect`: penumbra connects to the server at `host` and `port`, and connects again when it drops.
-   - `serial`: the port in `serial` (`COM3`, `/dev/ttyACM0`) at `baud`, 8 data bits, no parity, 1 stop bit.
-     Empty takes the only port plugged in. `net.ports` lists them.
-2. Pick the `format`, see below. One message ends at `delimiter` (`\n` by default). For lines and JSON
-   a `\r` before the `\n` is ignored. Over UDP each datagram is one message, and lines in one datagram are
-   split at the delimiter too.
-3. Bind a param to a channel of the node.
+1. Add `chan.data_in` and choose a `transport`.
+   - `udp` receives datagrams on `port` (default 7000).
+   - `tcp_listen` accepts connections from up to 16 clients at once on `port`.
+   - `tcp_connect` connects to a server at `host` and `port` and reconnects if the
+     connection drops.
+   - `serial` opens the port specified by `serial` (for example `COM3` or `/dev/ttyACM0`)
+     at the selected `baud` rate with 8 data bits, no parity and 1 stop bit. If only one
+     port is available, you can leave the field empty. Run `net.ports` to list ports.
+2. Select a `format` from the options below. On a stream, `delimiter` marks the end
+   of a message (`\n` by default). For lines and JSON the parser ignores `\r` before
+   `\n`. UDP treats each datagram as a message but can also split it into lines at
+   the delimiter.
+3. Bind a parameter to one of the node's output channels.
 
-`udp` and `tcp_listen` take only programs on this machine until `lan` is on. Windows may then ask
-once whether penumbra may use the network.
+By default, `udp` and `tcp_listen` accept data only from the same computer. Enable
+`lan` to receive data from other computers. Windows may ask for network access.
 
 ## Formats
 
@@ -40,41 +43,50 @@ as its first row, then the last `rows` messages, the newest last.
 
 ## Sending
 
-`out.data` sends its `chans` input as one message and every row of its `table` input as one
-more, at most `rate` times a second. One send carries at most 1024 messages; the node warns about
-table rows beyond.
+`out.data` sends one message for its `chans` input and one for each row in `table`.
+The node sends up to `rate` batches per second. Each batch can contain up to 1024
+messages. The node warns if it has to omit rows.
 
-- **lines:** `0.5,1`, or `x:0.5,y:1` with `names` on; `separator` picks the comma. A table row is its cells joined.
-- **json:** `{"x":0.5,"y":1}`; a table row is an array, `["go",1]`.
-- **bytes:** each channel one byte, rounded and held to 0 to 255. A table row's number cells are bytes and
-  its other cells their text, so a row `AT`, `13`, `10` sends `AT\r\n`.
+- **lines.** Channels produce `0.5,1` or, with `names` on, `x:0.5,y:1`. Use `separator`
+  to change the separator between values or table cells.
+- **json.** Channels produce an object such as `{"x":0.5,"y":1}`. Each table row produces
+  an array such as `["go",1]`.
+- **bytes.** Each channel produces one byte, rounded and clamped to 0 through 255. Numeric
+  table cells produce bytes and other cells produce text. A row containing `AT`, `13`
+  and `10` sends `AT\r\n`.
 
-`send` at `changes` sends when a message changed. Over UDP everything goes again once a second, so a
-lost datagram does not leave a value wrong. Over TCP and serial nothing is resent: a client that
-connects, and a connection opened again, get the latest messages at once. `delimiter` ends each
-message on a stream; UDP sends each message as one datagram without it. `tcp_connect` connects to
-`host`; `tcp_listen` sends to every client connected.
+Set `send` to `changes` to transmit updates when a message changes. UDP also resends
+all messages once a second in case a datagram was lost. TCP and serial connections
+receive the latest messages when they open or reconnect, without periodic retransmission.
+
+On a stream, `delimiter` terminates each message. UDP sends one datagram per message
+without the delimiter. `tcp_connect` sends to `host` and `tcp_listen` sends to every
+connected client.
 
 ## One device both ways
 
-A `chan.data_in` and an `out.data` with the same serial port, or the same `tcp_connect` host and
-port, share one connection. A request the out node sends gets its answer in the in node. A serial
-port opens at the `baud` of the node that opened it first; the other node warns when its own `baud`
-differs. When the first node goes away or changes its `baud`, the port opens again at the `baud` of the
-oldest node left.
+If `chan.data_in` and `out.data` use the same serial port or the same `tcp_connect` host
+and port, they share one connection. For example, you can send a request through
+`out.data` and read the reply through `chan.data_in`.
+
+The node that first opens a serial port determines the baud rate. Other nodes warn
+if their `baud` settings differ. If the first node is removed or changes its `baud`
+setting, the port reopens at the rate set by the oldest remaining node.
 
 ## When something goes wrong
 
-- **A message that does not fit** (JSON that does not parse, longer than `max` bytes) is dropped
-  and counted; the node warns with the last reason.
-- **A peer that goes away** (a TCP server stopping, a USB cable pulled) leaves the channels at
-  their last values with a warning. penumbra tries again after 0.5 s, then waits twice as long each
-  time, up to 5 s. A serial port another program holds is tried the same way. A UDP or TCP port
-  another program listens on is tried again every second.
-- **A slow receiver:** a connection queues up to 1 MiB, a serial port about one second of bytes at its
-  `baud`. Messages beyond are dropped, and the node warns.
-- **Caps:** 1024 channels and 256 table columns per node, 1024 fields per message, 4096 characters
-  per text cell. Names beyond are left out and counted.
+- **Invalid messages.** The node counts and drops malformed JSON and messages longer
+  than `max` bytes. Its warning shows the most recent reason.
+- **Lost connection.** If the TCP server stops or you unplug a USB cable, the channels
+  retain their values and the node displays a warning. Retries start after 0.5 seconds.
+  The interval doubles until it reaches 5 seconds. The same applies if another program
+  has the serial port open. For a UDP or TCP listening port already in use, the node
+  retries every second.
+- **Slow receiver.** A connection can queue up to 1 MiB. A serial port can queue roughly
+  one second of data at its baud rate. The node drops excess messages and warns.
+- **Limits.** Each node supports up to 1024 channels and 256 table columns. Each message
+  can contain up to 1024 fields and each text cell up to 4096 characters. The node
+  counts omitted names.
 
 ## Commands
 

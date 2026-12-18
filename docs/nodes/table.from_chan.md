@@ -1,11 +1,12 @@
 ## What it is for
 
-Some nodes take a table that says where things are: `physics.bodies` places its bodies by one,
-`geo.instance` its copies. `table.from_chan` makes such a table from channels. An LFO, a sound
-level or a tracker can then move what the table places, on every frame.
+Use `table.from_chan` to control the positions of rigid bodies (`physics.bodies`)
+or copies of a model (`geo.instance`) with an LFO, an audio level or a tracker.
+The node converts the channels to a table on each frame.
 
-The node does no maths. Scale and shift the channels before it with `chan.math`, and give them
-the names the table needs with `chan.rename`: `tx`, `ty`, `tz` for a place in metres.
+The conversion preserves the numeric values. Use `chan.math` upstream to scale or offset
+them, then `chan.rename` to supply the column names the receiving node expects. For
+positions in metres, use `tx`, `ty` and `tz`.
 
 ## The three layouts
 
@@ -24,13 +25,15 @@ has gives a row of empty cells. `keep` names a column: rows with 0 there are lef
 
 ## Example
 
-A box that an LFO moves from side to side, as the one body of a driven group:
+To move a box from side to side with an LFO, create a driven group with one body.
 
-1. `chan.lfo` with `name` set to `tx`.
-2. `chan.constant` with `name0` set to `tz` and `value0` 0.5.
-3. `chan.merge` of the two.
-4. `table.from_chan`. Its table: `tx,tz` and one row such as `0.7071,0.5`.
-5. `physics.bodies` with `mode` set to `driven`, into a `physics.rigid_bodies`.
+1. Add `chan.lfo` and set `name` to `tx`.
+2. Add `chan.constant` and set `name0` to `tz` and `value0` to 0.5.
+3. Connect both nodes to `chan.merge`.
+4. Connect the merged channels to `table.from_chan`. The table has a header `tx,tz`
+   and one data row, for example `0.7071,0.5`.
+5. Connect the table to `physics.bodies`, set `mode` to `driven` and connect the group
+   to `physics.rigid_bodies`.
 
-The page of [physics.bodies](../reference/nodes.md#physicsbodies) has the same for the blobs of
-a tracker.
+The [physics.bodies guide](../reference/nodes.md#physicsbodies) shows how to use
+positions from a blob tracker in the same way.

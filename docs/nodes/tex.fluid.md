@@ -1,22 +1,24 @@
 ## How it works
 
-A 2D fluid after Stam's Stable Fluids, simulated on the GPU every show frame. Forces come in first
-(the `force` picture, the `splats` table, and `vorticity`, which brings back small swirls), then the
-velocity is carried along by itself, thickened by `viscosity` when that is above 0, and made free of
-divergence by `iterations` pressure steps. Last, the dye is carried along by the result.
+`tex.fluid` simulates a two-dimensional fluid on the GPU using Stam's Stable Fluids
+method. To make finer swirls, increase `size`, the width in pixels of the velocity grid.
+A finer grid costs more to simulate. Increase `width` and `height` to sharpen the dye
+image without changing the flow.
 
-The velocity lives on a coarse grid, `size` pixels wide; the dye has the output's size. So `size`
-sets how fine the swirls get and what it costs, while `width` and `height` set only how sharp the
-dye looks.
+Each show frame, the solver applies forces from the `force` image and the `splats` table.
+The `vorticity` setting restores small swirls. The flow then transports its own velocity.
+A positive `viscosity` smooths the velocity field. The solver uses `iterations` pressure
+steps to reduce divergence, then moves the dye through the resulting flow.
 
 ## Time and state
 
-Velocity, dye and pressure are kept from frame to frame. Steps follow the show clock: a paused show
-stands still, a frame a late show skipped becomes one longer step (at most 0.05 s, so a stall does
-not simulate the time in between), and time running backwards is one frame's step. A new `size` or
-output size carries the fluid over, resampled. With `persist` on, velocity and dye go into the state
-snapshots, so a restart carries on where it stopped; `reset`, `node.reset` or R start from a still
-fluid without dye.
+The simulation retains velocity, dye and pressure between frames. Pausing the show
+pauses the simulation. After a skipped frame, the next step covers more time, up to
+0.05 s. If the clock moves backwards, the simulation advances by one frame.
+
+Changing `size` or the output dimensions resamples the current simulation. Enable
+`persist` to save velocity and dye in state snapshots and resume after a restart.
+To return to still fluid with no dye, enable `reset`, run `node.reset` or press R.
 
 ## Typical networks
 

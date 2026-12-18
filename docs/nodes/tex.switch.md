@@ -1,9 +1,9 @@
 ## What it is for
 
-A switch decides which picture goes on. Wire chains into `in0`, `in1` and on (each one wired adds a free input below it), say the
-scenes of a show, the looks of a projection or a test pattern beside the real content, and
-`index` picks the one that comes out. Turn `index` by hand, or bind it to whatever should change
-the picture during the show: a key, an OSC or MIDI control, a timer.
+Use `tex.switch` to change scenes during a show or switch between a test pattern and
+the live projection. Connect the images to `in0`, `in1` and so on. Each connection adds
+a free input below it. Change `index` by hand or bind it to a key, timer, OSC message
+or MIDI control.
 
 ## Which input
 
@@ -25,16 +25,15 @@ on a timeline, with cuts and fades at set times, use `tex.sequence`.
 With `inactive: cook` (the default), every chain keeps running whether it is shown or not.
 Switching is instant and every input is up to date, but all of them cost GPU time.
 
-With `inactive: skip`, only the shown input's chain runs (both, while blending); the others stand
-still and cost nothing. That makes room for many heavy scenes. The price: switching to a skipped
-chain cooks it in that frame, so a slow chain makes one frame late and a video may need a moment
-to catch up. A feedback loop, cache or time machine in a skipped chain carries on from where it
-stopped, not from where it would be by now.
+With `inactive: skip`, only the visible chain runs, or both chains during a blend.
+This saves GPU time when a show includes several expensive scenes. Switching to a
+skipped chain can delay the first frame while the chain runs again. Video playback
+may take a moment to catch up. Feedback loops, caches and time machines resume where
+they stopped.
 
-The editor's thumbnails of a skipped chain refresh once a second. So the editor costs a skipped
-chain one frame a second, and that frame can come late when the chain is slow. For a show with
-nothing to spare, set the thumbnails to "when free" or "never" (right-click on empty canvas).
-Then a skipped chain costs nothing at all.
+The editor still refreshes thumbnails of skipped chains once a second. If that extra
+frame causes a visible pause, right-click the empty canvas and set thumbnails to
+"when free" or "never".
 
 ## Example
 

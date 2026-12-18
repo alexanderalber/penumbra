@@ -1,21 +1,20 @@
 ## What it is for
 
-Normally a picture flows one way, from left to right through the chain, and every frame starts
-from scratch. A feedback loop hands each frame's result back to the start of the chain, so the
-next frame builds on it. That is how trails, echoes, smears and patterns that grow by themselves
-come about: whatever the chain does to a frame (move it a little, dim it, shift its colour)
-happens again and again, and adds up.
+Use `tex.feedback` to make a trail, an echo or a pattern that evolves over time. The
+node feeds the previous frame back into the chain. For example, if the chain shifts the
+image a few pixels and dims it slightly, each successive copy moves farther and fades.
 
 ## Wiring it
 
-1. Put a `tex.feedback` at the start of the chain and wire the picture to start from into
-   `initial` (a black `tex.constant` is the usual choice).
-2. Build the chain from the feedback's output: what should happen to the last frame each time.
-3. Wire the end of the chain back into the feedback's `previous`. That wire is drawn dashed: it
-   carries the previous frame, so it may run backwards without making a cycle.
+1. Add `tex.feedback` and connect a starting image to `initial`. A black `tex.constant`
+   works well for most trails.
+2. Connect the feedback output to the nodes that should process the previous frame.
+3. Connect the last node in the chain to `previous` on `tex.feedback`. The editor draws
+   this wire as a dashed line. It carries the previous frame, so the current frame can
+   be computed without waiting for its own result.
 
-Until the end of the chain has made a first frame, and while `reset` is on, `initial` is passed
-on. R, the reset button or `node.reset` clear the loop the same way.
+The node outputs `initial` until the chain produces its first frame and whenever `reset`
+is on. Press R, click the reset button or run `node.reset` to clear the loop.
 
 ## Keeping it in check
 
@@ -30,16 +29,18 @@ restart carries on from where it stopped.
 
 ## Several runs per frame
 
-`repeat` runs the loop several times per frame. With `repeat` 3, every node between the feedback
-and the end wired into `previous` cooks three times, each run starting from the run before. A
-trail then grows three times as fast and looks as it does at 1. Nodes outside the loop cook
-once: what feeds the loop from outside, and what reads its result. Another feedback whose
-`previous` is wired straight from a node of the loop, and which feeds the loop, runs with it. A
-feedback that reads the loop through other nodes stays outside and cooks once. The clock stands
-still between runs. The loop costs its time three times. Details for simulations and shaders:
+Set `repeat` to 3 to run the loop three times per frame. Each pass starts with the
+previous pass's result. The show clock stays fixed between passes. A trail grows three
+times as fast as with `repeat` set to 1, and the loop does three times as much work.
+
+Input sources outside the loop and nodes that use the final result still run once per
+frame. A second feedback node participates in every pass if it both feeds the loop and
+receives a direct connection from a node in the loop at `previous`. If the connection
+passes through other nodes, the second feedback runs once per frame. See
 [A step of several nodes](../shaders.md#a-step-of-several-nodes).
 
 ## Example
 
-The `feedback` example project: text drawn over a loop that zooms, turns, dims and shifts the hue
-of the last frame a little, so the text leaves trails that drift outwards and change colour.
+In the `feedback` example, the loop zooms, rotates, dims and shifts the hue of the
+previous frame before adding fresh text. The letters leave trails that drift outwards
+and change colour.

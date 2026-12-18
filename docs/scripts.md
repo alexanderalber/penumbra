@@ -1,15 +1,18 @@
 # Scripts
 
-`script.python` runs a Python function each time the node cooks. Channels, tables and pictures
-go in; channels, a table, a picture and a mesh come out. It is meant for logic (counting, state
-machines, sorting a table, turning OSC into something useful) and for pictures and meshes that
-numpy computes well: a height field, a data plot, a mesh from a formula. Per-pixel effects are
-faster as `tex` nodes and [shaders](shaders.md).
+Use `script.python` to write a counter, implement a state machine, sort a table or
+interpret OSC messages. The node calls a Python function whenever it computes its
+outputs. Your function can read channels, tables and images and return channels,
+a table, an image and a mesh.
+
+NumPy works well for generating a height field, plotting data or calculating a mesh
+from a formula. For per-pixel image effects, `tex` nodes and [shaders](shaders.md)
+are usually faster.
 
 ## Python
 
-The node needs Python 3.12 or newer, installed separately; nothing else in penumbra does.
-penumbra looks for it in this order:
+Install Python 3.12 or newer if you plan to use script nodes. The rest of penumbra
+works without Python. On Windows, penumbra looks for an interpreter in this order.
 
 1. `PENUMBRA_PYTHON`: a Python directory, or a file in one.
 2. The Python you chose in penumbra, if you chose one (see below).
@@ -17,24 +20,26 @@ penumbra looks for it in this order:
 4. The newest Python in the installer's default places (`%LOCALAPPDATA%\Programs\Python\Python3*`,
    `%ProgramFiles%\Python3*`).
 
-Python loads only when the first script node cooks. Without a usable Python the node shows an
-error saying what is missing; the rest of the app runs. `script.info` on the control channel
-says which Python was found, or why none.
+penumbra loads Python the first time a script runs. If it can't find a suitable
+interpreter, the script node displays an error while the rest of the app keeps running.
+Run `script.info` on the control channel to see which interpreter penumbra found or
+why the search failed.
 
-When penumbra finds no Python although one is installed, name it yourself. The node's
-parameters then show a **choose Python ...** button under the error. Pick `python.exe` in the
-Python's folder. On macOS and Linux pick the Python's `libpython3.XY.dylib` or `libpython3.XY.so`,
-or its `python3`. The script nodes run at once. penumbra keeps the choice for every project, in
-`python.json` in its data folder (`%LOCALAPPDATA%\penumbra`).
+If Python is installed but the search fails, click **choose Python ...** below the error
+in the node's parameter panel. On Windows, select `python.exe`. On macOS or Linux, select
+`python3` or the corresponding `libpython3.XY.dylib` or `libpython3.XY.so`.
+The script nodes can then run immediately. penumbra saves the choice for all projects
+in `python.json` in its data folder (`%LOCALAPPDATA%\penumbra` on Windows).
 
-On the control channel the same is `script.choose path=<file or folder>`. Without `path` it
-drops the choice and penumbra searches again. A choice made after a script has run takes
-effect at the next start: penumbra cannot change the Python it has loaded.
+You can also run `script.choose path=<file or folder>`. Omit `path` to clear the
+selection and repeat the search. If a script has already run, restart penumbra to
+switch interpreters. It can't replace a running interpreter.
 
 ## A script
 
-The script is the node's `code` param, or a `.py` file in the project named by `file` (which
-then takes precedence and reloads when saved). It defines `cook(cx)`:
+Enter the script in `code` or set `file` to a `.py` file in the project. A file takes
+precedence over `code` and reloads whenever you save it. Define a function called
+`cook(cx)`. This example multiplies the current input value by an adjustable gain.
 
 ```python
 PARAMS = {"gain": (1.0, 0.0, 2.0)}
@@ -57,16 +62,15 @@ What `cx` holds:
 | `cx.table.append([...])` | a row on the `table` output; cells become strings, `None` empty |
 | `cx.warn(text)` | a warning on the node |
 
-Pictures and meshes are below.
-
-Module globals keep their values between calls, so a script can count or remember; they start
-over when the script reloads. The script's folder (the project's, for `code`) is on
-`sys.path`, so it can import modules beside it. `print` goes to the app's log.
+Module globals retain their values between calls until the script reloads. For example,
+you can store a counter in a global variable. penumbra adds the script's folder to
+`sys.path` so you can import neighbouring modules. For inline `code` it uses the project
+folder. Output from `print` goes to the application log.
 
 ## Params
 
-`PARAMS` declares params that appear in the panel under "from the script", set, bound, saved
-and undone like any other:
+Declare parameters in `PARAMS` to show them under "from the script" in the panel.
+You can set, bind, save and undo changes to them like any other parameter.
 
 ```python
 PARAMS = {
@@ -81,15 +85,14 @@ PARAMS = {
 
 ## Pictures and meshes
 
-Pictures and meshes are numpy arrays. numpy must be installed in the Python penumbra uses
-(`script.info` names it): `python -m pip install numpy` with that Python. Without numpy, a
-script that uses them shows an error that says so; scripts without arrays still run.
+Images and meshes use NumPy arrays. Run `script.info` to identify the interpreter
+penumbra uses, then install NumPy with that interpreter using `python -m pip install numpy`.
+If NumPy is missing, scripts that use arrays display an error. Other scripts still run.
 
-**Out.** `cx.picture = array` puts a picture on the `picture` output. `cx.mesh = dict(...)` puts
-a mesh on the `mesh` output. Both outputs keep the last picture or mesh until the script sets
-another, so a script may update them only now and then. While nothing reads an output, the
-array the script sets for it is ignored: not checked, not turned into a picture or mesh. The
-script itself still runs.
+**Outputs.** Assign an array to `cx.picture` for the `picture` output or a dictionary
+to `cx.mesh` for the `mesh` output. Each output retains its last result until you
+replace it, so you can update them less often than once per frame. If nothing reads an
+output, penumbra skips validation and conversion for that output. The script still runs.
 
 | | |
 |---|---|
@@ -99,24 +102,29 @@ script itself still runs.
 | `cx.mesh["normals"]` | optional, shape `(n, 3)`. Without it, vertices shared by several triangles get the average of their normals (smooth), others the triangle's own (flat) |
 | `cx.mesh["uvs"]` | optional, shape `(n, 2)`: texture coordinates, 0 to 1, origin at the top left |
 
-**In.** A picture wired to `tex0` or `tex1` arrives as `cx.pictures[0]` or `cx.pictures[1]`: a
-float32 array of shape `(height, width, 4)`, RGBA. The array is read-only; `p.copy()` gives one
-to change and put out again. The node reads a picture back from the GPU when the node before it
-made a new one. For 512 by 512 pixels that adds about 4 milliseconds per new picture, most of it
-waiting for the GPU to draw it. An unchanged picture costs nothing. Inputs are limited to 2048
-by 2048 pixels: shrink a larger picture with `tex.resolution` or `tex.fit` first.
+**Inputs.** Images connected to `tex0` and `tex1` appear in `cx.pictures[0]` and
+`cx.pictures[1]` as read-only RGBA arrays of type `float32` and shape `(height, width, 4)`.
+Use `p.copy()` if you want to modify an input image `p` and return it.
 
-**Colour.** The node's `values` param says what the numbers mean. With `color` (the default),
-`uint8` is sRGB like a PNG, floats are linear light, and alpha is straight (not multiplied in).
-Pictures in come as linear floats with straight alpha; where alpha is 0, their colour is 0.
-With `data`, every number is taken as stored, for maps such as heights, positions or masks, and
-colour where alpha is 0 stays.
+The node reads each new image back from the GPU. At 512 by 512 pixels this adds about
+4 milliseconds per image, mostly waiting for the GPU. Unchanged images need no
+readback. Inputs are limited to 2048 by 2048 pixels. Resize larger images first with
+`tex.resolution` or `tex.fit`.
 
-**Limits.** A picture out has at most 8192 pixels on a side and 8.4 million pixels (4K UHD
-fits). A mesh has at most 1 048 576 vertices and 2 097 152 triangles. A wrong shape or type, a
-NaN position or an index past the last vertex is an error on the node.
+**Colour.** The `values` parameter controls how penumbra interprets image data.
 
-A picture of rings and a wavy sheet:
+- `color` (default) interprets `uint8` as sRGB, like a PNG, and floats as linear light.
+  Both use straight alpha. Inputs arrive as linear floats with straight alpha.
+  Fully transparent pixels have zero colour values.
+- `data` preserves the stored numbers, including colour values where alpha is 0.
+  Use this for height maps, positions and masks.
+
+**Limits.** Output images can be up to 8192 pixels on either side and 8.4 million
+pixels in total, enough for 4K UHD. Meshes can contain up to 1,048,576 vertices and
+2,097,152 triangles. The node reports invalid shapes or types, NaN positions and
+indices beyond the last vertex.
+
+This example generates an image of concentric rings and a mesh shaped like a wavy sheet.
 
 ```python
 import numpy as np
@@ -141,20 +149,26 @@ both.
 
 ## When it runs
 
-The `cook` param decides: `on change` runs the script when an input or a param changes,
-`every frame` runs it every frame, `auto` (the default) runs it every frame if the code
-mentions `time` or `frame` anywhere (also `import time`) and on change otherwise. A script that
-cooks on change sees `cx.time` as `None`.
+Use `cook` to choose when to run the script.
+
+- `on change` runs the script when an input or parameter changes. In this mode
+  `cx.time` is `None`.
+- `every frame` runs the script on every frame.
+- `auto` (default) runs the script every frame if the code mentions `time` or `frame`,
+  even in `import time`. Otherwise it runs only on changes.
 
 ## Errors and limits
 
-An error shows on the node, naming the script's line. A version that fails to load leaves the
-last good one running. A call that runs longer than `timeout` (100 ms by default) is stopped,
-and the node with it, until the code or the timeout changes.
+The node reports errors with the line number in the script. If a new version fails
+to load, the last working version continues to run. When a call exceeds `timeout`
+(100 ms by default), penumbra tries to interrupt it and stops running the node until
+you change the code or the timeout.
 
-There is no sandbox: a script can do anything Python can, including taking the app down
-(`os._exit`, a crash in a C extension). A script stuck in C code or in `time.sleep` cannot be
-stopped and holds up every other script until it returns. All scripts share one Python thread;
-a call costs a few hundredths of a millisecond plus the script itself. A 512 by 512 picture
-or a mesh of 10 000 vertices adds about 2 milliseconds per call.
+Scripts run without a sandbox and have full access to Python. A call to `os._exit`
+or a crash in a C extension can terminate penumbra. All scripts share one Python
+thread. If a script blocks in C code or `time.sleep`, penumbra can't interrupt it.
+Other scripts must wait for the call to return.
+
+Each call adds a few hundredths of a millisecond to the script's own running time.
+A 512 by 512 image or a mesh with 10,000 vertices adds about 2 milliseconds per call.
 

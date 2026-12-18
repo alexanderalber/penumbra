@@ -1,11 +1,9 @@
 ## What it is for
 
-`tex.scatter` writes points into a picture. Each texel of the `positions` input is one point.
-The point adds 1 into the pixel at its x and y. Many points on one pixel add up. A shader cannot
-do this: it writes only its own pixel.
-
-Typical uses: particles or agents that leave a trail, grains that pile up, a count of where
-things are.
+Use `tex.scatter` to count how many points fall on each pixel, draw particle trails
+or accumulate grains in a pile. Each texel in `positions` specifies one point. By
+default, that point adds 1 to the output pixel at its coordinates. If five points
+land on the same pixel, the result there is 5.
 
 ## Positions
 
@@ -16,9 +14,9 @@ Red is x, green is y. Blue and alpha are free for the simulation's own state.
   reads the same pixel.
 - **`units` `share`:** 0 to 1 across and 0 to 1 down, for positions that do not depend on the size.
 
-Make the positions with a `tex.shader` with `format` 32f. Then a position keeps fractions of a
-pixel on any picture size. In half floats, positions above 1024 round to half pixels and above
-2048 to whole ones.
+Generate positions with `tex.shader` and set `format` to 32f to preserve subpixel
+precision. Half-precision floats lose fractional pixel precision at large coordinates.
+From 1024 to 2048 the spacing is one pixel, and from 2048 to 4096 it is two pixels.
 
 ## Values
 

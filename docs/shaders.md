@@ -1,20 +1,24 @@
 # Shaders
 
-`tex.shader` runs a WGSL fragment shader from a file in the project directory. Save the file
-and the node reloads it; a version that does not compile leaves the last good one running, with
-the compiler's message on the node. Compiling happens off the show's thread, so saving a shader
-during a show costs no frames.
+`tex.shader` runs a WGSL shader from a file in the project directory. When you save
+the file, penumbra recompiles it on a separate thread so the show can continue. If
+compilation fails, the last working version keeps running and the node displays the
+compiler's message.
 
-A shader that has never compiled has no picture. A node that reads it may still draw, without
-it, so the end of the chain can look plausible. Look for the error itself, not at the picture. A missing file, a header
-line that does not parse, a param named like one of the node's own and a compiler error all
-fail the node the same way. The error is written to the log once, with the node's path, and
-`node.list {"problems": true}` lists every node in error with its message, inside components
-too. Neither needs to know which node failed.
+If the shader has never compiled, the node produces no image. Downstream nodes may
+still produce a plausible result without that input. Check the node for errors even
+if the final image looks right.
+
+A missing file, an invalid header, a parameter name that conflicts with a built-in
+parameter or a compiler error can all prevent the shader from loading. The log records
+the error once with the node's path. Run `node.list {"problems": true}` to list affected
+nodes and their messages, including nodes inside components.
 
 ## A first shader
 
-Rings over the input, `rings.wgsl`:
+Save this shader as `rings.wgsl` in your project directory. Set `file` on `tex.shader` to
+`rings.wgsl` and connect an image to `in0`. You should see rings moving outwards across
+the image.
 
 ```wgsl
 // Rings over the input, moving outwards. Edit and save: the node reloads.
@@ -29,21 +33,24 @@ fn main(v: PnVertex) -> @location(0) vec4f {
 }
 ```
 
-The entry point is a fragment function called `main` taking a `PnVertex`. It returns linear,
-premultiplied RGBA; values above 1 are kept. A `main` that is a compute function instead writes
-its pixels anywhere (see [Compute shaders](#compute-shaders)).
+The fragment entry point `main` takes a `PnVertex` and returns linear RGBA with
+premultiplied alpha. Values above 1 are preserved. To write to arbitrary pixels, use
+a compute function for `main` (see [Compute shaders](#compute-shaders)).
 
 ## Params
 
-Comment lines starting with `// @param` declare params. They appear in the node's param panel
-under "from the shader", and are set, bound to channels, saved and undone like any other.
-Some names are taken, and a shader that declares one does not load:
+Declare a parameter with a comment starting with `// @param`. It appears under "from
+the shader" in the parameter panel. You can edit it, bind it to a channel, save it and
+undo changes just as you would for a built-in parameter.
 
-- **The node's own params:** `file`, `resolution`, `width`, `height`, `keep_size`,
-  `iterations`, `format`, `bypass`. Call a line width `line`, not `width`. The error lists them.
-- **WGSL's reserved words**, since every param becomes a field `params.<name>`: `active`,
-  `type`, `target`, `static`, `super`... and keywords such as `loop` or `default`. The error says
-  which word it is.
+Two kinds of name conflict prevent the shader from loading.
+
+- **Built-in parameters.** The node already uses `file`, `resolution`, `width`, `height`,
+  `keep_size`, `iterations`, `format` and `bypass`. For example, use `line` for a line
+  width to avoid a conflict with `width`. The error message lists the built-in names.
+- **Reserved words and keywords in WGSL.** Each parameter becomes a field named
+  `params.<name>`, so names such as `active`, `type`, `target`, `static`, `super`, `loop`
+  and `default` are invalid. The error message identifies the offending word.
 
 Other `// @word` comments are ordinary comments (`// @todo`, `// @@LAB@@`). A word close to a
 header refuses the shader, since the param it meant to declare would be missing: `// @parm`,
@@ -148,9 +155,10 @@ hash its result again: `pn_hash(h ^ vec3u(7u))`.
 
 ## A program over points (`pts.shader`)
 
-`pts.shader` runs a WGSL program once per point of a `pts` input, TouchDesigner's GLSL POP. It
-reloads when saved and keeps the last good version running, as `tex.shader` does. This file
-lifts a grid into a wave, `wave.wgsl`:
+Use `pts.shader` to run WGSL code once per point in a `pts` input. This corresponds to
+TouchDesigner's GLSL POP. Like `tex.shader`, the node reloads the file when you save it
+and keeps the last working version if compilation fails. The following shader,
+`wave.wgsl`, displaces the points of a grid to form a wave.
 
 ```wgsl
 // @write position
@@ -240,15 +248,16 @@ The node's `resolution` param: `input` takes the size of `in0` (`width` and `hei
 
 ## Several steps per frame
 
-A simulation written as a shader (reaction-diffusion, waves, cellular automata) often needs
-several steps per frame. Set the node's `iterations` (under "more"; TouchDesigner calls it
-Passes) to the number of steps. The shader then runs that many times in one cook:
+Simulations such as reaction-diffusion, waves and cellular automata often need several
+steps per frame. Set `iterations` under "more" to the number of steps. This corresponds
+to Passes in TouchDesigner.
 
-- The first pass reads `in0` as wired. Every later pass reads the pass before as `in0`.
-- A shader with several outputs feeds each into the input of its number: `out1` of a pass is
-  `in1` of the next, and so on (see [Several outputs](#several-outputs)).
-- The other inputs, the params and `pn_time` are the same for all passes.
-- The node's output is the last pass.
+- The first pass reads the connected image on `in0`. Each subsequent pass uses the
+  previous pass's output as `in0`.
+- If the shader has [several outputs](#several-outputs), each output feeds the input
+  with the same number on the next pass. For example, `out1` feeds `in1`.
+- Other inputs, parameter values and `pn_time` stay constant across passes.
+- The node outputs the result of the last pass.
 - `pn.iteration` is the pass's number, from 0. `pn.iterations` is the count. Schemes that
   alternate between passes, such as red-black relaxation, read them.
 
@@ -276,8 +285,9 @@ the size from `textureDimensions(in0)` in each pass.
 
 ## Several outputs
 
-A shader can write up to 4 pictures in one pass, TouchDesigner's GLSL TOP "# of Color Buffers".
-Return a struct with a member per picture:
+To write several images in a single pass, return a struct with a field for each image.
+You can write up to four images in `8` or `16f` format, or two in `32f`.
+This corresponds to "# of Color Buffers" on TouchDesigner's GLSL TOP.
 
 ```wgsl
 struct Out { @location(0) colour: vec4f, @location(1) depth: vec4f }
@@ -306,14 +316,16 @@ pass hands both fields to the next.
 
 ## Compute shaders
 
-A fragment shader computes each pixel where it lands. A compute shader writes pixels where it
-chooses: points splatted from a picture of positions, a histogram's bars, a pattern grown
-from seeds. TouchDesigner's GLSL TOP calls this mode "Compute Shader". The node runs a file as
-a compute shader when its `main` is a compute function; there is no param for it. Save a
-fragment `main` over it, and the node runs that as before.
+A fragment shader returns a colour for the current pixel. A compute shader can calculate
+where to write each result. This lets you plot points from a texture of positions, draw a
+histogram or grow a pattern from seeds.
 
-This file draws a white dot for every texel of `in0`, which holds positions in pixels (a
-picture from `tex.from_pts`, say), `dots.wgsl`:
+The node selects the mode from the declaration of `main`. Save a file with a compute entry
+point to run it in compute mode. Change `main` back to a fragment function to switch back.
+In TouchDesigner's GLSL TOP the corresponding mode is "Compute Shader".
+
+In `dots.wgsl`, each texel of `in0` holds a position in pixels. You can supply these
+positions with `tex.from_pts`. The shader draws a white dot at each position.
 
 ```wgsl
 // @dispatch in0
@@ -362,12 +374,13 @@ fn main(@builtin(global_invocation_id) id: vec3u) {
 
 ## A step of several nodes
 
-`iterations` repeats one shader. A step that needs several nodes (agents that move, a
-`tex.scatter` that draws them, a shader that spreads the trail) repeats with the `repeat` param
-of the loop's `tex.feedback`. With `repeat` 4, every node on the loop through that feedback
-cooks 4 times per frame, and each run reads the run before through the feedback.
+Use `iterations` to repeat a single shader. To repeat a sequence of nodes, set `repeat`
+on the loop's `tex.feedback`. For example, one node might move agents, a `tex.scatter`
+might draw them and a shader might spread their trails.
 
-Which nodes are on the loop:
+With `repeat` set to 4, every node in the loop runs four times per frame. Each pass reads
+the result of the previous pass through the feedback node. These rules determine which
+nodes repeat.
 
 - Every node on a path from the feedback to the node wired into its `previous`. A path follows
   wires, bindings and the node a `tex.select` names. It does not pass through another `previous`
@@ -403,15 +416,15 @@ without copies.
 
 ## Precision: 8, 16f or 32f
 
-Every picture between nodes is RGBA in half floats (`16f`) by default: about 3 decimal
-digits. Between 1 and 2 the values lie 1/1024 apart. A simulation that keeps its state in a
-picture loses every change smaller than that. A wave equation then slowly loses its energy, and a temperature
-resting near 1 stops cooling.
+By default, nodes exchange RGBA images with 16-bit floating-point channels (`16f`).
+That gives about three decimal digits of precision. Between 1 and 2, adjacent values
+are 1/1024 apart. Small changes to a simulation's state can round away at each step.
+For example, waves may gradually lose energy or a temperature near 1 may stop falling.
 
-**`format` 32f.** Set the node's `format` (under "more"; TouchDesigner calls it Pixel Format)
-to `32f` on the node that writes the state. Its output is then 32-bit floats: about 7 decimal
-digits. With `iterations` above 1, every pass is 32f. A `tex.feedback` passes the 32f picture
-on unchanged, and its state file keeps the 32-bit values.
+**Higher precision.** On the node that writes the simulation state, set `format` under
+"more" to `32f`. This corresponds to Pixel Format in TouchDesigner. Each channel now has
+about seven decimal digits of precision. If `iterations` exceeds 1, all passes use `32f`.
+`tex.feedback` preserves the 32-bit values both in memory and in its state file.
 
 - **Cost:** twice the memory, 16 bytes a pixel. Each pass writes twice the bytes, which matters
   for large pictures and many passes.
@@ -448,10 +461,12 @@ as it is. A switch's crossfade between two inputs is 16f. Renders, simulations, 
 
 ## Material shaders
 
-`mat.shader` is a material whose look comes from a WGSL file, TouchDesigner's GLSL MAT. Put it
-on geometry with `geo.assign_material`, as any `mat` node. It reloads when saved and keeps the
-last good version running, as `tex.shader` does. This file raises a sphere's surface with noise
-and colours it by height, `bumps.wgsl`:
+Use `mat.shader` to define a material in WGSL. Like TouchDesigner's GLSL MAT, it controls
+the appearance of geometry. Apply it with `geo.assign_material` as you would any other
+`mat` node. As with `tex.shader`,
+saving the file reloads the shader. If compilation fails, the last working version stays
+in use. The example `bumps.wgsl` displaces a sphere's surface with noise and colours it
+by height.
 
 ```wgsl
 // @param height float = 0.15 0..1
@@ -522,8 +537,7 @@ file.
 
 ## From Shadertoy and GLSL
 
-A Shadertoy shader ports line by line. Shadertoy's template for a new shader, and the same in
-penumbra:
+Compare Shadertoy's default GLSL template with the equivalent WGSL shader in penumbra.
 
 ```glsl
 void mainImage(out vec4 fragColor, in vec2 fragCoord) {

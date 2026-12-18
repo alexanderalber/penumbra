@@ -1,61 +1,66 @@
 # Looking around in 3D
 
-When the viewer shows geometry or a `tex.render`, you can look at the scene with a camera of the
-viewer's own: the **free view**. It changes no output and is not in the undo history.
+Use **free view** to inspect geometry or a `tex.render` scene from any angle without changing
+the output. The viewer has its own camera. Moving it leaves the undo history untouched.
 
 ## The viewer's modes
 
-A geometry node always shows the free view. It starts framed as the node's thumbnail.
+Geometry nodes always open in free view, with the same framing as the thumbnail.
 
-A `tex.render` gets a line of buttons under the viewer's header:
+For `tex.render`, choose a mode below the viewer's header.
 
-- **picture**: the render's own output (the default).
-- **free**: the scene from the viewer's camera. The render's camera is drawn into it in silver.
-  Projector lights are drawn as yellow frusta, spot lights as cones, point lights as small stars
-  and directional lights as arrows. The free view starts where the render's camera is.
-  **take view** moves the render's camera to where the free view looks from: position,
-  target, roll and field of view (an orthographic camera's `size` instead), as one undo step.
-- **steer**: the render's own output again, but navigating moves its camera. Each movement is
-  one undo step: a drag, a turn of the wheel, or a push of the 3D mouse until the cap rests.
+- **picture** shows the rendered output. This is the default.
+- **free** lets you explore the scene from the viewer's camera. It starts at the same
+  position as the render camera. The viewer shows the render camera in silver, projector
+  lights as yellow frusta, spotlights as cones, point lights as small stars and directional
+  lights as arrows.
+- **steer** lets you move the render camera while watching the output. Each drag, turn of
+  the mouse wheel or continuous push on the 3D mouse counts as one undo step.
 
-The camera that moves is the `view.camera` wired into the render's `camera` input; a render
-needs one, and without it the render, steering and `render.frame` say so. A calibrated camera (one whose `calibration`
-param holds a `calib.solve` result) cannot be steered, because that would replace the
-calibration. The numbers in the param panel stay the precise way to place a camera.
+To use the angle you found in free view, click **take view**. This copies the position,
+target, roll and field of view to the render camera in one undo step. For an orthographic
+camera it copies `size` in place of the field of view.
+
+Connect a `view.camera` to the `camera` input of `tex.render` before you render, steer or
+use `render.frame`. For precise positioning, enter values in the parameter panel. You can't
+steer a camera whose `calibration` parameter contains a `calib.solve` result because moving
+the camera would invalidate the calibration.
 
 ## Orthographic cameras
 
-A `view.camera` with `projection` on `orthographic` sees with parallel rays: things keep their
-size at any distance, as in a plan or elevation drawing. `size` says how much the picture
-shows from bottom to top, in metres; the width follows the picture's aspect. `fov` does not
-count then (its row is greyed), and in perspective `size` does not. Panning moves by picture
-heights as before; coming closer or moving away changes `size`, since the distance changes
-nothing in the picture. The camera still has a position: nothing behind it (nearer than
-`near`) is drawn. A calibration (`calibration`) is always perspective and wins over
-`projection`. A `light.projector` with an orthographic camera throws its picture in parallel,
-like a directional light inside the camera's box, and the free view draws such a camera as a
-box instead of a pyramid.
+Set `projection` on `view.camera` to `orthographic` for a plan or elevation view. Objects
+appear the same size at any distance because the camera uses parallel rays.
+
+Set `size` to the height you want to see, in metres. The aspect ratio determines the
+width. Zooming changes `size` because moving the camera closer wouldn't make objects look
+larger. Panning still uses the image height as its unit. The camera's position matters
+for clipping. Objects closer than `near`, including those behind the camera, are invisible.
+
+The panel disables `fov` in orthographic mode and `size` in perspective mode.
+A `calibration` overrides `projection` and always uses perspective.
+
+With an orthographic camera, `light.projector` projects parallel rays within a box.
+Free view shows the camera's coverage as a box instead of a pyramid.
 
 ## Mouse
 
 | Input | What it does |
 |---|---|
-| Left drag | Turns about the point looked at. The horizon stays level. |
-| Middle drag, or Shift and left drag | Moves sideways; the scene follows the pointer. |
-| Right drag, mouse wheel | Comes closer or moves away; an orthographic camera sees more or less instead (its `size`). |
-| Double-click | Starts the free view over. |
+| Left drag | Orbit the target while keeping the horizon level. |
+| Middle drag, or Shift and left drag | Pan the scene in the direction of the drag. |
+| Right drag, mouse wheel | Move towards or away from the target. In orthographic mode, adjust `size`. |
+| Double-click | Reset free view. |
 
 ## 3D mouse
 
-penumbra reads a 3Dconnexion SpaceNavigator directly, **without** the 3DxWare driver. The
-driver claims the device for itself; if it is installed, penumbra cannot open the device and
-`spacenav.status` says so. Plugging in, unplugging and plugging in again work while the app
-runs.
+penumbra reads a 3Dconnexion SpaceNavigator directly. If the 3DxWare driver is installed,
+it takes exclusive control of the device. In that case `spacenav.status` reports that
+penumbra can't open it. You can unplug and reconnect the device while penumbra is running.
 
-The 3D mouse flies the viewer that shows a free view or steers (the main viewer first, else
-the viewer's window). To steer a show with it instead, `chan.spacemouse_in` gives its axes and
-buttons as channels ([concepts](concepts.md), "Mouse and 3D mouse"); both follow the cap at
-once. It flies like a camera operator:
+The 3D mouse controls the main viewer if it is in **free** or **steer** mode. Otherwise
+it controls a separate viewer window in either mode. You can also use its axes and buttons
+as channels via `chan.spacemouse_in` (see [Concepts](concepts.md), "Mouse and 3D mouse").
+Moving the cap affects the channels and the camera at the same time.
 
 | Cap | Camera |
 |---|---|
@@ -66,15 +71,15 @@ once. It flies like a camera operator:
 | Twist | Turn left or right |
 | Tilt sideways | Roll, only while the horizon is unlocked |
 
-The **left button** locks and unlocks the horizon. It starts locked, so flying never tilts the
-picture by accident. The **right button** starts the free view over. The speed follows the
-distance to the point looked at: far away it flies fast, close up slowly.
+Press the **left button** to lock or unlock the horizon. It starts locked to prevent
+accidental roll. The **right button** resets free view. Camera movement slows down as
+you approach the target, making fine adjustments easier.
 
 ## Commands
 
-- `ui.camera` does all of the above from the control channel: switch the mode, set the free
-  view's camera, move it (`orbit`, `pan`, `dolly`, `travel`, `look`, `roll`), `take` the view.
-- `render.frame` moves the render's camera so its geometry fills the picture, keeping the
-  direction; an orthographic camera gets the `size` that shows it all.
-- `view.free` draws a node's free view from any camera as a PNG, without the UI.
-- `spacenav.status` shows the 3D mouse's state, its raw counts and the shaped axes.
+- Use `ui.camera` to switch modes, set the viewer's camera, move it (`orbit`, `pan`, `dolly`,
+  `travel`, `look`, `roll`) or apply the view to the render camera (`take`).
+- `render.frame` fits the geometry in the frame without changing the viewing direction.
+  For an orthographic camera, it adjusts `size`.
+- `view.free` renders a node's free view from any camera as a PNG without the UI.
+- `spacenav.status` reports device status, raw counts and processed axis values.

@@ -1,11 +1,13 @@
 # NDI
 
-NDI® sends pictures and sound between programs over the network: OBS, vMix, Resolume,
-TouchDesigner, many PTZ cameras, the free NDI Tools (Studio Monitor, Test Patterns, Screen
-Capture) and another penumbra on a second machine. Use it to show penumbra's picture on a
-machine across the room, to take a camera or a presenter's laptop into a mapping, or to let a
-streaming PC pick up the show. On one machine, [Spout](spout.md) is faster and costs nothing;
-NDI works between machines (and on one too).
+Use NDI® to send video and audio over a network. You can include a PTZ camera or a
+presenter's laptop in a mapping, display the show on another computer running penumbra,
+or send the output to a streaming PC.
+
+Other supported programs include OBS, vMix, Resolume, TouchDesigner and the free NDI
+Tools (Studio Monitor, Test Patterns and Screen Capture). NDI also works between programs
+on one computer. If you only need video and both programs use the same Windows GPU,
+[Spout](spout.md) avoids the overhead of network encoding.
 
 NDI® is a registered trademark of Vizrt NDI AB. More about NDI and its tools:
 [ndi.video](https://ndi.video/).
@@ -26,8 +28,8 @@ up with NDI Access Manager and used by penumbra as well.
 
 ## Sending: `out.ndi`
 
-Add an `out.ndi` (Tab > system > ndi) and connect the picture. From its first cook it is a
-source on the network; other programs list it as `MACHINE (name)`.
+Add `out.ndi` (Tab > out > ndi) and connect an image. Once the node processes its
+first frame, other programs list the source as `MACHINE (name)`.
 
 - `name`: what receivers see after the machine's name. Empty: `penumbra` and the node's name,
   such as `penumbra ndi1`.
@@ -41,19 +43,18 @@ one meanwhile. The source disappears when the node is deleted or its project clo
 
 ### Sound
 
-Wire a sound into the `audio` input to send it with the picture: an `audio.file`, an
-`audio.mix`, an `audio.device_in` or any other `audio` node. OBS, vMix and other receivers
-then get the picture and the sound from one source.
+Connect `audio.file`, `audio.mix`, `audio.device_in` or any other audio source to the
+`audio` input. OBS, vMix and other receivers then get both audio and video from one source.
 
-- Any whole rate from 8000 to 192000 samples per second goes as it is, with up to 16 channels.
-  Most receivers expect 48000. If a receiver refuses another rate, put an `audio.mix` with
-  `rate` 48000 in front.
-- With sound wired, every picture and every block of sound carries the show time. A receiver
-  that syncs by the source's timing keeps the two in step.
-- The sound goes out as it comes in. The room, level and limiter of `out.audio` are not
-  applied. To send what the speakers play, wire the same sound into both nodes.
-- When sending falls behind (a slow network, a busy machine), blocks of sound are left out.
-  The node warns how many.
+- The node preserves integer sample rates from 8,000 to 192,000 Hz and sends up to
+  16 channels. If the receiver requires 48,000 Hz, insert `audio.mix` before `out.ndi`
+  and set `rate` to 48000.
+- With audio connected, every video frame and audio block carries a timestamp from the
+  show clock. Receivers can use these timestamps to synchronise playback.
+- To use the same source for speakers and NDI, connect it to both `out.audio` and
+  `out.ndi`. The room effect, level and limiter on `out.audio` affect only the speakers.
+- If the network or computer can't keep up, the node drops audio blocks and displays
+  a warning with the number dropped.
 
 ## Receiving: `tex.ndi_in`
 
@@ -69,13 +70,12 @@ texture has the source's size and follows it when it changes.
 
 The picture stays live while the show is paused, like a camera's.
 
-The second output, `audio`, carries the source's sound on an `audio` wire: one channel per source channel (`ch1`,
-`ch2`, ...) at its sample rate, what arrived since the last cook, as `audio.device_in` delivers a
-sound card's. Feed it into a `chan.beat_analysis` to react to a DJ's NDI feed. Sound is only
-kept while something reads the output.
+The `audio` output preserves the source's sample rate and channel count (`ch1`, `ch2`,
+and so on). Each update delivers the samples received since the last update, just like
+`audio.device_in`. For example, connect it to `chan.beat_analysis` to drive visuals from
+a DJ's NDI feed. The node only buffers audio while another node reads the output.
 
-`ndi.sources` on the control channel lists the sources (name and address), penumbra's own
-included.
+`ndi.sources` lists the names and addresses of available sources, including penumbra's own.
 
 ## Colour
 
@@ -99,9 +99,10 @@ not Wi-Fi, for full streams.
 
 ## How it works
 
-Sending: a compute pass turns the texture into UYVY (and an alpha plane), the bytes come back
-from the GPU through a small ring of buffers without the cook thread waiting, and a thread of
-the node's own hands them to NDI, which compresses and sends them. When every buffer is still
-on its way, the frame is left out rather than stall the show. Receiving: a thread of the node's
-own takes NDI's frames as they come and keeps only the newest; the node uploads it and converts
-it on the GPU when it cooks.
+**Sending.** A GPU compute pass converts the image to UYVY with an optional alpha plane.
+A small ring of buffers transfers the data to the CPU while the cook thread continues.
+A separate thread passes the frames to NDI for compression and transmission. If all
+buffers are busy, the node skips a frame.
+
+**Receiving.** A separate thread receives frames from NDI and retains only the latest.
+When the node runs, it uploads that frame to the GPU for conversion.

@@ -1351,7 +1351,7 @@ Outputs:
 |---|---|---|---|---|
 | `device` | text |  |  | Part of the camera's name (the ... menu lists them), e.g. `Cam Link`; empty: the first camera |
 | `mode` | text |  |  | Size, rate and pixel format, each optional, e.g. `1920x1080@60 NV12` or `@30`; empty: the largest, fastest the camera offers |
-| `range` *(more)* | auto \| limited \| full | `"auto"` |  | Whether black is 16 or 0 in the camera's Y'CbCr. Raised blacks mean the camera sends full range while limited is assumed: pick full; auto: believe the camera (limited when it does not say); limited: black is 16, white 235 (video range); full: black is 0, white 255 |
+| `range` *(more)* | auto \| limited \| full | `"auto"` |  | Match the camera's output range. If blacks look grey, try `limited`. If dark areas lose detail, try `full`.; auto: believe the camera (limited when it does not say); limited: black is 16, white 235 (video range); full: black is 0, white 255 |
 
 ## chan
 

@@ -1,17 +1,19 @@
 ## A row of numbers per entry of a choice
 
-A simulation's looks often need a few plain numbers each: the steps per frame for a
-`tex.shader`'s `iterations`, a hold time for a `chan.clock`. Write them as a table with one row
-per entry and the entry's name in the first cell. Bind the `chan.from_table`'s `key` to the
-choice. The node then gives that row's numbers as channels, named by the header row.
+Use `chan.from_table` to change several settings with one selection. For example, each
+visual preset might need a different number of shader iterations (`tex.shader`) and
+a different hold time (`chan.clock`).
 
-- **By name.** The key matches the first cell, case and surrounding spaces aside. The rows may
-  stand in any order, and an entry added to the choice moves no other row.
-- **Same frame.** A new entry reaches every param bound to the channels in the frame of the
-  change. Nothing runs on the GPU.
-- **A missing row** gives the first row's numbers, and the node shows a warning that lists the
-  keys the table has.
-- The first column holds words only, so it makes no channel.
+Create a table with one row per preset. Put the preset name in the first column and
+the numeric settings in the remaining columns. Bind `key` to the choice parameter.
+The output contains one channel per numeric column, named after the column header.
+
+- Matching ignores case and surrounding spaces. You can reorder the rows or add a new
+  choice without renumbering existing rows.
+- When you change the selection, all parameters bound to the output update in the same
+  frame. The lookup runs entirely on the CPU.
+- If the key doesn't match, the node uses the first data row and displays a warning
+  listing the available keys.
 
 ## Example
 

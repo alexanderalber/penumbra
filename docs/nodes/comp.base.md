@@ -1,32 +1,29 @@
 ## What it is for
 
-A network grows fast: a few scenes, a mapping, some audio analysis, and the editor is full. A
-component packs part of the network into a single node. From outside it looks like any other
-node, with inputs, outputs and a few params; inside it holds its own nodes, and you go in to
-work on them.
+A component groups several nodes into one. For example, a show might have a component
+for each scene, one for each projector's mapping and another for audio analysis.
+At the top level you can see how these parts connect. Open a component to edit its nodes.
 
-That is good for three things:
-
-- **Order.** Each scene of a show, the mapping of each projector, the audio analysis: one
-  component each, and the top level shows how they connect.
-- **Reuse.** A component can go into the library and be added to any project, as a copy.
-- **A simple surface.** Only the params you declare or expose show on the component. The scene's speed and
-  colour are on the outside; the twenty nodes that make it are tucked away.
+Choose which parameters to expose. For a scene built from twenty nodes, you might only
+need controls for speed and colour. Save the component in the library to reuse a copy
+in another project.
 
 ## Making one
 
-Select nodes and press Ctrl+G. penumbra puts them into a new component and adds a port wherever
-a wire crossed the edge of the selection. I or a double-click goes in, U goes back up. The node
-menu's "Dissolve" undoes the grouping.
+Select the nodes and press Ctrl+G. penumbra creates a component with a port for each wire
+that crosses the selection boundary. Double-click the component or press I to open it.
+Press U to return to the parent network. Choose "Dissolve" from the node menu to ungroup it.
 
 ## Ports
 
-Wires enter and leave a component only through ports, which are nodes inside it. Each data kind
-has a pair: `tex.in` and `tex.out`, `chan.in` and `chan.out`, and the same for `table`, `geo`,
-`mat`, `light` and `view`. The `.in` nodes are the component's inputs, the `.out` nodes its
-outputs. What is wired to an input outside comes out of the matching `.in` node inside; what is wired
-into a `.out` node inside comes out of the component. Bindings and `tex.select` are not wires:
-they may reach in and out of components by path.
+Each port corresponds to a node inside the component. For example, if you connect an
+image to an input on the component, you can read it from the matching `tex.in` node
+inside. Connect an image to `tex.out` to make it available outside.
+
+Each data kind has a pair of port nodes. Channels use `chan.in` and `chan.out`.
+The other pairs use the prefixes `audio`, `table`, `pts`, `geo`, `mat`, `light`, `view`,
+`vol` and `physics`. Bindings and `tex.select` can refer to nodes across component
+boundaries by path without going through a port.
 
 ## When a node inside fails
 
@@ -52,14 +49,14 @@ named after the component:
   stay with the inner node. Use it for a value only that node reads.
 - **follow preset:** the param follows the component's `preset`.
 
-The component's rows say at their right end who follows them ("used by step", a click lists
-them) or which inner param they set (`step.feed`). A param nothing follows can still have a
-job through the text, and the row says so:
+The right end of each row identifies the nodes that use the parameter ("used by step")
+or the inner parameter it controls (`step.feed`). Click the usage label for the full list.
+Even if no inner node follows a parameter, a preset or restart rule may still use it.
 
-- "writes 12": a choice with presets, whose entries write 12 params. The hover names them.
-- "restart rule": a bool that an `@reset ... if` or `unless` line asks.
-- "restarts": a param on an `@reset` line.
-- "unused": neither a follower nor such a job. The param changes nothing.
+- "writes 12" means that selecting a preset sets 12 parameters. Hover to see which ones.
+- "restart rule" marks a Boolean condition in an `@reset` rule with `if` or `unless`.
+- "restarts" marks a parameter whose changes can trigger an `@reset` rule.
+- "unused" means that changing the parameter has no effect.
 
 `node.info` says the same in each row of `instance_params`: `followed_by`, `writes`,
 `restart_condition`, `restarts` or `unused`.
@@ -171,11 +168,13 @@ has the presetManager for this job.
   the value in effect. `node.info` lists such params under `bound`.
 - **Starting over** on a new preset: `@reset preset`, or `@reset preset unless morph`. See
   "Starting over" below.
-- **Mistakes** cost their line or their value and show below the text. Examples: an entry the
-  choice lacks, a name on an entry line but on no `*` line, a name given twice, a value its
-  `@param` does not take. An inner param (a shader's) is asked only when the entry is chosen:
-  a value it refuses is skipped, and the edit's reply names it under `left_out`. The panel lists
-  such values under the rows, `node.info` under `problems`.
+- **Invalid presets.** The panel lists errors below the text and skips the affected line
+  or value. Check for unknown choices, names missing from the `*` line, duplicate names
+  and values outside the range of an `@param`. An inner node validates its parameters
+  only when you select the preset. If it rejects a value, penumbra skips that value and
+  lists it under `left_out` in the command response. You can also find rejected values
+  below the rows in the panel or under `problems` in `node.info`.
+
 - **Before saving a component** to the library, choose its entry once. Otherwise its params
   hold their declared defaults, and the component opens with them listed as changed.
 

@@ -1,12 +1,13 @@
 ## What it is for
 
-A `physics.bodies` is one group of bodies for a `physics.rigid_bodies`. A table places the
-bodies, a model shows them. The params say who moves them (`mode`), what they collide as
-(`shape`) and what they are made of. Two more tables steer the bodies while they move:
-`accelerations` pushes each body, `targets` pulls each body to a place.
+Use `physics.bodies` to define one group of objects for the `physics.rigid_bodies`
+solver. A table sets their positions and a model determines how they look. Choose
+how they move (`mode`), which shape the solver uses for collisions (`shape`) and
+their physical properties. Two optional tables let you accelerate individual bodies
+(`accelerations`) or pull them towards specific positions (`targets`).
 
-The page of [physics.rigid_bodies](../reference/nodes.md#physicsrigid_bodies) starts with a pile
-in six nodes.
+The [physics.rigid_bodies guide](../reference/nodes.md#physicsrigid_bodies) shows how
+to build a pile of boxes with six nodes.
 
 ## The table of a group
 
@@ -38,21 +39,20 @@ between them.
 
 ## Bodies that follow a table
 
-`mode` on `physics.bodies` says who moves the bodies of a group:
+Choose `mode` according to how you want the bodies to move.
 
-- **`dynamic`:** the solver. The table is the start. From then on the bodies fall and collide.
-- **`driven`:** the table. On every frame each body goes where its row is now. On its way it
-  pushes dynamic bodies aside, as fast as it moves itself. Nothing pushes it back, and gravity
-  does not pull it.
-- **`fixed`:** nobody. The bodies stand where the table puts them, and others land on them. A
-  change to the table puts them at their new place at once, without a push.
+- **`dynamic`.** The table sets the initial positions. The solver then calculates how
+  the bodies fall and collide.
+- **`driven`.** Each body follows its row on every frame. It can push dynamic bodies
+  aside. Gravity and collisions have no effect on its own motion. Use this for a paddle
+  controlled by an LFO or to let someone push boxes around with a tracked hand.
+- **`fixed`.** Other bodies can land on these objects. If you edit the table, the
+  objects move instantly to their new positions without pushing anything along the way.
+  Use this for shelves, pegs or a funnel.
 
-A driven group is a hand in the pile: a paddle moved by an LFO bats balls away, a person in front
-of a camera shoves boxes aside. A fixed group is scenery to rearrange: shelves, pegs, a funnel.
-
-**Rows and bodies.** The first row is the first body, the second row the second. A new row at the
-end adds a body there. A row that goes takes the last body away. Keep each thing in its row from
-frame to frame. When two rows swap, the two bodies travel to each other's places.
+**Rows and bodies.** The solver identifies bodies by row number. Appending a row adds
+a body. Removing a row removes the last body. Keep each object in the same row between
+frames. Swapping two rows makes the corresponding bodies move to each other's positions.
 
 **The columns.** `tx ty tz`, `rx ry rz` and `sx sy sz` count. A size that changes resizes the body
 at once. A body that grows pushes its neighbours out and does not throw them. `vx vy vz` and
@@ -156,17 +156,15 @@ the places draw: a ring, a grid, a word.
 - **`pull_damping`** is how much the spring brakes. At 1 a body arrives without swinging past.
   Below 1 it swings about its target first.
 
-A pulled body feels less of gravity, by the share `pull` says. At `pull` 1 the figure stands
-exactly where the targets are, however soft the spring.
+Increasing `pull` reduces gravity in proportion. At 1, gravity no longer pulls the bodies
+below their targets, even with a soft spring. Collisions and fields can still displace
+them. The springs then pull them back. Use `driven` if the bodies must follow the table
+exactly.
 
-A spring does not hold a body rigidly. Another body, a driven paddle or a `physics.field` pushes
-it off its place, and it comes back. This is the soft sibling of `mode` `driven`, where nothing
-pushes a body off its row.
-
-A change to the targets never puts the bodies back to their start. They go to their new places
-from where they are. Bodies without a row are not pulled. A row with a cell that is not a number
-pulls nothing. Only the bodies of a `dynamic` group are pulled. The spring pulls a body to its
-place only: how the body is turned is left to it.
+When the targets change, bodies move towards the new targets from their current positions.
+Only dynamic bodies with a valid target row respond. A missing row or a cell that isn't
+a number disables the spring for that body. Springs control position only. The bodies
+remain free to rotate.
 
 **A figure that forms and falls apart.**
 

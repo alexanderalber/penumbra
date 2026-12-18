@@ -1,41 +1,43 @@
 # Simulations
 
-A simulation is a picture that grows from its own last frame: sand that piles up, waves that
-spread. Each one ships as a component in penumbra's library and sits in the add dialog's
-`simulations` tab. Its inputs are pictures from the room, such as a scan mask of an object or
-the tracked people. Its output is a picture for the projectors, plus a few channels.
+Each simulation uses the previous frame to calculate the next one. This lets sand pile
+up and waves spread. You can connect images from your installation, such as a mask of
+a scanned object or the silhouettes of people in the room. Each component produces an
+image for the projectors and a few channels.
 
 ## How to use one
 
-- **Add it** from the `simulations` tab, or by command: `comp.load {"file": "sand"}`. Adding
-  copies its shaders and other files into the project's `library/<name>/`.
-- **Choose a setup** with its main choice param (`scene` in sand and waves, `preset` in growth,
-  chladni, reaction-diffusion, physarum and lenia). Choosing an entry writes that entry's values
-  into the params below it, as one undo step. Then the values are yours: tune any slider, and
-  the project saves the tuned value. A line under the choice names the params that differ from
-  the entry, with a "back" button. The mechanism is the component's presets:
-  [comp.base, Presets](nodes/comp.base.md#presets).
-- **Start over:** a new entry starts the simulation over by itself. In physarum it carries on
-  from what is there unless `fresh` is on, and in reaction-diffusion and lenia it does so while
-  `morph` is on. Bind the component's `reset` to a key for a restart by hand. Held, `reset`
-  keeps the simulation at its start.
-- **Size:** `width` and `height` on the component are the simulation's size in cells (some
-  sections say texels, the pixels of the simulation's own picture). The inputs can have any
-  size; the component samples them.
-- **Params no entry writes** stay as you set them, such as `seed`, `pause`, `width` and
-  `height`. `node.info` lists the params the entries write under `component.presets`, `owns`.
+1. **Add a component** from the `simulations` tab of the add dialog or run a command
+   such as `comp.load {"file": "sand"}`. This copies the shaders and other files from
+   the library into `library/<name>/` in your project.
+2. **Choose a starting point.** Use `scene` for sand and waves or `preset` for growth,
+   chladni, reaction-diffusion, physarum and lenia. Selecting an entry applies its settings
+   in one undo step.
+3. **Adjust the sliders.** The project saves your changes. A line below the selector lists
+   the parameters you've changed and provides a "back" button to restore the preset.
+   Parameters outside the preset, such as `seed`, `pause`, `width` and `height`, keep their
+   values. See [component presets](nodes/comp.base.md#presets) or check `component.presets`
+   in the `node.info` response for the list of parameters under `owns`.
+4. **Set the resolution.** `width` and `height` give the number of cells in the simulation.
+   Each cell corresponds to a pixel in the simulation's own image (a texel). The component
+   samples input images at this resolution, so they can be any size.
+
+**Restarting.** Changing presets normally restarts the simulation. Physarum continues from
+the current state unless `fresh` is on. Reaction-diffusion and lenia continue if `morph` is
+on. To restart manually, bind `reset` to a key. Holding the key keeps the simulation in its
+initial state.
 
 ## sand
 
 ![The ten scenes of sand, each after a few seconds to half a minute](../assets/simulations/sand-scenes.jpg)
 
-Falling sand: grains pour, fall, slide down slopes and pile up on walls. A grain never vanishes
-or doubles on its way. Only a pour, a drain, an open edge and `in_wall` `delete` change the
-count. The [sand example](../examples/sand/README.md) feeds it a word as walls and two moving
-dots as sources.
+Grains of sand fall, slide down slopes and pile up against walls. Movement preserves the
+number of grains. Only sources, drains, open edges and `in_wall` set to `delete` can change
+the count. In the [sand example](../examples/sand/README.md), the letters of a word act
+as walls and two moving dots release sand.
 
-**Scenes.** `scene` picks one. Each writes the walls, the start, where sand comes from, the
-edges and the palette.
+**Scenes.** Use `scene` to choose the walls, starting conditions, sources, edge behaviour
+and palette together.
 
 | scene | what you see |
 |---|---|
@@ -85,15 +87,19 @@ show clock, so a restart does not restart them.
 
 ![The eleven presets of growth, each after 8 to 30 seconds, and window in a warm spell](../assets/simulations/growth-presets.jpg)
 
-Slow growth of three kinds: frost crystals that grow over glass and melt where people stand,
-branching trees like coral and lightning (diffusion-limited aggregation, DLA), and colonies of
-lichen, mould and rust that spread and die. Growth starts on the edges of a mask, at bright
-points or by itself. The [growth example](../examples/growth/README.md) feeds it a word as the
-mask, a soft moving blob as a person and seven dots.
+The `growth` component simulates three kinds of growth.
 
-**Presets.** `preset` picks one. Each writes what grows (`model`), where it may grow (`area`),
-what is there at the start, the steps per frame, whether it starts over when full, every setting
-of its model, how visible the inputs are and the colours.
+- Frost crystals spread across glass and melt where people stand.
+- Diffusion-limited aggregation (DLA) produces branches resembling coral or lightning.
+- Colonies of lichen, mould or rust spread and die.
+
+Growth can start along a mask's edges, at bright points or spontaneously. The
+[growth example](../examples/growth/README.md) uses a word as the mask, a moving blob
+with soft edges to represent a person, and seven dots.
+
+**Presets.** Each `preset` selects a `model` and its settings, the `area` where growth is
+allowed, the initial state, steps per frame, whether to restart when full, the visibility
+of each input and the colours.
 
 | preset | what you see |
 |---|---|
@@ -152,14 +158,14 @@ shows a few lighter rectangles with straight edges.
 
 ![The eight presets of chladni at one figure each, and the shaped plate cut to a star and to a letter](../assets/simulations/chladni-presets.jpg)
 
-Chladni figures (cymatics): sand lies on a vibrating plate, jumps away from the parts that move
-and gathers on the lines that stand still. Every tone gives another figure. The plate is a
-square or a round one, or any shape from a picture. The
-[chladni example](../examples/chladni/README.md) plays a melody to it and gives it a guitar
-outline as the shape.
+On a vibrating plate, grains of sand bounce away from areas that move and collect along
+lines that remain still. The resulting patterns are called Chladni figures (cymatics).
+Change the tone to change the pattern. Use a square or circular plate, or supply an image
+to define the outline. The [chladni example](../examples/chladni/README.md) plays a melody
+on a plate shaped like a guitar.
 
-**Presets.** `preset` picks one. Each writes the plate (`plate`, `membrane_steps`, `size`,
-`turn`) and the whole look: the view, the colours, how visible the plate is.
+**Presets.** Each `preset` sets the plate parameters (`plate`, `membrane_steps`, `size`,
+`turn`), the view, the colours and the visibility of the plate.
 
 | preset | what you see |
 |---|---|
@@ -221,14 +227,17 @@ haze in the calm middle. With nothing wired into `tone`, the inner `pick` node w
 
 ![The eight scenes of waves, and double_slit and plane in the energy view](../assets/simulations/waves-scenes.jpg)
 
-Ripples on water (the wave equation): drops fall as rain, on a beat or by themselves, steady
-sources make straight or round waves, and the waves reflect off walls, bend around objects and
-interfere. A moving person pushes the water. The level of the water stays where it is: a drop
-lifts as much water as it pushes down. The [waves example](../examples/waves/README.md) feeds it
-a word as the mask, a moving blob as the people and a metronome as the beat.
+The `waves` component uses the wave equation to simulate ripples on water. You can add
+rain, trigger individual drops on a beat or use continuous sources to produce straight or
+circular waves. Waves reflect off walls, bend around objects and interfere with each other.
+A moving person can displace the water. Each drop lifts as much water as it pushes down,
+so the average water level stays constant.
 
-**Scenes.** `scene` picks one. Each writes the walls, the wave sources, the drops, the start,
-the edges, what people do and the look.
+The [waves example](../examples/waves/README.md) uses a word as a mask, a moving blob to
+represent a person and a metronome for the beat.
+
+**Scenes.** Each `scene` sets the walls, sources, drops, initial state, edge behaviour,
+response to people and appearance.
 
 | scene | what you see |
 |---|---|
@@ -288,16 +297,18 @@ presses lowers the mean level while it stands there.
 
 ![The eleven presets of reaction_diffusion, each after 6 to 60 seconds, and maze gliding into solitons](../assets/simulations/reaction-diffusion-presets.jpg)
 
-Reaction-diffusion after Gray and Scott: two chemicals react and spread over a surface, and
-Turing patterns grow out of a few spots. Two rates decide the pattern: `feed`, how fast the
-first chemical is fed in, and `kill`, how fast the second is removed. The picture becomes
-branching coral, a labyrinth, dividing spots (mitosis), worms or a field of still dots. A mask
-can give the object one pattern and its surroundings another. The component is
-`reaction_diffusion`. The [reaction-diffusion example](../examples/reaction-diffusion/README.md)
-feeds it a word as the mask and a moving blob as the people.
+In the Gray–Scott model, two chemicals react and diffuse across a surface. A few initial
+spots can develop into Turing patterns such as branching coral, mazes, dividing spots
+(mitosis), worms or stationary dots. Two rates determine the pattern. `feed` controls how
+quickly the first chemical enters the system and `kill` controls how quickly the second
+leaves it.
 
-**Presets.** `preset` picks one. Each writes the rates, the steps per frame, the start, what
-people do, the guards' marks, the colours and what grows outside the mask.
+Use a mask to give an object and its surroundings different patterns. In the
+[reaction-diffusion example](../examples/reaction-diffusion/README.md), the
+`reaction_diffusion` component uses a word as a mask. A moving blob represents a person.
+
+**Presets.** Each `preset` sets the rates, steps per frame, starting conditions, response
+to people, thresholds for automatic resets, colours and pattern outside the mask.
 
 | preset | what you see |
 |---|---|
@@ -371,17 +382,19 @@ wired, nothing can grow, and the pattern starts over every 3 s.
 
 ![The eleven presets of physarum, each after 15 to 30 seconds, and lace turning into foam](../assets/simulations/physarum-presets.jpg)
 
-Physarum, the slime mould: many agents follow a trail and lay one. Each agent smells the trail
-at three points ahead and turns towards the strongest. The trail spreads and fades. The agents
-agree on paths, and the paths become a network of glowing veins. Depending on a few numbers the
-network is fine lace, smooth veins, soap foam, a field of dots, spirals, restless fire or
-wriggling worms. With points as food it links them with veins, the classic slime mould picture.
-The component is `physarum`. The [physarum example](../examples/physarum/README.md) feeds it a
-word as the mask, a moving blob as the people and twelve dots as the food.
+The `physarum` component models slime mould with many moving agents. Each agent samples
+the trail strength at three points ahead, turns towards the strongest signal and deposits
+more trail as it moves. The trail spreads and fades. Where many agents take the same path,
+a bright line forms.
 
-**Presets.** `preset` picks one. Each writes the organism (the sensors, the turn, the step and
-the trail), how agents die and are born, the start, what the mask and the people do, the food
-rate, the brightness and which inputs show.
+The resulting patterns can resemble fine lace, smooth veins, soap foam, dots, spirals,
+fire or worms. Supply points as food to grow a network of veins between them. The
+[physarum example](../examples/physarum/README.md) uses a word as a mask, a moving blob
+to represent a person and twelve dots as food.
+
+**Presets.** Each `preset` configures the sensors, turning, step size, trails, birth and
+death of agents, starting conditions, response to the mask and people, food rate,
+brightness and visibility of the inputs.
 
 | preset | what you see |
 |---|---|
@@ -459,21 +472,22 @@ letter shape show as small bright dots there.
 
 ![The nine presets of lenia, each after 20 to 40 seconds, and swarm turning into trio with morph on](../assets/simulations/lenia-presets.jpg)
 
-Lenia, a continuous cellular automaton, a smooth relative of Conway's Game of Life. Every point
-of the world holds a level of life from 0 to 1. Each step, a point takes the mean level in a
-ring around it (the kernel). Life grows where that mean is near a sweet spot and shrinks
-everywhere else. Depending on a few numbers, the world holds soft gliders, a jiggling swarm,
-spiky tissue, a labyrinth of worms, SmoothLife rings or three kinds that invade each other. The
-component is `lenia`. The [lenia example](../examples/lenia/README.md) feeds it a word as the
-mask and a moving blob as the people.
+Lenia is a continuous cellular automaton related to Conway's Game of Life. Each cell has
+a value between 0 and 1. At each step, the simulation computes a weighted average over a
+ring of neighbouring cells (the kernel). The cell's value increases when the average is
+close to a target value and decreases otherwise.
 
-The presets were found by a parameter search in penumbra's own runs, and the two creatures that
-start and drop in (a glider and a ring) were taken from those runs. No published Lenia species
-or creature pattern is included.
+The `lenia` component can produce gliders, swarms, spiky tissue, mazes of worms,
+SmoothLife rings or three competing species. The [lenia example](../examples/lenia/README.md)
+uses a word as the mask and a moving blob to represent a person.
 
-**Presets.** `preset` picks one. Each writes the rules (the kernel, the growth, the steps per
-frame), the start and its creature, what the mask and the people do, the guards' marks and the
-look.
+The presets come from a parameter search in penumbra. The glider and ring used to start
+or repopulate the simulation also come from those runs. No published Lenia species or
+creature patterns are included.
+
+**Presets.** Each `preset` sets the kernel, growth rules, steps per frame, initial state
+and creature, response to the mask and people, thresholds for automatic recovery and
+appearance.
 
 | preset | what you see |
 |---|---|

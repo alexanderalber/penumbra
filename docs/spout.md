@@ -1,24 +1,24 @@
 # Spout
 
-Spout shares pictures between programs on the same Windows machine, directly on the graphics
-card: no copy through the CPU, no compression, practically no delay. TouchDesigner, Resolume,
-OBS (with its Spout plugin), Unity, Unreal, vvvv, Notch and MadMapper speak it. Use it to send
-penumbra's picture into OBS for streaming, to take clips from Resolume into a penumbra mapping,
-or to run two penumbra instances side by side.
+Spout shares uncompressed images between programs on the same Windows computer.
+Both programs must use the same GPU (see [Laptops](#laptops-with-two-graphics-chips)).
+The image stays on the GPU, so the transfer adds very little latency. To send images
+between computers, use [NDI](ndi.md).
 
-Spout is Windows only, and both programs must run on the same graphics card (see
-[Laptops](#laptops-with-two-graphics-chips)). Between machines, use [NDI](ndi.md).
+For example, you can stream penumbra's output through OBS with its Spout plugin, use
+Resolume clips in a mapping or share images between two instances of penumbra.
+TouchDesigner, Unity, Unreal, vvvv, Notch and MadMapper also support Spout.
 
 ## Sending: `out.spout`
 
-Add an `out.spout` (Tab > system > spout) and connect the picture. From its first cook it is
-listed as a sender; other programs find it by its name.
+Add `out.spout` (Tab > out > spout) and connect an image. Other programs can select
+the sender by name as soon as the node processes its first frame.
 
-- `name`: what receivers see. Empty: `penumbra` and the node's name, such as `penumbra spout1`.
-  ASCII only (Spout names are not Unicode). If another program already sends under that name,
-  the node sends as `name_1` and warns.
-- `format`: `8bit` (BGRA, what every Spout program takes) or `16bit_float` (finer steps and
-  values above 1, for receivers that take it).
+- `name` identifies the sender. Leave it empty to combine `penumbra` with the node name,
+  for example `penumbra spout1`. Use ASCII characters only. If the name is already in
+  use, the node adds a suffix (for example, `name` becomes `name_1`) and displays a warning.
+- `format` defaults to the widely supported `8bit` (BGRA). If the receiver supports
+  `16bit_float`, use it for higher precision and values above 1.
 - `alpha`: `straight` (most programs), `premultiplied`, or `opaque` (composited over black,
   alpha 1).
 
@@ -27,17 +27,16 @@ The sender disappears when the node is deleted or its project closed.
 
 ## Receiving: `tex.spout_in`
 
-Add a `tex.spout_in` and pick the sender in the **...** menu next to `sender`, which lists the
-senders running now with their size and program. Empty `sender` takes the active one: the
-sender picked last in a Spout program, else the first. The texture has the sender's size and
-follows it when it changes.
+Add `tex.spout_in` and choose a sender from the **...** menu next to `sender`. The
+menu lists each sender's resolution and program. Leave `sender` empty to use the active
+sender (the last one selected in a Spout program, or the first available sender if none
+was selected). The output follows changes in the sender's resolution.
 
-`alpha` says how the sender's transparency is meant (`straight`, `premultiplied`) or ignores it
-(`opaque`, for senders whose alpha is garbage). The picture stays live while the show is
-paused, like a camera's.
+Set `alpha` to match the sender (`straight` or `premultiplied`). Choose `opaque` to
+ignore an invalid or unwanted alpha channel. The feed stays live when you pause the show.
 
-`spout.senders` on the control channel lists the senders, penumbra's own included, and the one
-an empty `sender` would take.
+The command `spout.senders` lists all senders, including penumbra's own, and identifies
+the one the node would use with an empty `sender` field.
 
 ## Colour
 
@@ -54,9 +53,9 @@ settings > Program settings) or in Windows (Settings > System > Display > Graphi
 
 ## How it works
 
-A sender is a name in a list in shared memory plus a Direct3D 11 texture with a shared handle;
-receivers open the handle on their own device and copy from it. penumbra renders with DirectX
-12 and reaches the Direct3D 11 texture through Direct3D 11 on 12 on its own GPU queue: one GPU
-copy and one conversion pass per frame, and the cook thread never waits for the GPU. A receiver
-holds the texture only while it copies; if it holds it longer than 4 ms, the sender skips that
-frame rather than stall the show.
+Each sender registers a name in shared memory and shares a handle to a Direct3D 11
+texture. Receivers open the handle on their own device and copy the texture.
+penumbra renders with DirectX 12 and accesses the texture via Direct3D 11 on 12.
+Each frame requires one copy and one conversion pass on penumbra's GPU queue.
+The cook thread continues without waiting for the GPU. If a receiver holds the
+texture for more than 4 ms while copying it, the sender skips that frame.

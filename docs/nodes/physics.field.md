@@ -1,15 +1,12 @@
 ## What it is for
 
-A `physics.field` speeds up the bodies of a `physics.rigid_bodies`: it pulls them to a point,
-blows them along as a wind or drives them round as a whirl. Wire it into a `field` input of the
-solver. A second field goes into the next `field` input, which appears when the last one is
-taken.
+Use `physics.field` to attract bodies to a point, apply wind or create a vortex.
+Connect the node to a `field` input of `physics.rigid_bodies`. Each connection adds a
+free input for another field.
 
-A field moves the dynamic bodies of every group. Driven and fixed bodies do not feel it, and
-neither do obstacles.
-
-Every param is a number, so every param can follow a channel: sound makes the wind, an LFO moves
-the point, a key gives the kick.
+The field affects dynamic bodies in every group. Driven bodies, fixed bodies and
+obstacles are unaffected. You can bind the field parameters to channels. For example,
+use sound to control wind strength, an LFO to move the centre or a key to trigger a kick.
 
 ## The three types
 
@@ -22,18 +19,19 @@ the point, a key gives the kick.
 
 ## How strong
 
-`strength` is the speed a body gains per second, in metres per second squared. Gravity is 9.81.
-A wind of 10 straight up lifts the bodies slowly. A wind of 5 straight up halves their weight.
+`strength` sets acceleration in metres per second squared. Gravity accelerates bodies
+downwards at 9.81 m/s². An upward wind of 10 lifts them slowly. An upward wind of 5
+roughly halves their downward acceleration.
 
-Every body gains speed at the same rate: a large box as fast as a small one, a group of density
-10 as fast as a group of density 1. A real wind would hardly move the heavy one. This is on
-purpose, since a show mostly wants the whole pile to move.
+A field accelerates all bodies at a given position equally, regardless of size or density.
+For example, the same wind accelerates boxes with densities of 10 and 1 at the same rate.
+A real wind would have less effect on the denser box.
 
-A body on the floor stays until the field beats the grip. With a `friction` of 0.5 on both, that
-takes a `strength` of about 5.
+To slide a body across the floor, a horizontal field must overcome friction. With
+`friction` set to 0.5 on both surfaces, this takes a `strength` of about 5.
 
-While a field pushes a body, the solver cannot let that body rest. A large pile in a steady wind
-costs more than the same pile without one. Set `strength` to 0 when the field is not needed.
+A continuous field keeps the solver updating bodies even if they appear stationary.
+For a large pile, set `strength` to 0 when you no longer need the field to save CPU time.
 
 ## Where it reaches
 

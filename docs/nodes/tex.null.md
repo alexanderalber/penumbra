@@ -1,20 +1,19 @@
 ## What it is for
 
-A `tex.null` does nothing to the picture, and that is the point: it is a fixed place in the
-network that stays put while everything around it changes.
+`tex.null` passes an image through unchanged, without copying it. Use it to give part
+of your network a stable name.
 
-- **A stable end of a chain.** Bindings and `tex.select` refer to a node by its
-  path. Point them at a null at the end of a chain, and you can rebuild, insert or delete
-  nodes before it without touching anything that refers to it.
-- **A place to look.** Pin the viewer to a null at an interesting point of a chain, and it keeps
-  showing that point while you work elsewhere.
-- **A tidy network.** One null where a picture fans out to several nodes keeps the wires
-  readable, and its name says what the picture is (`content`, `mask`, `camera_clean`).
+- **Keep references intact.** Put a null at the end of a chain and point bindings or
+  `tex.select` at its path. You can rebuild the chain without updating those references.
+- **Monitor an intermediate result.** Pin the viewer to a null to keep watching that
+  part of the network while you work elsewhere.
+- **Organise wires.** Where several nodes use the same image, connect them to a null
+  with a descriptive name such as `content`, `mask` or `camera_clean`.
 
-The input is passed on as it is, without a copy, so a null costs nothing.
+Other data types have equivalent nodes. For example, bind parameters to `chan.null`
+so you can change the calculation upstream without replacing the bindings.
+The other variants are `audio.null`, `table.null`, `pts.null`, `geo.null`, `mat.null`,
+`light.null`, `view.null`, `vol.null` and `physics.null`.
 
-Every family that runs on wires has its null: `chan.null`, `audio.null`, `table.null`,
-`geo.null`, `mat.null`, `light.null` and `view.null`. Each passes its input on without a copy.
-A `chan.null` is the usual thing to bind params to: rebuild the chain that makes the numbers,
-and the bindings stay. A null shows in the viewer what the node before it shows: the picture of
-the geometry or the material, the scope of the sound, the lights or the camera as lines.
+Each null shows the same preview as its input, such as a rendered material, an audio
+waveform or a line drawing of the lights or camera.
