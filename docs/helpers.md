@@ -1,54 +1,54 @@
 # The Helpers window
 
-Right-click on empty canvas and choose **Helpers**. The window collects what matters when
-setting up a show rather than while building one. Everything in it is also a command (named in
-the tooltips), so Claude can do the same.
+Right-click an empty area of the canvas and choose **Helpers**. Use this window to set
+up projectors, check audio levels and control connections, and prepare the computer
+for a show. Hover over a control to find the corresponding command for a script or
+Claude Code.
 
 ## Outputs
 
-Which displays are connected (size, refresh rate), which one shows the editor, and the output
-window open on each: frames per second, missed frames, the longest frame. Below that, every
-active `out.projector` with the display it is on, and its colour in the test pattern, and a row
-of buttons that switch the test pattern of every projector (see [Test patterns](#test-patterns)).
+Check which display shows the editor and which displays have an output window.
+The list shows each display's resolution and refresh rate. For each output window it
+also shows the frame rate, missed frames and longest frame time. Below the list, you
+can check which display and test colour each active `out.projector` uses. The buttons
+switch [test patterns](#test-patterns) on all projectors at once.
 
-The show clock follows the vsync of one output window (marked with a dot), or a timer when no
-window runs at the show rate. The status bar repeats this in short ("no outputs · timer").
+**Timing.** A dot marks the output window whose vertical refresh (vsync) sets the show
+clock. If no window runs at the show rate, a timer takes over. The status bar indicates
+the source, for example "no outputs · timer". The timer provides similarly even timing
+when you develop without a projector and uses a few percent of one CPU core.
 
-The timer ticks as evenly as a projector's vsync, so timing while developing without a
-projector is what it will be at the show. It costs a few percent of one CPU core.
+**Selecting a display.** Use the display ID from this list for `display` on `out.projector`.
+IDs stay the same if plugging in another display changes the order of the list.
+Hover over an ID to see the model, serial number, connector and Windows display name
+(`\\.\DISPLAY2`).
 
-The display ids listed here are what an `out.projector`'s `display` takes. An id names the
-display itself, not the order in which the system lists displays, so plugging in another one
-changes nothing:
+- `AW3225QF [DELA246 #BY4BYZ3]` includes the monitor name, model (manufacturer and
+  product as listed in Device Manager) and serial number. You can reconnect a display
+  with a serial number to any port.
+- `EPSON PJ [SECA519] @ target 168194` identifies a projector without a serial number.
+  To distinguish two units of the same model, penumbra uses the connector on the
+  graphics card. Reconnect each projector to the same port through the same adapter.
 
-- `AW3225QF [DELA246 #BY4BYZ3]`: monitor name, model (manufacturer and product, as Device
-  Manager shows it) and serial number. Such a display is found on whatever connector it is
-  plugged into.
-- `EPSON PJ [SECA519] @ target 168194`: a display without a serial number (Epson projectors,
-  for one). Two of the same model cannot be told apart by anything they report, so the
-  connector on the graphics card decides; plug each projector back into the same socket (and
-  through the same adapter, if any).
+If the monitor name alone (`EPSON PJ`) or the name and model (`EPSON PJ [SECA519]`)
+identify a unique display, you can use that shorter ID.
 
-The monitor name alone (`EPSON PJ`), or with the model (`EPSON PJ [SECA519]`), is enough when
-it is unique. Hovering an id shows the model, serial number, connector and the name Windows
-gives the display (`\.\DISPLAY2`).
+**Missing or ambiguous displays.** If the display disconnects briefly, penumbra keeps
+the window open for one second. If penumbra can't identify the intended display, it
+suspends projection to avoid showing content on the wrong wall. The node displays an
+error and the log lists the stored ID and connected displays.
 
-When a projector's display is not certainly there, the projector shows nothing rather than
-something on the wrong wall: its node shows the error, and the log names the stored id and what
-is connected. A display that drops out for a moment keeps its window for a second.
+A projector without a serial number can change ports if exactly one connected display
+has its model and no other projector in the project specifies that model. For example,
+swapping cables between models `SECA514` and `SECA519` can leave both projections
+running. The node, Helpers window and `output.list` display a warning until you select
+the display again. With two units of the same model, check the connector named in the
+error using `test` before selecting it.
 
-A display without a serial number that turns up on another connector is followed by its model
-when that is certain: exactly one connected display has the model, and no other projector in
-the project names that model. Swapping the cables of two projectors of different models (say
-`SECA514` and `SECA519`) then keeps both showing. The projector's node, the Helpers window and
-`output.list` show a warning until you choose the display again. Two units of the same model are
-never guessed between: the error names the other connector, so you can choose it after checking
-with `test`.
-
-Projects from before this scheme store ids like `EPSON PJ @ port 4`. Port numbers shifted when
-displays were added, so they no longer decide: such an id still works when only one display has
-that monitor name (with a warning), and otherwise shows nothing until the display is chosen
-again. The error says which display the old number points at today; check it with `test`.
+Older projects store IDs such as `EPSON PJ @ port 4`. Adding a display could change
+these port numbers. penumbra now accepts an old ID with a warning only if the monitor
+name is unique. Otherwise, check the display named in the error using `test` and
+select the correct display again.
 
 While at least one output window is open, penumbra tells the operating system that the displays
 are in use, so Windows does not turn them (and the projectors) off after its idle timeout. The
@@ -98,9 +98,10 @@ always in their own colours.
 
 ## Blend and match
 
-Under the outputs, this section runs the three jobs that make several projectors look like one:
-blend weights from the scans, the colour match and the flat field. Each has a button and its few
-options; the rest keeps the commands' defaults, and the files go where the commands put them.
+Use **Blend** to distribute brightness across overlapping projections, colour matching
+to make different projectors reproduce similar colours, and flat-field correction to
+even out brightness within each image. Each operation has its own button and settings.
+Other options and output paths follow the corresponding command's defaults.
 
 - **Scans** lists every folder in the project that holds a scan's maps (`cam_to_proj.exr` and
   `proj_to_cam.exr`, up to four folders deep), with the projector it belongs to, whether it was
@@ -277,14 +278,15 @@ measured per camera pixel before the fit, `pictures: true` keeps the camera's pi
 
 ## Resolution
 
-What each picture shown on a projector needs: enough pixels that one of them lands on about one
-projector pixel, measured over the mappers' and render nodes' pictures (the 95th percentile).
-The table lists every node feeding a projector with its size, what it needs, and a verdict:
+Aim for roughly one image pixel per projector pixel. The table shows the current and
+recommended resolution of each node feeding a projector. The estimate uses the 95th
+percentile of measurements across mapper and render outputs.
 
-- **ok**: between 0.9 and 1.3 picture pixels per projector pixel.
-- **too coarse** (red): fewer; the projection looks soft.
-- **wasted** (blue): more; it costs GPU time without showing.
-- **follows its input**: the node has no size of its own; change the node upstream.
+- **ok** means 0.9 to 1.3 image pixels per projector pixel.
+- **too coarse** (red) means fewer than 0.9. The projection can look soft.
+- **wasted** (blue) means more than 1.3. The extra pixels cost GPU time without adding
+  visible detail.
+- **follows its input** means the node inherits its resolution. Change the size upstream.
 
 **Optimize** gives every listed node the suggested size, as one undo step. Nodes with
 `keep_size` on (under "more") are left alone: use it for a deliberate resolution, a simulation
@@ -307,23 +309,25 @@ the content draws its overlay.
 
 ## State
 
-What feedback loops, held caches and similar nodes have built up is lost on a restart unless
-**keep node state across restarts** is on (the project setting `persist_state`, off by
-default). Then it is written to the project's `state/` folder every so many seconds (**every**)
-and when the app closes, and read back at the next start. Locked nodes keep their outputs either
-way.
+To resume a feedback loop or keep cached frames after a restart, enable **keep node
+state across restarts**. The project setting `persist_state` is off by default. When
+enabled, penumbra saves node state in the project's `state/` folder at the interval
+in seconds set by **every** and when the app closes. It restores the state on startup.
+Locked nodes retain their outputs regardless of this setting.
 
-- **Save now** writes it at once.
-- **Restore** puts back what was saved last.
-- **Start fresh** makes the nodes forget what they hold, here and in the folder (locked nodes
-  keep their outputs). Starting the app with `--fresh` does the same.
+- **Save now** writes the current state to disk.
+- **Restore** loads the last saved state.
+- **Start fresh** clears both the current state and the saved state on disk. Starting
+  penumbra with `--fresh` has the same effect. Locked nodes retain their outputs.
 
-To start single nodes over, select them and press **R** over the node editor (with nothing
-selected, R resets every stateful node of the level shown), or use the **reset** button at the
-top of a stateful node's params. A component resets the stateful nodes inside it. Locked nodes
-keep their outputs, and the state folder is not touched. From the control channel:
-`node.reset {paths: [...]}`. A `tex.feedback`'s `reset` param stays for holding a loop at its
-initial input, for example from a binding.
+To reset specific nodes, select them, move the pointer over the node editor and press
+**R**. With nothing selected, **R** resets every stateful node at the current level.
+Resetting a component resets its stateful nodes. These resets preserve locked outputs
+and leave the state folder untouched.
+
+You can also use **reset** at the top of a stateful node's parameter panel or run
+`node.reset {paths: [...]}`. To hold a `tex.feedback` loop at its initial input,
+use its `reset` parameter, for example through a binding.
 
 ## OSC
 
@@ -388,8 +392,8 @@ What the [audio input](audio.md) is doing:
 
 ## Show machine
 
-Windows settings that can ruin a show, each with a **Fix** and, after fixing, a **Restore**
-that puts back what the fix replaced:
+Check these Windows settings before a performance. **Fix** changes a setting and
+**Restore** returns it to its previous value.
 
 - **Gaming overlay:** Windows may treat a fullscreen output as a game and show the Game Bar
   over it. The fix turns off game capture and the Game Bar for the current user.

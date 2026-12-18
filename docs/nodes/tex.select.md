@@ -1,26 +1,23 @@
 ## What it is for
 
-`tex.select` brings in the picture of another node without a wire: you name the node in `node`,
-and its output comes out here. The editor draws the reference as a dashed line.
+To use another node's image without drawing a wire across the network, set `node` to
+that node's path. The editor shows the reference as a dashed line.
 
-That helps where a wire would be awkward or impossible:
-
-- **Across components.** Wires cross a component's edge only through its ports. A
-  `tex.select` inside a component can reach any node of the project by path, without adding a
-  port for it.
-- **Far across the network.** One picture used in many places (the camera, a mask) need not be
-  wired to every one of them.
-- **A picture to choose by name.** `node` is a param like any other, so it can be changed from
-  the control channel to show another node's picture.
+- **Across components.** A `tex.select` inside a component can read an image from
+  elsewhere in the project without an extra input port.
+- **Shared images.** Use several `tex.select` nodes to access the same camera feed or
+  mask in different parts of a network.
+- **Switching sources.** Change `node` over the control channel to select another image.
 
 ## Naming the node
 
-`node` is read from where the `tex.select` sits: `x` is the node `x` beside it, `../x` one level
-up, `sub/x` inside the component `sub`, and `/a/b` the full path from the top. Paths relative to
-the select keep working when its component is moved or saved to the library.
+Relative paths start in the network containing `tex.select`. Use `x` for a neighbouring
+node, `../x` for a node one level up or `sub/x` for a node inside `sub`. Relative paths
+within a component still work when you move it or save it to the library. An absolute
+path such as `/a/b` starts at the top level.
 
-`output` picks which output of that node, counted from 0, for nodes with more than one:
-`tex.render`'s `data` is 1.
+If the source has multiple outputs, set `output` to the output number, counting from 0.
+For example, choose 1 for the `data` output of `tex.render`.
 
-A select that points at a `tex.null` at the end of a chain stays valid however that chain
-changes.
+To keep the reference valid while rebuilding a chain, point `tex.select` at a `tex.null`
+at the end of the chain.

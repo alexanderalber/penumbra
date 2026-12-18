@@ -1,15 +1,19 @@
 # Control
 
-Everything the UI does is a command, and every command is reachable over a local control
-channel. That is how Claude Code builds and changes networks, and how a script, a test or
-another program can drive penumbra. The full list is the [command reference](reference/commands.md);
-`commands` on the channel returns the same list from the running app. This page is about that
-channel; OSC from a desk, QLab or a phone is in [Helpers](helpers.md#osc) and `chan.osc_in`;
-a control page in the browser is in [concepts](concepts.md#a-control-page-in-the-browser) and `chan.http_in`.
+Use the local control channel to build and edit networks, run tests or capture images
+from another program. Every action available in the editor has a corresponding command.
+See the [command reference](reference/commands.md) or send `commands` to the running app
+to get the full list.
+
+To control a show from a lighting desk, QLab or a phone, see [OSC](helpers.md#osc)
+and `chan.osc_in`. For browser controls, see
+[A control page in the browser](concepts.md#a-control-page-in-the-browser) and `chan.http_in`.
 
 ## `penumbra-cli ctl`
 
-`penumbra-cli` sends one request to the running app and prints the reply:
+Start penumbra first. Each invocation of `penumbra-cli ctl` sends one request and prints
+the reply. These commands list the nodes, add a noise texture, change its speed and
+save a snapshot.
 
 ```
 cargo run -p penumbra-cli -- ctl node.list
@@ -18,31 +22,36 @@ penumbra-cli ctl node.set '{"path": "/noise1", "params": {"speed": 0.5}}'
 penumbra-cli ctl node.snapshot path=/noise1 file=noise.png
 ```
 
-Params are one JSON object, or `key=value` pairs where each value is read as JSON when it parses
-and as a string otherwise. `penumbra-cli` with no arguments pings the app. The exit code is 0
-when the reply says `"ok": true`. `--port N` before `ctl` picks another port.
+Supply parameters as a single JSON object or as `key=value` pairs. The CLI parses each
+value as JSON if possible and otherwise treats it as a string. The exit code is 0
+when the reply contains `"ok": true`. Put `--port N` before `ctl` to use a different port.
 
-`penumbra-cli soak` runs the engine headless for a while and reports leaks and stalls
-(`penumbra-cli soak --help`).
+Run `penumbra-cli` with no arguments to check whether the app responds.
+Use `penumbra-cli soak` to run the engine without a window and check for leaks and
+stalls. Run `penumbra-cli soak --help` for details.
 
 ## MCP server
 
-`penumbra-cli mcp` serves the [Model Context Protocol](https://modelcontextprotocol.io) on
-stdin and stdout, so Claude Code, Claude Desktop and other MCP clients can drive a running
-penumbra without a shell call per command and get pictures back inline. It is a client of the
-control channel like `ctl`, so it reaches the app on 9880 (`--port N` before `mcp`, or
-`PENUMBRA_PORT`). For Claude Code:
+Claude Code, Claude Desktop and other [Model Context Protocol](https://modelcontextprotocol.io)
+clients can send commands and receive images directly through `penumbra-cli mcp`.
+The server communicates with the client over stdin and stdout. Like `ctl`, it connects
+to the running app on port 9880 by default. Change the port with `--port N` before `mcp`
+or set `PENUMBRA_PORT`.
+
+For Claude Code, use the first command if `penumbra-cli` is on your path. The second
+example specifies the executable and connects to port 9881.
 
 ```
 claude mcp add penumbra -- penumbra-cli mcp
 claude mcp add penumbra -- C:\penumbra\penumbra-cli.exe --port 9881 mcp
 ```
 
-A running server keeps its exe locked, and every Claude Code session starts one. So when you
-build penumbra yourself, point the client at a copy, not at the build output: `cargo xtask mcp`
-builds `penumbra-cli` in release and puts the copy in `target/mcp/`. Run it again after a
-change to `penumbra-cli`; sessions already open keep the old server until they reconnect
-(`/mcp` in Claude Code).
+On Windows, a running MCP server locks its executable. Each Claude Code session starts a
+server, so using the build output directly can prevent the next build from replacing it.
+If you build from source, run `cargo xtask mcp` and point the client at the copy in
+`target/mcp/`. This command builds `penumbra-cli` in release mode and updates the copy.
+Run it again after changing `penumbra-cli`. Existing sessions keep using the old server
+until they reconnect (`/mcp` in Claude Code).
 
 | Tool | |
 |---|---|
@@ -84,31 +93,30 @@ connection gets the error line instead.
 
 ## Taking turns
 
-Edits from the channel pass the same gate as the user's (see [who is
-editing](concepts.md#who-is-editing)):
+The editor and the control channel [take turns editing](concepts.md#who-is-editing).
+Read-only commands such as `node.info`, `node.snapshot`, `chan.read` and `ui.screenshot`
+work at any time.
 
-- `edit.begin {label?}` claims the turn, once the user has not edited for 3 seconds. Until
-  `edit.end`, all edits form one entry in the change log (named by `label` when there is
-  one), and the UI is blue and read-only for
-  the user. The claim lapses after 2 minutes without a command, and the user can take over at
-  any time.
-- Without a claim, each editing command waits for the same 3 seconds of quiet and becomes an
-  entry of its own. It keeps the turn for 5 seconds, so the UI stays blue while commands come
-  in one by one, and goes back to the user when they stop. The hold is a signal, not a lock:
-  an edit of the user's (also from OSC, a key or the 3D mouse) ends it, and the next command
-  waits for quiet again. Convenient for one-off
-  `penumbra-cli ctl` calls and for `command_run` over MCP.
-- `node.batch {ops}` applies several operations all or nothing.
+- **Group several edits.** Run `edit.begin {label?}` after 3 seconds without user edits.
+  Until `edit.end`, the editor turns blue and becomes read-only. The changes form one
+  entry in the change log, named by `label` if supplied. The user can take over at any
+  time. After 2 minutes without a command, control returns to the user automatically.
+- **Send individual edits.** Without `edit.begin`, each editing command waits for the
+  same 3 seconds of inactivity and creates its own change log entry. The editor stays
+  blue for 5 seconds after each edit. During this interval the user can still edit
+  immediately, including via OSC, a key or a 3D mouse. The next command must then wait
+  for another 3 seconds of inactivity. This works well for individual `penumbra-cli ctl`
+  calls and MCP's `command_run`.
+- **Apply a batch atomically.** Use `node.batch {ops}` if you need all operations to
+  succeed together. If any operation fails, none of the changes take effect.
 
-Commands that only look (`node.info`, `node.snapshot`, `chan.read`, `ui.screenshot`, ...) work
-at any time.
+In [show mode](getting-started.md#show-mode), `show.lock` blocks edits, project changes,
+writes to the project folder and the test command `gpu.simulate_loss` until `show.unlock`.
+Read-only commands, `cook.play`, OSC and DMX continue to work.
 
-In [show mode](getting-started.md#show-mode) (`show.lock`) every editing command is refused
-until `show.unlock`, and so are commands that write into the project folder or switch projects,
-and the test aid `gpu.simulate_loss`.
-Commands that only look, `cook.play` and OSC/DMX keep working. The exception among the edits:
-`chan.press` and `node.set` still set the `value` of a control shown on the show screen
-(`show` ticked), without an undo step; the reply says `"history": "none_in_show_mode"`.
+You can still use `chan.press` and `node.set` to change the `value` of a control on the
+show screen (with `show` ticked). These changes create no undo step. The reply includes
+`"history": "none_in_show_mode"`.
 
 ## Looking at results
 
@@ -137,41 +145,59 @@ Commands that only look, `cook.play` and OSC/DMX keep working. The exception amo
 cargo run -p penumbra -- --headless script.jsonl [--project DIR] [--software] [--size WxH] [--scale F] [--speakers] [--save]
 ```
 
-runs the real UI without a window and feeds it a script: one request per line
-(`{"method": ..., "params": {...}}`, any command including `ui.*`), `{"wait": seconds}` to
-let the show run, `{"wait_for": id, "timeout": seconds}` to let it run until the element `id`
-is on screen (`timeout` optional, 30 s by default), or `{"resize": [width, height]}` to change
-the window's size as a maximize would. `wait` is wall-clock time, so on a busy machine less
-has happened by its end; `wait_for` an element that appears only once something cooked (the
-viewer's handles, a helper's list) before clicking it. Empty lines and lines starting with
-`//` are skipped. `$HERE` in any string of a line is the project's folder (with forward
-slashes), so a script kept beside `project.ron` names its files wherever the project lies:
-`{"method": "node.snapshot", "params": {"path": "/out", "file": "$HERE/snap/out.png"}}`.
-Each reply is printed as `method: {json}` on one line, as soon as its line of the script is
-done.
-A node that fails writes its error to the log once, with its path and kind, also when the
-script never asks for it: a shader that does not compile inside a component, behind the
-`/out` the script snapshots, shows up as `WARN ... /waves/step (tex.shader): error: ...`.
-Shaders compile in the background, so the line can come a few frames after the node first
-cooks. `node.list {"problems": true}` lists every node with an error or a warning as of its
-last cook, with the message; a node that has not cooked yet has none. A component with nodes in
-error inside it, at any depth, carries their paths as `errors_inside` and is listed too. The
-run's exit code does not depend on them.
-Without `--project` it works on a fresh copy of the demo in the temp directory, so no project
-is touched. With `--project` the run leaves the project folder as it found it. A param the
-script sets is gone when the run ends, and the next run starts from the same file. The run
-writes `project.ron` only where the script calls `project.save`. It writes no `layout.ron` and
-no state snapshot, except where the script calls `state.save`. Files the script asks for
-(snapshots, recordings) are written as usual. A folder without a project gets a new
-`project.ron` at the start, as in the app. `--save` makes the run save as the app does:
-autosave, the save on closing, the editor layout and the state snapshot. `--no-save` is the
-default and is accepted, so older scripts still run.
-`--software` renders on a software adapter (WARP on Windows): slow but the same on
-every machine. `--size` is the window size in points. `--scale` is the number of pixels per
-point, from 0.5 to 4: `--size 1280x720 --scale 2` draws the 1280 by 720 layout at 2560 by 1440
-pixels, so its text stays sharp and large in a video.
-A headless run plays no sound: `out.audio` plays into nothing, since frames without a window
-come too slowly and unevenly for a speaker. `--speakers` lets it open its devices after all.
+This runs the editor without opening a window. The script contains one JSON object per
+line. You can use any command, including `ui.*`, in the form
+`{"method": ..., "params": {...}}`. Blank lines and lines beginning with `//` are ignored.
+
+- `{"wait": seconds}` lets the show run for the specified time.
+- `{"wait_for": id, "timeout": seconds}` waits for a UI element to appear. The timeout
+  defaults to 30 seconds. Use this before clicking a control that appears only after
+  processing finishes, such as a viewer handle or an item in the Helpers window.
+- `{"resize": [width, height]}` changes the window size as if you had resized it manually.
+
+Outside a recording, `wait` measures wall-clock time. A busy machine may render fewer
+frames during the same wait. Use `wait_for` when the next command depends on a visible
+result.
+
+**Paths and replies.** In any string, `$HERE` expands to the project folder with forward
+slashes. For example, this request saves an image inside the project even if you move
+the whole folder.
+
+```json
+{"method": "node.snapshot", "params": {"path": "/out", "file": "$HERE/snap/out.png"}}
+```
+
+Each request prints a single line in the form `method: {json}` as soon as it finishes.
+
+**Errors.** A node error doesn't change the run's exit code. Check the log or request
+`node.list {"problems": true}`. The log reports each failure once, including the path
+and type of the failed node, even if the script only requests a downstream output.
+For example, a failed shader inside a component feeding `/out` might produce
+`WARN ... /waves/step (tex.shader): error: ...`. Shaders compile in the background,
+so the warning can appear several frames after the first evaluation.
+
+`node.list` reports errors and warnings from each node's latest evaluation. Nodes that
+haven't run yet have no results to report. A component containing a failed node at any
+depth also appears in the list, with the paths of failed nodes in `errors_inside`.
+
+**Saving changes.** Without `--project`, each run uses a fresh copy of the demo in a
+temporary folder. With `--project`, the run opens the specified folder and creates
+`project.ron` if there's no project there yet.
+
+By default, changes to an existing project last only for the run. Use `project.save`
+to write `project.ron` or `state.save` to save a state snapshot. The run doesn't save
+`layout.ron` automatically. Requested files such as screenshots and recordings are
+still written. Specify `--save` to enable autosave, saving on exit, layout and state
+snapshots as in the windowed app. Older scripts can still specify `--no-save` explicitly.
+
+**Rendering.** Use `--software` for software rendering (WARP on Windows). This is
+slower but reduces differences between machines. Set `--size` in points and `--scale`
+in pixels per point (0.5 to 4). For example, `--size 1280x720 --scale 2` renders the
+1280 by 720 layout at 2560 by 1440 pixels, keeping the text sharp in a video.
+
+**Audio.** Headless frames can take too long or arrive too irregularly for reliable
+playback. By default, `out.audio` opens no audio devices. Use `--speakers` to enable
+playback.
 
 ### Recording a headless run
 

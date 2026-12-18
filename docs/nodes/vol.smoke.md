@@ -1,31 +1,36 @@
 ## Smoke with several emitters
 
-Wire a `vol.emitter` into each `emitter` input, 64 emitters at most over all inputs. Inputs are
-applied in order, and a later emitter acts on what the earlier ones left where they overlap. The
-shipped example `smoke` has three, one of them moving: its `position` x is bound to a `chan.lfo`.
+Connect each `vol.emitter` to a separate `emitter` input. The limit is 64 emitters
+across all inputs. Where emitters overlap, each acts on the result of the preceding
+ones in input order. The `smoke` example has three emitters. One moves from side to
+side because its x coordinate in `position` is bound to `chan.lfo`.
 
-Keep an emitter at least 1 m from the open box edge behind it. Closer than that, air comes in
-through the edge as a straight jet and leaves straight streaks. An emitter that moves and holds a
-lot of `fuel` leaves thin streaks where it has been. Low `fuel` with a `correction_rate` of 2 keeps the rim clean, `advection: smooth` removes the streaks.
+Keep the emitter at least 1 m from the open boundary behind it. Any closer and air can
+enter in a straight jet, leaving streaks. A moving emitter with a lot of `fuel` can
+also leave thin streaks along its path. Reduce `fuel` and set `correction_rate` to 2
+to keep the edges clean. Use `advection: smooth` to remove the streaks.
 
 ## Obstacles
 
-Wire a `vol.obstacle` into each `obstacle` input, 64 obstacles at most over all inputs. Smoke flows
-around an obstacle and none stays inside it. An emitter inside an obstacle makes nothing.
+Connect each `vol.obstacle` to an `obstacle` input. The limit is 64 obstacles across
+all inputs. Smoke flows around obstacles. Any smoke inside them disappears and
+emitters inside them produce no smoke.
 
-`tex.render_volume` does not draw obstacles. You see them as the shape the smoke leaves out, so draw the
-body yourself if it should show.
+`tex.render_volume` renders only the smoke. If you want the obstacle itself to be
+visible, render its geometry separately.
 
-Obstacles stand still in the simulation. Bind `position` to move one anyway: the smoke in its new
-place disappears and it pushes nothing along.
+You can bind `position` to move an obstacle. The simulation treats the obstacle as
+stationary at its new position each frame, so it clears smoke without pushing it along.
 
-A body is made of whole cells of the smoke's grid, so a round one has small steps at low
-`resolution`. Thinner than one cell, it can fall between the cells and do nothing.
+Obstacles occupy whole grid cells. At low `resolution`, round surfaces appear stepped.
+An obstacle thinner than a cell can fall between cells and have no effect.
 
-An obstacle input also reads a table, with the same place and shape columns as an emitter table.
+You can also supply obstacles as a table with the same position and shape columns as
+an emitter table.
 
-To see what the smoke is given, turn on `show_emitters`, `show_obstacles` and `show_grid` on
-`tex.render_volume`. They draw over its `out` picture and leave its `density` output alone.
+To inspect the setup, enable `show_emitters`, `show_obstacles` and `show_grid` on
+`tex.render_volume`. These overlays appear only on `out`. The `density` output stays
+unchanged.
 
 ## Emitters from a table
 

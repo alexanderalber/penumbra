@@ -10,146 +10,162 @@ double-click `penumbra.exe`. Or build it from source with a current stable Rust:
 cargo run -p penumbra
 ```
 
-With no arguments the app opens the project that was open last. The first time (or when that
-project is gone or does not open) it opens a demo project, made in
-`%LOCALAPPDATA%\penumbra\demo` on Windows (`$XDG_DATA_HOME/penumbra/demo` or
-`~/.local/share/penumbra/demo` elsewhere); the project menu brings it back any time.
-It grows reaction-diffusion patterns around the title: click `/show` to see them in the
-viewer. `/sharpen` runs the shader `sharpen.wgsl` in the demo's folder; edit and save it and
-the node reloads. `/palettes` `index` picks one of four colourings, `/title` `text` the word
-the pattern keeps clear of.
+On first launch, penumbra opens a demo. Click `/show` to see a reaction-diffusion
+pattern grow around the title. Try changing `index` on `/palettes` to switch between
+four colour schemes, or `text` on `/title` to change the word. To experiment with the
+shader on `/sharpen`, edit `sharpen.wgsl` in the demo folder. The node reloads the file
+when you save it.
 
-A project is a directory with a `project.ron`. The folder button at the left end of the status
-bar opens the project menu: **New project** (pick or make an empty folder), **Open project**,
-**Save copy as** (copy the project into a new or empty folder and go on there), the recently
-opened projects, the demo, the examples that come with penumbra, and the project's folder in the
-file manager. The project that was open is written first; the window and the outputs stay. The
-same from the [control channel](control.md): `project.new`, `project.open`, `project.save_as`,
-`project.demo`, `project.examples`, `project.example`, `project.recent`. **About penumbra** at
-the end of the menu shows the version, the commit it was built from, penumbra's licence, the
-licences of the crates it is built from and the trademarks. **Third-party notices** there opens
-the full licence texts in the browser. Escape closes the window; `app.about` answers the same.
+**Keeping your changes.** The demo and the bundled examples reset every time you open
+them, including when you restart penumbra. The status bar says `until reopened`.
+To keep your edits, node positions and saved state, click the folder icon at the left
+of the status bar and choose **Save copy as**. Pick a new or empty folder. penumbra
+copies the project files and the latest snapshot from `state/`, then opens the copy.
 
-The demo and the examples start fresh on every open, also when the app starts with one of them
-as the last project: changes, saved node state and node positions from before are gone. Within
-a run they are saved as usual. The status bar says `until reopened` while one of them is open;
-**Save copy as** makes a project of your own that keeps them. A copy takes every file of the
-project folder along and, of the `state/` folder, the latest snapshot.
+**Your own projects.** Each project has a folder containing `project.ron`. Use **New project** to start in an empty folder or **Open project** to open an existing one.
+The folder menu also lists recent projects, the demo and the examples. You can open
+the current folder in your file manager. When you switch projects, penumbra saves the
+current one and keeps the window and outputs open.
 
-A project can also be given at the start. If the folder has no project yet, the app asks before
-it makes one:
+With no arguments, penumbra reopens your last project. If the project is missing or
+can't be opened, penumbra opens the demo. On Windows the demo is in
+`%LOCALAPPDATA%\penumbra\demo`. Elsewhere it is in `$XDG_DATA_HOME/penumbra/demo`
+or `~/.local/share/penumbra/demo`.
+
+**Version and licences.** Choose **About penumbra** at the bottom of the project menu
+to see the version, Git commit, licences and trademarks. **Third-party notices** opens
+the full licence texts in a browser. Press Escape to close the About window.
+
+The [control channel](control.md) provides the same information and project operations
+through `app.about`, `project.new`, `project.open`, `project.save_as`, `project.demo`,
+`project.examples`, `project.example` and `project.recent`.
+
+**Opening a project at launch.** Pass the project folder with `--project`. If it doesn't
+contain a project, penumbra asks before creating one.
 
 ```
 cargo run -p penumbra -- --project D:\shows\foyer
 ```
 
-Other arguments:
-
-| argument | |
+| Argument | Effect |
 |---|---|
-| `--project DIR` | the project directory (default: the project open last, else the demo) |
-| `--port N` | the control channel's port (default `PENUMBRA_PORT`, else 9880) |
-| `--fresh` | start without what feedback loops, caches and similar nodes kept from the last run (see [persistent state](helpers.md#state)) |
-| `--headless SCRIPT` | run without a window, driven by a script (see [Control](control.md#headless-runs)). It saves the project only where the script calls `project.save`, or always with `--save` |
+| `--project DIR` | Open the specified project folder. |
+| `--port N` | Set the control channel port. The default is `PENUMBRA_PORT` if set, otherwise 9880. |
+| `--fresh` | Start without loading the previous run's [persistent state](helpers.md#state) for feedback loops, caches and similar nodes. |
+| `--headless SCRIPT` | [Run a script without a window](control.md#headless-runs). The script must call `project.save` to save changes unless you also pass `--save`. |
 
-The script node needs a Python 3.12 or newer installed, and numpy for pictures and meshes (see
-[Scripts](scripts.md)); everything else runs without them.
+Only the [script node](scripts.md) requires Python 3.12 or newer. Install NumPy as well
+if your scripts work with images or meshes.
 
 ## The window
 
 ![The window: the node editor on the left, parameters, viewer and change log on the right, the status bar at the bottom](../assets/screenshot.png)
 
-- **The node editor** (left) shows the network: nodes with live thumbnails, wired output to
-  input. The colour of a node's header is its family, the colour of a wire the kind of data it
-  carries (see [Concepts](concepts.md)). A channel node shows its values (with a bar, when the
-  editor's "channel bars" are on); one whose channels hold many samples (`chan.trail`,
-  a spectrum) shows them as a small plot instead, the newest at the right and
-  the first channel's value at the top left. `chan.trail` and the sound nodes (`audio`) get a taller body
-  for it, as tall as a picture's.
-- **Parameters** (top right): the selected node's name, kind, a one-line summary, the lock, its
-  cook time and the video memory it holds, and its params. Params that belong together sit in folded sections, the rarely
-  used ones under "more". The `?` beside the kind opens the node's documentation in the
-  browser, as the `?` at the right end of every node's header in the editor does (see
-  [the documentation page](#the-documentation-page)).
-- **Viewer** (middle right): the selected node's output, or the node pinned with `pin`;
-  `window` shows it in a window of its own. Channels are drawn as curves, geometry and renders
-  can be looked around in, and some nodes are edited right here (a mapper's corners, shapes,
-  a scan's regions). Details in [The viewer](#the-viewer).
-- **Changes** (bottom right): every edit, newest first, with who made it (you, Claude, the
-  project file). Hover an entry to outline the nodes it touched, click it to select them.
-  Undo and Redo sit in its header.
-- **The status bar**: the project menu (the folder, with **About penumbra** at its end), play and
-  pause of the show clock (locked in show mode), the frame and the time, how long the last cook pass took (click it for the last seconds as a
-  plot, the CPU and GPU load and, on NVIDIA GPUs, power draw, temperature, clock and what
-  holds the clock back), the share of video memory in use (yellow from 80 %, red from 90 %;
-  the popup shows it as a bar with what wgpu holds and the working set), the outputs (hover
-  for details), the control channel's port, the GPU,
-  and whether `project.ron` is written yet.
+- **Node editor (left).** Each node shows a live preview. Its header colour identifies
+  its [family](concepts.md#nodes-families-and-data-kinds). Wire colours tell you what
+  kind of data passes between nodes.
+- **Parameters (top right).** Select a node to see its settings, name, type, description,
+  lock, processing time and video memory use. Expand a section to see related settings.
+  Less common settings are under `more`. Click `?` beside the type or in the node's
+  header to open [its documentation](#the-documentation-page).
+- **[Viewer](#the-viewer) (middle right).** Inspect the selected node's output. Use `pin`
+  to keep watching it while you edit another node, or `window` to open a separate window.
+- **Changes (bottom right).** The newest edit comes first. Each entry identifies the source
+  of the change, such as you, Claude or an edit to the project file. Hover over an entry
+  to highlight the affected nodes. Click to select them. Use Undo and Redo in the header.
+- **Status bar (bottom).** Open the project menu or pause and resume the show clock here.
+  The bar shows the frame number, time, outputs, control port, GPU and whether changes
+  have been saved to `project.ron`. Hover over the outputs for details.
 
-Each section of the right column folds by its header; the open state is kept with the project.
-The column keeps its share of the window's width when the window is resized; drag its edge to
-change the share (also kept with the project).
+**Reading previews.** Channel nodes display numbers and, if you enable "channel bars",
+a bar for each value. For channels with many samples, such as a spectrum or `chan.trail`,
+the preview shows a graph with the latest sample on the right and the first channel's
+value at the top left. The graphs for `chan.trail` and `audio` nodes are as tall as
+image previews.
 
-The window opens where it was last time, with its size, maximised or not (kept in
-`%LOCALAPPDATA%\penumbra\window.json`), so a setup that shares the screen with other windows,
-a terminal beside it, say, stays arranged across restarts. The first time, or when that spot is
-no longer on any display (one was unplugged), it opens maximised. `ui.window` reads and moves
-it.
+**Checking performance.** Click the processing time in the status bar to see a graph of
+recent frames and the CPU and GPU load. On NVIDIA GPUs you can also see power draw,
+temperature, clock speed and what limits it. The video memory indicator turns yellow at
+80% and red at 90%. Its popup shows the memory held by wgpu and the working set.
+
+**Arranging the window.** Click a section header on the right to collapse or expand it.
+Drag the column edge to resize it. The project stores the open sections and the column's
+width as a fraction of the window.
+
+penumbra remembers the window position, size and maximised state in
+`%LOCALAPPDATA%\penumbra\window.json`. It opens maximised on first launch or if the
+previous position is no longer on a connected display. Use `ui.window` to read or
+change the window position.
 
 ## A first network
 
-1. **Add a node:** press Tab, or double-click on empty canvas. The add dialog has a tab per
-   family; small families share one: `rendering` holds the 3D ones, `system` the scripts,
-   components and notes. Two tabs hold a topic instead of a family. `mapping` has what setting
-   up projectors needs: `tex.mapper`, the scan and its shapes (`out.projector` itself is
-   under `out`). `simulations` has `tex.fluid`, the smoke of `vol.smoke` and the rigid bodies of
-   `physics`. Each type is in one
-   tab only, so `tex.scan` is under `mapping`, not `tex`. Tab cycles the tabs; while you type, it
-   skips tabs without a match, so the search finds a type from any tab.
-   Typing greys out the types that do not match, Enter takes the type named exactly as typed,
-   else the first match; a click takes any. A TouchDesigner name works with its family word:
-   `noise top` opens `tex` on `noise`. Try `tex` > `noise`. The everyday types come first in each tab. Live inputs
-   (cameras, NDI, OSC, the keyboard and the like) stand apart under "inputs". Ready-made effects
-   are in the `library` tab.
-2. **Add a second one fed from the first:** with exactly one node selected, a new node is
-   wired to it and placed to its right. Select the noise, add `tex` > `level`.
-3. **Wire by hand:** drag from an output (right edge of a node) to an input (left edge). Drag
-   a connected input away to pick its wire up; drop it on nothing to disconnect.
-4. **Change params:** select the level node and drag `contrast`, or type a number into the
-   field beside the slider. One drag is one undo step. A param away from its default gets a
-   reset button. The circled "i" before a param's name explains it.
-5. **Make it move:** add `chan` > `lfo`, then drag a wire from its output onto the level's
-   `brightness` row. The param is now bound: it follows the channel and shows the live value
-   (see [bindings](concepts.md#bindings)).
-6. **Show it on a projector:** add `system` > `projector`, wire the level into it and pick a
-   `display` (the [Helpers window](helpers.md#outputs) lists them). With `active` on, a
-   fullscreen window opens on that display. Without a second display, turn `window` on: the
-   picture opens in a window of its own beside the editor. It keeps running smoothly while the
-   editor is minimised, which the viewer's window does not. The window opens again where you
-   last moved it (param `window_place`); `borderless` drops its title bar. With `active` off, the window closes and the chain that only this projector shows stops cooking. For projection mapping, put a `tex.mapper`
-   between the content and the projector: its corners and mesh are dragged in the viewer (see
-   [Mapping without a camera](mapping-without-camera.md)).
+You'll make a noise pattern that gets brighter and darker once a second. Choose **New project** from the folder menu to start with an empty canvas. You only need one display.
 
-Everything is written to the project directory a second after each change; there is no save
-command. Close the app (or open another project) and come back to it, and the network is back.
+1. **Create the image.** Move the pointer over the node editor and press Tab, or
+   double-click the empty canvas. Type `noise` and choose `noise` on the `tex` tab.
+   Select the new node to see its output in the viewer.
+2. **Adjust the contrast.** With only the noise node selected, press Tab and add
+   `tex` > `level`. penumbra places the new node to the right and connects the two.
+   Select the level node. Drag `contrast` or type a value beside the slider and watch
+   the image change. A single drag counts as one undo step. Click the reset button
+   to restore the default. The circled "i" explains each setting.
+3. **Generate a changing value.** Add `chan` > `lfo`. This low-frequency oscillator
+   produces a number that rises and falls. The default `rate` is 1 Hz, or one cycle
+   per second. Set both `amplitude` and `offset` to 0.5 so the value varies between
+   0 and 1.
+4. **Control the brightness.** Select the level node so you can see its parameters.
+   Drag a wire from the oscillator's output on its right edge to the `brightness` row.
+   The row now shows the changing value and the image pulses in the viewer. This
+   connection is called a [binding](concepts.md#bindings).
+5. **Display the result.** Select only the level node and add `out` > `projector`.
+   Check that a wire connects the level output to the projector input. For a separate
+   desktop window, turn on `window`. For full screen, choose a `display` from the
+   [list of outputs](helpers.md#outputs). Turn on `active` to see the result.
+
+penumbra saves your work automatically about a second after each edit. You can also
+send `project.save` over the control channel to save immediately.
+
+**Changing a connection.** Drag from an output on the right edge of a node to an input
+on the left edge of another. To disconnect a wire, drag its input end onto empty canvas.
+
+**Projector options.** The projector window keeps running smoothly when you minimise
+the editor. The viewer's separate window can slow down. The projector window reopens
+at its last position (`window_place`). Turn on `borderless` to hide the title bar.
+Turning off `active` closes the output and stops processing nodes used only by that
+output. To [map the image onto a surface](mapping-without-camera.md), insert a
+`tex.mapper` before the projector and drag the corners and mesh in the viewer.
+
+**Finding more nodes.** Search works across tabs. As you type, unmatched entries turn
+grey. Tab cycles through tabs with matches. Press Enter to choose an exact match or,
+if there is none, the first match. You can also click an entry or search by a
+TouchDesigner name such as `noise top`.
+
+Each node type appears on one tab. Common types come first. Live inputs such as
+cameras, NDI, OSC and keyboard input appear under "inputs". Most tabs correspond to
+node families. A few group nodes by task.
+
+- `rendering` contains the 3D nodes. `system` contains scripts, components and notes.
+- `mapping` includes `tex.mapper`, `tex.scan` and shapes. Projector outputs are under `out`.
+- `simulations` includes `tex.fluid`, `vol.smoke` and rigid bodies.
+- `library` contains ready-made effects.
 
 ## The documentation page
 
-`docs/penumbra.html` (in the release zip beside `penumbra.exe`) holds all of this documentation
-in one page for the browser, offline: these guides, every node kind with its inputs, outputs and
-params, and every command, each folded until opened. The filter box at the top narrows the
-entries to those holding all the words typed (Enter jumps to the first, Escape clears); an entry
-lists the places in the guides that mention it.
+Click `?` in a node header or beside the node type in the parameter panel. Your browser
+opens the node's entry in `docs/penumbra.html`, the offline manual in the release zip.
 
-Click the `?` in a node's header, or the one beside the kind in the parameters, and the page
-opens in the default browser at that node's entry. `help.open {kind}` does the same from the
-control channel (`kind` may also be a command or a guide such as `scanning`) and answers with
-the page's file and URL; with `open: false`, and in headless runs, it opens nothing. A link to
-an entry is the page's address with `#` and the kind or command: `penumbra.html#tex.shapes`.
+The page includes all the guides, node types and commands. Expand an entry to see its
+details and links to the guides that mention it. The filter keeps entries that contain
+all your search terms. Press Enter to jump to the first match or Escape to clear the filter.
+
+Use `help.open {kind}` to open a node, command or guide such as `scanning` from the
+control channel. It returns the file path and URL. With `open: false` or in a headless
+run, it leaves the browser closed. To link directly to an entry, append its name after
+`#`, for example `penumbra.html#tex.shapes`.
 
 ## Moving around
 
-| | |
+| Action in the node editor | Result |
 |---|---|
 | left-drag a node | move it (with the rest of the selection) |
 | click a node | select it; Shift or Ctrl toggles it in the selection |
@@ -163,51 +179,61 @@ an entry is the page's address with `#` and the kind or command: `penumbra.html#
 | double-click a note | write in it; Escape or a click outside ends writing |
 | Tab, double-click on canvas | add a node |
 | Delete or Backspace | delete the selection |
-| F | frame all nodes |
-| L | arrange the nodes (the selection when two or more are selected) |
+| F | zoom to fit all nodes |
+| L | arrange nodes automatically. Select two or more to arrange just those nodes |
 | R | reset the selected nodes (feedback loops, caches, time machines, trackers start over), or every stateful node of this level when nothing is selected |
 | Ctrl+A | select all |
-| Ctrl+C, Ctrl+X, Ctrl+V | copy, cut, paste (the nodes travel as text on the system clipboard) |
+| Ctrl+C, Ctrl+X, Ctrl+V | copy, cut, paste (nodes are stored as text on the system clipboard) |
 | Ctrl+G | group the selection into a component |
 | I, double-click a component | go into the component |
 | U | up one level |
 | Ctrl+Z, Ctrl+Shift+Z or Ctrl+Y | undo, redo |
 
-Keys go to the pane under the pointer, so F over the viewer does not frame the editor. Undo and
-redo work everywhere except while a text field has the focus, and over the region editor's
-picture, where they step through its own changes (the grouping is a file next to the scan, not
-part of the project). Moving nodes is an edit too: a
-drag is one step in the same history.
+Most shortcuts apply to the pane under the pointer. To fit the entire network on screen,
+move the pointer over the node editor and press F. If the layout is hard to follow, press L
+to arrange the nodes in columns.
+
+Dragging nodes counts as a single edit. Undo and redo normally apply to the whole project.
+While typing, you undo text edits. Over the region editor's image, you undo changes to
+the region grouping, which is stored in a separate file beside the scan.
 
 ## The viewer
 
-The viewer shows the selected node's output, or the node pinned with `pin`. `window` shows it
-in a window of its own (on a second monitor, say). Its picture area stays
-16:9 as the column grows and shrinks; drag its top edge for another shape, which is kept with
-the project, and double-click the edge to go back to 16:9 (`ui.options {viewer_aspect}`).
-When the window is too low, the viewer gets shorter so the parameters keep some room. A
-node with several outputs gets a button per output. For geometry and renders it can also look
-around in the scene ([Looking around in 3D](navigation.md)).
+The viewer shows the selected node's output. If a node has several outputs, click the
+button for the one you want. Use `pin` to keep that node in view while editing others.
+Click `window` to move the preview to a separate window, for example on a second monitor.
 
-Channels are drawn as curves with a value axis
-and, along the bottom, seconds before now (the last 240 frames of a channel with one value,
-all samples of one with many; a spectrum or a picture's row is counted by sample instead). A
-`chan.trail` that is still filling spans its full `length` and grows in from the right. The
-`scale` button switches between one shared scale for all channels, a lane per channel with
-its own scale, and auto, which takes lanes when a channel that moves would be flat on the
-shared scale (`bpm` next to levels of 0 to 1). The choice is kept with the project
-(`ui.options {chan_scale}`). A `chan.beat_analysis` shows its meters instead (see
-[Audio](audio.md#the-meters-in-the-viewer)); `view: meters` in the header switches to the
-plot and back, kept with the project as well (`ui.options {audio_view}`).
+**Size.** The default aspect ratio is 16:9. Drag the top edge to change it or double-click
+the edge to restore 16:9. The project stores this setting (`ui.options {viewer_aspect}`).
+If there isn't enough vertical space, the viewer shrinks to leave room for the parameters.
 
-Some nodes are edited right in the viewer: a mapper's corners and mesh, a `tex.shapes`' shapes,
-and a `tex.image_file` showing a scanned scene's `regions_camera.png`, whose faces are grouped
-into regions there ([Scanning](scanning.md#51-regions-scanregions)).
+**Reading channel plots.** The vertical axis shows the value. The horizontal axis usually
+shows how many seconds ago each sample was recorded. For a channel with one value per
+frame, the viewer plots the last 240 frames. For a channel with multiple samples, it plots
+all of them. A `chan.trail` plot spans the full `length` and fills from the right.
+Spectra and image rows use sample numbers along the horizontal axis.
+
+**Comparing channels.** A tempo of 120 BPM and a level between 0 and 1 are hard to read
+on the same scale. Click `scale` to give each channel its own plot and scale, or to
+switch back to a shared scale. In automatic mode the viewer separates the plots when
+a changing signal would look flat. The project remembers your choice (`ui.options {chan_scale}`).
+
+**Audio.** For `chan.beat_analysis`, the viewer initially shows
+[meters](audio.md#the-meters-in-the-viewer). Use `view: meters` in the header to switch
+between meters and plots. The project stores this choice too (`ui.options {audio_view}`).
+
+**Interactive previews.** You can [look around a 3D scene](navigation.md), adjust a
+mapper's corners and mesh or edit shapes in `tex.shapes`. To [group scanned faces into
+regions](scanning.md#51-regions-scanregions), open `regions_camera.png` with `tex.image_file`.
 
 ## When a frame takes too long
 
-The status bar shows how long a frame takes. Above 16.7 ms a 60 Hz output shows frames twice.
-`cook.profile` tells where that time goes, in milliseconds per frame:
+At 60 Hz each frame has about 16.7 ms to finish. If it takes longer, the display may
+repeat the previous frame. Check the time in the status bar.
+
+To measure a slow part of a show, call `cook.profile` with `{"reset": true}`, play that
+part, then call `cook.profile` again. The results cover the interval since the reset
+and report milliseconds per frame.
 
 - `frame_ms` splits the frame into its steps: the cook pass, handing pictures to the editor
   (`publish`), drawing free views, and so on.
@@ -216,84 +242,89 @@ The status bar shows how long a frame takes. Above 16.7 ms a 60 Hz output shows 
 - `groups` sums the nodes by component, `kinds` by node kind, `nodes` lists them one by one.
   `under` narrows all three to one component: `{"under": "/stage"}` sums by its children.
 
-The numbers add up from the last `{"reset": true}`. So reset, let the show play the part that
-is slow, then read. A node's `cook_ms` is CPU time: for a `tex` node, recording and handing
-its work to the GPU.
+**CPU time.** A node's `cook_ms` measures work on the CPU. For a `tex` node this includes
+recording commands and submitting them to the GPU.
 
-**GPU time.** `gpu_ms` beside `cook_ms` is the time the GPU spends running the node's work:
-its render passes, compute steps and copies. The GPU is timed for one minute after each
-`cook.profile` call. The first call after a pause therefore has `gpu_ms` null; read again a
-few frames later. `{"gpu": false}` stops the timing at once. The `gpu` block sums up:
-`nodes_ms` is all nodes together, `span_ms` the GPU's time from the first timed work of a frame
-to the last, gaps included. GPU work outside the nodes is in neither: thumbnails, outputs, the
-editor, video in and out. On a GPU without timestamp queries (Apple GPUs) `gpu.state` says
-`unsupported` and `gpu_ms` stays null.
+**GPU time.** The first call to `cook.profile` starts GPU timing for one minute. If timing
+was off, `gpu_ms` is initially null. Call again a few frames later to read the time spent
+on each node's render passes, compute operations and copies. Each call extends timing by
+another minute. Pass `{"gpu": false}` to stop immediately.
 
-**GPU time in the status bar.** A click on the cook time opens the last seconds as a plot. While
-this popup is open, the GPU is timed too. The plot gets a green line for the GPU time per frame,
-and the numbers below name the three nodes that take most of it. The status bar shows `gpu` beside
-`cook` as long as the timing runs. A GPU time near the frame time with a small cook time means
-the GPU is the limit: a lighter shader or a lower resolution helps there. `cook.meter` gives the
-same numbers; `{"time_gpu": 10}` keeps the timing on for 10 seconds. On a GPU without timestamp
-queries the popup says `unsupported`.
+In the `gpu` block, `nodes_ms` adds up the times for all nodes. `span_ms` measures the
+interval from the first timed operation to the last, including gaps. Neither metric times
+thumbnails, outputs, the editor or video input and output directly. On GPUs without
+timestamp queries, `gpu.state` reads `unsupported` and `gpu_ms` stays null.
+
+**Using the status bar.** Click the cook time to plot the last few seconds. Opening
+the popup enables GPU timing. A green line shows GPU time per frame and the list below
+identifies the three most expensive nodes. The status bar shows `gpu` beside `cook`
+while timing is active. The popup says `unsupported` if timestamp queries are unavailable.
+
+If GPU time accounts for most of the frame and CPU cook time is short, try lowering the
+resolution or simplifying the shader. `cook.meter` reports the same measurements.
+Pass `{"time_gpu": 10}` to keep timing active for 10 seconds.
 
 ## When the GPU gives up
 
-penumbra stops creating GPU memory at 90 % of what Windows grants it, so a node asking for too
-much gets an error (or, for `tex.time_machine`, fewer frames and a warning) instead of taking
-the driver down. The status bar's `VRAM` share counts against that grant: at 90 %
-new textures fail. The grant shrinks while other programs hold video memory. To find what holds
-it, hover a node: below its cook time it shows its video memory. `node.memory` lists the nodes
-by size, with their total against what penumbra has allocated. Should the GPU device still be lost (a driver reset, another program filling
-the GPU), penumbra saves the project file but no state, shows a message and exits with code 3.
-The next start opens the project with the show clock stopped and says why in the status bar;
-press play once the cause is fixed. The record of that lives in
-`%LOCALAPPDATA%\penumbra\gpu-lost.json` until the next start reads it.
-In show mode the app starts again by itself instead, see below.
+**Low video memory.** At 90% of the video memory budget Windows assigns to penumbra,
+new texture allocations fail. Other programs can reduce this budget by using video memory.
+Check `VRAM` in the status bar to see how much of the current budget is in use.
+
+A node that requests too much memory reports an error. `tex.time_machine` can store fewer
+frames and issue a warning. Hover over a node to see its memory use below its cook time.
+`node.memory` lists nodes by memory use and compares their total with penumbra's allocations.
+
+**Device loss.** A driver reset or another program exhausting video memory can cause
+penumbra to lose access to the GPU. Outside show mode, penumbra saves the project file,
+skips saving node state, displays a message and exits with code 3.
+
+On the next launch, the show clock is paused. The status bar explains what happened.
+Fix the cause, then press Play. The error record remains in
+`%LOCALAPPDATA%\penumbra\gpu-lost.json` until the next launch reads it.
+In [show mode](#show-mode), penumbra tries to restart automatically.
 
 ## Show mode
 
-Show mode keeps penumbra from touching a project during a performance. Switch it on with
-**Show mode** in the editor's menu (right-click on empty canvas), with Ctrl+Shift+L,
-or with `show.lock` over the control channel (`penumbra-cli ctl show.lock`). `show.unlock`, or
-**Unlock** clicked twice, ends it.
+Show mode protects a project from accidental edits during a performance. To turn it on,
+right-click an empty area of the canvas and choose **Show mode**, press Ctrl+Shift+L
+or run `penumbra-cli ctl show.lock`. To exit, click **Unlock** twice or send `show.unlock`.
 
-While show mode is on:
+**What you can still control.** OSC, DMX, keys, mouse, audio and cameras continue to work.
+The Play/Pause button is disabled, but a script or cue program can still pause and resume
+the clock with `cook.play`.
 
-- **Locked:** edits, node moves, undo and redo are refused, from the editor and the control
-  channel alike, with a message that names `show.unlock`. So are saving, switching projects,
-  scans, palettes, components and OSC learn.
-- **Nothing written:** `project.ron` and the editor's `layout.ron` stay as they are, and an
-  edit of `project.ron` on disk is not loaded. After `show.unlock` the next look at the file
-  loads it. Node state (the `state` folder) is still saved.
-- **Live:** OSC and DMX values, the control channel's other commands, keys, mouse, audio and
-  cameras keep driving the show.
-- **The clock:** the Play/Pause button in the status bar is locked, so a click by mistake
-  cannot stop the show. `cook.play` over the control channel still pauses and runs the clock,
-  for a script or cue software that does it on purpose.
-- **The editor:** shows a plain screen instead of the network. Without thumbnails and viewer
-  the cook pass gets shorter.
-- **Controls on the show screen:** every `chan.button`, `chan.slider` and `chan.dropdown` with
-  `show` ticked appears below Unlock, top to bottom, then left to right as the nodes sit in the
-  network. A slider, a dropdown and a button without a `label` have their name above them
-  (`label` or node name); a button with a `label` shows it on its face. Pressing, switching,
-  dragging and picking work there as on the node. `chan.press`, `chan.pick` and `node.set` on
-  their `value` work too. These changes make no
-  undo step and are not written into `project.ron` during the show. After `show.unlock` they
-  stay and are saved at once. `show.status` lists the controls with their values.
-- **After a crash:** when the GPU device is lost or the editor fails (exit code 3), penumbra
-  starts again at once, without a message, and the clock runs on where it would be. The show
-  screen's switches and sliders keep the values they had. So do params a desk or a page set
-  by address over OSC or HTTP, even when the desk sends nothing new. A `chan.sequence` goes on
-  at the cue that was playing. An `audio.file` plays on from where it was, to the second, so a
-  cue list that follows the music (`beats.cues`) stands at the music's section. After 3 restarts within 10 minutes it stops trying and ends as
-  usual.
+**Show screen.** The show screen replaces the network. Skipping thumbnails and the viewer
+reduces processing time. Enable `show` on any `chan.button`, `chan.slider` or `chan.dropdown`
+you want to use during the performance. The controls appear below Unlock in the order of
+their positions in the network, top to bottom and then left to right. Buttons with a
+`label` display it on the button. Other controls display the label or node name above them.
 
-A copied or tagged project folder plus show mode is then the frozen state for a performance.
-Show mode survives a restart; it is kept in `%LOCALAPPDATA%\penumbra\show-mode.json`. The
-show screen's values, the params set by address and the cue lists' places wait beside it in
-`show-values.json` until show mode ends. They are set again at the next start in show mode,
-also after closing the app. Values for another project, or for a `project.ron` edited
-meanwhile, are ignored. So is a value that no longer fits its param, or a param that is bound
-or locked now.
-`show.status` says whether it is on and how many restarts are left.
+Use these controls as you would on the node. You can also send `chan.press`, `chan.pick`
+or `node.set` on `value`. `show.status` lists the controls and their values. Changes
+don't create undo steps. When you unlock the project, penumbra keeps and saves the values.
+
+**What the lock prevents.** Both the editor and control channel reject edits, node moves,
+undo, redo, saves, project switches, scans, palette and component edits and OSC learn.
+The error message tells you how to unlock the project. During the show, penumbra still
+saves node state in `state/` but leaves `project.ron` and `layout.ron` unchanged. If you
+edit `project.ron` on disk, penumbra loads the changes at the next file check after unlocking.
+
+**Crash recovery.** If the GPU device is lost or the editor fails (exit code 3), penumbra
+restarts immediately without prompting. The clock advances as if the show had continued.
+After three restarts in ten minutes, penumbra stops trying. Use `show.status` to check
+whether show mode is active and how many restarts remain.
+
+- Switches and sliders retain their values. Parameters set by address over OSC or HTTP
+  also retain their values, even if the controller sends no further messages.
+- `chan.sequence` resumes at the current cue. `audio.file` resumes within a second of
+  its previous position. A cue list linked to the music (`beats.cues`) follows the
+  corresponding section of the track.
+
+**Between runs.** To preserve a particular version for a performance, copy the project
+folder or tag it in version control before enabling show mode. Show mode persists across
+restarts in `%LOCALAPPDATA%\penumbra\show-mode.json`. The adjacent `show-values.json`
+stores control values, parameters set by address and cue positions until you unlock.
+
+penumbra restores these values even after a normal shutdown. It ignores them if the
+project changed or someone edited `project.ron`. It also skips values that no longer
+fit their parameters and parameters that are now bound or locked.

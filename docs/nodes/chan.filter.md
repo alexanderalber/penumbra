@@ -1,25 +1,27 @@
 ## Which type for what
 
-| to ... | `type` | params |
+| Goal | `type` | Parameters |
 |---|---|---|
-| soften a jump, fade in fast and out slowly | `first_order` | `rise`, `fall` |
-| soften a jump with a smoother start and stop, never overshooting | `critical` | `rise`, `order` |
-| calm a wobbly sensor and keep the shape of its movement | `bessel` | `rise`, `order` |
-| remove fast wiggle as cleanly as possible; a small overshoot is fine | `butterworth` | `rise`, `order` |
-| average the last moment, newest values counting most | `gaussian` | `window` |
-| average the last moment evenly; cancels a wobble of exactly that period | `box` | `window` |
-| cap how fast a value may change | `slew` | `up`, `down` |
-| steady a tracked position at rest and follow it closely in motion | `one_euro` | `rise`, `beta` |
+| Smooth a sudden change, with separate fade-in and fade-out times | `first_order` | `rise`, `fall` |
+| Start and stop smoothly without overshooting | `critical` | `rise`, `order` |
+| Reduce sensor noise while preserving the shape of the signal | `bessel` | `rise`, `order` |
+| Suppress high frequencies when some overshoot is acceptable | `butterworth` | `rise`, `order` |
+| Average recent values, giving more weight to newer samples | `gaussian` | `window` |
+| Average samples equally to cancel an oscillation with the same period as the window | `box` | `window` |
+| Limit the rate of change | `slew` | `up`, `down` |
+| Reduce jitter when a tracked object is stationary and follow it closely when it moves | `one_euro` | `rise`, `beta` |
 
-Params the chosen type does not use are greyed out in the panel.
+The panel greys out parameters that don't apply to the selected filter.
 
 ## Same speed across types
 
-`rise` means the same for `first_order`, `critical`, `bessel` and `butterworth`: after a step, the
-output has covered 63 % of it after `rise` seconds. Switching between these types keeps the felt
-speed; the curve around that point changes. A higher `order` starts later and then catches up
-faster. Overshoot after a step: `critical` none, `bessel` below 1 %, `butterworth` 4 % at order 2,
-8 % at order 3, 11 % at order 4.
+For `first_order`, `critical`, `bessel` and `butterworth`, `rise` is the time in seconds
+it takes the output to cover 63% of a step change. If the input jumps from 0 to 1,
+all four reach 0.63 at the same time. The shape of the response differs. A higher
+`order` delays the initial response but lets the output catch up faster.
+
+The `critical` filter never overshoots. Overshoot is below 1% for `bessel`. For
+`butterworth` it rises from 4% at order 2 to 8% at order 3 and 11% at order 4.
 
 Only `first_order` has a separate `fall`. The other linear types use `rise` both ways.
 
@@ -40,7 +42,10 @@ position from 0 to 1 needs a larger `beta` than one in pixels.
 
 ## Timing
 
-A channel with one value per frame steps by the time since the last cook. Frames in which nothing
-asked for the node still count. A channel with many samples is filtered sample by sample at its own
-rate. The first value of a channel passes unchanged. Switching `type` or `order` carries on from
-the last output. A seek back in time, `node.reset` or R start the node over.
+For a channel with one value per frame, the filter uses the time since its last
+evaluation, including any skipped frames. For channels with several samples per frame,
+it processes each sample at the channel's own rate.
+
+The first value passes through unchanged. Changing `type` or `order` preserves the last
+output as the starting point. Seeking backwards, running `node.reset` or pressing R
+resets the filter.

@@ -2,68 +2,75 @@
 
 ## How the network runs
 
-This section says when a node does its work, in what order, and what decides it. For someone
-reading the code, [ARCHITECTURE.md](../ARCHITECTURE.md#cooking) has the same from the inside.
-Words used here are also in the [glossary](glossary.md).
+**Cooking.** A node *cooks* when it computes its outputs. For example, a blur node
+reads an image and produces a blurred copy. If the image and the blur settings stay
+the same, penumbra can reuse that copy for every frame.
 
-**Cooking.** A node *cooks* when it computes its outputs. penumbra runs one cook pass per show
-frame, 60 a second. A pass starts from what is wanted: every node without outputs (projectors,
-recorders, senders such as `out.ndi` or `out.osc`), the node in the viewer, and the visible
-thumbnails while there is time left. From there it pulls: before a wanted node cooks, the nodes
-feeding it cook, and the nodes feeding those. A node nothing wants does not cook and costs
-nothing. The editor marks it "not cooked".
+Each show frame has one *cook pass*. At 60 frames per second, penumbra has about
+16.7 ms per frame. To work out which nodes need to run, it starts at the outputs
+and works backwards through the network.
 
-**When a node cooks again.** Only when something it depends on changed:
+- Nodes with no output ports include projectors, recorders and senders such as
+  `out.ndi` and `out.osc`. These nodes and the viewer determine which results the
+  network needs. Visible thumbnails can request additional results if time permits.
+- Before a node runs, penumbra computes any inputs it needs. For example, if a projector
+  shows a blurred camera image, the camera node runs first, then the blur, then the
+  projector.
+- Most nodes can be skipped if nothing uses their output. The editor marks a node
+  "not cooked" if it has no current result. [Some nodes](#inputs-and-nodes-that-cook-differently)
+  run every frame even when you can't see their output.
 
-- one of its params changed, by hand, from the control channel or through a binding;
-- a node feeding it made a new result;
-- it follows the clock (a noise that moves, a video, a shader that reads `pn_time`) and the
-  clock moved;
-- a slow job of its own finished (a file loaded, a frame decoded).
+**When a result changes.** A node normally needs to run again only if one of these
+conditions applies.
 
-Otherwise its last result is reused. So a still picture behind a heavy filter costs that filter
-once, not every frame. The reference says for each node type whether it follows the clock.
+- A parameter changed in the editor, through the control channel or through a binding.
+- An upstream node produced a new result.
+- The clock advanced and the node depends on time. Examples include video, animated
+  noise and shaders that read `pn_time`. The [node reference](reference/nodes.md)
+  identifies nodes that follow the clock.
+- A background task finished, such as loading a file or decoding a video frame.
 
-**When a node fails,** it keeps putting out its last good result and shows the error. A typo
-in a shader during a show leaves the projector on the last working picture.
+**Errors.** A node that fails displays an error and retains its last good result.
+For example, a typo in a shader won't blank the projection during a show.
+
+The [glossary](glossary.md) explains the terminology.
+[ARCHITECTURE.md](../ARCHITECTURE.md#cooking) describes the implementation.
 
 ### Wires, bindings and node references
 
-Three ways a node can use another, each with its own line in the editor:
+The editor distinguishes three ways to use data from another node.
 
-| | what it carries | drawn as | across a component's edge |
+| Connection | What it supplies | Appearance | Can it cross component boundaries? |
 |---|---|---|---|
-| **wire** | a whole output (picture, channels, table, 3D) into an input of the same kind | a solid line in the kind's colour | only through its [ports](#components) |
-| **binding** | one channel's value or one table cell into one param | a dashed line into the node's top, green from a channel | anywhere |
-| **node reference** | a node named in a param (`tex.select`'s `node`) | a dashed line | anywhere |
+| **Wire** | The entire output, such as an image or a set of channels, to an input of the same kind | Solid line in the data kind's colour | Only through [ports](#components) |
+| **[Binding](#bindings)** | A channel value or table cell that sets one parameter | Dashed line to the top of the node, green for channels | Yes |
+| **[Node reference](#paths)** | A path to a node, as in the `node` parameter of `tex.select` | Dashed line | Yes |
 
-All three make the source cook first. A bound param recooks its node only when the value it
-takes changes. Wires may not form a loop, except into a feedback input (below). Bindings are
-explained [below](#bindings), references under [Paths](#paths).
+In all three cases, penumbra evaluates the source first. A binding triggers a new
+calculation only when the bound value changes.
 
 ### Inputs and nodes that cook differently
 
-- **Feedback (`previous`).** The `previous` input of a `tex.feedback` or a `chan.feedback` sees
-  what its source made in the frame before. The wire into it may run backwards and close a loop;
-  it is drawn dashed. This is the only way to build a loop. A binding closes a loop the same way:
-  bind to a `chan.feedback`, and wire the end of the loop into its `previous`. The source of a
-  `previous` input cooks in every frame its feedback node cooks, even when nothing else shows it.
-  A `tex.feedback`'s `repeat` runs its loop several times per frame (see
-  [A step of several nodes](shaders.md#a-step-of-several-nodes)).
-- **Inputs a node skips.** `tex.switch` with `inactive: skip` and `tex.sequence` cook only the
-  inputs they show. So do `geo.merge` and `tex.composite` with a `show` input: channel k of
-  `show` says whether `in<k>` shows, and at 0 or below it does not. The chains behind the others
-  stand still and cost nothing until they are shown again. A feedback loop, cache or time
-  machine there carries on from where it stopped. Their thumbnails in the editor refresh once a
-  second.
-- **Steering inputs.** `tex.sequence`'s `sequence` input and the `show` input of `geo.merge`
-  and `tex.composite` decide which inputs are needed. So they cook first, before the inputs.
-- **Every frame (eager).** `chan.clock` and `chan.sequence` cook in every pass, wanted or not.
-  So a clock sees its `run` turn off and on while the piece it drives is skipped. The reference
-  marks such nodes "Cooks in every frame".
-- **Outputs made on demand (lazy).** Some outputs are made only while something reads them:
-  `chan.beat_analysis`'s `meters`, `tex.ndi_in`'s `audio`, `tex.fluid`'s `velocity`. Wire one
-  up, show it in the viewer or reference it, and the node makes it from then on.
+- **Feedback.** An ordinary loop would require a node to compute a result before its
+  inputs were ready. The `previous` input on `tex.feedback` and `chan.feedback` uses
+  the result from the previous frame, so you can close a loop there. The editor draws
+  this wire as a dashed line. The source runs whenever the feedback node runs, even
+  if nothing else displays the source. Use `repeat` on `tex.feedback` to run the loop
+  [several times per frame](shaders.md#a-step-of-several-nodes).
+- **Unused inputs.** `tex.switch` with `inactive: skip` and `tex.sequence` evaluate only
+  the inputs they display. The same applies to `geo.merge` and `tex.composite` when
+  you connect `show`. Channel k controls `in<k>`. A value of zero or less hides it.
+  Nodes used only by hidden inputs pause. Feedback loops, caches and time machines
+  resume where they stopped. Their thumbnails refresh at most once a second.
+- **Input selection.** penumbra evaluates the `sequence` input of `tex.sequence` and
+  the `show` input of `geo.merge` and `tex.composite` first. Their values determine
+  which other inputs the node needs.
+- **Every frame (eager).** `chan.clock` and `chan.sequence` run on every pass.
+  A clock can therefore detect changes to `run` even while its scene is hidden.
+  The reference marks these nodes "Cooks in every frame".
+- **On demand (lazy).** Some nodes produce extra outputs only when you connect them,
+  view them or refer to them from another node. Examples include `meters` on
+  `chan.beat_analysis`, `audio` on `tex.ndi_in` and `velocity` on `tex.fluid`.
 
 ### Time
 
@@ -84,11 +91,12 @@ explained [below](#bindings), references under [Paths](#paths).
 
 ## Nodes, families and data kinds
 
-A project is a network of nodes. Each node has a kind, written `family.name` (`tex.noise`,
-`chan.lfo`), inputs, outputs and params. An output connects only to an input of the same data
-kind, and the wire takes that kind's colour:
+Each node in a project has a type written as `family.name`. For example, `tex.noise`
+belongs to the `tex` family and `chan.lfo` belongs to `chan`. The node's header colour
+identifies its family. A wire's colour tells you what kind of data it carries.
+You can connect an output only to an input of the same data kind.
 
-| kind | colour | what flows | families that make it |
+| Data kind | Wire colour | Contents | Example source families |
 |---|---|---|---|
 | `tex` | purple | 2D pictures on the GPU, linear light, premultiplied alpha, values above 1 allowed | `tex` |
 | `chan` | green | named channels of numbers; the last sample is the value now | `chan`, `script` |
@@ -98,156 +106,182 @@ kind, and the wire takes that kind's colour:
 | `mat` | pink | a material | `mat` |
 | `light` | yellow | one or more lights | `light` |
 | `view` | silver | one camera | `view` |
-| `vol` | grey-blue | a volume: a grid of cells filling a box in space, on the GPU | `vol` |
+| `vol` | grey-blue | a 3D grid of cells on the GPU | `vol` |
 | `pts` | petrol | points on the GPU: a list of attributes (position, colour, scale, ...) with a value per point | `pts` |
-| `bodies` | brick red | one group of rigid bodies: their starts, their model, what they collide as and what they are made of | `physics` |
+| `bodies` | brick red | a group of rigid bodies with initial positions, models, collision shapes and material properties | `physics` |
 
-Some nodes take any number of inputs of one kind: `tex.composite`, `tex.switch`,
-`tex.sequence`, `chan.merge`, `geo.merge` and `light.merge`. Their inputs are numbered from 0
-(`in0`, `in1`, ...). The node shows the wired ones and one free input below the last; wire into
-the free one and the next appears. An input left empty in between stays, because the order counts:
-the composite's layers, the switch's index. `node.connect` without `input` takes the next free one.
-Up to 64 fit.
+**Adding inputs.** `tex.composite`, `tex.switch`, `tex.sequence`, `chan.merge`,
+`geo.merge` and `light.merge` accept up to 64 inputs of the same kind. The editor
+numbers them from zero (`in0`, `in1`, ...). Connect the spare input at the bottom to
+reveal another. Disconnecting an input in the middle leaves a gap so that layer order
+and switch indices stay the same. Omit `input` in `node.connect` to use the next free input.
 
-The families:
+**Images (`tex`).** Start with noise, a solid colour, text, an image, a video or a PSD
+layer. You can adjust levels, blur or transform the image, combine layers and write
+custom shaders. Use `tex.mapper` for projection mapping and `tex.render` for 3D scenes.
 
-- **`tex`**: pictures. Generators (noise, constant, text, image, video, a PSD layer), filters
-  (level, blur, transform, ...), compositing, a shader node for anything else, `tex.mapper`
-  for projection mapping, `tex.render` for 3D.
-- **`chan`**: numbers that change over time. Generators (`lfo`, `noise`, `constant`), `math`,
-  `filter`, `trail` (the last seconds of a channel as samples, to plot or to feed on; it starts
-  empty and fills up), and OSC
-  in and out. Channels drive params through [bindings](#bindings).
-  A channel holds one or many samples, so a set of channels is a small grid of numbers:
-  `tex.from_chan` turns it into a picture (a row per channel, a pixel per sample) for shaders to
-  look values up in. `chan.from_tex` measures a picture, or a few areas of it, as channels: the
-  mean (at 1 x 1, its mean colour), the sum, the smallest or largest value, or the share of pixels
-  above a threshold. With `layout` `texels` it reads every texel of a small picture as channels
-  of their own, named by `names`. A sum of 0 and 1 counts pixels exactly (see
-  [chan.from_tex](reference/nodes.md#chanfrom_tex)). Channels named `r`, `g`, `b` (and `a`), as
-  `chan.from_tex` makes them, come back from `tex.from_chan` as a colour.
-- **`audio`**: sound. A device input, a test tone, a mix, ready-made instruments and drones.
-  `chan.beat_analysis` turns sound into channels (see [Audio](audio.md)).
-- **`table`**: text tables, typed in or read from a file, for scripts and OSC.
-  `table.file` reads a CSV, TSV or text file and reloads it when the file changes.
-  `chan.from_table` turns a table of numbers into channels, a channel per column (or row), named
-  by its first cell. A param bound to a channel follows the last value in that column (or row).
-  `table.from_chan` goes the other way: channels become the cells of a table, so an LFO or a
-  tracker can place what a table places, such as the bodies of a `physics.bodies`. `out.table`
-  writes a table to a CSV or TSV file. With `file` empty it writes `export/<node name>.csv` in
-  the project folder. In mode `changes` it writes whenever the table differs from what the file
-  holds; in mode `manual` it writes only on `table_out.write`. `overwrite` on replaces the file
-  in place, for a program that keeps reading it; off, every write gets a new name with `_2`,
-  `_3`, ...
-- **`pts`**: points on the GPU, penumbra's counterpart to TouchDesigner's POPs. Each point
-  carries attributes: `position`, and where a node gives them `normal`, `color`, `scale`, `uv`
-  and others. TouchDesigner's attribute names mean the same: `P` is `position`, `Color` is
-  `color`. `pts.generate` puts points on a shape, `pts.particles` makes points that are born,
-  move and die, and `geo.from_pts` draws points with `tex.render` as sprites, copies of a model
-  or lines. Nodes such as `pts.noise`, `pts.math`, `pts.trail` and `pts.proximity` change and
-  join them. Bridges lead to and from pictures, geometry, channels, tables and files. The page
-  [Points](points.md) explains all of it, with a table of TouchDesigner's POPs beside the nodes
-  that do their jobs.
-- **`vol`**: volumes, such as smoke. `vol.smoke` simulates smoke in a box: emitters blow hot
-  smoke in, the smoke rises against `gravity`, swirls and fades. `vol.emitter` is one emitter;
-  wire several into the `emitter` inputs of `vol.smoke`, 64 at most, later ones acting on what
-  earlier ones left. Any table with columns x and y (see `vol.emitter`'s output) gives one
-  emitter per row, so a computed table can move or multiply them. With no emitter the box stays
-  empty. Fuel in the smoke burns once it is hot enough: it heats, makes more smoke and swells,
-  so a jet of it widens like a flame. A `vol.obstacle` on the `obstacle` inputs is a still sphere or box the smoke flows around.
-  `tex.render_volume` draws a volume as a picture, seen from the front through the whole box. Hot
-  smoke glows with `glow`, in the colours of a palette picture on its `palette` input. Its
-  `density` output shows how much smoke covers each pixel, as grey, for `tex.lookup`. Burning
-  smoke is dense: a `thickness` well below 1 lets the eye see into it. `vol.smoke` keeps its
-  smoke in the state snapshots. Its params carry NVIDIA Flow's names and defaults where they mean
-  the same; how strongly a number acts was matched by eye to one Flow scene.
-- **`physics`**: bodies that fall and collide. A `physics.bodies` is one group of bodies: a table
-  with one row per body places them, a model shows them, and its params say what they collide as
-  (`hull`, `box`, `sphere`) and what they are made of (`friction`, `bounce`, `density`). Its
-  `mode` says who moves them: the solver (`dynamic`), the table on every frame (`driven`, a hand
-  that pushes the others aside) or nobody (`fixed`). Two more tables steer dynamic bodies while
-  they move: `accelerations` pushes each body, and `targets` pulls each body to a place by a
-  spring, so the bodies form a figure and fall apart when `pull` goes to 0
-  (see [the group's page](nodes/physics.bodies.md)).
-  `physics.rigid_bodies` takes one group on each of its `bodies` inputs. The bodies of all groups
-  fall under `gravity`, hit each other, a floor and the geometry on its `obstacles` input, and
-  come to rest. A `physics.field` on a `field` input of the solver speeds the bodies up: a pull to a
-  point, a wind, a whirl or a kick on a trigger. It moves the dynamic bodies of every group, and
-  its params follow channels. The solver's `out` is geometry: every body where it is now, drawn
-  as the model of its group, for `tex.render`. The solver's `table` lists where the bodies are,
-  in the columns `geo.instance` reads, with the number of their group. A dynamic group starts over when its table or its shape
-  changes; the other groups go on (see [the solver's page](nodes/physics.rigid_bodies.md)).
-  The [rigid-bodies](../examples/rigid-bodies/README.md) example has two groups, a driven
-  paddle, an obstacle, a field and the spring.
-- **`geo`**, **`mat`**, **`light`**, **`view`**: a 3D scene. Geometry from files or
-  primitives, transformed and merged; materials put on it with `geo.assign_material`; lights and a
-  `view.camera` wired into a `tex.render`, which makes a picture of it all (a render needs its
-  camera; the camera is perspective, orthographic or calibrated). `light.projector` throws a
-  picture through a camera onto the geometry: a virtual projector, for trying a mapping on a
-  model of the room. Coordinates are metres, z up.
-  `geo.file` reads OBJ, STL, glTF and FBX. FBX works from file version 7.0 on, binary or
+**Channels (`chan`).** Generate signals with `lfo`, `noise` or `constant`, process them with
+`math` and `filter`, or exchange values over OSC. Use [bindings](#bindings) to control
+parameters. `trail` stores recent samples for plotting or further processing. It starts
+empty and fills as samples arrive.
+
+- `tex.from_chan` converts channels into an image with one row per channel and one
+  pixel per sample. A shader can then look up values in the image. Channels named `r`,
+  `g`, `b` and optionally `a` can also reconstruct a colour from `chan.from_tex`.
+- `chan.from_tex` measures an image or selected regions. It can return the mean,
+  sum, minimum, maximum or fraction of pixels above a threshold. A 1 x 1 mean gives
+  the average colour. Summing a binary mask counts the pixels set to 1 exactly.
+  To read individual pixels of a small image, set `layout` to `texels` and use `names`
+  to name the channels. See [`chan.from_tex`](reference/nodes.md#chanfrom_tex).
+
+**Sound (`audio`).** Capture a device, play a file, generate a test tone, mix sources
+or play instruments and drones. `chan.beat_analysis` converts sound into control
+channels. See [Audio](audio.md).
+
+**Tables (`table`).** Enter text directly or use `table.file` to read CSV, TSV or plain
+text. The node reloads the file when it changes. Tables can supply data to scripts and OSC.
+
+- `chan.from_table` converts each column or row into a channel named after its first cell.
+  A bound parameter follows the last numeric value in the column or row.
+- `table.from_chan` converts channel values into cells. For example, an oscillator
+  or tracker can supply positions to `physics.bodies`.
+- `out.table` writes CSV or TSV. Leave `file` empty to use `export/<node name>.csv` in
+  the project folder. Mode `changes` writes whenever the table differs from the file.
+  Mode `manual` waits for `table_out.write`. Enable `overwrite` to keep a single file
+  for another program to read. Otherwise each new file gets a suffix such as `_2` or `_3`.
+
+**Points (`pts`).** Each point on the GPU has a `position` and can have attributes such
+as `normal`, `color`, `scale` and `uv`. TouchDesigner names also work. For example, `P`
+means `position` and `Color` means `color`.
+
+Use `pts.generate` to place points on a shape or `pts.particles` to simulate moving
+particles with a finite lifetime. Modify or connect points with `pts.noise`, `pts.math`,
+`pts.trail` and `pts.proximity`. Use `geo.from_pts` with `tex.render` to draw sprites,
+instances of a model or lines. [Points](points.md) covers conversions between points,
+images, geometry, channels, tables and files, and compares these nodes to TouchDesigner's POPs.
+
+**Volumes (`vol`).** `vol.smoke` simulates smoke in a box. Without an emitter the box
+stays empty. Hot smoke rises against `gravity`, swirls and fades. When fuel gets hot
+enough it burns, producing heat and more smoke. The gas expands, widening the jet.
+
+- Connect up to 64 emitters to `vol.smoke`. Each `vol.emitter` supplies one emitter.
+  Alternatively, supply a table with `x` and `y` columns and one row per emitter.
+  Updating the table lets you move emitters or change their number. Emitters act in
+  order, so each affects the result of the preceding ones.
+- Connect `vol.obstacle` to an `obstacle` input to place a stationary sphere or box
+  in the flow. State snapshots include the smoke.
+- `tex.render_volume` renders the entire box from the front. Use `glow` and an image
+  on `palette` to colour the hottest parts. For dense, burning smoke, reduce `thickness`
+  well below 1 to see inside. The `density` output gives a greyscale image of smoke
+  coverage that you can recolour with `tex.lookup`.
+
+Where parameters have the same meaning as in NVIDIA Flow, they use its names and
+defaults. The strength of each effect was matched by eye against one Flow scene.
+
+**Rigid bodies (`physics`).** [`physics.bodies`](nodes/physics.bodies.md) defines a
+group of bodies. A table gives the position of each body and a model determines its
+appearance. The collision shape (`hull`, `box` or `sphere`) can differ from the visible
+model. Set `friction`, `bounce` and `density` to control the material.
+
+- In `dynamic` mode, the solver moves the bodies. In `driven` mode, the table sets
+  their positions every frame. For example, a tracked hand can push other bodies
+  aside. In `fixed` mode the bodies stay put.
+- For dynamic bodies, the `accelerations` table applies a separate acceleration to
+  each body. The `targets` table uses springs to pull bodies into a pattern.
+  Set `pull` to zero to release them.
+- Connect one group to each `bodies` input on [`physics.rigid_bodies`](nodes/physics.rigid_bodies.md).
+  Dynamic bodies fall under `gravity` and collide with each other, the floor and
+  geometry connected to `obstacles`. Changing a dynamic group's table or shape resets
+  just that group.
+- Connect `physics.field` to a `field` input to attract bodies to a point, apply wind,
+  create a vortex or trigger an impulse. The field affects dynamic bodies in every
+  group. You can control its parameters with channels.
+
+The solver's `out` supplies geometry to `tex.render`, with each model at its current
+position. Its `table` output includes group numbers and the columns `geo.instance`
+expects. The [rigid-bodies example](../examples/rigid-bodies/README.md) combines two
+groups, a driven paddle, an obstacle, a field and springs.
+
+**3D scenes (`geo`, `mat`, `light` and `view`).** Import geometry or create primitives,
+then transform and merge them. Apply materials with `geo.assign_material`. Connect
+the geometry, lights and a `view.camera` to `tex.render`. Rendering requires a camera,
+which can use perspective, orthographic or calibrated projection. Coordinates are in
+metres with the z axis pointing up. To preview a mapping, use `light.projector` to
+project an image through a virtual camera onto a model of the room.
+
+- **Import.** `geo.file` reads OBJ, STL, glTF and FBX. FBX works from file version 7.0 on, binary or
   ASCII. Binary is the default of Blender, Maya, 3ds Max and Unity. An FBX 6 file gives an
   error: export it again as FBX 2011 or later. Each FBX model becomes a part with its name,
   placed as in the file, in metres and z up. Materials bring their diffuse colour and texture,
   embedded or from a file beside the FBX.
-  Animated models play: each part moves as its model does in the file. A skinned character
-  bends with its bones: each vertex follows the bones that weigh on it, blended by the weights
-  (linear blend skinning). `take` picks the animation (the `takes` output lists them), `play`,
-  `speed` and `loop` work as for a video, and with `play` off a channel bound to `time` drives it.
-  Posing runs on the CPU and costs about 20 ns per vertex and frame. A file whose skin asks for
-  dual quaternion blending is blended linearly, with a warning; twisting joints then thin out a
-  little. Blend shapes, cameras and lights are not read.
-  `out.mesh` writes geometry to an OBJ, STL or glb file, every model where it stands in the
-  scene. Each part stays a part: an OBJ object or a glTF node. Only glb keeps material colours;
-  textures are not written. File, `overwrite` and the modes `changes` and `manual` work as for
-  `out.table`; the command is `mesh_out.write`. Copies from `geo.tex_instance` are read back
-  from the GPU and written one by one (`instances` on `expand`). For copies that move every
-  frame, use mode `manual`: in mode `changes` such an input is written every frame. With
-  `instances` on `skip` each model is written once, without its copies. A file holds at most
-  4 Mi triangles and 256 MiB; over that the node shows an error and writes nothing.
-- **`script`**: Python that turns channels, tables and pictures into channels, a table, a
-  picture and a mesh (see [Scripts](scripts.md)).
-- **`out`**: sinks. `out.projector` shows a picture fullscreen on a display, or with `window`
-  on in a window on the desktop.
-- **`comp`**: components, nodes that hold nodes (see [Components](#components)).
+- **Animation.** Each part follows the animation stored in the file. For skinned models,
+  linear blend skinning combines the effects of each bone using the vertex weights.
+  Pick an animation with `take` from the list in `takes`. The `play`, `speed` and `loop`
+  controls work as for video. With `play` off, bind a channel to `time` to control
+  playback. Posing runs on the CPU and costs about 20 ns per vertex per frame.
+  If a file requests dual quaternion skinning, penumbra warns and uses linear blending.
+  Twisted joints may look thinner. The importer skips blend shapes, cameras and lights.
+- **Export.** `out.mesh` writes OBJ, STL or GLB with each model in its scene position.
+  OBJ stores parts as objects and glTF stores them as nodes. Only GLB retains material
+  colours. No format exports textures. File naming, `overwrite` and the `changes` and
+  `manual` modes work as for `out.table`. Use `mesh_out.write` for manual export.
+- **Instances.** With `instances` set to `expand`, penumbra reads `geo.tex_instance`
+  copies back from the GPU and writes them individually. Use `manual` for animated
+  instances or `changes` will write a file every frame. With `skip`, each model is
+  written once without copies. If the file would exceed 4 Mi triangles or 256 MiB,
+  the node reports an error and writes nothing.
 
-Every type, with every param, is in the [node reference](reference/nodes.md). When each node
-cooks is under [How the network runs](#how-the-network-runs).
+**Scripts (`script`).** [Python scripts](scripts.md) can read channels, tables and
+images and return channels, a table, an image and a mesh.
+
+**Outputs (`out`).** These nodes send data to devices, files and other applications.
+For example, `out.projector` displays an image full screen or, with `window` enabled,
+in a desktop window.
+
+**Components (`comp`).** A [component](#components) contains a network of its own.
+
+The [node reference](reference/nodes.md) lists all types and parameters.
+[How the network runs](#how-the-network-runs) explains when each node runs.
 
 ## Params
 
-Params are numbers, vectors, colours, choices, text, files or [palettes](#palettes). Number params have a slider and a
-field: the slider covers the usual range, a typed value may go beyond it (the reference says
-"soft" for such a range); a hard range clamps. Colours are linear and may go above 1. File
-params are relative to the project directory and reload when the file changes.
+A parameter (often shortened to *param*) is a setting on a node. It can hold a number,
+vector, colour, choice, text, file path or [palette](#palettes).
 
-- **Folded sections** group params that belong together (a render's `occlusion`, a mapper's
-  `warp`); **"more"**, always the last, holds the rarely used ones. Only the main rows are
-  shown at first; a section stays open for every node of that type once opened.
-- **The circled "i"** before each param's name opens its help beside the panel: what the
-  param does, what each value of a choice does, its type, default, range and unit, and whether
-  a channel can drive it. A click elsewhere or Escape closes it; hovering the name shows the
-  text alone. `node.kinds {kind, param}` returns the same help over the control channel.
-- **A greyed-out param** does nothing with the node's other settings as they are: `key` of an
-  `audio.instrument` with preset `kick`, `threshold` while nothing is wired into `play`. It
-  stays editable, so a value can be set ahead. Hovering its name says why; `node.info` reports
-  it as `applies: false` with the reason. A param greyed in italics is locked as well, until
-  the setting that replaces it changes (a camera's `fov` while `calibration` is set).
-- **A reset button** appears beside a param that is not at its default.
-- **One drag is one undo step**, however long it takes.
-- **Params from a file:** a shader's header and a script's `PARAMS` add their own rows, under
-  "from the shader" or "from the script".
-- **A stray value** (a param the node type no longer has, from an older project file) is
-  listed with a remove button and a warning on the node; it does not stop the project from
-  loading.
+**Entering values.** Drag a slider or type a number in the adjacent field. A *soft*
+range limits the slider, so you can type a value beyond its limits. A *hard* range
+also limits typed values. Colours use linear light and can exceed 1. File paths are
+relative to the project directory. When a file changes, penumbra reloads it.
+
+**Finding a setting.** Expand a section such as `occlusion` on a render node or `warp`
+on a mapper. The section stays open for all nodes of that type. Less common settings
+appear under "more" at the end of the panel. A shader header or a script's `PARAMS`
+can add rows under "from the shader" or "from the script".
+
+**Getting help.** Hover over a name for a short explanation. Click the circled "i" for
+the type, default, range, units, meaning of each choice and whether a channel can
+control the setting. Click elsewhere or press Escape to close the help. Use
+`node.kinds {kind, param}` to read the same information over the control channel.
+
+**Greyed-out settings.** A grey parameter has no effect with the current settings or
+connections. For example, `key` has no effect on `audio.instrument` with the `kick`
+preset. You can still set it in advance. Hover over the name for the reason or check
+`applies: false` in `node.info`. Grey italics mean the setting is also locked.
+For example, camera calibration overrides `fov` until you clear `calibration`.
+
+**Reverting a change.** A reset button appears when a value differs from its default.
+Dragging a slider counts as one undo step, however long the drag takes.
+
+**Older projects.** If the project contains a parameter the node no longer supports,
+the project still loads. The node displays a warning and a button to remove the obsolete
+value.
 
 ## Palettes
 
-A palette param picks a set of colours by name, so a look is tried by switching the name
-instead of editing colours one by one. `tex.ramp` and `tex.lookup` have one (a gradient, or a
-picture recoloured through a colormap, in one node), so do the library's `breathe` and `pulse`,
-and a shader declares its own (`// @param look palette = blood`, see
-[Shaders](shaders.md#params)).
+A palette lets you change several colours at once by choosing a name. Use `tex.ramp`
+to make a gradient or `tex.lookup` to recolour an image. The library components `breathe`
+and `pulse` also accept palettes. In a [shader](shaders.md#params), declare a palette
+with `// @param look palette = blood`.
 
 - **Palettes** are a handful of colours meant one by one (a colour per face): `sea`, `blood`,
   `candy`, `pumpkin`, `ember`, `neon`, `pastel`, `forest`, `primaries`,
@@ -280,24 +314,29 @@ and a shader declares its own (`// @param look palette = blood`, see
 
 ## Bindings
 
-A param can follow a channel instead of its stored value: drag a wire from a `chan` output
-onto the param's row, or use the link button at the end of the row, which also offers a
-specific channel by name. A vector or colour binds per component: drop the wire on one field.
+To control a parameter with a channel, drag a wire from a `chan` output onto the
+parameter row. For a vector or colour, drop the wire onto the individual field you
+want to control. You can also click the link button at the end of the row and choose
+a channel by name.
 
-A bound row shows its name in the channel colour, the live value, and the source. The stored
-value stays and comes back when the binding is removed; it is also used, with a warning, while
-the channel is missing. Integers round, booleans are on from 0.5, hard ranges clamp. The editor
-draws every binding as a dashed line into the top of the node, green from a channel. With "All
-binding lines" unticked in the editor's right-click menu, a binding shows as a short stub on the
-bound node, and as a line only while the source or the bound node is selected or under the
-pointer.
+**Reading a binding.** The row shows the source and its live value. The parameter name
+takes the channel colour. Integer parameters round to the nearest integer. A boolean
+switches on at 0.5. Hard ranges limit the result. Removing the binding restores the
+stored value. If the channel disappears, penumbra temporarily uses the stored value
+and displays a warning.
 
-**A binding into a loop.** A param may not follow a channel that depends on the param's own
-node: `binding /loop.reset to /alive would make a loop`. To let a simulation restart when its
-measurement says it has died, put a `chan.feedback` between. Wire the measurement into the
-`chan.feedback`'s `previous` and bind the param to the `chan.feedback`. The param then follows the
-measurement a frame later. The recipe is on the [chan.from_tex](reference/nodes.md#chanfrom_tex)
-page.
+**Tracing a binding.** A dashed line runs to the top of the destination node. Channel
+bindings are green. To reduce clutter, right-click the editor and clear "All binding
+lines". Each binding then appears as a short stub until you select or hover over either
+end of the connection.
+
+**Feedback.** Suppose you want a simulation to restart when a measurement of its own
+output indicates that all activity has stopped. Binding `reset` directly to the measurement creates a circular
+dependency. The error might read `binding /loop.reset to /alive would make a loop`.
+
+Insert `chan.feedback` to delay the measurement by one frame. Connect the measurement
+to `previous` and bind `reset` to the feedback node's output. See the
+[`chan.from_tex` example](reference/nodes.md#chanfrom_tex).
 
 ### Text and choices
 
@@ -508,25 +547,30 @@ their values. A page from another site or a file cannot send. From the control c
 
 ### A clock per piece
 
-`chan.clock` counts the seconds since it was switched on. Its `run` is on from 0.5 up; each
-time it turns on, the clock starts over from 0, and while it is off the clock stands at 0. With
-`equals` set, `run` is on while it equals that number instead: bind `run` to the channel that
-says which piece plays (`last` of a `chan.keyboard_in`, or the `chan.constant` bound to it) and
-set `equals` to the piece's number, and the piece has a clock that starts with it, with one
-binding. `mode` says what happens after `length` seconds: `once` holds at the end, `loop` starts
-over, `free` runs on. Its channels are `seconds`, `fraction` (of `length`) and `done` (1 once a
-full length has passed). A seek back starts every clock over. To compare channels elsewhere,
-`chan.math` has `op` `equal`: 1 where a equals b, else 0.
+Use `chan.clock` to start an animation at zero each time its scene appears.
+By default, the clock starts when `run` rises to 0.5 or above. While `run` is off,
+the clock stays at zero.
 
-`run` is the only way a clock starts over: a clock left at `run` 1 runs on while its piece is
-not shown. A clock cooks in every frame, shown or not, so it sees its `run` turn off and on
-again even while a `tex.switch` or `tex.sequence` skips the piece it drives, and it behaves the
-same with the editor's thumbnails on or off and headless.
+If one channel selects the scene, bind `run` to that channel and set `equals` to
+the scene number. For example, if `last` on `chan.keyboard_in` selects scene 3,
+bind `run` to `last` and set `equals` to 3. The clock now runs only while that value
+is 3. The same setup works with a `chan.constant` bound to `last`.
+
+After `length` seconds, `once` holds the final value, `loop` starts over and `free`
+keeps counting. The outputs give elapsed time (`seconds`), the fraction of `length`
+elapsed (`fraction`) and whether a full interval has elapsed (`done`). Seeking backwards
+resets all clocks. To compare values elsewhere, set `op` on `chan.math` to `equal`.
+The result is 1 when a equals b and 0 otherwise.
+
+Hiding a scene doesn't reset its clock. A clock with `run` fixed at 1 keeps counting
+when `tex.switch` or `tex.sequence` skips the scene. Clocks check `run` every frame,
+even with thumbnails disabled or in a headless run.
 
 ### Shows
 
-A show plays pieces one after another, with cuts, cross-fades, dips to black and flashes
-between them. Two kinds of node make it:
+Use `chan.sequence` to decide when each piece plays and `tex.sequence` to display it.
+For example, the following show opens with a 21-second introduction. The second piece,
+`faces`, lasts 10 seconds, including a two-second cross-fade into `pumpkin`.
 
 - **`chan.sequence`** holds the steps and the show's clock. Its `steps` are one line per step:
   piece, seconds, the transition into the next step and its length.
@@ -641,24 +685,37 @@ pass, so `loops` keeps counting.
 
 ## Paths
 
-Every node has a path: `/noise1` at the top level, `/scene/noise1` inside the component
-`scene`. A param is addressed as `/scene/noise1.speed`, one component of a vector as
-`/t.translate.0`.
+A node's path gives its location in the network. For example, `/noise1` is at the top
+level and `/scene/noise1` is inside the component `scene`. Append a dot and a parameter
+name to address a setting (`/scene/noise1.speed`). Append an index to select a single
+value in a vector (`/t.translate.0`).
 
-Where a path refers to another node (a wire's source in the project file, a binding, the
-`node` param of `tex.select`), it is read from the level of the node it belongs to: `/a/b` is
-absolute, `x` is the node `x` beside it, `sub/x` is below that, `../x` one level up. So a
-component's inside refers to its own nodes by name and keeps working when the component is
-moved or saved to a file.
+Wire sources in the project file, bindings and node references such as the `node`
+parameter of `tex.select` can use absolute or relative paths. Relative paths start
+at the level containing the referring node.
+
+| Path | Meaning |
+|---|---|
+| `/a/b` | Node `b` inside the top-level component `a` |
+| `x` | Node `x` at the current level |
+| `sub/x` | Node `x` inside the neighbouring component `sub` |
+| `../x` | Node `x` one level up |
+
+Use relative paths within a component so that references still work when you move
+the component or save it to a file.
 
 ## Components
 
-A `comp.base` holds nodes. Its input and output sockets are port nodes inside it, one pair per
-data kind: `tex.in` and `tex.out`, `chan.in` and `chan.out`, and so on for `table`, `geo`,
-`mat`, `light`, `view`, `vol` and `pts` ([Component ports](reference/nodes.md#component-ports)). What is
-wired to the component outside comes out of its `tex.in` inside. The port nodes read or write
-no files or devices: that is the job of the `out` nodes and the sources. Wires cross a component's edge only through ports; bindings and node references may
-reach anywhere.
+A `comp.base` node contains a network. When you group nodes, penumbra creates ports
+where wires cross the component boundary. Bindings and node references can cross
+that boundary directly.
+
+Each port corresponds to a node inside the component. For example, connect an image
+to a component input and you can read it inside the component from `tex.in`. Connect
+the processed image to `tex.out` to make it available outside. These nodes pass data
+through the boundary. Use source nodes and nodes in the `out` family for files and
+devices. The [port reference](reference/nodes.md#component-ports) lists the input and
+output nodes for each data kind.
 
 Commands name a component's sockets by the names of its port nodes. `node.connect` wires them,
 and `chan.read`, `table.read`, `geo.info` and `node.snapshot` read them, with `output` set to
@@ -755,29 +812,30 @@ file keeps the wire. Saving the component over that file first copies it to
 
 ## Undo and the change log
 
-Every edit, by hand, by Claude over the control channel, or by editing `project.ron` in a text
-editor, is an entry in one linear history, shown under Changes. Ctrl+Z undoes the latest,
-whoever made it; to take back one of Claude's changes while keeping later tweaks of your own,
-ask Claude to revert it. Moving nodes is an edit like any other: a drag (or one arrange) is one
-entry, and `history.undo` takes it back as well.
+The Changes panel shows one history for edits in the editor, commands from Claude
+and changes to `project.ron` made in a text editor. Ctrl+Z or `history.undo` undoes
+the latest edit, regardless of who made it. Moving several nodes in one drag or
+arranging them automatically counts as one edit. To reverse an earlier change by
+Claude while keeping your later edits, ask Claude to revert that specific change.
 
-Values that arrive by OSC are live control, not edits: they stay out of the history, and undo
-or redo of other edits does not roll them back. An edit by hand to the same param takes it
-back into the history.
+Live values received over OSC stay out of the history. Undo and redo leave those
+values alone. If you edit the same parameter by hand, the history records that edit.
 
 ## Who is editing
 
-You and Claude take turns. While Claude edits, the whole UI turns dark blue, the title says
-"Claude is editing" with what it is doing, and editing widgets are disabled; looking,
-selecting and pinning the viewer still work (moving nodes is an edit, so it waits too). Claude gets the turn only after
-3 seconds without an edit of yours. "Take over" in the blue bar ends Claude's turn at once,
-and the turn lapses by itself after 2 minutes without a command. Single commands without a
-claim turn the UI blue too, for 5 seconds after the last one; there is no bar then, and an
-edit of yours ends that turn right away.
+While Claude edits the project, the editor turns dark blue. The title shows
+"Claude is editing" and describes the current operation. You can still inspect the
+network, select nodes and pin the viewer. To resume editing or move a node, click
+"Take over" in the blue bar.
+
+Claude can claim control after three seconds without an edit from you. The claim
+expires after two minutes without a command. Individual commands sent without a
+claim also turn the editor blue for five seconds after the last command. In that
+case there is no bar and you can resume editing immediately.
 
 ## What the editor shows
 
-| | |
+| Indicator | Meaning |
 |---|---|
 | header colour | the family (components: turquoise with a double border) |
 | red tint over the body | cook time: from about 2 % of a frame to full red at half a frame |
@@ -829,60 +887,67 @@ to the nearest free place. The demo and the examples use notes to explain their 
 | `project.ron.bak` | the file as it was before penumbra wrote over a file that did not load or held a wire that would close a loop; worth a line in a project's `.gitignore` |
 | anything else | shaders, scripts, images, videos, meshes, referenced by relative path |
 
-`project.ron` is plain text, meant to be read and edited. The app notices a change to it and
-merges only what differs, as one undoable entry, keeping your unsaved work. A project keeps
-working under git: one node per line, sorted. A node's `pos` is where it sits in the editor;
-without one the editor places it and the next save writes where. Projects from builds that
-kept positions and the thumbnail mode in `layout.ron` (format version 1) take them from there
-once as they open.
+**Editing project files.** You can edit `project.ron` in a text editor. penumbra
+merges the differences into your open project as one undoable edit, preserving
+unsaved work. The file contains one node per line in sorted order, which makes
+changes easy to review in Git.
 
-A node kind that was renamed in a later build still loads. A file naming `chan.speed` opens
-with a `chan.integrator` in its place, and the next save writes the new name. `project.open`
-and `project.info` (`renamed`) list the nodes this happened to. `node.create` and
-`node.replace` take the old names too, with a note in the reply.
+The `pos` field stores a node's position in the editor. If it's missing, the editor
+places the node and records the position on the next save. For format version 1
+projects, penumbra imports positions and thumbnail settings from `layout.ron` when
+you first open the project.
 
-A node whose line does not load (a kind this build does not know, an input its kind does not
-have, a param value its kind refuses) does not stop the rest: the project opens, and the node
-stays as a placeholder (`node.broken`) that shows the reason as its error, in the bar at
-the top of the window and in `project.info` (`broken`). The placeholder does nothing; wires from
-it carry nothing. Saving writes its line back as it was, so nothing is lost by opening and
-saving. It can be renamed or deleted; to change it, fix its line in `project.ron`, and the
-fixed node takes its place.
+**Renamed nodes.** For example, if the file names `chan.speed`, penumbra loads
+`chan.integrator` and writes the new name on the next save. Both `project.open` and
+`project.info` list these changes under `renamed`. The `node.create` and `node.replace`
+commands accept the old names and mention the substitution in the reply.
 
-A wire or a binding in the file that would close a loop does not stop the rest either. The
-project opens with every node and without that one wire, and says which and why: in the bar at
-the top of the window, in the log, and in `project.info` and the reply of `project.open`
-(`left_out`). The message walks the loop round, input by input:
+**Broken nodes.** If penumbra can't load a node, it opens the rest of the project and
+inserts a placeholder (`node.broken`). Possible causes include an unknown node type,
+an invalid input or an unsupported parameter value. The placeholder produces no data.
+Read the error on the node, in the bar at the top of the window or under `broken` in
+`project.info`.
+
+You can rename or delete a placeholder. If you leave it alone, saving preserves the
+original line. Correct that line in `project.ron` to replace the placeholder with the
+working node.
+
+**Loops on opening a project.** If a wire or binding would create an invalid loop,
+penumbra omits the connection and loads all the nodes. The bar at the top of the
+window and the log identify the connection. Both `project.info` and `project.open`
+report it under `left_out`. The message traces the loop through each input.
 
 ```
 the connection from /fb to /tail (input `in`) would close a loop: /tail -> /seed (`in`) -> /fb (`initial`) -> /tail (`in`)
 ```
 
-Of a loop's
-wires, the one into the node whose path sorts last is left out; bindings load after all wires.
-A feedback's `initial` input counts like any other: it is read in the same frame, only
-`previous` waits a frame. In the editor and from commands such a wire is refused. A component
-file loads the same way (see Components).
+For a loop of wires, penumbra omits the wire into the node whose path comes last in
+sorted order. Bindings load after wires. A feedback node reads `initial` in the current
+frame. Only `previous` introduces a one-frame delay. The same rules apply to component
+files. The editor and control channel reject new connections that would create a loop.
 
-**Until the next save** the file keeps the wire. Opening and closing without an edit write
-nothing. To get the wire back, take another wire of the loop out of `project.ron`: the edit
-merges and the wire arrives with it.
+**Before you save**, the original connection is still in the file. Opening and closing
+a project without editing it leaves the file unchanged. To restore the connection,
+remove another wire in the loop from `project.ron`. penumbra then merges the change.
 
-**The next save** (autosave after an edit, `project.save`, closing after an edit) first copies
-the file to `project.ron.bak`, then writes it without the wire. The bar at the top and
-`project.info` keep listing the wire, and `left_out_backup` names the copy. The note stays
-until the project is opened again, or until an edit of `project.ron` brings the wire back.
-The note also goes when `project.save` writes over a file that does not load: that save
-replaces the copy with the broken file, and the wire is in no file any more.
+**On the next save**, penumbra first copies the file to `project.ron.bak`, then writes
+the project without the omitted connection. This applies to autosave after an edit,
+`project.save` and closing the project after an edit. The bar and `project.info` still
+list the connection. `left_out_backup` identifies the backup file. The warning clears
+when you reopen the project or restore the connection by editing `project.ron`.
 
-**An edit of `project.ron` while the project is open** that would close a loop does not merge.
-The bar shows "project file not merged" with the loop, autosave pauses, and the file stays as
-you typed it until the loop is gone.
+**Conflicts while the project is open.** If an external edit creates a loop, penumbra
+displays "project file not merged" and identifies the loop. It suspends autosave and
+leaves the file untouched until you fix the loop. The same applies if the file
+can't be parsed or uses an unsupported format version.
 
-A file that does not parse at all, or has a format version this build does not read, is reported
-and left alone (autosave pauses) until it is fixed. `project.save` writes over it anyway; it first
-copies the file to `project.ron.bak` (also when nodes are kept as placeholders; one copy, the next
-such save replaces it). A file penumbra wrote itself in this session is never copied, so its
-copy cannot replace a `project.ron.bak` that holds a left-out wire or your broken text. When
-the copy cannot be made (`project.ron.bak` is read-only or locked), nothing is written: move the
-old copy away or make it writable.
+**Overwriting a file that failed to load.** `project.save` can overwrite the file.
+It first copies the unreadable file to `project.ron.bak`. The backup also applies when
+saving a project with placeholders. There is only one backup. If it contains a wire
+omitted on opening, copy it elsewhere before forcing a save. Replacing that backup
+with the unreadable file clears the warning and can remove the last copy of the wire.
+
+penumbra skips the backup if it wrote the current file itself during this session.
+That preserves any earlier backup of an omitted wire or invalid text. If a required
+backup fails because `project.ron.bak` is locked or read-only, penumbra writes nothing.
+Move the old backup elsewhere or make it writable before retrying.

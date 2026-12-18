@@ -1,49 +1,51 @@
 # Screen and window capture
 
-`tex.screen_in` turns a monitor or a window of this machine into a picture. Use it to put a
-browser, a slide deck, a video call or another program's output into a mapping, or to show the
-desktop on a projector. The picture stays on the graphics card, at the size of what is captured.
+Use `tex.screen_in` to capture a monitor or a window on this computer. For example,
+you can include a browser, slide deck or video call in a projection, or display the
+entire desktop. The captured image stays on the GPU at its original resolution.
 
-Screen capture is Windows only (Windows 10 1903 or later). For a program that speaks Spout,
-[Spout](spout.md) is the better way: its picture has no window frame and no pointer, and it
-keeps transparency.
+Screen capture requires Windows 10 version 1903 or later. If the other program supports
+[Spout](spout.md), you can also use it to capture the output without the window frame
+or mouse pointer and preserve transparency.
 
 ## Capturing: `tex.screen_in`
 
 Add a `tex.screen_in` (Tab > tex > screen_in). With the defaults it shows the primary monitor.
 
 - `source`: `monitor` or `window`.
-- `display`: which monitor. Empty: the primary one. A number: the n-th monitor, in the order of
-  their OS names (`\\.\DISPLAY1` first). Or a display id, as `out.projector` takes
-  it. The **...** menu lists the monitors with their number, id and size.
-- `window`: a part of the window's title, upper or lower case alike, such as `notepad` or
-  `firefox`. The frontmost window that matches is captured. The **...** menu lists the windows
-  open now, front to back, with their size and program. penumbra's own windows are never
-  listed or captured.
-- `cursor`: draw the mouse pointer into the picture. Off by default. Before Windows 10 2004 the
-  pointer is always drawn.
-- `border`: let Windows draw its yellow frame around what is captured. Off by default; Windows
-  10 draws it anyway.
+- `display` selects a monitor. Leave it empty for the primary monitor, enter a number
+  in Windows display name order (`\\.\DISPLAY1` first), or use the same display ID as
+  `out.projector`. The **...** menu lists monitor numbers, IDs and resolutions.
+- `window` matches any part of a window title, ignoring case. For example, enter `notepad`
+  or `firefox` to capture the frontmost matching window. The **...** menu lists open
+  windows from front to back with their sizes and programs. penumbra excludes its own
+  windows from this list and from window capture.
+- `cursor` includes the mouse pointer. It defaults to off. Windows 10 versions before
+  2004 always include the pointer.
+- `border` lets Windows draw a yellow frame around the capture area. It defaults to off,
+  although Windows 10 always draws the frame.
 
-The picture follows the window when it is resized. A minimized window sends nothing, so the node
-keeps its last picture. A window that is minimized when the node starts sends no first picture;
-the node warns that it waits for one. Windows sends a new frame only when something changed on the monitor or
-in the window, at most at the monitor's refresh rate. The picture stays live while the show is
-paused, like a camera's.
+Resizing the window changes the output resolution. Minimising it stops new frames, so the
+node holds the last image. If the window is already minimised when capture starts, the
+node warns that it is waiting for its first frame. Restore the window to resume capture.
+
+Windows supplies a frame only when the contents change, up to the monitor's refresh rate.
+Capture continues while the show is paused.
 
 `screen.sources` on the control channel lists the monitors and windows as the menus do.
 
-**Capturing the editor's own monitor** feeds back: every repaint of the editor is a new frame,
-which cooks the node and its thumbnail, which repaints the editor. Capture another monitor, or
-a window, where you can.
+**Avoid capturing the monitor that displays the editor.** Each redraw of the editor
+produces a new frame, and updating the capture thumbnail triggers another redraw.
+Capture a specific window or a different monitor to avoid this feedback loop.
 
 ## When the window or monitor goes
 
-When the window closes or the monitor is unplugged, the node keeps showing the last picture and
-warns. It looks for the window or monitor again, every quarter second at first and every 4 seconds
-later. A window that comes back with a matching title is captured again; it does not have to be
-the same window. Before the first picture the node shows an error instead: no window matches, or
-Windows cannot capture here (some remote desktop sessions cannot).
+If you close the window or disconnect the monitor, the node displays the last frame
+and a warning. It checks for the source every quarter of a second at first, then every
+4 seconds. Any window with a matching title can replace the original.
+
+If capture fails before the first frame, the node displays an error. Check that the
+window title matches. Some remote desktop sessions also prevent capture.
 
 ## A web page as a picture
 
@@ -52,6 +54,6 @@ browser's toolbars (F11 or a kiosk mode) if only the page should show.
 
 ## Colour and cost
 
-The desktop is captured as 8-bit sRGB and converted to penumbra's linear light, opaque. HDR
-monitors were not tried. Each frame costs two copies and one conversion pass on the graphics
-card; nothing goes through the CPU.
+Windows supplies an 8-bit sRGB image. penumbra converts it to linear light and sets
+all pixels to opaque. HDR monitors have not been tested. Each frame requires two copies
+and one conversion pass on the GPU. The CPU never needs to read the pixels.

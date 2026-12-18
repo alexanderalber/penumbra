@@ -1,12 +1,12 @@
 # DJ gear: Pro DJ Link
 
-`chan.prolink_in` gives tempo, beat and bar from Pioneer and AlphaTheta DJ gear on the
-network: CDJ and XDJ players and DJM mixers. The players send their beats themselves. The beat
-therefore holds through breakdowns and quiet intros, and no microphone is needed.
+Use `chan.prolink_in` to synchronise visuals with Pioneer or AlphaTheta DJ equipment
+on the local network (CDJ and XDJ players or DJM mixers). Players send beat timing
+directly, so you don't need a microphone and the visuals can stay in time through
+breakdowns and quiet intros.
 
-The channels are named as those of `chan.beat_analysis` (`bpm`, `beat`, `tick`, `bar`,
-`bar_beat`). A patch made for the sound analysis works with the DJ gear when one node replaces
-the other.
+If you already use `chan.beat_analysis`, you can switch to `chan.prolink_in` and keep
+bindings to `bpm`, `beat`, `tick`, `bar` and `bar_beat`.
 
 ## Connecting
 
@@ -29,14 +29,15 @@ then says which port it cannot open. Close rekordbox, or run penumbra on another
 
 ## Which device is followed
 
-With `player` at 0 the node follows the tempo master: the player whose MASTER button is lit, or
-the mixer when it is master. With `join` on (the default), penumbra announces itself to the
-players as device 7. The players then send which deck plays, which is master and which is on
-air. With `join` off, penumbra only listens. The beats still come, but the master is guessed:
-a mixer's beats if there are any, otherwise the player that has played longest.
+To follow the tempo master, leave `player` at 0. The master is the player with its
+MASTER button lit or the mixer if it controls the tempo. To follow a particular player
+regardless of the master, set `player` to its number (1 to 6). The `following` channel
+reports the number of the device in use.
 
-A number from 1 to 6 in `player` follows that player, whatever the master. `following` reads
-the number of the device followed.
+By default, `join` is on. penumbra announces itself as device 7 so players can report
+which deck is playing, which is master and which is on air. With `join` off, penumbra
+listens passively. It still receives beats but has to infer the master. It uses the
+mixer's beats if available, otherwise the player that has been playing longest.
 
 If another device already uses number 7 (Beat Link Trigger, for example), the node warns. Set
 `number` (in the `more` section) to a free one.
@@ -45,27 +46,28 @@ If another device already uses number 7 (Beat Link Trigger, for example), the no
 
 | Channel | Meaning |
 |---|---|
-| `bpm` | Tempo of the device followed, with its pitch fader in |
-| `beat`, `bar` | Rise from 0 to 1 over a beat and over a bar of 4 beats |
-| `tick` | 1 in the frame a beat begins |
-| `bar_beat` | The beat within the bar, 0 to 3, as the player counts it from rekordbox's beat grid |
-| `playing`, `on_air` | The device followed plays; its channel fader is up (needs `join`) |
-| `linked` | 1 while its beats arrive |
-| `pitch`, `track_bpm` | Pitch fader in percent, the track's own tempo |
-| `pN_playing`, `pN_master`, `pN_on_air`, `pN_bpm` | The same per player, `N` its number |
+| `bpm` | Current tempo, including the effect of the pitch fader |
+| `beat`, `bar` | Rise from 0 to 1 over one beat and one four-beat bar respectively |
+| `tick` | 1 for the frame in which a beat starts |
+| `bar_beat` | Beat number within the bar (0 to 3), based on the player's rekordbox beat grid |
+| `playing`, `on_air` | Whether the device is playing and whether its channel fader is up (requires `join`) |
+| `linked` | 1 while the node receives beats |
+| `pitch`, `track_bpm` | Pitch fader position in percent and the track's original tempo |
+| `pN_playing`, `pN_master`, `pN_on_air`, `pN_bpm` | Status and tempo for player `N` |
 
-`offset` moves beat and bar ahead by milliseconds, to make up for the projector's delay. Set it
-by eye: flash something on `tick` and raise `offset` until the flash meets the kick.
+If the projection lags behind the music, use `offset` to advance the beat and bar by
+the projector's delay in milliseconds. Try flashing an image on `tick` and increase
+`offset` until the flash coincides with the kick drum.
 
 ## Trying it without DJ gear
 
-The example `dj-visuals` (folder button > Examples) plays the show of the example
-`music-synthwave` to the DJ gear. Without DJ gear it follows a MIDI clock, and the microphone
-when there is neither.
+Open `dj-visuals` from the folder button > Examples. It runs the `music-synthwave` show
+in sync with DJ equipment. If no equipment is available, the example uses MIDI clock
+or, if that is also unavailable, the microphone.
 
-`prolink.simulate {players: 2, bpm: 124}` starts two simulated players inside penumbra. Player
-1 is master. `prolink.simulate {players: 0}` stops them. `prolink.status` shows the ports, the
-devices heard and the keep-alive sent.
+Run `prolink.simulate {players: 2, bpm: 124}` to simulate two players with player 1 as
+master. Run `prolink.simulate {players: 0}` to stop them. `prolink.status` reports the
+ports, detected devices and outgoing keep-alive message.
 
 ## Limits
 

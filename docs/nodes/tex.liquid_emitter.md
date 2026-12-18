@@ -1,16 +1,18 @@
 ## How it pours
 
-The emitter is a short line of nozzles across its direction, `width` picture heights wide. It
-pours rows of particles along `direction` at `speed`. The amount follows: `width` times `speed`
-is the area of liquid poured per second. A stream 0.04 wide at 0.5 picture heights per second
-pours 0.02 square picture heights per second, about 3700 particles a second at the default
-grid of `tex.liquid`.
+The emitter releases particles from a line perpendicular to the flow. Set `width` in
+image heights, choose the flow `direction` and set `speed` in image heights per second.
+Multiply `width` by `speed` to get the area of liquid emitted per second.
 
-`material` sets what pours: liquid, sand or snow. Emitters of different materials can feed one
-`tex.liquid`, so sand can pour into a pool of water.
+For example, a stream 0.04 image heights wide moving at 0.5 image heights per second
+adds 0.02 square image heights per second. At the default `tex.liquid` grid resolution,
+that's about 3700 particles per second.
 
-Turning `on` off stops the pour at once. Bind `on` to a channel to switch it, or bind
-`position` to move the stream.
+Choose liquid, sand or snow with `material`. You can connect several emitters to one
+`tex.liquid` node to pour sand into a pool of water, for example.
+
+Disable `on` to stop the flow immediately. Bind `on` to a channel to control when the
+emitter runs, or bind `position` to move the stream.
 
 ## Emitters from a table
 

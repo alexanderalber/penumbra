@@ -1,23 +1,28 @@
 # Audio
 
-`audio.device_in` reads an input device. These nodes turn what it hears into channels that
-params can be bound to:
+To make visuals respond to sound, connect a microphone or audio interface through
+`audio.device_in`, or play a file with `audio.file`. Choose an analysis node below and
+bind one of its output channels to a parameter. For example, you can make an image
+brighter as the music gets louder.
 
-- `chan.audio_envelope` for loudness: one number per channel, how loud it is now.
-- `chan.audio_spectrum` for frequency bands: the spectrum as numbers and as a texture.
-- `chan.audio_pitch` for the tone: which note a voice, a whistle or an instrument sounds.
-- `chan.beat_analysis` for music: beat, bar and tempo, with levels and hits.
-- `chan.beat_grid` for a sound file: beat, bar, levels and hits of what an `audio.file` plays, found ahead of time.
+- `chan.audio_envelope` measures [loudness](#loudness) separately for each input channel.
+- `chan.audio_spectrum` gives the [spectrum](#spectrum) as a set of numbers and a texture.
+- `chan.audio_pitch` estimates the [pitch](#pitch) of a voice, whistle or instrument.
+- `chan.beat_analysis` tracks [beats, bars and tempo](#tempo-and-beat) live and reports
+  levels and hits.
+- `chan.beat_grid` analyses the [beats, bars, levels and hits of a file](#beats-of-a-sound-file)
+  in advance. Connect it to `audio.file`.
 
-The energy of one band is an `audio.filter` (`bandpass`) into a `chan.audio_envelope`.
+To track the energy in a single frequency band, set `audio.filter` to `bandpass` and
+connect its output to `chan.audio_envelope`.
 
 ## Sound is its own family
 
-Sound travels on cyan wires of its own kind, `audio`. A `chan` wire carries values: its last
-sample is the value now. An `audio` wire carries a stream: each frame's block of samples
-continues the block before, so every sample counts. The two kinds do not connect.
-`chan.audio_envelope`, `chan.audio_spectrum`, `chan.audio_pitch` and `chan.beat_analysis` are
-the bridges from sound to channels that params can be bound to.
+A cyan `audio` wire carries a continuous stream of samples in blocks. Each block starts
+where the last one ended. A parameter bound to a `chan` wire uses the latest value of
+a channel. To control a parameter with audio, first convert the stream to channels
+with one of the analysis nodes above. You can't connect an `audio` output directly to
+a `chan` input.
 
 - `audio.device_in` reads a microphone or an audio interface.
 - `audio.oscillator` makes a test tone. `shape` is sine, saw, square, triangle or noise. The
@@ -38,53 +43,61 @@ the bridges from sound to channels that params can be bound to.
 The viewer shows sound as the last 50 ms of its waveform and a peak meter per channel in
 dBFS. The waveform starts at a rising zero crossing, so a steady tone stands still.
 
-A tone generator makes exactly the samples of one frame. At 48 kHz and 60 fps that is 800
-samples. At 44.1 kHz it alternates between 735 and 736, so the sound stays in step with the
-picture for hours. After skipped frames, the next block covers them all, up to half a second.
-After a longer pause or a jump in time, the sound starts over.
+At 60 fps a tone generator produces 800 samples per frame at 48 kHz and 735 at 44.1 kHz.
+When the sample rate doesn't divide evenly by the frame rate, the block length varies
+to keep the audio in sync. Each block spans the interval between consecutive frame
+times rounded to the nearest sample. If the show skips frames, the next block includes
+the missing samples for gaps of up to half a second. After a longer gap or a jump
+backwards, the generator starts a new block at the current position.
 
 ## Mixing rates and devices
 
-**Rate.** `audio.mix` plays at the rate of its first wired input. Set `rate` (under more) to
-pick another, e.g. 48000. Every input at another rate is converted to it. The conversion keeps
-the sound flat within 0.01 dB up to 20 kHz. Everything it adds is more than 90 dB below the
-sound.
+**Rate.** By default, `audio.mix` uses the sample rate of the first connected input.
+To choose another, set `rate` under "more", for example to 48000. The mixer resamples
+other inputs to match. Its frequency response stays flat within 0.01 dB up to 20 kHz.
+Conversion artefacts are more than 90 dB below the signal.
 
-**Pace.** The first wired input sets the pace: the mix makes a block whenever that input brings
-one. Wire the sound that matters most for timing to `in0`, usually a generator or instrument.
+**Timing.** The mixer produces a block whenever the first connected input supplies one.
+Connect the source with the most critical timing to `in0`, usually a generator or
+instrument.
 
-**Delay.** Two sounds on the show clock at the mix's rate are added sample for sample, with no
-delay. A sound at another rate comes about 2 ms late. A microphone or interface
-(`audio.device_in`) delivers uneven pieces on its own clock. The mix queues it, and it comes
-about 12 to 16 ms late, about one of the device's buffers. The queue also follows the device's
-clock when it runs a little fast or slow.
+**Delay.** Sources running on the show clock at the mixer's rate mix sample for sample
+with no added delay. Resampling adds about 2 ms. Microphones and interfaces connected via
+`audio.device_in` deliver blocks at irregular intervals on their own clock. Buffering
+adds about 12 to 16 ms, roughly one device buffer, and compensates for small differences
+in clock speed.
 
-**Gaps.** When a device delivers too little, its sound fades out and back in. When it delivers
-far too much at once, the oldest part is dropped with a short crossfade. The node warns with
-the counts.
+**Gaps.** If the mixer runs short of samples from a device, it fades that input out and
+back in. If too many samples arrive at once, it drops the oldest ones with a short
+crossfade. The node reports counts in a warning.
 
 ## Playing sound
 
-`out.audio` plays its input on a speaker or headphones. Mono plays on every speaker, stereo on
-left and right. `device` is part of an output's name; the `...` menu lists them, and empty is
-the system's default output. `level` is the volume in dB, and `mute` silences the node. Both
-glide across one frame.
+Connect a source to `out.audio` to hear it on speakers or headphones. Mono plays through
+all speakers and stereo uses the left and right channels. Choose an output from the
+`...` menu next to `device`, enter part of its name or leave it empty to use the system
+default. `level` sets the volume in dB and `mute` silences this node. Both changes
+take effect gradually over one frame.
 
-**Room.** Every output plays its sound in a small room by default, so a synthesised sound does
-not come out bone dry. `reverb` sets how much room you hear: 0 plays the sound dry, 0.2 (the
-default) a small room you just notice, 1 only the room. At 0.2 the room's sound is about 11 dB
-below the direct sound. `room` sets how long the sound rings on: 0 dies away in 0.3 s, 0.4 (the
-default) in 0.85 s, 0.7 in 1.8 s and 1 in 4 s. `damping` (under more) makes high tones die away
-faster, for a warmer room. The room gives a mono sound stereo width; a mono speaker plays the
-mean of both sides. `mute` and a pause silence the room's tail too, and a seek clears it. Set `reverb` to
-0 when the output feeds a room that already rings, or another reverb.
+**Room.** By default, `out.audio` adds a little reverb to simulate a small room.
+Set `reverb` to 0 if the room already has enough reverberation or another effect
+adds it.
 
-Every output ends in a limiter that keeps the sound below -1 dBFS. It is always on, because a
-sudden blast in a room full of people is the worst thing an installation can do. When the
-limiter has to work, the node warns how much it takes off. Turn `level` down until the warning
-goes. Several `out.audio` nodes on one device are added together, and their sum is limited too.
-They must share one sample rate. To play sounds at different rates on one device, add them in
-one `audio.mix` first.
+- `reverb` controls the balance between direct and reflected sound. At 0 you hear only
+  direct sound. At 0.2 (default) the reverb is about 11 dB quieter than the direct
+  sound. At 1 you hear only the reverb.
+- `room` sets the decay time. At 0 the decay takes 0.3 s, at 0.4 (default) it takes
+  0.85 s, at 0.7 it takes 1.8 s and at 1 it takes 4 s.
+- `damping` under "more" makes high frequencies decay faster for a warmer sound.
+
+Reverb adds stereo width to a mono source. A mono speaker plays the average of both
+channels. Muting or pausing silences the reverb tail. Seeking clears it.
+
+**Limiter.** Each output has a permanent limiter at -1 dBFS. If the node warns that
+the limiter is reducing the level, lower `level` until the warning disappears.
+Multiple `out.audio` nodes on one device must use the same sample rate. Their combined
+output also passes through a limiter. To play sources at different rates on one
+device, connect them to `audio.mix` first.
 
 Sound plays while the show runs. Pause the show and the output fades out; play it and the sound
 comes back. This holds for a microphone routed to `out.audio` too. `audio.mute` mutes every
@@ -347,20 +360,20 @@ only where one tone stands out, often the bass.
 
 ## Setting up
 
-1. Add an `audio.device_in` (Tab > audio > device_in). With `device` empty it reads the system's
-   default input; the empty `device` box names that device in grey (hover the box for the device
-   a typed name picked). `audio.status` names it too. The `...` menu beside `device` lists the inputs of this machine; part of a
-   name typed in works too, e.g. `Focusrite`. The [Helpers window](helpers.md#audio) shows a
-   level meter per channel. The device is opened in shared mode, so other programs can use it too.
-2. Connect it to a `chan.beat_analysis`.
-3. Bind params to the analysis' channels, as to any channel (see
-   [bindings](concepts.md#bindings)): drag a wire from its output onto a param row, or pick the
-   channel in the param's link menu.
+1. Add `audio.device_in` (Tab > audio > device_in). Leave `device` empty to use the
+   system default. Its name appears in grey. To choose another device, use the `...`
+   menu or type part of a name such as `Focusrite`. Hover over the field or run
+   `audio.status` to check which device matched. The device opens in shared mode so
+   other applications can use it too.
+2. Check the level meters in the [Helpers window](helpers.md#audio). Connect
+   `audio.device_in` to `chan.beat_analysis`.
+3. [Bind a parameter](concepts.md#bindings) to one of the analysis channels. Drag a wire
+   from the output to the parameter row or choose a channel from the parameter's link menu.
 
-`audio.device_in` outputs the samples that arrived since its last cook, one channel per device
-channel (`ch1`, `ch2`, ...) at the device's sample rate. It keeps listening while the show is
-paused. If the device goes away (a pulled cable), the node shows an error and the input is
-opened again every two seconds until it is back.
+`audio.device_in` outputs all samples received since its last update at the device's sample
+rate. Each device channel has its own output channel (`ch1`, `ch2`, and so on). Capture
+continues while the show is paused. If the device disconnects, the node displays an error
+and tries to reopen it every two seconds.
 
 Projects saved before `audio` was a family name the node `chan.audio_in`. They open with
 the new name. A wire from it, or from an NDI source's sound, into a chan node other than the
@@ -490,21 +503,57 @@ another beat; `bar_beat` and `bar` are then counted from there.
 
 ## Beats of a sound file
 
-`chan.beat_grid` gives beat and bar for the file an `audio.file` plays. Wire the file's `out` into its `audio` input, the same wire a `chan.beat_analysis` takes. Its channels mean the same as the analysis's (`beat`, `tick`, `bar`, `bar_beat`, `bpm`, `beats_per_bar`, `locked`, `coasting`), so bindings keep working when one node replaces the other. It adds `downbeat` (1 in the frame a bar begins), `beat_index` and `bar_index`.
+Connect the `out` output of `audio.file` to the `audio` input of `chan.beat_grid`.
+The node analyses the file ahead of playback. You can replace `chan.beat_analysis`
+without changing bindings to `beat`, `tick`, `bar`, `bar_beat`, `bpm`, `beats_per_bar`,
+`locked` or `coasting`. The grid also supplies `downbeat` (1 in the first frame of a bar),
+`beat_index` and `bar_index`.
 
-**Levels and hits.** `level`, `low`, `mid`, `high`, `onset` and `kick` are the analysis's too, with its default settings. The node measures them over the whole file beside the beats and reads them at the playhead. The live analysis reports them 20 to 30 ms after the sound; the grid has them on time. So a binding moved from `chan.beat_analysis` to `chan.beat_grid` gets the same values, early by that lag. `offset` moves them ahead with the beat. The levels take about 40 seconds for a 2 hour mix and keep about 9 MB in memory and in the cache. Until they reach the playhead, they read 0.
+**Levels and hits.** The grid calculates `level`, `low`, `mid`, `high`, `onset` and `kick`
+using the live tracker's default settings. During playback it reads the values at the
+current position, avoiding the 20 to 30 ms delay of live analysis. `offset` advances
+these values along with the beat. The channels read 0 until the analysis reaches the
+playback position. On a two-hour mix the level analysis takes about 40 seconds and
+uses about 9 MB in memory and in the cache.
 
-**Finding the beats.** The node finds the beats of the whole file once, in the background, with the Beat This! network (Foscarin, Schlüter and Widmer, JKU Linz, ISMIR 2024; [github.com/CPJKU/beat_this](https://github.com/CPJKU/beat_this)). A 4 minute track takes a few seconds, a 2 hour mix a few minutes. The result is kept in a cache, so the next time the file opens the grid is there at once. While the analysis runs, `progress` rises from 0 to 1, `analyzing` reads 1, and the panel shows a progress bar with `cancel`. Both count the levels too.
+**Finding the beats.** The node runs the Beat This! network once per file in the
+background (Foscarin, Schlüter and Widmer, JKU Linz, ISMIR 2024,
+[github.com/CPJKU/beat_this](https://github.com/CPJKU/beat_this)). A four-minute track
+takes a few seconds and a two-hour mix takes a few minutes. The node caches the grid
+for immediate use the next time you open the file. While analysis runs, `analyzing`
+reads 1 and `progress` rises from 0 to 1. The panel shows a progress bar and a `cancel`
+button. Both progress indicators include the level analysis.
 
-**Twice or half the tempo.** In some passages the network counts the half beats, for example in a hi-hat run, or only every second beat, for example in a sparse intro. The node folds such passages back onto the tempo of the minute around them: it drops the extra beats and inserts the missing ones, evenly spaced. Gaps of up to four beats are filled; longer breaks stay as they are. A tempo change between two tracks stays too. On a 2 hour mix this fixed a half-time intro and two passages at double tempo, of 16 and 29 seconds. `beats.grid` gives both: `beats` are the beats the node uses, `found_beats` the network's.
+**Twice or half the tempo.** The model sometimes counts extra beats during a hi-hat
+run or misses every other beat in a sparse intro. The node compares these passages with
+the surrounding tempo over roughly a minute. It removes extra beats and inserts missing
+ones at regular intervals. It fills gaps of up to four beats and preserves longer breaks
+and tempo changes between tracks. In one two-hour mix this corrected a half-time intro
+and two double-time passages lasting 16 and 29 seconds. Run `beats.grid` to compare
+`found_beats` (model output) with `beats` (corrected result).
 
-**Bars.** The network marks each beat that may begin a bar. On DJ mixes these marks alone give bars of one, two or five beats, so the node does not take them one by one. Each beat looks at the 64 beats around it, and the pattern of 4 (or 3) beats that the marks favour there sets the bars. On a 2 hour mix this made 98 % of the bars four beats long, against 79 % from the marks alone. Where the mix shifts by a beat, one bar of 3, 5, 6 or 7 beats takes up the change. A waltz gets bars of 3. `beats.grid` gives both: `downbeats` are the bars the node uses, `marked_downbeats` the network's marks.
+**Bars.** The model marks possible downbeats. In DJ mixes these marks can produce bars
+of one, two or five beats. For each beat, the node examines 64 neighbouring beats for
+a repeating pattern of four or three beats. In one two-hour mix, the proportion of
+four-beat bars rose from 79 % to 98 %. A bar can have the right length and still start
+on the wrong beat. If the mix shifts by a beat, one bar of 3, 5, 6 or 7 beats accommodates
+the change. A waltz uses three-beat bars. Run `beats.grid` to compare `marked_downbeats`
+with the adjusted `downbeats`.
 
-**Loops.** When the `audio.file` loops, the last beat of the file runs on into the first beat of the next pass, and `beat_index` and `bar_index` start again from there. Levels and hits run on across the end too; a hit at the file's very start counts in every pass.
+**Loops.** When `audio.file` loops, timing continues from the final beat to the first
+beat of the next pass. At that point `beat_index` and `bar_index` restart. Levels
+and hits also continue across the loop boundary. A hit at the very start of the file
+registers on every pass.
 
-**Using it early.** The grid fills from the start of the file. `ready` reads 1 where the grid under the playhead is final. The grid is final about a minute of music behind the last beat found: the tempo the beats are folded onto takes the minute after each beat, and the bars of the last 32 beats wait for the beats after them. At the analysis's speed that minute takes a second or two. Further on, `coasting` reads 1 and the beat runs on at the last tempo found. The panel says how far the grid is ready.
+**Using it early.** The grid fills from the start of the file. The panel shows how
+far analysis has progressed. When `ready` reads 1, the grid at the current playback
+position is final. To finalise a beat, the node needs about a minute of subsequent music
+for tempo correction and 32 more beats for bar detection. Analysing that minute takes
+about a second or two. If playback advances beyond the completed grid, `coasting` reads
+1 and the beat continues at the last known tempo.
 
-**Timing.** The grid is known ahead, so `offset` (milliseconds) makes `tick` come exactly that early, without guessing. Set it to the projector's delay.
+**Timing.** Set `offset` to the projector's delay in milliseconds. Since the beat times
+are already known, the node can trigger `tick` that many milliseconds early.
 
 **Overview.** The viewer shows the whole sound file above and `span` seconds around the playhead below. Switch between it and the curves with `view: overview` and `view: plot`. The waveform's colour mixes bass (red), mid (green) and treble (blue). Grey lines are bars and ticks are beats. The red line is the playhead, and the box in the upper lane is what the lower lane shows. Grey stretches have no levels measured yet. A veil with an orange line marks where the grid is not final yet. A click or a drag plays from there (`audio.seek`). While the `audio.file`'s `position` is bound to a channel, the status bar says so instead. The `overview` output is the same picture as a texture (`width`, `height`), drawn only while something reads it.
 

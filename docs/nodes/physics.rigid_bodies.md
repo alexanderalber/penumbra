@@ -1,19 +1,28 @@
 ## A pile of boxes in six nodes
 
-1. `table.text` with `format` set to `csv`: the first row names the columns, each further row is
-   one body. `tx,ty,tz` and three rows `0,0,2`, `0.2,0,3.5`, `-0.1,0.1,5` drop three bodies from
-   2 m, 3.5 m and 5 m.
-2. `geo.primitive`, shape `box`: what a body looks like.
-3. `physics.bodies`: the table into `table`, the model into `model`. This is one group of bodies.
-4. `physics.rigid_bodies`: the group into `bodies0`.
-5. `tex.render`: the solver's `out` into `geo`.
-6. `view.camera` into `camera` of the `tex.render`. Without a camera the render shows nothing
-   and says so.
+1. Create a `table.text` node and set `format` to `csv`. Enter the following table.
+   Each data row gives the starting position of a box in metres. The three boxes will
+   fall from heights of 2 m, 3.5 m and 5 m.
 
-The bodies fall onto the floor at z = 0 and come to rest. The floor is part of the solver and is
-not drawn. Put a flat `geo.primitive` there if it should show.
+   ```csv
+   tx,ty,tz
+   0,0,2
+   0.2,0,3.5
+   -0.1,0.1,5
+   ```
 
-Step 2 can be left out. A group without a model is drawn as boxes of 1 m.
+2. Add `geo.primitive` and set `shape` to `box`.
+3. Add `physics.bodies`. Connect the table to `table` and the box to `model`.
+   The three boxes now form one group.
+4. Connect the group to `bodies0` on `physics.rigid_bodies`.
+5. Connect the solver's `out` to `geo` on `tex.render`.
+6. Connect `view.camera` to `camera` on `tex.render`. Without a camera the render
+   stays empty and displays a diagnostic.
+
+The boxes fall onto the floor at z = 0 and come to rest. The solver simulates the floor
+but leaves it invisible. Add a flat `geo.primitive` at z = 0 to make it visible.
+
+You can skip step 2 if you want the default model, a 1 m cube.
 
 ## Several groups in one world
 
@@ -162,12 +171,13 @@ Post-its on a wall, filmed by a camera, become boxes. Projected balls bounce off
 With these settings a ball keeps its speed, slow balls included. Ball against ball, the balls
 lose a little: about 2 % of their energy in a minute.
 
-**What follows a post-it.** Its place does. Its angle does not: `tex.blob_track` measures none,
-so every post-it collides as a box square to the picture's edges, however it is turned. Its
-size does not come through `chans` either, which has only `area`. Give the post-its their size
-by hand: set `rows` of the `chan.constant` of step 6 to 3 and add `sx` and `sy`, the size of a
-post-it in metres. For a size that follows, the tracker's `blobs` table has `width` and
-`height` of the box around each blob, as shares of the picture.
+**Tracking position and size.** Each box follows its Post-it's position. The tracker
+doesn't measure rotation, so the boxes stay aligned with the image axes even if you
+turn the Post-its. The `chans` output reports area but lacks separate dimensions.
+To set the dimensions manually, change `rows` on the `chan.constant` from step 6 of the
+tracking setup to 3. Add `sx` and `sy` for the Post-it's dimensions in metres.
+To track changes in size, use the `width` and `height` columns in the tracker's `blobs`
+table. These give the bounding box dimensions as fractions of the image dimensions.
 
 ## Time
 

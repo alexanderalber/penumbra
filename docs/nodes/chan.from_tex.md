@@ -1,39 +1,39 @@
 ## What it is for
 
-`chan.from_tex` turns a picture into a few numbers that can drive params. How bright is the
-camera picture? How much of the mask is lit? How many grains are left in a sand simulation? Is
-the simulation dead, or has it filled the screen?
+Use `chan.from_tex` to control a parameter with a measurement from an image. For example,
+you can adjust the brightness of a projection based on the camera feed, or restart a
+simulation when almost no pixels are active.
 
-`measure` says what each channel tells about the pixels:
+Choose what to measure with `measure`.
 
-| measure | the channel is | for |
+| Setting | Result | Example |
 |---|---|---|
-| `mean` | the average value | the mean colour, a brightness to follow |
-| `sum` | all values added up | counting: in a picture of 0 and 1, the number of pixels that are 1 |
-| `min`, `max` | the smallest or largest value | whether anything is left, the brightest spot's level |
-| `coverage` | the share of pixels above `threshold`, from 0 to 1 | how much of the window is ice, how much of the mask is lit |
+| `mean` | Average value | Measure the average colour or brightness. |
+| `sum` | Sum of all values | Count pixels with value 1 in a binary image. |
+| `min`, `max` | Smallest or largest value | Check how bright the brightest spot is. |
+| `coverage` | Fraction of pixels above `threshold`, from 0 to 1 | Find out how much of a window is covered in ice or how much of a mask is lit. |
 
-`components` picks the channels: `r g b a`, `r g b`, `r`, or `lum` (brightness as the eye
-weighs it). With `columns` and `rows` above 1 the picture is divided into areas, and each area is
-measured on its own.
+Choose the colour channels with `components`. You can measure RGBA, RGB, red and green
+(`rg`), red alone or luminance. Use `columns` and `rows` to divide the image into a
+grid and measure each area separately.
 
-- **`rows` makes channels.** Each row gives its own channels, numbered from the top: `r0`, `r1`, ...
-- **`columns` makes samples.** Each channel gets one sample per column, left to right. A binding
-  reads the last sample, the right-hand column.
+- Each row produces a separate set of channels, numbered from the top (`r0`, `r1`, ...).
+- Each column adds one sample to each channel, from left to right. A binding reads
+  only the last sample, which corresponds to the rightmost column.
 
-So `columns` 3 and `rows` 1 gives one `r` channel of three samples, and a binding sees only the
-third. To read three pixels as three channels, use `layout` `texels` (below).
-
-`components` `rg` gives `r` and `g` only.
+With 3 columns and 1 row, for example, the `r` channel contains three samples. A binding
+uses the third. To read three pixels as three separate channels, use the `texels` layout.
 
 ## Names
 
-`names` gives the channels names of your own, in order: `coverage activity` calls the first
-channel `coverage` and the second `activity`. A `-` leaves a channel out. So a 1 x 1 measure
-whose red is the coverage and whose blue means nothing becomes `coverage activity -` with
-`components` `rgb`. Channels past the names keep the names they would have had: `r`, `g0`, ...
-With names, a component's channel output needs only a `chan.select` per output, and no
-`chan.rename`.
+Set `names` to rename the output channels in order. Use `-` to omit a channel.
+For example, suppose a 1 x 1 measurement with `components` set to `rgb` stores
+coverage in red and activity in green. Set `names` to `coverage activity -` to give
+these channels meaningful names and discard blue.
+
+Any remaining channels keep their default names (`r`, `g0`, ...). Inside a component,
+you can route the named channels to separate outputs with one `chan.select` per output
+and omit `chan.rename`.
 
 ## Every texel as a channel
 
@@ -72,20 +72,21 @@ millisecond per frame in a stepped run, most of it waiting for the GPU.
 
 ## Driving the loop it measures
 
-A binding from `chan.from_tex` into the loop that the picture comes from is refused as a loop.
-Put a `chan.feedback` between: wire `chan.from_tex` into its `previous` input and bind to the
-`chan.feedback`. The value then arrives a frame later. See the example.
+If the measurement controls the simulation that produced the image, a direct binding
+would create a circular dependency. Use `chan.feedback` to delay the result by one frame.
 
 ## Example
 
-A simulation that starts over when it has died:
+To restart a simulation when almost no pixels are active, follow these steps.
 
-1. `chan.from_tex` on the simulation's state, `measure` `coverage`, `components` `luminance`,
-   `threshold` 0.05: the share of the picture that is alive.
-2. `chan.math` with `op` `below` and `b` 0.001: 1 when almost nothing is alive.
-3. `chan.feedback` with the `chan.math` wired into `previous`.
-4. Bind the loop's `tex.feedback` `reset` to the `chan.feedback`. When the population has died,
-   the loop starts over from `initial` a frame later.
+1. Connect the simulation's state texture to `chan.from_tex`. Set `measure` to `coverage`,
+   `components` to `luminance` and `threshold` to 0.05. The result is the fraction of
+   pixels with luminance above 0.05.
+2. Connect the result to `chan.math`. Set `op` to `below` and `b` to 0.001. The output
+   is 1 when fewer than 0.1% of the pixels are active.
+3. Connect the output of `chan.math` to the `previous` input of `chan.feedback`.
+4. Bind `reset` on the simulation's `tex.feedback` to the output of `chan.feedback`.
+   The simulation restarts from `initial` one frame after the test succeeds.
 
-For "has filled the screen", add a second `chan.math` with `above` and combine both with
-`chan.math` `max`.
+To restart when the screen fills up as well, add a second `chan.math` with `op` set
+to `above`. Combine the two tests with `max` before passing the result to `chan.feedback`.

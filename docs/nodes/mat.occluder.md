@@ -1,9 +1,10 @@
 ## A stand-in for a real object
 
-A material that draws nothing, yet hides what lies behind it and casts shadows. Put it on a model
-of a real object that stands in front of a projection surface (a column, a box, a statue): in a `tex.render` from the projector's point of view, the
-content behind the object is cut out where the object blocks it, so the projector does not paint
-the wall's picture onto the object.
+Suppose a column stands between a projector and a wall. To keep the wall image off
+the column, model the column and use `geo.assign_material` to give it a `mat.occluder`
+material. Render the scene with `tex.render` from the projector's point of view.
 
-Occluders draw before everything else and write only depth, no colour. Assign it with
-`geo.assign_material` like any other material.
+By default, the renderer draws the occluder first and writes only its depth. The column
+casts shadows and hides the wall behind it. The render's background shows through in
+its place. If you also need to hide an image composited underneath the render, set
+`shows` to `black`.
