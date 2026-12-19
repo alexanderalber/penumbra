@@ -87,6 +87,14 @@ people enter and leave. A blob keeps its slot as long as it is tracked. New blob
 the lowest available slot. All channels in an empty slot read 0. The `slots` parameter
 under "more" defaults to 4.
 
+## Blobs that push things
+
+The library component [`blob_bodies`](../library/README.md#blob_bodies) turns each slot of `chans`
+into a rigid body. People under a camera can then shove a heap of boxes, and projected balls bounce
+off notes on a wall. Connect `chans` to the component and its `bodies` to a
+`physics.rigid_bodies`. The [physics.bodies page](nodes/physics.bodies.md#a-trackers-blobs-as-a-driven-group)
+shows the steps and how to enter the size of the room.
+
 ## Timing
 
 The GPU scales down the image for analysis on the CPU. The node waits up to 4 ms for

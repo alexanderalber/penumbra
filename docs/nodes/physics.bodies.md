@@ -93,31 +93,50 @@ A paddle that an LFO swings through the pile:
 
 ## A tracker's blobs as a driven group
 
-`tex.blob_track` gives places in the picture, from 0 to 1. Its `chans` output keeps each blob in
-a slot: `id1`, `x1`, `y1` for the first slot, `id2`, `x2`, `y2` for the second. A group needs
-`tx ty tz` in metres and one row per blob. Channel nodes turn one into the other:
+The library component [`blob_bodies`](../../library/README.md#blob_bodies) gives each blob of a
+`tex.blob_track` a body. People or objects under a camera then push the other bodies.
 
-1. `chan.select` with `channels` set to `x* y*`, fed by the tracker's `chans`.
-2. `chan.math` with `op` `subtract` and `b` 0.5: the middle of the picture becomes 0.
-3. `chan.constant` with `rows` 2: `name0` `x`, `value0` 4, `name1` `y`, `value1` -3. This is
-   the room the picture covers, 4 m wide and 3 m deep. y is negative since it runs downwards in
-   a picture.
-4. `chan.math` with `op` `multiply`: step 2 into `a`, the constant into `b`. Every `x` channel
-   meets `x`, every `y` channel meets `y`.
-5. `chan.rename` with `names` set to `x*=tx* y*=ty*`.
-6. `chan.constant` with `name0` `tz` and `value0` 0.4: the height of the hands.
-7. `chan.merge`: step 5 into `in0`, the tracker's `chans` into `in1`, step 6 into `in2`.
-8. `table.from_chan` with `layout` set to `numbered` and `keep` set to `id`. The number at the
-   end of a name picks the row, so each slot is one row. `tz` has no number and fills every row.
-   `keep` leaves out the slots whose `id` is 0, the ones without a blob.
-9. `physics.bodies` with `mode` set to `driven`: the table into `table`, a model for the hand
-   into `model`, such as a `geo.primitive` sphere.
-10. That group into the next free `bodies` input of the solver.
+1. Set up the tracker until its overlay marks what you want to follow. See
+   [Tracking](../tracking.md).
+2. Add `blob_bodies` from the `simulations` tab of the add dialog. Connect the tracker's `chans`
+   to its `chans`.
+3. Connect its `bodies` to the next free `bodies` input of the solver.
+4. Measure what the tracker's picture covers in the room. Enter the metres in `room_width` (left
+   to right) and `room_depth` (top to bottom).
 
-A blob that appears adds a body. It is put there without sweeping through the scene. When a blob
-leaves, its row goes and the rows after it move up: each of their bodies takes the place of the
-next blob. Such a body jumps there without a push when the two blobs are farther apart than
-`jump`. Lower `jump` to 0.2 m if people come close to each other.
+**Place.** The middle of the picture lies at `center_x`, `center_y`. The top of the picture points
+along +y. `height` is where the middle of each body is above z = 0. A negative `room_width`
+mirrors the picture, a negative `room_depth` turns it upside down.
+
+**Size.** `body_width` is how wide and deep each body is. At 0 each body is as wide as its blob,
+worked out from the blob's area and rounded to a centimetre. `body_height` at 0 makes a body as
+tall as it is wide. A body stands on the floor if `height` is half of its height.
+
+**Look.** `shape` and `color` set how the bodies are drawn. With the alpha of `color` at 0 they are
+invisible and still push. For a model of your own, connect the output `table` to a `physics.bodies`
+with `mode` `driven`, in place of `bodies`.
+
+**Blobs that come and go.** Each slot of the tracker has its own row, so a blob keeps its body when
+another one leaves. A body that appears grows to its size within about half a second and pushes its
+neighbours aside gently. A slot without a blob has a body too: 1 mm wide, 6 m above `height`, where
+it touches nothing. Keep `jump` on the solver below 6, or bodies sweep down from there. A body that
+hangs by a joint from a blob's body goes up with it and comes back with it.
+
+**How many.** The tracker's `slots` decides, 4 at first. Two blobs that touch count as one for the
+tracker, and their body stands between them.
+
+**Two people who walk towards each other** squeeze what lies between their bodies. Neither
+gives way, and a squeezed body can shoot off.
+
+**What is inside.** Open the component to change it. From left to right:
+
+- The upper rows take `x` and `y` of every slot from 0..1 to metres.
+- The rows below work out `tz` from `id`: `height` for a slot with a blob, 6 m more for an empty one.
+- The lower rows work out the width from `area` and `body_width`. A `chan.filter` makes it grow
+  smoothly.
+- `chan.rename` gives the channels their column names, such as `tx1` and `sx1`. `table.from_chan`
+  with `layout` `numbered` turns them into one row per slot. The table goes into a `physics.bodies`
+  with `mode` `driven`.
 
 ## A push per body
 

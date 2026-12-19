@@ -271,7 +271,8 @@ Glazed tiles with grout and a wooden rim on a rectified face, appearing one by o
 
 In the add dialog's `simulations` tab (shelf `simulations`). Each one picks its setup with one
 choice param; choosing an entry writes its values into the params, then they are yours. How
-they work and what to feed them: [Simulations](../docs/simulations.md).
+they work and what to feed them: [Simulations](../docs/simulations.md). `blob_bodies` at the end
+is a helper for rigid bodies and has no setups.
 
 ### sand
 
@@ -396,6 +397,24 @@ published Lenia species is included.
   `pause`; the rules a preset writes (`rule`, `radius`, rings, growth, `steps`); the start; the
   guards that restart, refill and stir the world; the look; `width` and `height` (512 x 288).
 - Example: [lenia](../examples/lenia/README.md).
+
+### blob_bodies
+
+![blob_bodies](blob_bodies/preview.png)
+
+The blobs of a `tex.blob_track` as bodies that push the others in a `physics.rigid_bodies`: people
+or objects under a camera shove a heap, balls bounce off notes on a wall. The preview shows three
+blobs (orange), one of them on its way through a stack.
+
+- In: `chans` (the tracker's output of that name).
+- Out: `bodies` (into a `bodies` input of the solver), `table` (a row per slot of the tracker, for a
+  `physics.bodies` with a model of your own).
+- Params: `room_width`, `room_depth` (the metres the tracker's picture covers, 4 x 3), `center_x`,
+  `center_y` (where its middle lies), `height` (of the bodies' middle above z = 0, 0.25),
+  `body_width` (0.5; 0: as wide as the blob), `body_height` (0: as tall as wide), `shape` (box or
+  sphere), `color`; `friction`, `bounce`.
+- Steps: [A tracker's blobs as a driven
+  group](../docs/nodes/physics.bodies.md#a-trackers-blobs-as-a-driven-group).
 
 ## A stage for music
 

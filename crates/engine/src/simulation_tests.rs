@@ -1,6 +1,7 @@
 //! The shipped simulations (library components on the shelf `simulations`): each one loads from
 //! the library, runs its default entry on the software adapter at a small size, draws and keeps
-//! changing, and an example's copy of its files is the library's own.
+//! changing, and an example's copy of its files is the library's own. A component on that shelf
+//! that makes no picture has a test of what it does instead.
 
 use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
@@ -12,6 +13,10 @@ use super::{Fixture, warp};
 fn repo() -> PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR")).join("../..")
 }
+
+/// Components on the shelf `simulations` without a picture of their own, so without a row in
+/// [`RUNS`].
+const WITHOUT_PICTURE: [&str; 1] = ["blob_bodies"];
 
 /// The names of the library's components on the shelf `simulations`.
 fn simulations(f: &Fixture) -> Vec<String> {
@@ -103,7 +108,8 @@ fn every_simulation_in_the_library_draws_its_default_alive() {
     let f = Fixture::new("simulations");
     f.engine.set_shipped_library(Some(repo().join("library")));
     let names = simulations(&f);
-    let listed: Vec<&str> = RUNS.iter().map(|r| r.name).collect();
+    let mut listed: Vec<&str> = RUNS.iter().map(|r| r.name).chain(WITHOUT_PICTURE).collect();
+    listed.sort_unstable();
     assert_eq!(names, listed, "every shipped simulation needs a row in RUNS");
     let Some(gpu) = warp() else { return };
     f.engine.attach_gpu(gpu).unwrap();
@@ -210,4 +216,119 @@ fn an_example_copy_of_a_simulation_is_the_library_one() {
         }
     }
     assert!(compared > 0, "no example carries a simulation");
+}
+
+/// The numbers of the table `output` of the node at `path`, without its header.
+fn numbers(f: &Fixture, path: &str, output: &str) -> Vec<Vec<f64>> {
+    let table = f.call("table.read", json!({"path": path, "output": output}));
+    let cells = |row: &Json| -> Vec<f64> {
+        row.as_array().unwrap().iter().map(|c| c.as_str().unwrap().parse().unwrap()).collect()
+    };
+    table["rows"].as_array().unwrap().iter().skip(1).map(cells).collect()
+}
+
+/// `blob_bodies` behind a tracker that sees two spots of light: every spot has a body at its place
+/// in the room, and keeps that body while the other one leaves and comes back. The box on the
+/// floor between them is never flung. A slot without a blob waits above the room.
+#[test]
+fn blob_bodies_gives_every_blob_a_body_of_its_own() {
+    let f = Fixture::new("blob_bodies");
+    f.engine.set_shipped_library(Some(repo().join("library")));
+    let Some(gpu) = warp() else { return };
+    f.engine.attach_gpu(gpu).unwrap();
+    f.call("cook.stepping", json!({"on": true}));
+    let create = |path: &str, kind: &str, params: Json| {
+        f.call("node.create", json!({"path": path, "kind": kind, "params": params}));
+    };
+    let wire = |from: &str, output: &str, to: &str, input: &str| {
+        f.call("node.connect", json!({"from": from, "output": output, "to": to, "input": input}));
+    };
+    // A square as wide as a tenth of a picture of 4 : 3: 0.4 m in the room of 4 x 3 m.
+    let side = 0.4 / 3.0;
+    for spot in ["/left", "/right"] {
+        let params = json!({"width": 320, "height": 240, "size": [side, side]});
+        create(spot, "tex.primitive", params);
+    }
+    let put = |spot: &str, x: f64, y: f64| {
+        let center = [x / 4.0 + 0.5, 0.5 - y / 3.0];
+        f.call("node.set", json!({"path": spot, "params": {"center": center}}));
+    };
+    // The left one comes first, so it takes the first slot.
+    put("/left", -1.0, 0.5);
+    put("/right", 9.0, -0.5);
+    create("/both", "tex.composite", json!({"op": "add"}));
+    wire("/left", "out", "/both", "in0");
+    wire("/right", "out", "/both", "in1");
+    create("/tracker", "tex.blob_track", json!({"detect": "bright", "threshold": 0.3}));
+    wire("/both", "out", "/tracker", "in");
+    f.call("comp.load", json!({"file": "blob_bodies", "path": "/blobs"}));
+    wire("/tracker", "chans", "/blobs", "chans");
+    create("/start", "table.text", json!({"format": "csv", "text": "tx,tz,sx,sy,sz\n0,0.1,0.2,0.2,0.2"}));
+    create("/box", "physics.bodies", json!({"shape": "box"}));
+    wire("/start", "out", "/box", "table");
+    create("/solver", "physics.rigid_bodies", json!({}));
+    wire("/box", "out", "/solver", "bodies0");
+    wire("/blobs", "bodies", "/solver", "bodies1");
+    f.call("node.watch", json!({"path": "/solver"}));
+    f.call("node.watch", json!({"path": "/blobs/table"}));
+    let started = Instant::now();
+    while f.call("node.info", json!({"path": "/solver"}))["status"]["has_output"].as_bool() != Some(true) {
+        assert!(started.elapsed() < Duration::from_secs(120), "the solver waits");
+        f.call("cook.step", json!({"frames": 1}));
+        std::thread::sleep(Duration::from_millis(20));
+    }
+    // The bodies of the slots after `frames` frames.
+    let bodies = |frames: u32| {
+        f.call("cook.step", json!({"frames": frames}));
+        let all = numbers(&f, "/solver", "table");
+        let flung = all[0][0].abs().max(all[0][1].abs()).max((all[0][2] - 0.1).abs());
+        assert!(flung < 0.01, "the box between the spots was moved by {flung} m");
+        all[1..].to_vec()
+    };
+    let stands = |b: &[f64], x: f64, y: f64, size: f64| {
+        let off = [b[0] - x, b[1] - y, b[2] - 0.25];
+        assert!(off.iter().all(|v| v.abs() < 0.01), "{b:?} is not at {x}, {y}");
+        assert!(b[6..9].iter().all(|s| (s - size).abs() < 0.03), "{b:?} is not {size} m wide");
+    };
+    let waits = |b: &[f64]| assert!(b[2] > 6.0 && b[6..9].iter().all(|s| *s < 0.002), "{b:?} is in the room");
+    stands(&bodies(60)[0], -1.0, 0.5, 0.5);
+    put("/right", 1.0, -0.5);
+    let b = bodies(60);
+    assert_eq!(b.len(), 4, "a body per slot: {b:?}");
+    stands(&b[0], -1.0, 0.5, 0.5);
+    stands(&b[1], 1.0, -0.5, 0.5);
+    waits(&b[2]);
+    waits(&b[3]);
+
+    // As wide as their blobs, and as tall as set.
+    f.call("node.set", json!({"path": "/blobs", "params": {"body_width": 0.0}}));
+    stands(&bodies(90)[1], 1.0, -0.5, 0.4);
+    f.call("node.set", json!({"path": "/blobs", "params": {"body_height": 1.2}}));
+    let b = bodies(2);
+    assert!((b[0][8] - 1.2).abs() < 1e-4 && (b[0][6] - 0.4).abs() < 0.03, "{b:?}");
+    waits(&b[2]);
+    f.call("node.set", json!({"path": "/blobs", "params": {"body_width": 0.5, "body_height": 0.0}}));
+
+    // The first blob leaves: at no frame does the body of the second go elsewhere.
+    put("/left", -9.0, 0.5);
+    for _ in 0..30 {
+        let b = bodies(1);
+        waits(&b[0]);
+        assert!((b[1][0] - 1.0).abs() < 0.01, "{b:?}");
+    }
+    // It comes back: its body is at its place at once and grows there.
+    put("/left", -1.0, 0.5);
+    let b = bodies(1);
+    assert!((b[0][0] + 1.0).abs() < 0.01 && b[0][6] < 0.2, "{b:?}");
+    stands(&bodies(60)[0], -1.0, 0.5, 0.5);
+
+    // Fewer slots, none, and no picture at all: no node inside fails.
+    for slots in [1, 0, 4] {
+        f.call("node.set", json!({"path": "/tracker", "params": {"slots": slots}}));
+        assert_eq!(bodies(2).len(), slots as usize);
+    }
+    f.call("node.disconnect", json!({"to": "/tracker", "input": "in"}));
+    bodies(5);
+    let info = f.call("node.info", json!({"path": "/blobs"}));
+    assert!(info["errors_inside"].as_array().is_none_or(Vec::is_empty), "{info}");
 }

@@ -35,5 +35,5 @@ To move a box from side to side with an LFO, create a driven group with one body
 5. Connect the table to `physics.bodies`, set `mode` to `driven` and connect the group
    to `physics.rigid_bodies`.
 
-The [physics.bodies guide](../reference/nodes.md#physicsbodies) shows how to use
-positions from a blob tracker in the same way.
+For the blobs of a tracker, the library component `blob_bodies` builds such a table. The
+[physics.bodies guide](../reference/nodes.md#physicsbodies) shows how to use it.
