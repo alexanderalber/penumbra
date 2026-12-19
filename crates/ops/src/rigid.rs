@@ -18,6 +18,10 @@
 //! pull to a point, a wind, a whirl. The fields speed up the dynamic bodies on every frame, and
 //! give them a kick when their trigger turns on.
 //!
+//! Each `joint` input takes a table of joints ([`joint`], made by `physics.joint`): what ties two
+//! bodies together or hangs them from a point. A joint holds as long as its bodies exist, and
+//! again when they come back.
+//!
 //! Two more outputs draw the bodies as pictures through the camera on `camera` ([`picture`]):
 //! where they are, and how fast each place of them moves. They are what `tex.liquid` takes as
 //! moving obstacles.
@@ -33,8 +37,8 @@ use penumbra_graph::{
 };
 use penumbra_mesh::Mesh;
 use penumbra_physics::{
-    Field, MAX_BODIES, MAX_FIELDS, MAX_GROUPS, MAX_SUBSTEPS, MIN_STEP, Mode, Motion, Obstacle, Place,
-    Placement, Plane, Settings, World,
+    Field, Joint, JointState, MAX_BODIES, MAX_FIELDS, MAX_GROUPS, MAX_JOINTS, MAX_SUBSTEPS, MIN_STEP, Mode,
+    Motion, Obstacle, Place, Placement, Plane, Settings, World,
 };
 
 use crate::geo::trs;
@@ -44,6 +48,7 @@ use crate::view::Viewpoint;
 
 pub mod field;
 pub mod group;
+pub mod joint;
 pub mod picture;
 
 use group::Bodies;
@@ -66,6 +71,9 @@ const FIELDS: usize = OBSTACLES + 1;
 /// The `camera` input, after the run of `field` inputs.
 const CAMERA: usize = FIELDS + MAX_RUN;
 
+/// The run of `joint` inputs, after `camera`.
+const JOINTS: usize = CAMERA + 1;
+
 /// The outputs, by index.
 const GEO_OUT: usize = 0;
 const TABLE_OUT: usize = 1;
@@ -82,6 +90,7 @@ const _: () = assert!(MAX_RUN <= MAX_GROUPS);
 pub fn register(types: &mut NodeTypes) -> Result<(), Error> {
     group::register(types)?;
     field::register(types)?;
+    joint::register(types)?;
     types.register(FnNodeType::new(
         NodeDesc::new(
             KIND,
@@ -192,6 +201,12 @@ pub fn register(types: &mut NodeTypes) -> Result<(), Error> {
             "camera",
             "A view.camera that the `mask` and `velocity` pictures see the bodies through. Wire the camera that a tex.render draws the bodies with, and the pictures line up with the drawing. An orthographic camera that looks straight at the `plane` gives exact velocities",
         )
+        .input_run(
+            "joint",
+            DataKind::Table,
+            1,
+            "A joint from physics.joint: it ties two bodies together, hangs a body from a point, or makes a chain of a whole group. A table with the same columns works as well and may hold a joint per row, such as the limbs of a puppet. 4000 joints in all at most. A joint that changes starts no body over",
+        )
         .output("out", DataKind::Geo)
         .describe_output("out", "Every body where it is now, drawn as the model of its group. A group without a model shows boxes of 1 m")
         .lazy_output("out")
@@ -243,6 +258,8 @@ struct RigidBodies {
     /// the number of its `field` input and of its row there, so a field that comes or goes
     /// elsewhere does not pass its trigger on to another.
     triggers: Vec<((usize, usize), bool)>,
+    /// The joints as they were last handed to the world.
+    ties: Ties,
     /// The `mask` and `velocity` pictures.
     rings: [TexRing; 2],
     drawer: Option<Shapes>,
@@ -251,6 +268,106 @@ struct RigidBodies {
     /// The share of the solver's speeds the `velocity` picture on the output shows: 0 while it
     /// shows bodies that stand still, or while there is none.
     velocity_rate: f32,
+}
+
+/// What the world's joints were laid out from, and what came of it.
+#[derive(Default)]
+struct Ties {
+    /// The table on each wired `joint` input, by the input's number.
+    tables: Vec<(usize, Data)>,
+    /// How many bodies each group is to have, by the number of its `bodies` input.
+    bodies: Vec<(usize, usize)>,
+    /// Per joint in the world the input and the row it came from.
+    from: Vec<(usize, usize)>,
+    /// What kept rows from being joints.
+    notes: Vec<String>,
+}
+
+impl Ties {
+    /// Hands the joints of `tables` to `world`, unless neither they nor the number of bodies
+    /// in a group changed. `bodies` names each group there is and how many bodies it has. A
+    /// point that a body hangs from travels up to `jump` metres and is put elsewhere beyond.
+    fn update(
+        &mut self,
+        world: &mut World,
+        tables: &[(usize, &Data)],
+        bodies: Vec<(usize, usize)>,
+        jump: f32,
+    ) {
+        let same = self.bodies == bodies
+            && self.tables.len() == tables.len()
+            && self.tables.iter().zip(tables).all(|((i, old), (k, new))| i == k && old.same(new));
+        if same {
+            return;
+        }
+        self.notes.clear();
+        self.from.clear();
+        let mut joints: Vec<Joint> = Vec::new();
+        for (i, data) in tables {
+            let Some(table) = data.get::<Table>() else { continue };
+            let (rows, left_out) = match joint::from_table(table) {
+                Ok(read) => read,
+                Err(e) => {
+                    self.notes.push(format!("`joint{i}`: {e}"));
+                    continue;
+                }
+            };
+            if let Some(first) = left_out.first() {
+                self.notes.push(format!(
+                    "`joint{i}`, row {first}: it is left out, it holds a cell that is not a number or a word that is no choice{}",
+                    more(left_out.len())
+                ));
+            }
+            let mut failed: Vec<(usize, String)> = Vec::new();
+            for (line, row) in &rows {
+                // One more than there is room for, to tell a full list from one cut short.
+                let room = (MAX_JOINTS + 1).saturating_sub(joints.len());
+                let count = |g: usize| bodies.iter().find(|(k, _)| *k == g).map(|(_, n)| *n);
+                match joint::expand(row, count, room) {
+                    Ok(laid) => {
+                        self.from.extend(laid.iter().map(|_| (*i, *line)));
+                        joints.extend(laid);
+                    }
+                    Err(e) => failed.push((*line, e)),
+                }
+            }
+            if let Some((line, why)) = failed.first() {
+                self.notes.push(format!("`joint{i}`, row {line}: {why}{}", more(failed.len())));
+            }
+        }
+        if joints.len() > MAX_JOINTS {
+            joints.truncate(MAX_JOINTS);
+            self.from.truncate(MAX_JOINTS);
+            self.notes.push(format!("more than {MAX_JOINTS} joints: the rest are left out"));
+        }
+        if let Err(e) = world.set_joints(&joints, jump) {
+            self.notes.push(format!("{e}: the joints stay as they were"));
+        }
+        self.tables = tables.iter().map(|(i, data)| (*i, (*data).clone())).collect();
+        self.bodies = bodies;
+    }
+
+    /// What keeps joints of the list from holding, as `world` is now.
+    fn slack(&self, world: &World) -> Vec<String> {
+        let why = [
+            (JointState::Missing, "the solver has left out a body it names"),
+            (JointState::Idle, "the solver moves neither of its ends: one must be a body of a dynamic group"),
+        ];
+        let note = |(state, why): (JointState, &str)| {
+            let here = self.from.iter().enumerate().filter(|(k, _)| world.joint_state(*k) == Some(state));
+            let found: Vec<&(usize, usize)> = here.map(|(_, from)| from).collect();
+            found.first().map(|(i, line)| format!("`joint{i}`, row {line}: {why}{}", more(found.len())))
+        };
+        why.into_iter().filter_map(note).collect()
+    }
+}
+
+/// How a note about the first of `count` joints names the others.
+fn more(count: usize) -> String {
+    match count {
+        0 | 1 => String::new(),
+        n => format!(" (and {} more like it)", n - 1),
+    }
 }
 
 impl Operator for RigidBodies {
@@ -308,12 +425,12 @@ impl Operator for RigidBodies {
             None => None,
         };
         let mut fields: Vec<((usize, usize), field::Row)> = Vec::new();
-        let mut field_notes: Vec<String> = Vec::new();
+        let mut table_notes: Vec<String> = Vec::new();
         for i in 0..MAX_RUN {
             let table = match cx.input_as::<Table>(FIELDS + i) {
                 Some(table) => table,
                 None if wired(FIELDS + i) && cx.input_stuck(FIELDS + i) => {
-                    field_notes.push(format!("the node on `field{i}` failed: the solver runs without it"));
+                    table_notes.push(format!("the node on `field{i}` failed: the solver runs without it"));
                     continue;
                 }
                 None if wired(FIELDS + i) => {
@@ -326,17 +443,31 @@ impl Operator for RigidBodies {
                 Ok((found, left_out)) => {
                     fields.extend(found.into_iter().map(|(line, row)| ((i, line), row)));
                     if left_out > 0 {
-                        field_notes.push(format!(
+                        table_notes.push(format!(
                             "`field{i}`: {left_out} rows are left out, they hold a cell that is not a number or a type that does not exist"
                         ));
                     }
                 }
-                Err(e) => field_notes.push(format!("`field{i}`: {e}")),
+                Err(e) => table_notes.push(format!("`field{i}`: {e}")),
             }
             if fields.len() > MAX_FIELDS {
-                field_notes.push(format!("more than {MAX_FIELDS} fields: the rest are left out"));
+                table_notes.push(format!("more than {MAX_FIELDS} fields: the rest are left out"));
                 fields.truncate(MAX_FIELDS);
                 break;
+            }
+        }
+        let mut joint_tables: Vec<(usize, &Data)> = Vec::new();
+        for i in 0..MAX_RUN {
+            match cx.input(JOINTS + i) {
+                Some(data) if data.get::<Table>().is_some() => joint_tables.push((i, data)),
+                None if wired(JOINTS + i) && cx.input_stuck(JOINTS + i) => {
+                    table_notes.push(format!("the node on `joint{i}` failed: the solver runs without it"));
+                }
+                _ if wired(JOINTS + i) => {
+                    cx.warn(format!("waiting for the table on `joint{i}`"));
+                    return Err(CookError::Pending);
+                }
+                _ => {}
             }
         }
         let jump = cx.float("jump")? as f32;
@@ -349,6 +480,7 @@ impl Operator for RigidBodies {
             self.world = None;
             self.slots.clear();
             self.obstacles = None;
+            self.ties = Ties::default();
             self.last = None;
         }
         self.slots.resize_with(MAX_RUN, || None);
@@ -362,12 +494,12 @@ impl Operator for RigidBodies {
         // are in the solver's own time: `speed` stretches it, and a frame without a step stops it.
         // `as`: a share of at most 16.
         let rate = if moving { speed as f32 } else { 0.0 };
-        let Self { world, slots, triggers, .. } = self;
+        let Self { world, slots, triggers, ties, .. } = self;
         let world = world.get_or_insert_with(|| World::new(settings));
         world.apply(settings);
         let steady: Vec<Field> = fields.iter().map(|(_, row)| row.field).collect();
         if let Err(e) = world.set_fields(&steady) {
-            field_notes.push(e);
+            table_notes.push(e);
         }
         // A field kicks when its trigger turns on: it was off in the cook before. A field
         // seen for the first time with its trigger on does not kick. Neither does one whose
@@ -415,6 +547,8 @@ impl Operator for RigidBodies {
                 _ => restart.push((i, data, bodies)),
             }
         }
+        let counts = groups.iter().map(|(i, _, bodies)| (*i, bodies.starts.len())).collect();
+        ties.update(world, &joint_tables, counts, jump);
         let (forms, places, instanced_note) = obstacle_parts(obstacle_geo);
         let mut move_note = None;
         if self.obstacles.as_ref().is_some_and(|old| same_forms(old, &forms)) {
@@ -456,6 +590,8 @@ impl Operator for RigidBodies {
             }
             changed = true;
         }
+
+        let slack = ties.slack(world);
 
         // A `velocity` picture of bodies in motion must not stay on the output once they are
         // held: tex.liquid would go on pushing with it.
@@ -517,7 +653,9 @@ impl Operator for RigidBodies {
             .chain(&self.draw_note)
             .chain(&self.picture_note)
             .chain(&input_note)
-            .chain(&field_notes)
+            .chain(&table_notes)
+            .chain(&self.ties.notes)
+            .chain(&slack)
             .map(String::as_str)
             .collect();
         if !notes.is_empty() {
@@ -1825,5 +1963,148 @@ mod tests {
         rig.run(2);
         let warning = rig.warning("/b0").unwrap();
         assert!(warning.contains("the node on `targets` failed"), "{warning}");
+    }
+
+    /// A `table.text` at `path` holding `text`, wired into input `n` of the run of joints.
+    fn joints(path: &str, n: usize, text: &str) -> Vec<Op> {
+        vec![
+            create(path, "table.text"),
+            set(&format!("{path}.text"), text),
+            set(&format!("{path}.format"), "csv"),
+            connect(path, "/r", (JOINTS + n) as u32),
+        ]
+    }
+
+    /// The place of the body in row `row` of the solver's table.
+    fn at(table: &Table, row: usize) -> [f64; 3] {
+        [0, 1, 2].map(|col| number(table, row, col))
+    }
+
+    fn distance(a: [f64; 3], b: [f64; 3]) -> f64 {
+        a.iter().zip(b).map(|(a, b)| (a - b).powi(2)).sum::<f64>().sqrt()
+    }
+
+    #[test]
+    fn a_joint_node_hangs_a_body_and_moves_with_its_params() {
+        // A box of 1 m beside its hook, held by its middle 2 m from it.
+        let mut rig = Rig::new(&["tx,tz\n2,5"]);
+        rig.apply(&[
+            create("/j", joint::KIND),
+            set("/j.point", Value::Vec3([0.0, 0.0, 5.0])),
+            set("/j.anchor_b", Value::Vec3([-2.0, 0.0, 0.0])),
+            set("/j.type", "hinge"),
+            connect("/j", "/r", JOINTS as u32),
+        ]);
+        let hook = [0.0, 0.0, 5.0];
+        let (mut lowest, mut off) = (f64::MAX, 0.0f64);
+        for _ in 0..180 {
+            let (out, warning) = rig.run(1);
+            assert_eq!(warning, None);
+            let p = at(&out, 1);
+            lowest = lowest.min(p[2]);
+            off = off.max((distance(p, hook) - 2.0).abs());
+        }
+        assert!(off < 0.002, "the pendulum changes its length by {off}");
+        assert!((lowest - 3.0).abs() < 0.02, "{lowest}");
+        // Another hook: the body goes there from where it is, and does not start over.
+        let before = at(&rig.run(1).0, 1);
+        rig.apply(&[set("/j.point", Value::Vec3([0.1, 0.0, 5.0]))]);
+        let (out, _) = rig.run(1);
+        assert!(distance(at(&out, 1), before) < 0.3, "{:?} after {before:?}", at(&out, 1));
+        let (out, _) = rig.run(60);
+        assert!((distance(at(&out, 1), [0.1, 0.0, 5.0]) - 2.0).abs() < 0.01);
+        // The wire gone, the body falls to the floor.
+        rig.apply(&[Op::Disconnect { to: "/r".parse().unwrap(), input: JOINTS as u32 }]);
+        let (out, _) = rig.run(240);
+        assert!(at(&out, 1)[2] < 1.0);
+    }
+
+    #[test]
+    fn a_chain_grows_with_its_group_and_comes_back_after_a_restart() {
+        let text = |n: usize| {
+            let rows: Vec<String> = (0..n).map(|k| format!("{},9,0.2,0.2,1", k)).collect();
+            format!("tx,tz,sx,sy,sz\n{}", rows.join("\n"))
+        };
+        let mut rig = Rig::new(&[&text(4)]);
+        rig.apply(&joints("/j", 0, "connect,pz,bz,lz\nchain,9,0.5,-0.5"));
+        // The ends of two bodies that follow each other, the first end the hook.
+        let gap = |out: &Table| {
+            let mut end = [0.0, 0.0, 9.0];
+            let mut worst = 0.0f64;
+            for row in 1..out.num_rows() {
+                let turn = [3, 4, 5].map(|col| number(out, row, col));
+                let m = trs(at(out, row), turn, [1.0; 3]);
+                let place = |z: f64| [0, 1, 2].map(|i| m[i][2] * z + m[i][3]);
+                worst = worst.max(distance(end, place(0.5)));
+                end = place(-0.5);
+            }
+            worst
+        };
+        let (out, warning) = rig.run(240);
+        assert_eq!(warning, None);
+        assert!(gap(&out) < 0.01, "{}", gap(&out));
+        // More links start the group over, and they join the chain.
+        rig.apply(&[set("/t0.text", text(6))]);
+        let (out, _) = rig.run(1);
+        assert_eq!((out.num_rows(), out.cell(6, 0)), (7, "5"), "back at the start");
+        for wait in [240, 600] {
+            let (out, warning) = rig.run(wait);
+            assert_eq!(warning, None);
+            assert!(gap(&out) < 0.01, "{}", gap(&out));
+            rig.apply(&[set("/r.reset", true)]);
+            rig.run(1);
+            rig.apply(&[set("/r.reset", false)]);
+        }
+    }
+
+    #[test]
+    fn joints_that_hold_nothing_are_named_at_the_solver() {
+        let mut rig = Rig::new(&["tz\n3\n5"]);
+        rig.apply(&joints("/j0", 0, "body_a,body_b\n1,2\n2,2\n1,7\nx,1"));
+        rig.apply(&joints("/j1", 1, "strength\n4"));
+        let (_, warning) = rig.run(2);
+        let warning = warning.unwrap();
+        for says in [
+            "`joint0`, row 4: it is left out",
+            "`joint0`, row 2: it ties body 2 of `bodies0` to itself (and 1 more like it)",
+            "`joint1`: the table needs a `body_b`",
+        ] {
+            assert!(warning.contains(says), "{says}: {warning}");
+        }
+        // A group the solver does not move has nothing to tie to the world.
+        rig.apply(&[set("/b0.mode", "fixed"), set("/j0.text", "body_b\n1"), set("/j1.text", "")]);
+        let warning = rig.run(2).1.unwrap();
+        assert!(warning.contains("`joint0`, row 1: the solver moves neither"), "{warning}");
+        rig.apply(&[set("/b0.mode", "dynamic")]);
+        assert_eq!(rig.run(2).1, None);
+        // A node that failed is named, and the bodies go on without it.
+        rig.apply(&[create("/broken", "table.file"), connect("/broken", "/r", JOINTS as u32)]);
+        let (out, warning) = rig.run(60);
+        assert!(warning.is_some_and(|w| w.contains("`joint0`")));
+        assert_eq!(out.num_rows(), 3);
+    }
+
+    #[test]
+    fn a_joint_waits_for_a_body_the_full_world_left_out() {
+        let full =
+            format!("tx\n{}", (0..MAX_BODIES).map(|k| (3 * k).to_string()).collect::<Vec<_>>().join("\n"));
+        let mut rig = Rig::new(&[&full, "ty,tz\n50,5"]);
+        rig.apply(&[set("/b0.mode", "fixed")]);
+        rig.apply(&joints("/j", 0, "group_b,py,pz\n1,50,5.5"));
+        let (out, warning) = rig.run(3);
+        assert_eq!(out.num_rows(), MAX_BODIES + 1);
+        let warning = warning.unwrap();
+        assert!(warning.contains("`joint0`, row 1: the solver has left out a body"), "{warning}");
+        // Room appears: the body comes and hangs.
+        rig.apply(&[set("/t0.text", "tx\n0")]);
+        let (out, warning) = rig.run(120);
+        assert_eq!((out.num_rows(), warning), (3, None));
+        assert!((at(&out, 2)[2] - 5.0).abs() < 0.01, "{:?}", at(&out, 2));
+        // As many joints as there is room for, and no more.
+        let many = format!("body_b,group_b\n{}", ["1,1"; MAX_JOINTS].join("\n"));
+        rig.apply(&[set("/j.text", many)]);
+        rig.apply(&joints("/more", 1, "body_b,group_b\n1,1"));
+        let warning = rig.run(2).1.unwrap();
+        assert!(warning.contains("more than 4000 joints"), "{warning}");
     }
 }

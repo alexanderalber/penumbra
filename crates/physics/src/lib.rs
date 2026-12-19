@@ -6,7 +6,8 @@
 //! [`Field`]s that fill the world (a wind, a pull to a point, a whirl), by a push of its own per
 //! body ([`Push`]) and by a spring that pulls a body to a place ([`Spring`]). All of these count
 //! as speed gained per second, whatever a body weighs. A [`Plane`] in the [`Settings`] keeps the
-//! dynamic bodies in one plane, as on a wall. Space is penumbra's: metres, z up. Rotations
+//! dynamic bodies in one plane, as on a wall. [`Joint`]s tie two bodies together, or a body to a
+//! point of the world. Space is penumbra's: metres, z up. Rotations
 //! cross as degrees about x, then y, then z, the order `geo.transform` and `geo.instance` apply
 //! them in.
 //!
@@ -18,6 +19,12 @@
 //! switches that body off, and [`World::disabled`] counts it.
 
 use rapier3d::prelude::*;
+
+mod joint;
+
+pub use joint::{
+    Anchor, CLOSING_SPEED, Hold, Joint, JointKind, JointState, MAX_ANCHOR, MAX_JOINTS, MIN_ROPE,
+};
 
 /// Most bodies a world holds, over all its groups.
 pub const MAX_BODIES: usize = 4000;
@@ -553,6 +560,8 @@ pub struct World {
     /// Whether the last step pushed a body, so that the next one looks at them once more even
     /// when nothing pushes any longer: a body that slept under a push must wake.
     pushed: bool,
+    /// In the order they were given.
+    links: Vec<joint::Link>,
 }
 
 impl World {
@@ -570,6 +579,7 @@ impl World {
             obstacles: Vec::new(),
             fields: Vec::new(),
             pushed: false,
+            links: Vec::new(),
         };
         out.put_floor();
         out
@@ -754,6 +764,8 @@ impl World {
             self.count = self.count.saturating_sub(1);
         }
         let mode = g.mode;
+        // Bodies put elsewhere at once, for what hangs on them.
+        let mut jumps = Vec::new();
         for k in 0..g.bodies.len().min(rows.len()) {
             if held.get(k).copied().unwrap_or(false) {
                 continue;
@@ -772,12 +784,17 @@ impl World {
                 wake_near(&mut self.world, body.body, None);
             }
             let to = pose(row);
-            match mode {
+            let from = self.world.bodies.get(body.body).map(|b| *b.position());
+            let jumped = match mode {
                 Mode::Driven => aim(&mut self.world, body.body, &mut body.target, to, jump),
                 _ => put(&mut self.world, body.body, to),
             };
+            if let Some(from) = from.filter(|_| jumped) {
+                jumps.push((body.body, from, to));
+            }
         }
         let have = g.bodies.len();
+        self.carry(&jumps);
         rows.iter().skip(have).try_for_each(|row| self.add(group, row))
     }
 
@@ -974,11 +991,13 @@ impl World {
     /// Driven bodies and moved obstacles are then put at their places at once and push
     /// nothing: without time there is no speed to push with.
     pub fn step(&mut self, seconds: f32, substeps: u32) {
+        self.tie();
         let mut moves: Vec<(RigidBodyHandle, Pose, Pose)> = Vec::new();
         let bodies = self.groups.iter_mut().flatten().flat_map(|g| &mut g.bodies);
         let driven = bodies.map(|b| (b.body, &mut b.target));
         let moved = self.obstacles.iter_mut().flatten().map(|f| (f.body, &mut f.target));
-        for (handle, target) in driven.chain(moved) {
+        let hooks = self.links.iter_mut().filter_map(joint::Link::sent);
+        for (handle, target) in driven.chain(moved).chain(hooks) {
             let Some(to) = target.take() else { continue };
             if let Some(from) = self.world.bodies.get(handle).map(|b| *b.position()) {
                 moves.push((handle, from, short(&from, to)));
@@ -987,14 +1006,19 @@ impl World {
         // The solver divides by the time of a step: one too short to divide by gives every
         // body it moves a speed that is no number.
         if !seconds.is_finite() || seconds < MIN_STEP {
-            for (handle, _, to) in moves {
-                put(&mut self.world, handle, to);
+            for (handle, _, to) in &moves {
+                put(&mut self.world, *handle, *to);
             }
+            self.carry(&moves);
             return;
         }
         let n = substeps.clamp(1, MAX_SUBSTEPS);
         self.world.integration_parameters.dt = seconds / n as f32;
+        for (handle, _, _) in &moves {
+            joint::wake_tied(&mut self.world, *handle);
+        }
         for k in 1..=n {
+            self.ease(seconds / n as f32);
             self.push(seconds / n as f32);
             self.keep_drifting();
             // The solver takes a body to its next place within one of its steps, at the speed

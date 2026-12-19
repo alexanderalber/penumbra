@@ -196,6 +196,9 @@ model. Set `friction`, `bounce` and `density` to control the material.
 - Connect `physics.field` to a `field` input to attract bodies to a point, apply wind,
   create a vortex or trigger an impulse. The field affects dynamic bodies in every
   group. You can control its parameters with channels.
+- Connect [`physics.joint`](nodes/physics.joint.md) to a `joint` input to tie bodies together
+  or hang them from a point. One node can make a pendulum or a whole chain. A table of joints
+  makes a puppet.
 
 The solver's `out` supplies geometry to `tex.render`, with each model at its current
 position. Its `table` output includes group numbers and the columns `geo.instance`
