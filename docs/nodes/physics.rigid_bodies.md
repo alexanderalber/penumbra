@@ -204,27 +204,29 @@ free again.
 
 Post-its on a wall, filmed by a camera, become boxes. Projected balls bounce off them.
 
-1. The post-its: a driven group, built as in "A tracker's blobs as a driven group" on the page of
-   [physics.bodies](../reference/nodes.md#physicsbodies), with `shape` `box`. Its blobs land at
-   `tx ty` and at the `tz` of step 6.
+1. The post-its: the library component `blob_bodies`, fed by the `chans` of the `tex.blob_track`.
+   The page of [physics.bodies](../reference/nodes.md#physicsbodies) shows its set-up, under "A
+   tracker's blobs as a driven group". Set `body_width` to 0 and `friction` to 0. Its bodies stand at
+   z = 0.25, the component's `height`.
 2. The balls: a dynamic group with `shape` `sphere`, `bounce` 1 and `friction` 0. Its table
    gives every ball the same `tz` as the post-its, and a start speed in `vx vy`.
 3. The frame: a group with `mode` `fixed` and four long boxes around the picture's room, at the
-   same `tz`. For the room of 4 m by 3 m of that recipe, the table `tx,ty,tz,sx,sy` with the
-   rows `0,1.6,0.4,4.4,0.2`, `0,-1.6,0.4,4.4,0.2`, `2.1,0,0.4,0.2,3.4` and
-   `-2.1,0,0.4,0.2,3.4`.
+   same `tz`. For the component's room of 4 m by 3 m, the table `tx,ty,tz,sx,sy` with the
+   rows `0,1.6,0.25,4.4,0.2`, `0,-1.6,0.25,4.4,0.2`, `2.1,0,0.25,0.2,3.4` and
+   `-2.1,0,0.25,0.2,3.4`.
 4. The solver: `plane` `xy`, `gravity` 0 0 0, `floor` off, `bounce` 1, `damping` 0.
+5. The camera: a `view.camera` at 0 0 8 with `target` 0 0 0 and `projection` `orthographic`. It sees
+   the room as the tracker does, with +y at the top.
+
+For balls that fall down the wall, set `gravity` to 0 -9.81 0.
 
 With these settings a ball keeps its speed, slow balls included. Ball against ball, the balls
 lose a little: about 2 % of their energy in a minute.
 
 **Tracking position and size.** Each box follows its Post-it's position. The tracker
 doesn't measure rotation, so the boxes stay aligned with the image axes even if you
-turn the Post-its. The `chans` output reports area but lacks separate dimensions.
-To set the dimensions manually, change `rows` on the `chan.constant` from step 6 of the
-tracking setup to 3. Add `sx` and `sy` for the Post-it's dimensions in metres.
-To track changes in size, use the `width` and `height` columns in the tracker's `blobs`
-table. These give the bounding box dimensions as fractions of the image dimensions.
+turn the Post-its. With `body_width` at 0 each box has the area of its blob. The box is
+always square, so an oblong note gets a square of the same area.
 
 ## Time
 

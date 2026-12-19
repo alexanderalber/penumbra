@@ -3,7 +3,8 @@
 Each simulation uses the previous frame to calculate the next one. This lets sand pile
 up and waves spread. You can connect images from your installation, such as a mask of
 a scanned object or the silhouettes of people in the room. Each component produces an
-image for the projectors and a few channels.
+image for the projectors and a few channels. `blob_bodies` on the same tab makes no image. It gives
+[rigid bodies](nodes/physics.bodies.md#a-trackers-blobs-as-a-driven-group) to the blobs of a tracker.
 
 ## How to use one
 
