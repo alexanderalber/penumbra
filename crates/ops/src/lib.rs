@@ -251,6 +251,25 @@ pub const TAGS: &[(&str, &[&str])] = &[
     ("physics.bodies", &["actor", "simulation", "collision shape", "physics material"]),
     ("physics.field", &["force comp", "force", "wind", "attractor", "vortex", "impulse force", "simulation"]),
     (
+        "physics.joint",
+        &[
+            "constraint",
+            "constraint comp",
+            "bullet constraint",
+            "hinge",
+            "ball joint",
+            "point to point",
+            "cone twist",
+            "rope",
+            "chain",
+            "pendulum",
+            "puppet",
+            "marionette",
+            "ragdoll",
+            "simulation",
+        ],
+    ),
+    (
         "physics.rigid_bodies",
         &[
             "bullet solver",

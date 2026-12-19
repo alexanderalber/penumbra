@@ -137,12 +137,28 @@ Set `strength` to -12 and the point throws the bodies apart.
 The page of [physics.field](../reference/nodes.md#physicsfield) has the types, the kick and the
 table that takes the place of the node.
 
+## Joints
+
+A `physics.joint` ties two bodies together or hangs a body from a point. Wire it into a `joint`
+input of the solver. Each further joint takes the next `joint` input, and a table can hold a
+joint per row, 4000 joints in all at most.
+
+A pendulum in short: a `physics.joint` with `point` 0 0 3 and `anchor_b` 0 0 0.5 hangs the first body
+of `bodies0` by its top, 3 m above the floor. With `connect` at `chain` one node ties a whole group
+into a chain.
+
+A change to a joint starts no group over. When a group starts over, its joints hold it again.
+
+The page of [physics.joint](../reference/nodes.md#physicsjoint) has the types, the table, and
+step by step a pendulum, a chain and a puppet.
+
 ## Bodies in one plane (2D)
 
 `plane` holds every dynamic body in one plane: `xy` is level like a table top, `xz` and `yz` are
 upright like a wall. A body in the plane cannot leave it and turns only about the plane's normal.
 Gravity, fields, `accelerations`, `targets`, start speeds and pushes from other bodies move it
-within the plane only. Driven and fixed bodies, obstacles and the floor are not held.
+within the plane only. So do joints: they leave the depths of their bodies alone, and every hinge
+turns about the plane's normal. Driven and fixed bodies, obstacles and the floor are not held.
 
 **Depth.** Each body keeps the depth it starts at: its z for `xy`, its y for `xz`, its x for
 `yz`. Bodies at different depths are layers that pass each other or touch at their rounded or
@@ -197,6 +213,7 @@ than a frame.
 
 - **Bodies:** 4000 in all groups together. The solver names the group whose last bodies it left
   out. They come in, each at its row, as soon as another group makes room.
+- **Joints:** 4000 in all `joint` inputs together.
 - **Sizes:** a body is at most 1000 times and at least a thousandth of its model's size. Nothing
   collides as smaller than 0.05 mm across or as larger than 2000 km.
 - **Places:** at most 1 000 000 m from the origin along each axis. A number beyond counts as

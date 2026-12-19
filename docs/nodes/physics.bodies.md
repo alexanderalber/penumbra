@@ -177,6 +177,13 @@ remain free to rotate.
 The shipped example `rigid-bodies` does this with rings of balls and boxes. Its bodies start on
 the rings, so one table is both the start and the targets.
 
+## Bodies that hang on each other
+
+`physics.joint` ties the bodies of a group to each other, to bodies of another group or to a point
+in the room: a chain, a pendulum, a puppet. It names a body by its row in this table, counted from
+1. A `driven` group can hold dynamic bodies, such as a hand that leads a puppet. See
+[physics.joint](../reference/nodes.md#physicsjoint).
+
 ## What a body collides as
 
 `shape` on `physics.bodies` decides what the solver makes of the group's model:

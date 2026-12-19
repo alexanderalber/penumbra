@@ -1728,6 +1728,7 @@ mod tests {
                 "vol.out",
                 "physics.bodies",
                 "physics.field",
+                "physics.joint",
                 "physics.null",
                 "physics.rigid_bodies",
                 "physics.in",

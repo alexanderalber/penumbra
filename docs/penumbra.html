@@ -418,6 +418,8 @@ details.target { outline: 2px solid var(--accent); }
 </li>
 <li>Connect <a class="ref" href="#physics.field"><code>physics.field</code></a> to a <code>field</code> input to attract bodies to a point, apply wind, create a vortex or trigger an impulse. The field affects dynamic bodies in every group. You can control its parameters with channels.
 </li>
+<li>Connect <a href="nodes/physics.joint.md"><code>physics.joint</code></a> to a <code>joint</code> input to tie bodies together or hang them from a point. One node can make a pendulum or a whole chain. A table of joints makes a puppet.
+</li>
 </ul>
 <p>The solver's <code>out</code> supplies geometry to <a class="ref" href="#tex.render"><code>tex.render</code></a>, with each model at its current position. Its <code>table</code> output includes group numbers and the columns <a class="ref" href="#geo.instance"><code>geo.instance</code></a> expects. The <a href="../examples/rigid-bodies/README.md">rigid-bodies example</a> combines two groups, a driven paddle, an obstacle, a field and springs.</p>
 <p><strong>3D scenes (<code>geo</code>, <code>mat</code>, <code>light</code> and <code>view</code>).</strong> Import geometry or create primitives, then transform and merge them. Apply materials with <a class="ref" href="#geo.assign_material"><code>geo.assign_material</code></a>. Connect the geometry, lights and a <a class="ref" href="#view.camera"><code>view.camera</code></a> to <a class="ref" href="#tex.render"><code>tex.render</code></a>. Rendering requires a camera, which can use perspective, orthographic or calibrated projection. Coordinates are in metres with the z axis pointing up. To preview a mapping, use <a class="ref" href="#light.projector"><code>light.projector</code></a> to project an image through a virtual camera onto a model of the room.</p>
@@ -8102,7 +8104,7 @@ def cook(cx):
 </div>
 <div class="group" id="family-physics">
 <h3>physics</h3>
-<p class="kinds"><a href="#physics.bodies">physics.bodies</a> <a href="#physics.field">physics.field</a> <a href="#physics.null">physics.null</a> <a href="#physics.rigid_bodies">physics.rigid_bodies</a></p>
+<p class="kinds"><a href="#physics.bodies">physics.bodies</a> <a href="#physics.field">physics.field</a> <a href="#physics.joint">physics.joint</a> <a href="#physics.null">physics.null</a> <a href="#physics.rigid_bodies">physics.rigid_bodies</a></p>
 <details class="entry node" id="physics.bodies"><summary><code class="name">physics.bodies</code><span class="sum">One group of rigid bodies for physics.rigid_bodies: a table places them, a model shows them, the params say who moves them, what they collide as and what they are made of</span></summary>
 <div class="body">
 <p>One group of rigid bodies for physics.rigid_bodies: a table places them, a model shows them, the params say who moves them, what they collide as and what they are made of</p>
@@ -8244,6 +8246,12 @@ def cook(cx):
 </li>
 </ol>
 <p>The shipped example <code>rigid-bodies</code> does this with rings of balls and boxes. Its bodies start on the rings, so one table is both the start and the targets.</p>
+<h5 id="physics.bodies-bodies-that-hang-on-each-other">Bodies that hang on each other</h5>
+<p><a class="ref" href="#physics.joint"><code>physics.joint</code></a> ties the bodies of a group to each other, to bodies of another group or to a point in the room: a chain, a pendulum, a puppet. It names a body by its row in this table, counted from</p>
+<ol>
+<li>A <code>driven</code> group can hold dynamic bodies, such as a hand that leads a puppet. See <a href="#physics.joint">physics.joint</a>.
+</li>
+</ol>
 <h5 id="physics.bodies-what-a-body-collides-as">What a body collides as</h5>
 <p><code>shape</code> on <a class="ref" href="#physics.bodies"><code>physics.bodies</code></a> decides what the solver makes of the group's model:</p>
 <ul>
@@ -8342,6 +8350,236 @@ def cook(cx):
 </div>
 <p class="mentions">Mentioned in: <a href="#concepts-nodes-families-and-data-kinds">Concepts › Nodes, families and data kinds</a></p>
 </div></details>
+<details class="entry node" id="physics.joint"><summary><code class="name">physics.joint</code><span class="sum">Ties bodies of a physics.rigid_bodies together, or hangs them from a point: a ball joint, a hinge, a rigid connection or a rope, for a pendulum, a whole chain or a puppet</span></summary>
+<div class="body">
+<p>Ties bodies of a physics.rigid_bodies together, or hangs them from a point: a ball joint, a hinge, a rigid connection or a rope, for a pendulum, a whole chain or a puppet</p>
+<h4>Inputs</h4>
+<p>none</p>
+<h4>Outputs</h4>
+<ul>
+<li><code>out</code> <span class="kind">table</span>: One row under a row of column names, for a <code>joint</code> input of physics.rigid_bodies: type, connect, a, group_a, body_a, group_b, body_b, count, then px py pz (<code>point</code>), ax ay az and bx by bz (the anchors), lx ly lz (<code>link</code>), dx dy dz (<code>axis</code>), rx ry rz (<code>turn</code>), angle_min, angle_max, length, collide</li>
+</ul>
+<h4>Params</h4>
+<table class="params">
+<thead><tr><th>param</th><th>type</th><th>default</th><th>range</th><th>meaning</th></tr></thead>
+<tbody>
+<tr><td><code>type</code></td><td>ball | hinge | fixed | rope</td><td><code>&quot;ball&quot;</code></td><td></td><td>What the joint leaves free<ul><li><code>ball</code>: the two anchors stay together, the bodies turn every way about them</li><li><code>hinge</code>: the anchors stay together, the bodies turn about <code>axis</code> only, between <code>angle_min</code> and <code>angle_max</code></li><li><code>fixed</code>: the bodies hold each other rigidly, as if they were one piece</li><li><code>rope</code>: the anchors are at most <code>length</code> apart, and may come nearer</li></ul></td></tr>
+<tr><td><code>connect</code></td><td>pair | chain | rows</td><td><code>&quot;pair&quot;</code></td><td></td><td>Which bodies it ties<ul><li><code>pair</code>: <code>body_b</code> to what <code>a</code> says: one joint</li><li><code>chain</code>: <code>body_b</code> to what <code>a</code> says, then each body of <code>group_b</code> to the next row: a whole chain from one node</li><li><code>rows</code>: <code>body_b</code> to <code>body_a</code>, the row after it to the row after that, and so on: a joint per row</li></ul></td></tr>
+<tr><td><code>a</code></td><td>world | body | none</td><td><code>&quot;world&quot;</code></td><td></td><td>What <code>body_b</code> hangs on<ul><li><code>world</code>: a place in the room: <code>point</code></li><li><code>body</code>: the body <code>body_a</code> of <code>group_a</code>. It may be driven or fixed: the others then hang on a body that your table moves</li><li><code>none</code>: nothing, for a chain that lies free</li></ul></td></tr>
+<tr><td><code>group_a</code></td><td>int</td><td><code>0</code></td><td>0 to 8 (soft, held within 0 to 63)</td><td>The group of body a: the number of its <code>bodies</code> input on the solver, 0 for <code>bodies0</code></td></tr>
+<tr><td><code>body_a</code></td><td>int</td><td><code>1</code></td><td>1 to 20 (soft, held within 1 to 4000)</td><td>Which body of <code>group_a</code>: its row in the group's table, 1 for the first row under the column names</td></tr>
+<tr><td><code>group_b</code></td><td>int</td><td><code>0</code></td><td>0 to 8 (soft, held within 0 to 63)</td><td>The group of body b: the number of its <code>bodies</code> input on the solver, 0 for <code>bodies0</code>. For a chain the group its links are in</td></tr>
+<tr><td><code>body_b</code></td><td>int</td><td><code>1</code></td><td>1 to 20 (soft, held within 1 to 4000)</td><td>Which body of <code>group_b</code>: its row in the group's table, 1 for the first row under the column names. For a chain its first link</td></tr>
+<tr><td><code>count</code></td><td>int</td><td><code>0</code> (all)</td><td>0 to 100 (soft, held within 0 to 4000)</td><td>How many bodies of <code>group_b</code> the joint ties, from <code>body_b</code> on. 0: all that follow<ul><li>0: all</li></ul></td></tr>
+<tr><td><code>point</code></td><td>vec3</td><td><code>[0, 0, 3]</code></td><td>-10 to 10 m (soft, held within -1000000 to 1000000 m)</td><td>The place in the room that the body hangs from</td></tr>
+<tr><td><code>anchor_a</code></td><td>vec3</td><td><code>[0, 0, -0.5]</code></td><td>-1 to 1 m (soft, held within -1000 to 1000 m)</td><td>Where the joint holds body a, from the origin of its model. It turns with the body and grows with its size (sx sy sz). 0 0 -0.5 is the bottom of a box of 1 m</td></tr>
+<tr><td><code>anchor_b</code></td><td>vec3</td><td><code>[0, 0, 0.5]</code></td><td>-1 to 1 m (soft, held within -1000 to 1000 m)</td><td>Where the joint holds body b, from the origin of its model. It turns with the body and grows with its size (sx sy sz). 0 0 0.5 is the top of a box of 1 m. Every link of a chain hangs by this place</td></tr>
+<tr><td><code>link</code></td><td>vec3</td><td><code>[0, 0, -0.5]</code></td><td>-1 to 1 m (soft, held within -1000 to 1000 m)</td><td>Where a link of a chain holds the next one, from the origin of its model: the end opposite <code>anchor_b</code></td></tr>
+<tr><td><code>axis</code></td><td>vec3</td><td><code>[0, 1, 0]</code></td><td>-1 to 1 (soft, held within -1000 to 1000)</td><td>The line the hinge turns about, in the space of body a, or of the room when <code>a</code> is world. Only the direction counts. With a <code>plane</code> on the solver every hinge turns about the plane's normal</td></tr>
+<tr><td><code>turn</code></td><td>vec3</td><td><code>[0, 0, 0]</code></td><td>-180 to 180° (soft, held within -3600 to 3600°)</td><td>How body b is turned against body a (or the room) where a hinge is at 0 degrees, and where a fixed joint holds it: degrees about x, then y, then z</td></tr>
+<tr><td><code>angle_min</code></td><td>float</td><td><code>-180</code></td><td>-180 to 180° (soft, held within -360 to 360°)</td><td>How far the hinge turns backwards. When it is a full turn or more from here to <code>angle_max</code>, the hinge turns all the way round</td></tr>
+<tr><td><code>angle_max</code></td><td>float</td><td><code>180</code></td><td>-180 to 180° (soft, held within -360 to 360°)</td><td>How far the hinge turns forwards: counterclockwise seen from where <code>axis</code> points to. An elbow has 0 and 140</td></tr>
+<tr><td><code>length</code></td><td>float</td><td><code>1</code></td><td>0 to 10 m (soft, held within 0.001 to 1000000 m)</td><td>How far the anchors of a rope may be apart</td></tr>
+<tr><td><code>collide</code></td><td>bool</td><td><code>false</code></td><td></td><td>On, the two bodies of a joint collide with each other too. Off, they may overlap: links meet end to end and an arm sits in its shoulder. They collide with all other bodies either way</td></tr>
+</tbody>
+</table>
+<div class="more">
+<h5 id="physics.joint-what-it-is-for">What it is for</h5>
+<p>Use <a class="ref" href="#physics.joint"><code>physics.joint</code></a> to make bodies hang on each other: a pendulum, a chain, a puppet. Connect the node to a <code>joint</code> input of <a class="ref" href="#physics.rigid_bodies"><code>physics.rigid_bodies</code></a>. Each connection adds a free input for another joint.</p>
+<p>A joint ties body b to a place in the room, or to body a. Body b is always a body of a group. The solver moves the bodies, and the joint keeps them together.</p>
+<p>A joint never puts a body back to its start. You can change its params while the bodies move.</p>
+<h5 id="physics.joint-the-four-types">The four types</h5>
+<ul>
+<li><strong><code>ball</code>:</strong> the two anchors stay together. The bodies turn every way about that place, like an arm in its shoulder.
+</li>
+<li><strong><code>hinge</code>:</strong> the anchors stay together, and the bodies turn about <code>axis</code> only, like a door. <code>angle_min</code> and <code>angle_max</code> limit how far, like an elbow.
+</li>
+<li><strong><code>fixed</code>:</strong> the two bodies hold each other rigidly and move as one piece.
+</li>
+<li><strong><code>rope</code>:</strong> the anchors are at most <code>length</code> apart. They may come nearer, and the rope is then slack. The rope itself is not drawn.
+</li>
+</ul>
+<h5 id="physics.joint-which-body">Which body</h5>
+<p><strong>The group</strong> is the number of the group's <code>bodies</code> input on the solver: 0 for <code>bodies0</code>.</p>
+<p><strong>The body</strong> is its row in the group's table, counted from 1. The row of column names does not count. <code>body_b</code> 3 is the third body.</p>
+<p><strong>What it hangs on</strong> is set by <code>a</code>. With <code>world</code> it is the place in <code>point</code>, in metres. With <code>body</code> it is the body <code>body_a</code> of <code>group_a</code>. That body may be in the same group or in another one.</p>
+<h5 id="physics.joint-where-the-joint-holds-a-body">Where the joint holds a body</h5>
+<p><code>anchor_a</code> and <code>anchor_b</code> are places on the bodies. They are measured from the origin of the model, before the size from the table. A box of 1 m reaches from -0.5 to 0.5 along each axis, so 0 0 0.5 is its top. This stays its top when the table makes the box longer with <code>sz</code>. An anchor may lie outside the body.</p>
+<p>Place the bodies so that the anchors of each joint meet at the start. If they are apart, the joint pulls them together, at about 10 m/s at first. Nothing is flung, but the bodies push aside what is in their way.</p>
+<h5 id="physics.joint-a-pendulum">A pendulum</h5>
+<p>A rod of 2 m swings from a hook 3 m above the floor.</p>
+<ol>
+<li><p><a class="ref" href="#table.text"><code>table.text</code></a> with <code>format</code> <code>csv</code>. The rod starts level, beside the hook:</p>
+<pre><code class="lang-csv">tx,tz,ry
+1,3,-90
+</code></pre>
+</li>
+<li><p><a class="ref" href="#geo.primitive"><code>geo.primitive</code></a> with <code>size</code> 0.1 0.1 2: an upright rod.</p>
+</li>
+<li><p><a class="ref" href="#physics.bodies"><code>physics.bodies</code></a> with <code>shape</code> <code>box</code>. Connect the table to <code>table</code> and the rod to <code>model</code>.</p>
+</li>
+<li><p><a class="ref" href="#physics.joint"><code>physics.joint</code></a> with <code>point</code> 0 0 3 and <code>anchor_b</code> 0 0 1, the upper end of the rod.</p>
+</li>
+<li><p>Connect the group to <code>bodies0</code> and the joint to <code>joint0</code> of <a class="ref" href="#physics.rigid_bodies"><code>physics.rigid_bodies</code></a>.</p>
+</li>
+</ol>
+<p>The rod swings from side to side. With <code>damping</code> at 0 on the solver it goes on for minutes.</p>
+<p>A ball joint lets the rod swing every way when something hits it. With <code>type</code> <code>hinge</code> it swings about <code>axis</code> only.</p>
+<p>To move the hook, bind <code>point</code> to a channel. The rod swings after it.</p>
+<h5 id="physics.joint-a-chain">A chain</h5>
+<p>Twelve links hang from a point. One joint node ties them all.</p>
+<ol>
+<li><p><a class="ref" href="#table.text"><code>table.text</code></a> with <code>format</code> <code>csv</code>. The links start level, end to end:</p>
+<pre><code class="lang-csv">tx,tz,ry
+0.125,4,-90
+0.375,4,-90
+0.625,4,-90
+0.875,4,-90
+1.125,4,-90
+1.375,4,-90
+1.625,4,-90
+1.875,4,-90
+2.125,4,-90
+2.375,4,-90
+2.625,4,-90
+2.875,4,-90
+</code></pre>
+</li>
+<li><p><a class="ref" href="#geo.primitive"><code>geo.primitive</code></a> with <code>size</code> 0.08 0.08 0.25: one link, upright.</p>
+</li>
+<li><p><a class="ref" href="#physics.bodies"><code>physics.bodies</code></a> with <code>shape</code> <code>box</code>. Connect the table to <code>table</code> and the link to <code>model</code>.</p>
+</li>
+<li><p><a class="ref" href="#physics.joint"><code>physics.joint</code></a> with <code>connect</code> <code>chain</code>, <code>point</code> 0 0 4, <code>anchor_b</code> 0 0 0.125 and <code>link</code> 0 0 -0.125.</p>
+</li>
+<li><p>Connect the group to <code>bodies0</code> and the joint to <code>joint0</code> of <a class="ref" href="#physics.rigid_bodies"><code>physics.rigid_bodies</code></a>. Set <code>damping</code> to 0.3 to let the chain come to rest.</p>
+</li>
+</ol>
+<p><code>connect</code> <code>chain</code> ties the first link to what <code>a</code> says, and each link to the next row of the table. <code>anchor_b</code> is the end each link hangs by. <code>link</code> is the end it holds the next one with. A longer table makes a longer chain.</p>
+<ul>
+<li><strong>A chain that lies free:</strong> set <code>a</code> to <code>none</code>.
+</li>
+<li><strong>Several chains in one group:</strong> one joint node per chain. <code>body_b</code> is its first link, <code>count</code> the number of its links.
+</li>
+<li><strong>A weight at the end:</strong> a second group with one ball of 0.4 m, <code>shape</code> <code>sphere</code>, and a second joint. The ball starts at <code>tx</code> 3 and <code>tz</code> 3.8. Set the <code>a</code> of its joint to <code>body</code>, <code>body_a</code> to 12, <code>anchor_a</code> to 0 0 -0.125, <code>group_b</code> to 1 and <code>anchor_b</code> to 0 0 0.2.
+</li>
+</ul>
+<p>A <code>rope</code> as a chain ties the links loosely, each at most <code>length</code> from the last.</p>
+<h5 id="physics.joint-a-puppet">A puppet</h5>
+<p>Ten boxes hang by three threads from a bar. Two LFOs tilt the bar and move it from side to side. The puppet lifts its hands in turn and sways.</p>
+<ol>
+<li><p>The parts: <a class="ref" href="#table.text"><code>table.text</code></a> with <code>format</code> <code>csv</code>. Each row is a box of 1 m, sized by <code>sx sy sz</code>.</p>
+<pre><code class="lang-csv">tx,tz,sx,sy,sz
+0,1.95,0.28,0.28,0.3
+0,1.5,0.5,0.25,0.6
+-0.33,1.6,0.12,0.12,0.4
+0.33,1.6,0.12,0.12,0.4
+-0.33,1.2,0.1,0.1,0.4
+0.33,1.2,0.1,0.1,0.4
+-0.15,0.95,0.16,0.16,0.5
+0.15,0.95,0.16,0.16,0.5
+-0.15,0.45,0.13,0.13,0.5
+0.15,0.45,0.13,0.13,0.5
+</code></pre>
+<p>The rows are: head, trunk, two upper arms, two forearms, two thighs, two shins.</p>
+</li>
+<li><p><a class="ref" href="#physics.bodies"><code>physics.bodies</code></a> with <code>shape</code> <code>box</code>. Connect the table to <code>table</code>, a <a class="ref" href="#geo.primitive"><code>geo.primitive</code></a> box of 1 m to <code>model</code>, and the group to <code>bodies0</code> of the solver.</p>
+</li>
+<li><p>The bar: a <a class="ref" href="#chan.lfo"><code>chan.lfo</code></a> with <code>name</code> <code>ry</code>, <code>amplitude</code> 20 and <code>rate</code> 0.4. A second one with <code>name</code> <code>tx</code>, <code>amplitude</code> 0.6 and <code>rate</code> 0.15. A <a class="ref" href="#chan.constant"><code>chan.constant</code></a> with <code>rows</code> 4: <code>tz</code> 3.2, <code>sx</code> 1.4, <code>sy</code> 0.08 and <code>sz</code> 0.08. A <a class="ref" href="#chan.merge"><code>chan.merge</code></a> of the three goes into <a class="ref" href="#table.from_chan"><code>table.from_chan</code></a>.</p>
+</li>
+<li><p>A second <a class="ref" href="#physics.bodies"><code>physics.bodies</code></a> with <code>mode</code> <code>driven</code> and <code>shape</code> <code>box</code>. Connect the table of step 3 to <code>table</code>, the same <a class="ref" href="#geo.primitive"><code>geo.primitive</code></a> to <code>model</code>, and the group to <code>bodies1</code> of the solver.</p>
+</li>
+<li><p>The joints: <a class="ref" href="#table.text"><code>table.text</code></a> with <code>format</code> <code>csv</code>, connected to <code>joint0</code> of the solver. A row is a joint.</p>
+<pre><code class="lang-csv">type,group_a,body_a,group_b,body_b,ax,az,bz,dx,angle_min,angle_max,length
+ball,0,2,0,1,0,0.5,-0.5,,,,
+ball,0,2,0,3,-0.66,0.5,0.5,,,,
+ball,0,2,0,4,0.66,0.5,0.5,,,,
+hinge,0,3,0,5,0,-0.5,0.5,1,-140,0,
+hinge,0,4,0,6,0,-0.5,0.5,1,-140,0,
+ball,0,2,0,7,-0.3,-0.5,0.5,,,,
+ball,0,2,0,8,0.3,-0.5,0.5,,,,
+hinge,0,7,0,9,0,-0.5,0.5,1,0,140,
+hinge,0,8,0,10,0,-0.5,0.5,1,0,140,
+rope,1,1,0,1,0,-0.5,0.5,,,,1.1
+rope,1,1,0,5,-0.5,-0.5,-0.5,,,,1.8
+rope,1,1,0,6,0.5,-0.5,-0.5,,,,1.8
+</code></pre>
+<p>The rows are: neck, two shoulders, two elbows, two hips, two knees, then the threads to the head and the hands.</p>
+</li>
+<li><p>On the solver set <code>damping</code> to 0.5, <code>spin_damping</code> to 1 and <code>substeps</code> to 2.</p>
+</li>
+</ol>
+<p>The puppet faces along -y, towards a camera at 0 -6 2. Its elbows bend forwards, its knees backwards.</p>
+<p>Any driven group can hold the threads. With one body per tracked hand, each hand pulls on its own thread.</p>
+<h5 id="physics.joint-angles-of-a-hinge">Angles of a hinge</h5>
+<p>A hinge is at 0 degrees where body b is turned as body a is. <code>turn</code> sets another place for 0: degrees about x, then y, then z. With <code>a</code> at <code>world</code>, 0 degrees is the body unturned in the room.</p>
+<p>Angles count counterclockwise, seen from where <code>axis</code> points to. <code>axis</code> is a direction in the space of body a, or of the room with <code>a</code> at <code>world</code>.</p>
+<p><code>turn</code> sets how a <code>fixed</code> joint holds body b as well. In a chain <code>turn</code> counts for every link against the one before it.</p>
+<h5 id="physics.joint-bodies-that-your-table-moves">Bodies that your table moves</h5>
+<p>Body a may belong to a <code>driven</code> or a <code>fixed</code> group. This is how a chain hangs from a tracked hand, or a lamp from a ceiling that your table places. The driven body pulls what hangs on it, and is not pulled back.</p>
+<p><strong>Jumps.</strong> A driven body that moves farther than <code>jump</code> in one frame is put at its new place at once. What hangs on it alone is put there with it, in the pose it has, so nothing is swept through the scene. If it also hangs on something that stayed, it stays too, and its joints then pull it together again. The <code>point</code> of a joint jumps in the same way.</p>
+<p>One end of every joint must be a body of a <code>dynamic</code> group. The solver warns about a joint between two bodies that it does not move.</p>
+<h5 id="physics.joint-when-bodies-come-and-go">When bodies come and go</h5>
+<p>A joint waits while one of its bodies is missing, and holds again as soon as the body is back. This covers a group that starts over, a group that was switched off, and bodies that the solver left out because the world was full. After a restart of one group the joint pulls its bodies back to the others, as at a start with anchors apart.</p>
+<p>A joint that names a row or a group that does not exist does nothing. The solver's warning says which input and which row of the joint table it is.</p>
+<h5 id="physics.joint-what-else-acts-on-tied-bodies">What else acts on tied bodies</h5>
+<ul>
+<li><strong>Collisions.</strong> The two bodies of one joint pass through each other, so links can meet end to end. They collide with everything else, with the link after next too. <code>collide</code> makes the two collide as well. Leave room between their shapes then: a joint that holds two bodies inside each other wins over the collision.
+</li>
+<li><strong><code>plane</code> on the solver.</strong> A joint holds within the plane only. Bodies at different depths keep their depths. Every hinge turns about the plane's normal, whatever its <code>axis</code> is.
+</li>
+<li><strong>Fields, <code>accelerations</code>, <code>targets</code>.</strong> They move tied bodies as they move free ones. A <code>targets</code> row for one body of a puppet pulls that body to its place, and the rest follows.
+</li>
+<li><strong>Rest.</strong> A chain that hangs still goes to sleep and costs next to nothing. It wakes when a body it hangs on moves, when a joint changes and when something hits it.
+</li>
+</ul>
+<h5 id="physics.joint-how-firm-a-joint-is">How firm a joint is</h5>
+<p>The solver closes small gaps step by step, so a joint gives a little under load. In a chain of 20 links of 0.25 m that swings hard, the gaps stay under 1 cm. A weight at the end makes them wider, about this much:</p>
+<table>
+<thead><tr><th>weight at the end</th><th><code>substeps</code> 1</th><th><code>substeps</code> 4</th></tr></thead>
+<tbody>
+<tr><td>10 times a link</td><td>2.5 cm</td><td>under 1 cm</td></tr>
+<tr><td>100 times a link</td><td>6 cm</td><td>1 cm</td></tr>
+<tr><td>1000 times a link</td><td>the chain comes apart</td><td>5 cm</td></tr>
+</tbody>
+</table>
+<p>A light chain with a very heavy weight, from about 500 times a link on, thrashes about at <code>substeps</code> 1.</p>
+<p>For firmer joints raise <code>substeps</code>, raise <code>density</code> of the links, or make fewer and larger links. The solver spends twice the iterations on tied bodies and on what they touch.</p>
+<h5 id="physics.joint-a-table-of-joints">A table of joints</h5>
+<p>A <code>joint</code> input takes any table with these columns in its first row. Each further row is a joint, or a chain. An empty cell counts as a missing column.</p>
+<table>
+<thead><tr><th>column</th><th>param</th><th>when the column is missing</th></tr></thead>
+<tbody>
+<tr><td><code>type</code></td><td><code>ball</code>, <code>hinge</code>, <code>fixed</code> or <code>rope</code>, or 0 to 3</td><td><code>ball</code></td></tr>
+<tr><td><code>connect</code></td><td><code>pair</code>, <code>chain</code> or <code>rows</code>, or 0 to 2</td><td><code>pair</code></td></tr>
+<tr><td><code>a</code></td><td><code>world</code>, <code>body</code> or <code>none</code>, or 0 to 2</td><td><code>body</code> when the table has <code>group_a</code> or <code>body_a</code>, otherwise <code>world</code></td></tr>
+<tr><td><code>group_a</code>, <code>body_a</code></td><td>the body that b hangs on</td><td>0 and 1</td></tr>
+<tr><td><code>group_b</code>, <code>body_b</code></td><td>the body that hangs</td><td>0 and 1</td></tr>
+<tr><td><code>count</code></td><td>how many bodies a chain or <code>rows</code> ties, 0 for all</td><td>0</td></tr>
+<tr><td><code>px</code>, <code>py</code>, <code>pz</code></td><td><code>point</code>, in metres</td><td>0 0 3</td></tr>
+<tr><td><code>ax</code>, <code>ay</code>, <code>az</code></td><td><code>anchor_a</code></td><td>0 0 -0.5</td></tr>
+<tr><td><code>bx</code>, <code>by</code>, <code>bz</code></td><td><code>anchor_b</code></td><td>0 0 0.5</td></tr>
+<tr><td><code>lx</code>, <code>ly</code>, <code>lz</code></td><td><code>link</code></td><td>0 0 -0.5</td></tr>
+<tr><td><code>dx</code>, <code>dy</code>, <code>dz</code></td><td><code>axis</code></td><td>0 1 0</td></tr>
+<tr><td><code>rx</code>, <code>ry</code>, <code>rz</code></td><td><code>turn</code>, in degrees</td><td>0 0 0</td></tr>
+<tr><td><code>angle_min</code>, <code>angle_max</code></td><td>degrees</td><td>-180 and 180</td></tr>
+<tr><td><code>length</code></td><td>of a rope, in metres</td><td>1</td></tr>
+<tr><td><code>collide</code></td><td>on above 0.5</td><td>0</td></tr>
+</tbody>
+</table>
+<p>A table that has one column of a group of three, such as <code>az</code>, has 0 in the two others.</p>
+<p>The table needs a <code>body_b</code>, a <code>group_b</code> or a <code>connect</code> column. A table without any of them is taken for a mistake, and the solver says so. A row with a cell that is not a number, or with a word that is no choice, is left out. The solver names the first such row and counts the others.</p>
+<h5 id="physics.joint-limits">Limits</h5>
+<ul>
+<li><strong>Joints:</strong> 4000 in all inputs together. The solver warns when it leaves some out.
+</li>
+<li><strong>Anchors:</strong> at most 1000 m from the origin of the model.
+</li>
+<li><strong>Breaking and driving:</strong> a joint does not break, whatever pulls on it. It has no motor. A hinge has no friction of its own: <code>spin_damping</code> on the solver slows it.
+</li>
+</ul>
+</div>
+<p class="mentions">Mentioned in: <a href="#concepts-nodes-families-and-data-kinds">Concepts › Nodes, families and data kinds</a></p>
+</div></details>
 <details class="entry node" id="physics.null"><summary><code class="name">physics.null</code><span class="sum">Passes its group of bodies on unchanged: a fixed point to look at, or to wire on from while the chain before it changes</span></summary>
 <div class="body">
 <p>Passes its group of bodies on unchanged: a fixed point to look at, or to wire on from while the chain before it changes</p>
@@ -8364,6 +8602,7 @@ def cook(cx):
 <li><code>obstacles</code> <span class="kind">geo</span>: Geometry that the bodies land on and bounce off, hollows and all. An obstacle that is moved or turned, by a geo.transform with a bound param for one, carries along the bodies on it and pushes those in its way. One that changes its size or its mesh jumps and pushes nothing</li>
 <li><code>field0 .. field63</code> <span class="kind">table</span>: A field from physics.field: a pull to a point, a wind or a whirl that speeds up the dynamic bodies of every group, and a kick on a trigger. A table with the same columns works as well and may hold a field per row: type, strength, tx, ty, tz, dx, dy, dz, radius, falloff, kick, trigger. 64 fields in all at most Any number, up to 64: each one wired adds a free slot below it.</li>
 <li><code>camera</code> <span class="kind">view</span>: A view.camera that the <code>mask</code> and <code>velocity</code> pictures see the bodies through. Wire the camera that a tex.render draws the bodies with, and the pictures line up with the drawing. An orthographic camera that looks straight at the <code>plane</code> gives exact velocities</li>
+<li><code>joint0 .. joint63</code> <span class="kind">table</span>: A joint from physics.joint: it ties two bodies together, hangs a body from a point, or makes a chain of a whole group. A table with the same columns works as well and may hold a joint per row, such as the limbs of a puppet. 4000 joints in all at most. A joint that changes starts no body over Any number, up to 64: each one wired adds a free slot below it.</li>
 </ul>
 <h4>Outputs</h4>
 <ul>
@@ -8466,8 +8705,13 @@ def cook(cx):
 </ol>
 <p>Set <code>strength</code> to -12 and the point throws the bodies apart.</p>
 <p>The page of <a href="#physics.field">physics.field</a> has the types, the kick and the table that takes the place of the node.</p>
+<h5 id="physics.rigid_bodies-joints">Joints</h5>
+<p>A <a class="ref" href="#physics.joint"><code>physics.joint</code></a> ties two bodies together or hangs a body from a point. Wire it into a <code>joint</code> input of the solver. Each further joint takes the next <code>joint</code> input, and a table can hold a joint per row, 4000 joints in all at most.</p>
+<p>A pendulum in short: a <a class="ref" href="#physics.joint"><code>physics.joint</code></a> with <code>point</code> 0 0 3 and <code>anchor_b</code> 0 0 0.5 hangs the first body of <code>bodies0</code> by its top, 3 m above the floor. With <code>connect</code> at <code>chain</code> one node ties a whole group into a chain.</p>
+<p>A change to a joint starts no group over. When a group starts over, its joints hold it again.</p>
+<p>The page of <a href="#physics.joint">physics.joint</a> has the types, the table, and step by step a pendulum, a chain and a puppet.</p>
 <h5 id="physics.rigid_bodies-bodies-in-one-plane-2d">Bodies in one plane (2D)</h5>
-<p><code>plane</code> holds every dynamic body in one plane: <code>xy</code> is level like a table top, <code>xz</code> and <code>yz</code> are upright like a wall. A body in the plane cannot leave it and turns only about the plane's normal. Gravity, fields, <code>accelerations</code>, <code>targets</code>, start speeds and pushes from other bodies move it within the plane only. Driven and fixed bodies, obstacles and the floor are not held.</p>
+<p><code>plane</code> holds every dynamic body in one plane: <code>xy</code> is level like a table top, <code>xz</code> and <code>yz</code> are upright like a wall. A body in the plane cannot leave it and turns only about the plane's normal. Gravity, fields, <code>accelerations</code>, <code>targets</code>, start speeds and pushes from other bodies move it within the plane only. So do joints: they leave the depths of their bodies alone, and every hinge turns about the plane's normal. Driven and fixed bodies, obstacles and the floor are not held.</p>
 <p><strong>Depth.</strong> Each body keeps the depth it starts at: its z for <code>xy</code>, its y for <code>xz</code>, its x for <code>yz</code>. Bodies at different depths are layers that pass each other or touch at their rounded or turned sides. Seen from the front they then seem to overlap. For a clean 2D picture, give all bodies the same depth, the driven and fixed ones too.</p>
 <p>A switch of <code>plane</code> acts at once and starts nothing over. Switched on, each body stays at its depth of that moment and loses its speed and spin out of the plane. Switched off, the bodies are free again.</p>
 <h5 id="physics.rigid_bodies-balls-that-bounce-off-tracked-blobs-on-a-wall">Balls that bounce off tracked blobs on a wall</h5>
@@ -8491,6 +8735,8 @@ def cook(cx):
 <h5 id="physics.rigid_bodies-limits">Limits</h5>
 <ul>
 <li><strong>Bodies:</strong> 4000 in all groups together. The solver names the group whose last bodies it left out. They come in, each at its row, as soon as another group makes room.
+</li>
+<li><strong>Joints:</strong> 4000 in all <code>joint</code> inputs together.
 </li>
 <li><strong>Sizes:</strong> a body is at most 1000 times and at least a thousandth of its model's size. Nothing collides as smaller than 0.05 mm across or as larger than 2000 km.
 </li>

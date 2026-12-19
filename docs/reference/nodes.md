@@ -3414,9 +3414,9 @@ Outputs:
 
 ## physics
 
-[physics.bodies](#physicsbodies), [physics.field](#physicsfield), [physics.null](#physicsnull), [physics.rigid_bodies](#physicsrigid_bodies)
+[physics.bodies](#physicsbodies), [physics.field](#physicsfield), [physics.joint](#physicsjoint), [physics.null](#physicsnull), [physics.rigid_bodies](#physicsrigid_bodies)
 
-*in the add dialog's `simulations` tab:* [physics.bodies](#physicsbodies), [physics.field](#physicsfield), [physics.null](#physicsnull), [physics.rigid_bodies](#physicsrigid_bodies)
+*in the add dialog's `simulations` tab:* [physics.bodies](#physicsbodies), [physics.field](#physicsfield), [physics.joint](#physicsjoint), [physics.null](#physicsnull), [physics.rigid_bodies](#physicsrigid_bodies)
 
 ### physics.bodies
 
@@ -3465,6 +3465,37 @@ Outputs:
 | `kick` | float | `0` | -20 to 20 (soft, held within -1000 to 1000) | A change of speed, in metres per second, that the field gives every body it reaches at the moment `trigger` turns on: a blast away from a point (negative), a gust, a twirl. It acts once per trigger, besides `strength`. For a kick alone set `strength` to 0 |
 | `trigger` | float | `0` | 0 to 1 (soft) | Each time it rises past 0.5 the field gives its `kick`. Bind it to a key's gate, a beat or a chan.envelope |
 
+### physics.joint
+
+Ties bodies of a physics.rigid_bodies together, or hangs them from a point: a ball joint, a hinge, a rigid connection or a rope, for a pendulum, a whole chain or a puppet
+
+Inputs: none.
+
+Outputs:
+
+- `out` (table): One row under a row of column names, for a `joint` input of physics.rigid_bodies: type, connect, a, group_a, body_a, group_b, body_b, count, then px py pz (`point`), ax ay az and bx by bz (the anchors), lx ly lz (`link`), dx dy dz (`axis`), rx ry rz (`turn`), angle_min, angle_max, length, collide
+
+| param | type | default | range | meaning |
+|---|---|---|---|---|
+| `type` | ball \| hinge \| fixed \| rope | `"ball"` |  | What the joint leaves free; ball: the two anchors stay together, the bodies turn every way about them; hinge: the anchors stay together, the bodies turn about `axis` only, between `angle_min` and `angle_max`; fixed: the bodies hold each other rigidly, as if they were one piece; rope: the anchors are at most `length` apart, and may come nearer |
+| `connect` | pair \| chain \| rows | `"pair"` |  | Which bodies it ties; pair: `body_b` to what `a` says: one joint; chain: `body_b` to what `a` says, then each body of `group_b` to the next row: a whole chain from one node; rows: `body_b` to `body_a`, the row after it to the row after that, and so on: a joint per row |
+| `a` | world \| body \| none | `"world"` |  | What `body_b` hangs on; world: a place in the room: `point`; body: the body `body_a` of `group_a`. It may be driven or fixed: the others then hang on a body that your table moves; none: nothing, for a chain that lies free |
+| `group_a` | int | `0` | 0 to 8 (soft, held within 0 to 63) | The group of body a: the number of its `bodies` input on the solver, 0 for `bodies0`. Does something only with a body. |
+| `body_a` | int | `1` | 1 to 20 (soft, held within 1 to 4000) | Which body of `group_a`: its row in the group's table, 1 for the first row under the column names. Does something only with a body. |
+| `group_b` | int | `0` | 0 to 8 (soft, held within 0 to 63) | The group of body b: the number of its `bodies` input on the solver, 0 for `bodies0`. For a chain the group its links are in |
+| `body_b` | int | `1` | 1 to 20 (soft, held within 1 to 4000) | Which body of `group_b`: its row in the group's table, 1 for the first row under the column names. For a chain its first link |
+| `count` | int | `0` (all) | 0 to 100 (soft, held within 0 to 4000) | How many bodies of `group_b` the joint ties, from `body_b` on. 0: all that follow; 0: all. Does something only with connect chain or rows. |
+| `point` | vec3 | `[0, 0, 3]` | -10 to 10 m (soft, held within -1000000 to 1000000 m) | The place in the room that the body hangs from. Does something only with a world. |
+| `anchor_a` | vec3 | `[0, 0, -0.5]` | -1 to 1 m (soft, held within -1000 to 1000 m) | Where the joint holds body a, from the origin of its model. It turns with the body and grows with its size (sx sy sz). 0 0 -0.5 is the bottom of a box of 1 m. Does something only with a body. |
+| `anchor_b` | vec3 | `[0, 0, 0.5]` | -1 to 1 m (soft, held within -1000 to 1000 m) | Where the joint holds body b, from the origin of its model. It turns with the body and grows with its size (sx sy sz). 0 0 0.5 is the top of a box of 1 m. Every link of a chain hangs by this place |
+| `link` | vec3 | `[0, 0, -0.5]` | -1 to 1 m (soft, held within -1000 to 1000 m) | Where a link of a chain holds the next one, from the origin of its model: the end opposite `anchor_b`. Does something only with connect chain. |
+| `axis` | vec3 | `[0, 1, 0]` | -1 to 1 (soft, held within -1000 to 1000) | The line the hinge turns about, in the space of body a, or of the room when `a` is world. Only the direction counts. With a `plane` on the solver every hinge turns about the plane's normal. Does something only with type hinge. |
+| `turn` | vec3 | `[0, 0, 0]` | -180 to 180° (soft, held within -3600 to 3600°) | How body b is turned against body a (or the room) where a hinge is at 0 degrees, and where a fixed joint holds it: degrees about x, then y, then z. Does something only with type hinge or fixed. |
+| `angle_min` | float | `-180` | -180 to 180° (soft, held within -360 to 360°) | How far the hinge turns backwards. When it is a full turn or more from here to `angle_max`, the hinge turns all the way round. Does something only with type hinge. |
+| `angle_max` | float | `180` | -180 to 180° (soft, held within -360 to 360°) | How far the hinge turns forwards: counterclockwise seen from where `axis` points to. An elbow has 0 and 140. Does something only with type hinge. |
+| `length` | float | `1` | 0 to 10 m (soft, held within 0.001 to 1000000 m) | How far the anchors of a rope may be apart. Does something only with type rope. |
+| `collide` | bool | `false` |  | On, the two bodies of a joint collide with each other too. Off, they may overlap: links meet end to end and an arm sits in its shoulder. They collide with all other bodies either way |
+
 ### physics.null
 
 Passes its group of bodies on unchanged: a fixed point to look at, or to wire on from while the chain before it changes
@@ -3487,6 +3518,7 @@ Inputs:
 - `obstacles` (geo): Geometry that the bodies land on and bounce off, hollows and all. An obstacle that is moved or turned, by a geo.transform with a bound param for one, carries along the bodies on it and pushes those in its way. One that changes its size or its mesh jumps and pushes nothing
 - `field0 .. field63` (table): A field from physics.field: a pull to a point, a wind or a whirl that speeds up the dynamic bodies of every group, and a kick on a trigger. A table with the same columns works as well and may hold a field per row: type, strength, tx, ty, tz, dx, dy, dz, radius, falloff, kick, trigger. 64 fields in all at most. Any number, up to 64: each one wired adds a free slot below it
 - `camera` (view): A view.camera that the `mask` and `velocity` pictures see the bodies through. Wire the camera that a tex.render draws the bodies with, and the pictures line up with the drawing. An orthographic camera that looks straight at the `plane` gives exact velocities
+- `joint0 .. joint63` (table): A joint from physics.joint: it ties two bodies together, hangs a body from a point, or makes a chain of a whole group. A table with the same columns works as well and may hold a joint per row, such as the limbs of a puppet. 4000 joints in all at most. A joint that changes starts no body over. Any number, up to 64: each one wired adds a free slot below it
 
 Outputs:
 
