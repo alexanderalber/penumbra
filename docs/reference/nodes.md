@@ -3541,6 +3541,7 @@ Outputs:
 | `substeps` *(more)* | int | `1` | 1 to 8 | Solver steps per frame: raise it when fast bodies pass through thin things or a tall stack wobbles. Each step costs the same again |
 | `jump` *(more)* | float | `0.5` | 0 to 5 m (soft, held within 0 to 1000000 m) | How far a driven body or an obstacle may move in one frame and still push what is in its way. Moved farther, it is put at its new place at once and pushes nothing. This keeps a tracker that loses a blob and finds it elsewhere from sweeping the scene. A turn of more than 90 degrees in one frame counts as too far at any value. 0: driven bodies and obstacles never push |
 | `reset` | bool | `false` |  | Puts every body of every group back to its start, every frame while on |
+| `persist` *(more)* | bool | `true` |  | Keep the bodies in the state snapshots, so a restart carries on from where they were. A dynamic group whose table, model, `shape` or `mode` changed meanwhile starts over |
 | `width` *(pictures)* | int | `1920` | 1 to 16384 px | Width of the `mask` and `velocity` pictures, in pixels. Give them the shape of the picture they go into, such as the tex.liquid's |
 | `height` *(pictures)* | int | `1080` | 1 to 16384 px | Height of the `mask` and `velocity` pictures, in pixels |
 

@@ -886,6 +886,20 @@ water      15
 <p>Where a mapper and a render are chained (a render shown through a mapper), only the one nearer the content draws its overlay.</p>
 <h3 id="helpers-state">State</h3>
 <p>To resume a feedback loop or keep cached frames after a restart, enable <strong>keep node state across restarts</strong>. The project setting <code>persist_state</code> is off by default. When enabled, penumbra saves node state in the project's <code>state/</code> folder at the interval in seconds set by <strong>every</strong> and when the app closes. It restores the state on startup. Locked nodes retain their outputs regardless of this setting.</p>
+<p>These nodes save their state. Each has a <code>persist</code> parameter that leaves the node out when it is off.</p>
+<ul>
+<li><a class="ref" href="#tex.feedback"><code>tex.feedback</code></a>: the loop's last frame.
+</li>
+<li><a class="ref" href="#tex.cache"><code>tex.cache</code></a>: the held frames, while it isn't recording.
+</li>
+<li><a class="ref" href="#tex.fluid"><code>tex.fluid</code></a>: velocity and dye.
+</li>
+<li><a class="ref" href="#vol.smoke"><code>vol.smoke</code></a>: the smoke.
+</li>
+<li><a class="ref" href="#physics.rigid_bodies"><code>physics.rigid_bodies</code></a>: where every body is and how it moves. A group of bodies whose table or model changed while the project was closed starts over. See <a href="nodes/physics.rigid_bodies.md">After a restart</a>.
+</li>
+</ul>
+<p>The buttons in this section:</p>
 <ul>
 <li><strong>Save now</strong> writes the current state to disk.
 </li>
@@ -3409,7 +3423,7 @@ claude mcp add penumbra -- C:\penumbra\penumbra-cli.exe --port 9881 mcp
 <tr><td><code>format</code></td><td>8 | 16f | 32f</td><td><code>&quot;16f&quot;</code></td><td></td><td>Number format of the output, TouchDesigner's Pixel Format. 16f suits most pictures. 8 takes half the memory and clips values to 0 to 1. 32f takes twice the memory. 8 keeps twice the frames in the same memory. A held 32f simulation state needs 32f here too<ul><li><code>8</code>: 8 bits per channel, sRGB-encoded so dark tones keep fine steps. Values below 0 and above 1 are clipped: brighter than white, negative values and data such as positions or displacement maps get lost</li><li><code>16f</code>: half floats, about 3 decimal digits, like every other picture</li><li><code>32f</code>: 32-bit floats, about 7 decimal digits. A GPU that cannot filter 32-bit floats gets 16f and a warning</li></ul></td></tr>
 </tbody>
 </table>
-<p class="mentions">Mentioned in: <a href="#tracking-setting-up">Tracking › Setting up</a>, <a href="#shaders-precision-8-16f-or-32f">Shaders › Precision: 8, 16f or 32f</a></p>
+<p class="mentions">Mentioned in: <a href="#helpers-state">The Helpers window › State</a>, <a href="#tracking-setting-up">Tracking › Setting up</a>, <a href="#shaders-precision-8-16f-or-32f">Shaders › Precision: 8, 16f or 32f</a></p>
 </div></details>
 <details class="entry node" id="tex.channel_mix"><summary><code class="name">tex.channel_mix</code><span class="sum">Mixes the colour channels anew: swap red and blue, make grey from one channel, turn alpha into colour</span></summary>
 <div class="body">
@@ -3880,7 +3894,7 @@ claude mcp add penumbra -- C:\penumbra\penumbra-cli.exe --port 9881 mcp
 <h5 id="tex.fluid-texfluid-or-texliquid">tex.fluid or tex.liquid</h5>
 <p>Take <a class="ref" href="#tex.liquid"><code>tex.liquid</code></a> instead for a liquid with a surface, such as water that is poured in, falls and pools at the bottom; <a class="ref" href="#tex.fluid"><code>tex.fluid</code></a> fills the whole picture and suits smoke, ink and swirls. Both take the same <code>force</code> picture and <code>splats</code> table, so one camera or tracker drives both.</p>
 </div>
-<p class="mentions">Mentioned in: <a href="#getting-started-a-first-network">Getting started › A first network</a>, <a href="#concepts-inputs-and-nodes-that-cook-differently">Concepts › Inputs and nodes that cook differently</a></p>
+<p class="mentions">Mentioned in: <a href="#getting-started-a-first-network">Getting started › A first network</a>, <a href="#concepts-inputs-and-nodes-that-cook-differently">Concepts › Inputs and nodes that cook differently</a>, <a href="#helpers-state">The Helpers window › State</a></p>
 </div></details>
 <details class="entry node" id="tex.from_chan"><summary><code class="name">tex.from_chan</code><span class="sum">Turns channels into a picture: a row per channel, a pixel per sample. Numbers for shaders and geo.tex_instance</span></summary>
 <div class="body">
@@ -8099,7 +8113,7 @@ def cook(cx):
 </code></pre>
 <p>Set <code>BOX_CENTER</code> and <code>BOX_SIZE</code> to the <code>center</code> and <code>size</code> of <a class="ref" href="#vol.smoke"><code>vol.smoke</code></a>. The formula puts the picture's edges on the box's edges along x and y.</p>
 </div>
-<p class="mentions">Mentioned in: <a href="#getting-started-a-first-network">Getting started › A first network</a>, <a href="#concepts-nodes-families-and-data-kinds">Concepts › Nodes, families and data kinds</a></p>
+<p class="mentions">Mentioned in: <a href="#getting-started-a-first-network">Getting started › A first network</a>, <a href="#concepts-nodes-families-and-data-kinds">Concepts › Nodes, families and data kinds</a>, <a href="#helpers-state">The Helpers window › State</a></p>
 </div></details>
 </div>
 <div class="group" id="family-physics">
@@ -8628,6 +8642,7 @@ rope,1,1,0,6,0.5,-0.5,-0.5,,,,1.8
 <tr><td><code>spin_damping</code></td><td>float</td><td><code>0</code></td><td>0 to 5 (soft, held within 0 to 1000)</td><td>Slows every body's turning down: the share of its spin it loses per second</td></tr>
 <tr><td><code>substeps</code></td><td>int</td><td><code>1</code></td><td>1 to 8</td><td>Solver steps per frame: raise it when fast bodies pass through thin things or a tall stack wobbles. Each step costs the same again</td></tr>
 <tr><td><code>jump</code></td><td>float</td><td><code>0.5</code></td><td>0 to 5 m (soft, held within 0 to 1000000 m)</td><td>How far a driven body or an obstacle may move in one frame and still push what is in its way. Moved farther, it is put at its new place at once and pushes nothing. This keeps a tracker that loses a blob and finds it elsewhere from sweeping the scene. A turn of more than 90 degrees in one frame counts as too far at any value. 0: driven bodies and obstacles never push</td></tr>
+<tr><td><code>persist</code></td><td>bool</td><td><code>true</code></td><td></td><td>Keep the bodies in the state snapshots, so a restart carries on from where they were. A dynamic group whose table, model, <code>shape</code> or <code>mode</code> changed meanwhile starts over</td></tr>
 <tr class="section"><th colspan="5">pictures</th></tr>
 <tr><td><code>width</code></td><td>int</td><td><code>1920</code></td><td>1 to 16384 px</td><td>Width of the <code>mask</code> and <code>velocity</code> pictures, in pixels. Give them the shape of the picture they go into, such as the tex.liquid's</td></tr>
 <tr><td><code>height</code></td><td>int</td><td><code>1080</code></td><td>1 to 16384 px</td><td>Height of the <code>mask</code> and <code>velocity</code> pictures, in pixels</td></tr>
@@ -8667,7 +8682,14 @@ rope,1,1,0,6,0.5,-0.5,-0.5,,,,1.8
 <p>A change to a group's table puts the bodies of that group back to their start. So does a change to the form of its model, and to <code>shape</code>. The other groups go on from where they are. A group that starts over can land inside bodies that have moved into its place. The solver pushes them apart.</p>
 <p>This holds for a group whose <code>mode</code> is <code>dynamic</code>. A <code>driven</code> or <code>fixed</code> group follows its table instead. A switch of <code>mode</code> puts the bodies of the group where the table has them. The tables on <code>accelerations</code> and <code>targets</code> of a group never start it over.</p>
 <p><code>friction</code>, <code>bounce</code> and <code>density</code> of a group change while its bodies move. So does the material of its model.</p>
-<p><code>reset</code> on the solver and the reset button of the solver put every group back to its start.</p>
+<p><code>reset</code> on the solver and the reset button of the solver put every group back to its start. A restart of the app does not have to: see <a href="#physics.rigid_bodies-after-a-restart">After a restart</a>.</p>
+<h5 id="physics.rigid_bodies-after-a-restart">After a restart</h5>
+<p>The bodies go on from where they were when the project was closed. A heap lies as it lay, and a chain swings on. Switch on <strong>keep node state across restarts</strong> in the Helpers window first: it is off in a new project. See <a href="#helpers-state">State</a>. <code>persist</code> on the solver (under &quot;more&quot;) is on already. Switch it off for a solver whose bodies are to start from their tables each time.</p>
+<p><strong>Who goes on.</strong> Each group on its own: a dynamic group goes on if its table, the form of its model, <code>shape</code> and <code>mode</code> are the same as when the project was closed. If you changed one of them meanwhile, that group starts over. Everything else may change: the material, <code>gravity</code>, the fields, the joints, the number of the <code>bodies</code> input. A table that is different at every start, such as one with random places, starts its group over at every start.</p>
+<p><strong>Driven and fixed groups</strong> follow their tables, so they stand where the table has them now. The show clock starts at zero, and a body moved by a <a class="ref" href="#chan.lfo"><code>chan.lfo</code></a> may therefore stand elsewhere than before. It pushes nothing on its way there. What hangs on it by a joint moves there with it. Obstacles stand where their geometry is now, too. Bodies that overlap something at its new place are pushed out of it.</p>
+<p><strong>A heap at rest</strong> stays exactly where it was if nothing around it changed. If something did, such as an obstacle or a driven body at another place, the heap settles once more. Its bodies then move by a few hundredths of their size in the first half second.</p>
+<p><strong>Late inputs.</strong> The solver waits for a model or a table that is still loading. If the node on a <code>bodies</code> input fails, the bodies of that group are kept until the node works again. If the input shows another group at first, the old bodies are kept for 10 seconds.</p>
+<p><code>reset</code>, the reset button and <strong>Start fresh</strong> in the Helpers window put the bodies back to their start. A body that the solver had dropped comes back where it was, at rest.</p>
 <h5 id="physics.rigid_bodies-the-outputs">The outputs</h5>
 <ul>
 <li><strong><code>out</code></strong> is geometry: every body where it is now. Wire it into <a class="ref" href="#tex.render"><code>tex.render</code></a>, or into <a class="ref" href="#geo.merge"><code>geo.merge</code></a> together with the scenery.
@@ -8747,7 +8769,7 @@ rope,1,1,0,6,0.5,-0.5,-0.5,,,,1.8
 </ul>
 <p>A number beyond these limits is brought within them. If a number in a body grows past what the solver can hold all the same, the solver drops that body: it stays where it was and collides with nothing. The solver's warning counts such bodies. <code>reset</code> brings them back.</p>
 </div>
-<p class="mentions">Mentioned in: <a href="#concepts-nodes-families-and-data-kinds">Concepts › Nodes, families and data kinds</a></p>
+<p class="mentions">Mentioned in: <a href="#concepts-nodes-families-and-data-kinds">Concepts › Nodes, families and data kinds</a>, <a href="#helpers-state">The Helpers window › State</a></p>
 </div></details>
 </div>
 <div class="group" id="family-script">

@@ -315,6 +315,19 @@ enabled, penumbra saves node state in the project's `state/` folder at the inter
 in seconds set by **every** and when the app closes. It restores the state on startup.
 Locked nodes retain their outputs regardless of this setting.
 
+These nodes save their state. Each has a `persist` parameter that leaves the node out when it
+is off.
+
+- `tex.feedback`: the loop's last frame.
+- `tex.cache`: the held frames, while it isn't recording.
+- `tex.fluid`: velocity and dye.
+- `vol.smoke`: the smoke.
+- `physics.rigid_bodies`: where every body is and how it moves. A group of bodies whose
+  table or model changed while the project was closed starts over. See
+  [After a restart](nodes/physics.rigid_bodies.md#after-a-restart).
+
+The buttons in this section:
+
 - **Save now** writes the current state to disk.
 - **Restore** loads the last saved state.
 - **Start fresh** clears both the current state and the saved state on disk. Starting
