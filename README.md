@@ -260,7 +260,6 @@ Some of these features are planned. Others fall outside the project's [scope](#s
   For custom controls on a phone, put a web page in the project's `www` folder.
 - Shows run as a sequence of steps (`chan.sequence`). There is no timeline or keyframe editor.
 - Geometry modelling is limited to primitives, 3D text, transforms, merging and instancing.
-  The rigid-body solver has no joints.
 - There are no built-in nodes for outgoing web requests or streaming via RTMP, SRT or WebRTC.
 - Shaders use WGSL. There is no GLSL support or C++ plugin API.
 
