@@ -22,6 +22,9 @@
 //! bodies together or hangs them from a point. A joint holds as long as its bodies exist, and
 //! again when they come back.
 //!
+//! The bodies go into the state snapshots ([`state`]), so after a restart they go on from where
+//! they were.
+//!
 //! Two more outputs draw the bodies as pictures through the camera on `camera` ([`picture`]):
 //! where they are, and how fast each place of them moves. They are what `tex.liquid` takes as
 //! moving obstacles.
@@ -34,11 +37,12 @@ use penumbra_gpu::render::MAX_DRAWS;
 use penumbra_gpu::{Geo, Gpu, ShapeMode, ShapePoly, Shapes, Tex, TexRing};
 use penumbra_graph::{
     CookContext, CookError, Cooked, Data, DataKind, FnNodeType, MAX_RUN, NodeDesc, NodeTypes, Operator,
+    StateItem,
 };
 use penumbra_mesh::Mesh;
 use penumbra_physics::{
-    Field, Joint, JointState, MAX_BODIES, MAX_FIELDS, MAX_GROUPS, MAX_JOINTS, MAX_SUBSTEPS, MIN_STEP, Mode,
-    Motion, Obstacle, Place, Placement, Plane, Settings, World,
+    BodyState, Field, Joint, JointState, MAX_BODIES, MAX_FIELDS, MAX_GROUPS, MAX_JOINTS, MAX_SUBSTEPS,
+    MIN_STEP, Mode, Motion, Obstacle, Place, Placement, Plane, Settings, World,
 };
 
 use crate::geo::trs;
@@ -50,8 +54,10 @@ pub mod field;
 pub mod group;
 pub mod joint;
 pub mod picture;
+mod state;
 
 use group::Bodies;
+use state::Saved;
 
 pub const KIND: &str = "physics.rigid_bodies";
 
@@ -164,6 +170,11 @@ pub fn register(types: &mut NodeTypes) -> Result<(), Error> {
         )
         .param(ParamSpec::bool("reset", false).doc("Puts every body of every group back to its start, every frame while on"))
         .param(
+            ParamSpec::bool("persist", true)
+                .more()
+                .doc("Keep the bodies in the state snapshots, so a restart carries on from where they were. A dynamic group whose table, model, `shape` or `mode` changed meanwhile starts over"),
+        )
+        .param(
             ParamSpec::int("width", 1920)
                 .clamp(1.0, MAX_SIDE)
                 .curve(Curve::Log)
@@ -238,9 +249,10 @@ struct Slot {
     data: Data,
     /// Why the group, or the last of its bodies, is not in the world.
     note: Option<String>,
+    /// Tells what its bodies started from ([`state::print_of`]).
+    print: u64,
 }
 
-#[derive(Default)]
 struct RigidBodies {
     world: Option<World>,
     last: Option<Tick>,
@@ -268,6 +280,31 @@ struct RigidBodies {
     /// The share of the solver's speeds the `velocity` picture on the output shows: 0 while it
     /// shows bodies that stand still, or while there is none.
     velocity_rate: f32,
+    persist: bool,
+    /// Bodies from a state snapshot whose groups have not come yet.
+    waiting: Option<Saved>,
+}
+
+impl Default for RigidBodies {
+    fn default() -> Self {
+        Self {
+            world: None,
+            last: None,
+            slots: Vec::new(),
+            obstacles: None,
+            obstacle_note: None,
+            draw_note: None,
+            unit: None,
+            triggers: Vec::new(),
+            ties: Ties::default(),
+            rings: Default::default(),
+            drawer: None,
+            picture_note: None,
+            velocity_rate: 0.0,
+            persist: true,
+            waiting: None,
+        }
+    }
 }
 
 /// What the world's joints were laid out from, and what came of it.
@@ -475,7 +512,12 @@ impl Operator for RigidBodies {
         let now = cx.time().tick;
         let period = 1.0 / cx.rate().as_f64().max(1.0);
 
-        let built = self.world.is_none() || cx.bool("reset")?;
+        self.persist = cx.bool("persist")?;
+        let reset = cx.bool("reset")?;
+        if reset {
+            self.waiting = None;
+        }
+        let built = self.world.is_none() || reset;
         if built {
             self.world = None;
             self.slots.clear();
@@ -486,7 +528,8 @@ impl Operator for RigidBodies {
         self.slots.resize_with(MAX_RUN, || None);
         // A world just built shows its start; time moves it from the next frame on.
         let speed = cx.float("speed")?.max(0.0);
-        let dt = if built { 0.0 } else { step(now, self.last, period) * speed };
+        let passed = if built { 0.0 } else { step(now, self.last, period) };
+        let dt = passed * speed;
         self.last = Some(now);
         // Whether the solver takes this frame as time at all.
         let moving = dt as f32 >= MIN_STEP;
@@ -494,7 +537,7 @@ impl Operator for RigidBodies {
         // are in the solver's own time: `speed` stretches it, and a frame without a step stops it.
         // `as`: a share of at most 16.
         let rate = if moving { speed as f32 } else { 0.0 };
-        let Self { world, slots, triggers, ties, .. } = self;
+        let Self { world, slots, triggers, ties, waiting, .. } = self;
         let world = world.get_or_insert_with(|| World::new(settings));
         world.apply(settings);
         let steady: Vec<Field> = fields.iter().map(|(_, row)| row.field).collect();
@@ -522,7 +565,7 @@ impl Operator for RigidBodies {
                 changed = true;
             }
         }
-        let mut restart = Vec::new();
+        let mut restart: Vec<(usize, &Data, &Bodies, u64)> = Vec::new();
         for &(i, data, bodies) in &groups {
             match slots.get_mut(i).and_then(Option::as_mut) {
                 Some(slot) if slot.data.same(data) => {
@@ -544,7 +587,21 @@ impl Operator for RigidBodies {
                     slot.data = data.clone();
                     changed = true;
                 }
-                _ => restart.push((i, data, bodies)),
+                _ => restart.push((i, data, bodies, state::print_of(bodies))),
+            }
+        }
+        // Bodies from a state snapshot: the groups they belong to start over from there.
+        let resumed = waiting.as_ref().map_or_else(Vec::new, |saved| {
+            let new = |i: usize| restart.iter().find(|(k, ..)| *k == i).map(|(.., print)| *print);
+            let old = |i: usize| slots.get(i).and_then(Option::as_ref).map(|s| s.print);
+            let dynamic = groups.iter().filter(|(_, _, bodies)| bodies.mode == Mode::Dynamic);
+            let prints = dynamic.filter_map(|(i, ..)| Some((*i, new(*i).or_else(|| old(*i))?)));
+            saved.matches(&prints.collect::<Vec<_>>())
+        });
+        for &(i, data, bodies) in &groups {
+            let running = !restart.iter().any(|(k, ..)| *k == i);
+            if running && resumed.iter().any(|(k, _)| *k == i) {
+                restart.push((i, data, bodies, state::print_of(bodies)));
             }
         }
         let counts = groups.iter().map(|(i, _, bodies)| (*i, bodies.starts.len())).collect();
@@ -582,13 +639,25 @@ impl Operator for RigidBodies {
 
         // A group starts after the step, so the frame it starts in shows it where its table
         // places it, while the other groups have moved on.
-        for (i, data, bodies) in restart {
-            let note = start_group(world, i, bodies);
+        for (i, data, bodies, print) in restart {
+            let kept = resumed.iter().find(|(k, _)| *k == i).zip(waiting.as_ref());
+            let states = kept.and_then(|((_, k), saved)| saved.groups.get(*k)).map(|g| g.bodies.as_slice());
+            let note = start_group(world, i, bodies, states.unwrap_or_default());
             steer(world, i, bodies);
             if let Some(slot) = slots.get_mut(i) {
-                *slot = Some(Slot { data: data.clone(), note });
+                *slot = Some(Slot { data: data.clone(), note, print });
             }
             changed = true;
+        }
+        if let Some(saved) = waiting {
+            let all = groups.iter().filter(|(_, _, bodies)| bodies.mode == Mode::Dynamic).count();
+            if !resumed.is_empty() && resumed.len() == all {
+                settle(world, saved, &resumed);
+            }
+            let taken: Vec<usize> = resumed.iter().map(|(_, k)| *k).collect();
+            if !saved.wait(&taken, passed, &failed, wired) {
+                *waiting = None;
+            }
         }
 
         let slack = ties.slack(world);
@@ -663,6 +732,53 @@ impl Operator for RigidBodies {
         }
         Ok(outputs.map_or(Cooked::Unchanged, Cooked::Outputs))
     }
+
+    fn save_state(&self) -> Option<Vec<StateItem>> {
+        if !self.persist {
+            return None;
+        }
+        let mut saved = Saved::default();
+        if let Some(world) = &self.world {
+            let tied = world.joint_count() > 0;
+            for (i, slot) in self.slots.iter().enumerate() {
+                let (Some(slot), Some(mode)) = (slot, world.mode(i)) else { continue };
+                let dynamic = mode == Mode::Dynamic;
+                // The place of a driven or fixed body is of use only for what hangs on it.
+                if dynamic || tied {
+                    saved.groups.push(state::Group::new(i, slot.print, dynamic, world.states(i)));
+                }
+            }
+            saved.surroundings = world.surroundings();
+            saved.hooks = world.hooks();
+        }
+        match &self.waiting {
+            Some(waiting) if self.world.is_none() => saved = waiting.clone(),
+            Some(waiting) => saved.add_waiting(waiting),
+            None => {}
+        }
+        let any = saved.groups.iter().any(|g| g.dynamic && !g.bodies.is_empty());
+        any.then(|| vec![StateItem::Bytes(saved.encode())])
+    }
+
+    fn restore_state(&mut self, items: Vec<StateItem>) -> Result<(), String> {
+        let [StateItem::Bytes(bytes)] = items.as_slice() else {
+            return Err("the solver keeps its bodies as one block of bytes".into());
+        };
+        self.waiting = Some(Saved::decode(bytes)?);
+        Ok(())
+    }
+}
+
+/// Brings the bodies of `world` back to rest as they were, once every dynamic group has been
+/// resumed from `saved`: `resumed` has the input of each and its number there.
+fn settle(world: &mut World, saved: &Saved, resumed: &[(usize, usize)]) {
+    let held = saved.groups.iter().filter(|g| !g.dynamic).map(|g| (g.input, g.bodies.as_slice()));
+    let held: Vec<(usize, &[Option<BodyState>])> = held.collect();
+    world.follow(&held, &saved.hooks);
+    if world.surroundings() == saved.surroundings {
+        let states = |(i, k): &(usize, usize)| Some((*i, saved.groups.get(*k)?.bodies.as_slice()));
+        world.lull(&resumed.iter().filter_map(states).collect::<Vec<_>>());
+    }
 }
 
 /// The solver's `motions` as they look while its time runs at `rate` times the frames' time.
@@ -728,12 +844,24 @@ fn goes_on(old: &Bodies, new: &Bodies) -> bool {
     old.shape == new.shape && old.mode == new.mode && (new.mode != Mode::Dynamic || old.starts == new.starts)
 }
 
-/// Makes group `index` of `world` anew from `bodies`, every body at its start. Returns what
-/// kept bodies out, if anything did.
-fn start_group(world: &mut World, index: usize, bodies: &Bodies) -> Option<String> {
+/// Makes group `index` of `world` anew from `bodies`, every body at its start, or where `states`
+/// has it. Returns what kept bodies out, if anything did.
+fn start_group(
+    world: &mut World,
+    index: usize,
+    bodies: &Bodies,
+    states: &[Option<BodyState>],
+) -> Option<String> {
     if let Err(e) = world.set_group(index, bodies.shape.clone(), bodies.material, bodies.mode) {
         world.remove_group(index);
         return Some(format!("`bodies{index}`: {e}: its bodies are left out"));
+    }
+    for (start, state) in bodies.starts.iter().zip(states) {
+        // A world that is full is said below.
+        let _ = match state {
+            Some(state) => world.resume(index, start, state),
+            None => world.add(index, start),
+        };
     }
     fill(world, index, bodies, 0.0)
 }
@@ -948,7 +1076,7 @@ mod tests {
     use std::sync::Arc;
 
     use penumbra_core::{FrameTime, NodePath, ParamPath, Rate, Table, Tick, Value};
-    use penumbra_graph::{Cooker, JobPool, Network, Op, Port};
+    use penumbra_graph::{Cooker, JobPool, Kept, Network, Op, Port};
     use penumbra_mesh::prim;
     use penumbra_physics::{Material, Shape, Start};
 
@@ -2106,5 +2234,388 @@ mod tests {
         rig.apply(&joints("/more", 1, "body_b,group_b\n1,1"));
         let warning = rig.run(2).1.unwrap();
         assert!(warning.contains("more than 4000 joints"), "{warning}");
+    }
+
+    impl Rig {
+        fn id(&self, path: &str) -> penumbra_core::NodeId {
+            self.net.resolve(&path.parse().unwrap()).unwrap()
+        }
+
+        /// What a state snapshot keeps of the solver, if anything.
+        fn kept(&self) -> Option<Vec<u8>> {
+            let id = self.id("/r");
+            self.cooker.kept().into_iter().find(|(node, _)| *node == id).map(|(_, kept)| match kept {
+                Kept::State(items) => match items.as_slice() {
+                    [StateItem::Bytes(bytes)] => bytes.clone(),
+                    other => panic!("{other:?}"),
+                },
+                other => panic!("{other:?}"),
+            })
+        }
+
+        fn restore(&mut self, bytes: &[u8]) -> Result<(), String> {
+            self.cooker.restore(self.id("/r"), Kept::State(vec![StateItem::Bytes(bytes.to_vec())]))
+        }
+
+        /// The same network in another process: `change` is edited while the app is closed, and
+        /// the clock starts at zero. The state arrives before the first cook, as at a start.
+        fn reopened(&self, change: &[Op]) -> Self {
+            let cooker = Cooker::new(self.types.clone(), Arc::new(JobPool::new(1).unwrap()));
+            let (types, net) = (self.types.clone(), self.net.clone());
+            let mut new = Self { types, net, cooker, frame: 0, shown: self.shown.clone() };
+            new.apply(change);
+            let time = FrameTime { frame: 0, tick: Tick::from_seconds(0.0), rate: Rate::FPS_60 };
+            new.cooker.cook(&new.net, time, &[], &[]);
+            new.restore(&self.kept().expect("there is something to keep")).unwrap();
+            new
+        }
+    }
+
+    /// The farthest a body of `b` is from where it is in `a`, over the rows of group `group`.
+    fn moved(a: &Table, b: &Table, group: &str) -> f64 {
+        let rows = |t: &Table| -> Vec<[f64; 3]> {
+            (1..t.num_rows()).filter(|r| t.cell(*r, 9) == group).map(|r| at(t, r)).collect()
+        };
+        let (a, b) = (rows(a), rows(b));
+        assert!(!a.is_empty() && a.len() == b.len(), "{} and {} bodies", a.len(), b.len());
+        a.into_iter().zip(b).map(|(a, b)| distance(a, b)).fold(0.0, f64::max)
+    }
+
+    /// Rows that drop 24 boxes of 0.4 m in a loose heap.
+    fn heap() -> String {
+        let row = |k: usize| {
+            let (x, y, z) = (k % 2, k / 2 % 2, k / 4);
+            let (x, y) = (0.45 * x as f64 + 0.1 * (z % 3) as f64, 0.45 * y as f64);
+            format!("{x},{y},{},{},{},0.4,0.4,0.4", 0.3 + 0.5 * z as f64, k * 37 % 90, k * 53 % 90)
+        };
+        format!("tx,ty,tz,rx,ry,sx,sy,sz\n{}", (0..24).map(row).collect::<Vec<_>>().join("\n"))
+    }
+
+    /// A heap on `/b0`, settled, and a chain of five links on `/b1` that swings.
+    fn heap_and_chain() -> Rig {
+        let links: Vec<String> = (0..5).map(|k| format!("{},9,-90,0.1,0.1,1", 5.5 + k as f64)).collect();
+        let chain = format!("tx,tz,ry,sx,sy,sz\n{}", links.join("\n"));
+        let mut rig = Rig::new(&[&heap(), &chain]);
+        rig.apply(&joints("/j", 0, "connect,group_b,px,pz,bz,lz\nchain,1,5,9,0.5,-0.5"));
+        rig.run(700);
+        rig
+    }
+
+    #[test]
+    fn bodies_go_on_after_a_restart_from_where_they_were() {
+        let mut old = heap_and_chain();
+        let (last, _) = old.run(1);
+        let mut new = old.reopened(&[]);
+        let (first, warning) = new.run(1);
+        assert_eq!(warning, None);
+        for group in ["0", "1"] {
+            assert!(moved(&last, &first, group) < 1e-5, "group {group}: {}", moved(&last, &first, group));
+        }
+        // The heap does not stir, and the chain goes the way it would have gone.
+        for frame in 1..=60 {
+            let ((a, _), (b, _)) = (old.run(1), new.run(1));
+            assert!(moved(&last, &b, "0") < 1e-5, "frame {frame}: {}", moved(&last, &b, "0"));
+            assert!(moved(&a, &b, "1") < 0.01, "frame {frame}: {}", moved(&a, &b, "1"));
+            assert!(frame < 30 || moved(&last, &b, "1") > 0.05, "the chain swings");
+        }
+        // The next restart finds them as well.
+        let (last, _) = new.run(1);
+        let (first, _) = new.reopened(&[]).run(1);
+        assert!(moved(&last, &first, "0") < 1e-5 && moved(&last, &first, "1") < 1e-5);
+    }
+
+    #[test]
+    fn a_group_changed_while_the_app_was_closed_starts_over_and_the_others_go_on() {
+        let mut old = Rig::new(&["tz,vx\n3,1\n5,1", "ty,tz\n9,3"]);
+        let (last, _) = old.run(20);
+        let start = |t: &Table| (t.cell(1, 2) == "3", t.cell(3, 2) == "3");
+        for (change, starts_over) in [
+            (set("/t0.text", "tz,vx\n3,1\n5,2"), (true, false)),
+            (set("/b1.shape", "sphere"), (false, true)),
+            (set("/b1.mode", "driven"), (false, true)),
+            // These act on the bodies as they move.
+            (set("/b0.friction", 0.1), (false, false)),
+            (set("/r.gravity", Value::Vec3([0.0; 3])), (false, false)),
+            (set("/t0.text", "tz,vx\n3.0,1\n5,01"), (false, false)),
+        ] {
+            let (first, _) = old.reopened(std::slice::from_ref(&change)).run(1);
+            assert_eq!(start(&first), starts_over, "{change:?}");
+            for (group, over) in [("0", starts_over.0), ("1", starts_over.1)] {
+                assert_eq!(moved(&last, &first, group) < 1e-5, !over, "{change:?}, group {group}");
+            }
+        }
+        // Wired to another input, a group is still the same.
+        let mut ops = vec![Op::Disconnect { to: "/r".parse().unwrap(), input: 1 }];
+        ops.push(connect("/b1", "/r", 5));
+        let (first, _) = old.reopened(&ops).run(1);
+        assert!((first.cell(3, 9) == "5") && distance(at(&first, 3), at(&last, 3)) < 1e-5);
+        // With gravity off the bodies keep the speed they had, and a heap that lay lies no more
+        // than its surroundings let it.
+        let mut heap = heap_and_chain();
+        let (last, _) = heap.run(1);
+        let mut up = heap.reopened(&[set("/r.gravity", Value::Vec3([0.0, 0.0, 9.81]))]);
+        assert!(moved(&last, &up.run(60).0, "0") > 2.0, "it falls up");
+        let free = Op::Disconnect { to: "/r".parse().unwrap(), input: JOINTS as u32 };
+        assert!(moved(&last, &heap.reopened(&[free]).run(60).0, "1") > 2.0, "the chain falls");
+    }
+
+    #[test]
+    fn bodies_wait_for_a_group_that_comes_late() {
+        let mut old = Rig::new(&["tz\n30", "tx,tz\n9,30"]);
+        let (last, _) = old.run(40);
+        let wire = |on: bool| match on {
+            true => connect("/t0", "/b0", 0),
+            false => Op::Disconnect { to: "/b0".parse().unwrap(), input: 0 },
+        };
+        // The node on the first input fails, for longer than a changed group is waited for. The
+        // other group goes on meanwhile, and a snapshot taken now loses nobody.
+        let mut new = old.reopened(&[wire(false)]);
+        let (out, warning) = new.run(900);
+        assert!(out.num_rows() == 2 && warning.unwrap().contains("`bodies0`"));
+        let mut again = new.reopened(&[]);
+        for rig in [&mut new, &mut again] {
+            rig.apply(&[wire(true)]);
+            let (out, _) = rig.run(1);
+            assert!(distance(at(&out, 1), at(&last, 1)) < 1e-5, "{:?}", at(&out, 1));
+        }
+        // The input shows another group at first. The right one is taken up once it comes
+        // within ten seconds, and starts over like any other after that.
+        for (frames, goes_on) in [(1, true), (500, true), (700, false)] {
+            let mut new = old.reopened(&[set("/t0.text", "tz\n2")]);
+            new.run(frames);
+            assert!(new.kept().is_some());
+            new.apply(&[set("/t0.text", "tz\n30")]);
+            let (out, _) = new.run(1);
+            assert_eq!(distance(at(&out, 1), at(&last, 1)) < 1e-5, goes_on, "after {frames} frames");
+            // Once taken up, a change starts them over as ever.
+            new.apply(&[set("/t0.text", "tz\n31")]);
+            new.run(1);
+            new.apply(&[set("/t0.text", "tz\n30")]);
+            assert_eq!(new.run(1).0.cell(1, 2), "30");
+        }
+    }
+
+    #[test]
+    fn bodies_wait_for_a_table_that_loads() {
+        let dir = penumbra_core::scratch::ScratchDir::new("rigid-late-table").unwrap();
+        let file = dir.path().join("bodies.csv");
+        std::fs::write(&file, "tz\n30\n33").unwrap();
+        let mut old = Rig::new(&["tz\n1"]);
+        old.apply(&[
+            create("/file", "table.file"),
+            set("/file.file", file.display().to_string()),
+            connect("/file", "/b0", 0),
+        ]);
+        // Cooks until the solver has an output.
+        let until_shown = |rig: &mut Rig| {
+            let port = Port { node: rig.id("/r"), output: TABLE_OUT as u32 };
+            for _ in 0..2000 {
+                rig.cook(1);
+                if let Some(out) = rig.cooker.output(port) {
+                    return out.get::<Table>().unwrap().clone();
+                }
+                std::thread::sleep(std::time::Duration::from_millis(2));
+            }
+            panic!("the table never came");
+        };
+        until_shown(&mut old);
+        let (last, _) = old.run(40);
+        let mut new = old.reopened(&[]);
+        new.cook(1);
+        assert_eq!(new.kept(), old.kept(), "kept while the table loads");
+        let first = until_shown(&mut new);
+        assert!(moved(&last, &first, "0") < 1e-5, "{}", moved(&last, &first, "0"));
+    }
+
+    #[test]
+    fn a_state_put_back_into_a_running_world() {
+        let mut rig = in_space(&["tz,vx\n1,1", "tz,vx\n5,1"]);
+        let held = [
+            ("type", "wind".into()),
+            ("strength", 0.0.into()),
+            ("kick", 3.0.into()),
+            ("trigger", 1.0.into()),
+        ];
+        rig.apply(&field(0, &held));
+        let (then, _) = rig.run(31);
+        let kept = rig.kept().unwrap();
+        // The second group changes meanwhile, so its saved bodies are not what it has now.
+        rig.apply(&[set("/t1.text", "tz,vx\n6,1")]);
+        let (before, _) = rig.run(60);
+        rig.restore(&kept).unwrap();
+        let (now, warning) = rig.run(1);
+        assert_eq!(warning, None);
+        assert!(moved(&then, &now, "0") < 1e-5, "back where it was");
+        assert!(moved(&before, &now, "1") < 0.02, "the other group runs on");
+        // They move as they did. The trigger that was on all the time kicks nobody, in this
+        // world or in the next.
+        let (later, _) = rig.run(60);
+        assert!((number(&later, 1, 0) - number(&then, 1, 0) - 1.0).abs() < 0.02);
+        assert_eq!((later.cell(1, 2), later.cell(2, 2)), ("1", "6"));
+        let (out, _) = rig.reopened(&[]).run(30);
+        assert_eq!((out.cell(1, 2), out.cell(2, 2)), ("1", "6"));
+        // Held by `reset` the bodies are at their start, and what waited is gone.
+        rig.restore(&kept).unwrap();
+        rig.apply(&[set("/r.reset", true)]);
+        assert_eq!(rig.run(1).0.cell(1, 0), "0");
+        rig.apply(&[set("/r.reset", false), set("/r.speed", 0.0)]);
+        assert_eq!(rig.run(5).0.cell(1, 0), "0");
+        // While time stands the state is taken all the same.
+        rig.restore(&kept).unwrap();
+        assert!(moved(&then, &rig.run(1).0, "0") < 1e-5);
+        // Switched off, nothing is kept.
+        rig.apply(&[set("/r.persist", false)]);
+        rig.run(1);
+        assert_eq!(rig.kept(), None);
+    }
+
+    #[test]
+    fn a_driven_body_that_stands_elsewhere_flings_nobody() {
+        // A heap, and a driven box beside it. At the new start the box stands in
+        // the middle of the heap, where its table puts it.
+        let mut old = Rig::new(&[&heap(), "tx,tz\n-3,0.5"]);
+        old.apply(&[set("/b1.mode", "driven")]);
+        old.run(400);
+        let mut new = old.reopened(&[set("/t1.text", "tx,tz\n0.3,0.5")]);
+        let (mut last, _) = new.run(1);
+        let mut fastest = 0.0f64;
+        for _ in 0..120 {
+            let (now, _) = new.run(1);
+            fastest = fastest.max(moved(&last, &now, "0") * 60.0);
+            last = now;
+        }
+        println!("{fastest} m/s");
+        assert!(fastest < 5.0, "{fastest} m/s");
+        // A chain on a driven body: the body starts 2 m aside, and the chain with it.
+        let links = "tx,tz,sx,sy\n0,8.5,0.1,0.1\n0,7.5,0.1,0.1\n0,6.5,0.1,0.1";
+        let mut old = Rig::new(&[links, "tz,sx,sy,sz\n9,0.1,0.1,0.1"]);
+        old.apply(&[set("/b1.mode", "driven")]);
+        old.apply(&joints("/j", 0, "connect,a,group_a,az,bz,lz\nchain,body,1,0,0.5,-0.5"));
+        let (then, _) = old.run(60);
+        let mut new = old.reopened(&[set("/t1.text", "tx,tz,sx,sy,sz\n2,9,0.1,0.1,0.1")]);
+        for _ in 0..60 {
+            let (now, warning) = new.run(1);
+            assert_eq!(warning, None);
+            for row in 1..=3 {
+                let [x, y, z] = at(&then, row);
+                assert!(distance(at(&now, row), [x + 2.0, y, z]) < 0.01, "{:?}", at(&now, row));
+            }
+        }
+    }
+
+    #[test]
+    fn hostile_bytes_are_refused_and_the_bodies_go_on() {
+        let mut rig = heap_and_chain();
+        rig.run(1);
+        let good = rig.kept().unwrap();
+        assert!(Saved::decode(&good).is_ok());
+        for n in 0..good.len() {
+            assert!(Saved::decode(&good[..n]).is_err(), "cut to {n} bytes");
+        }
+        let mut long = good.clone();
+        long.push(0);
+        assert!(Saved::decode(&long).is_err());
+        // Another version, huge counts, numbers that are none.
+        let with = |from: usize, bytes: &[u8]| {
+            let mut b = good.clone();
+            b[from..from + bytes.len()].copy_from_slice(bytes);
+            b
+        };
+        let first_body = 24 + 16 + 4;
+        for (bad, says) in [
+            (with(4, &2u32.to_le_bytes()), "version 2"),
+            (with(16, &u32::MAX.to_le_bytes()), "at most"),
+            (with(20, &u32::MAX.to_le_bytes()), "at most"),
+            (with(20, &4000u32.to_le_bytes()), "cut short"),
+            (with(24 + 12, &u32::MAX.to_le_bytes()), "at most"),
+            (with(24 + 8, &9999u16.to_le_bytes()), "one too many"),
+            (with(first_body, &f32::NAN.to_le_bytes()), "nowhere"),
+            (with(first_body + 12, &[0; 16]), "nowhere"),
+        ] {
+            let why = Saved::decode(&bad).unwrap_err();
+            assert!(why.contains(says), "{why}, not {says}");
+            // Into the running world: an error, and the bodies stay where they are.
+            let (before, _) = rig.run(1);
+            assert!(rig.restore(&bad).unwrap_err().contains(says));
+            assert!(moved(&before, &rig.run(1).0, "0") < 1e-5);
+        }
+        // Before the first cook: a warning, and the bodies start.
+        let mut new = rig.reopened(&[]);
+        new.restore(b"lots").unwrap();
+        let (out, warning) = new.run(1);
+        assert!(warning.unwrap().contains("not taken") && out.cell(1, 2) == "0.3");
+        // Every byte turned over, one at a time: whatever still reads, no body panics the solver
+        // or leaves it without numbers.
+        let small = {
+            let mut rig = Rig::new(&["tz\n3", "tx,tz\n4,3"]);
+            rig.apply(&joints("/j", 0, "px,pz\n0,4"));
+            rig.run(10);
+            rig
+        };
+        let good = small.kept().unwrap();
+        for k in 0..good.len() {
+            let mut bad = good.clone();
+            bad[k] ^= 0xff;
+            let mut new = small.reopened(&[]);
+            new.restore(&bad).unwrap();
+            let (out, _) = new.run(5);
+            assert_eq!(out.num_rows(), 3, "byte {k}");
+            assert!((1..3).all(|row| at(&out, row).iter().all(|v| v.is_finite())));
+        }
+    }
+
+    #[test]
+    fn bodies_the_full_world_left_out_start_at_their_rows() {
+        let rows = |count: usize, y: usize| {
+            let rows: Vec<String> = (0..count).map(|k| format!("{},{y}", k * 3)).collect();
+            format!("tx,ty\n{}", rows.join("\n"))
+        };
+        let mut old = in_space(&[&rows(2500, 0), &rows(2500, 10)]);
+        old.apply(&[set("/t1.text", rows(2500, 10).replace("tx,ty", "tx,ty,vz"))]);
+        old.apply(&field(0, &[("type", "wind".into()), ("strength", 1.0.into())]));
+        let (last, _) = old.run(30);
+        let mut new = old.reopened(&[]);
+        let (first, warning) = new.run(1);
+        assert!(warning.unwrap().contains("the last 1000"));
+        assert!(moved(&last, &first, "1") < 1e-5 && number(&first, 1, 2) > 0.05);
+        // The first group was cut down meanwhile: there is room for the rest of the second.
+        let (first, warning) = old.reopened(&[set("/t0.text", rows(10, 0))]).run(1);
+        assert_eq!((first.num_rows(), warning), (1 + 10 + 2500, None));
+        assert!(number(&first, 11, 2) > 0.05, "this one goes on");
+        assert_eq!(first.cell(2510, 2), "0", "this one starts");
+    }
+
+    #[test]
+    #[ignore = "prints how long a snapshot of a full world takes"]
+    fn what_a_snapshot_costs() {
+        let row = |k: usize| format!("{},{},{}", k % 40 * 2, k / 40 % 10 * 2, k / 400 * 2 + 1);
+        let rows: Vec<String> = (0..MAX_BODIES).map(row).collect();
+        let mut rig = Rig::new(&[&format!("tx,ty,tz\n{}", rows.join("\n"))]);
+        let chain = "connect,a,bz,lz\nchain,none,0.5,-0.5";
+        for tied in [false, true] {
+            if tied {
+                rig.apply(&joints("/j", 0, chain));
+            }
+            rig.run(5);
+            let mut times: Vec<f64> = (0..21)
+                .map(|_| {
+                    let started = std::time::Instant::now();
+                    assert!(rig.kept().is_some());
+                    started.elapsed().as_secs_f64() * 1e3
+                })
+                .collect();
+            times.sort_by(f64::total_cmp);
+            let bytes = rig.kept().unwrap();
+            let mut new = rig.reopened(&[]);
+            let started = std::time::Instant::now();
+            new.cook(1);
+            println!(
+                "tied {tied}: {} bytes, median {:.3} ms, most {:.3} ms, first cook {:.1} ms",
+                bytes.len(),
+                times[10],
+                times[20],
+                started.elapsed().as_secs_f64() * 1e3
+            );
+        }
     }
 }

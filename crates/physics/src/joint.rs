@@ -138,11 +138,11 @@ pub enum JointState {
 
 /// A joint of the list, and the solver's joint made from it.
 pub(super) struct Link {
-    joint: Joint,
+    pub(super) joint: Joint,
     made: Option<Tied>,
     /// The body without a shape that stands at the point of the world the joint hangs from. The
     /// caller moves it, as a body of a driven group.
-    hook: Option<RigidBodyHandle>,
+    pub(super) hook: Option<RigidBodyHandle>,
     /// Where the hook is to be once the next step is over.
     target: Option<Pose>,
 }
@@ -377,6 +377,18 @@ impl World {
             } else {
                 known.data.softness = tied.data.softness;
                 tied.closing = None;
+            }
+        }
+    }
+
+    /// Lets every joint tie its bodies without pulling them, or hold them again as hard as it did.
+    pub(super) fn loosen(&mut self, loose: bool) {
+        for tied in self.links.iter().filter_map(|l| l.made.as_ref()) {
+            if let Some(known) = self.world.impulse_joints.get_mut(tied.handle, false) {
+                known.data.softness = match loose {
+                    true => SpringCoefficients { natural_frequency: 1e-3, damping_ratio: 1.0 },
+                    false => tied.data.softness,
+                };
             }
         }
     }

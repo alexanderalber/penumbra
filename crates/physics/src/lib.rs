@@ -7,7 +7,8 @@
 //! body ([`Push`]) and by a spring that pulls a body to a place ([`Spring`]). All of these count
 //! as speed gained per second, whatever a body weighs. A [`Plane`] in the [`Settings`] keeps the
 //! dynamic bodies in one plane, as on a wall. [`Joint`]s tie two bodies together, or a body to a
-//! point of the world. Space is penumbra's: metres, z up. Rotations
+//! point of the world. What the bodies do can be taken out and put into another world
+//! ([`World::states`], [`World::resume`]). Space is penumbra's: metres, z up. Rotations
 //! cross as degrees about x, then y, then z, the order `geo.transform` and `geo.instance` apply
 //! them in.
 //!
@@ -21,10 +22,12 @@
 use rapier3d::prelude::*;
 
 mod joint;
+mod state;
 
 pub use joint::{
     Anchor, CLOSING_SPEED, Hold, Joint, JointKind, JointState, MAX_ANCHOR, MAX_JOINTS, MIN_ROPE,
 };
+pub use state::{BodyState, HookState, Print};
 
 /// Most bodies a world holds, over all its groups.
 pub const MAX_BODIES: usize = 4000;
@@ -543,6 +546,8 @@ struct Fixture {
     collider: ColliderHandle,
     /// Where it is to be once the next step is over.
     target: Option<Pose>,
+    /// What tells its mesh from another.
+    print: u64,
 }
 
 pub struct World {
@@ -687,6 +692,11 @@ impl World {
     /// An error, and the world stays as it was: for a number that is not finite, for a group
     /// that does not exist and for a world that is full.
     pub fn add(&mut self, group: usize, start: &Start) -> Result<(), String> {
+        self.insert(group, start, None)
+    }
+
+    /// Adds a body as [`World::add`] does, a dynamic one where `state` has it if there is one.
+    fn insert(&mut self, group: usize, start: &Start, state: Option<&BodyState>) -> Result<(), String> {
         if self.count >= MAX_BODIES {
             return Err(format!("more than {MAX_BODIES} bodies"));
         }
@@ -699,10 +709,15 @@ impl World {
         let scale = sized(start.scale);
         let collider = g.collider(scale);
         let plane = self.settings.plane;
+        let state = state.filter(|_| g.mode == Mode::Dynamic);
+        let (at, velocity, spin) = match state {
+            Some(s) => (s.pose(), s.velocity, s.spin),
+            None => (pose(start), start.velocity, start.spin.map(f32::to_radians)),
+        };
         let body = match g.mode {
             Mode::Dynamic => RigidBodyBuilder::dynamic()
-                .linvel(plane.along(capped(start.velocity, MAX_SPEED)))
-                .angvel(plane.about(capped(start.spin.map(f32::to_radians), MAX_SPEED)))
+                .linvel(plane.along(capped(velocity, MAX_SPEED)))
+                .angvel(plane.about(capped(spin, MAX_SPEED)))
                 .locked_axes(plane.locks())
                 .gyroscopic_forces_enabled(plane == Plane::Off)
                 .linear_damping(self.settings.damping)
@@ -710,7 +725,7 @@ impl World {
             Mode::Driven => RigidBodyBuilder::kinematic_position_based(),
             Mode::Fixed => RigidBodyBuilder::fixed(),
         };
-        let (body, collider) = self.world.insert(body.pose(pose(start)), collider);
+        let (body, collider) = self.world.insert(body.pose(at), collider);
         if g.mode != Mode::Dynamic {
             // The solver does not wake a sleeping body that this one appears inside of, and
             // once the step is over it no longer sees that the two overlap.
@@ -836,6 +851,9 @@ impl World {
                     "an obstacle has a triangle that names a vertex it does not have".into(),
                 );
             }
+            let mut print = Print::default();
+            print.numbers(o.vertices.as_flattened());
+            o.triangles.as_flattened().iter().for_each(|i| print.word(u64::from(*i)));
             let vertices: Vec<Vector> = o.vertices.into_iter().map(vector).collect();
             // Fixing inner edges keeps a body that slides over a flat mesh from catching on
             // the edges between its triangles. A mesh it cannot work on collides as it is.
@@ -852,7 +870,7 @@ impl World {
             // meets on the way. While it stands it costs what a mesh without a body costs.
             let body = RigidBodyBuilder::kinematic_position_based().pose(place);
             let (body, collider) = self.world.insert(body, collider);
-            self.obstacles.push(Some(Fixture { body, collider, target: None }));
+            self.obstacles.push(Some(Fixture { body, collider, target: None, print: print.done() }));
         }
         Ok(())
     }

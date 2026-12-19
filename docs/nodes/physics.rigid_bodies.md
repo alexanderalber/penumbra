@@ -59,7 +59,38 @@ instead. A switch of `mode` puts the bodies of the group where the table has the
 `friction`, `bounce` and `density` of a group change while its bodies move. So does the material
 of its model.
 
-`reset` on the solver and the reset button of the solver put every group back to its start.
+`reset` on the solver and the reset button of the solver put every group back to its start. A
+restart of the app does not have to: see [After a restart](#after-a-restart).
+
+## After a restart
+
+The bodies go on from where they were when the project was closed. A heap lies as it lay, and a
+chain swings on. Switch on **keep node state across restarts** in the Helpers window first: it is
+off in a new project. See [State](../helpers.md#state). `persist` on the solver (under "more") is
+on already. Switch it off for a solver whose bodies are to start from their tables each time.
+
+**Who goes on.** Each group on its own: a dynamic group goes on if its table, the form of its
+model, `shape` and `mode` are the same as when the project was closed. If you changed one of them
+meanwhile, that group starts over. Everything else may change: the material, `gravity`, the
+fields, the joints, the number of the `bodies` input. A table that is different at every start,
+such as one with random places, starts its group over at every start.
+
+**Driven and fixed groups** follow their tables, so they stand where the table has them now. The
+show clock starts at zero, and a body moved by a `chan.lfo` may therefore stand elsewhere than
+before. It pushes nothing on its way there. What hangs on it by a joint moves there with it.
+Obstacles stand where their geometry is now, too. Bodies that overlap something at its new place
+are pushed out of it.
+
+**A heap at rest** stays exactly where it was if nothing around it changed. If something did, such
+as an obstacle or a driven body at another place, the heap settles once more. Its bodies then move
+by a few hundredths of their size in the first half second.
+
+**Late inputs.** The solver waits for a model or a table that is still loading. If the node on a
+`bodies` input fails, the bodies of that group are kept until the node works again. If the input
+shows another group at first, the old bodies are kept for 10 seconds.
+
+`reset`, the reset button and **Start fresh** in the Helpers window put the bodies back to their
+start. A body that the solver had dropped comes back where it was, at rest.
 
 ## The outputs
 
