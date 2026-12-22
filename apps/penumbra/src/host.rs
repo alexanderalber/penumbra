@@ -349,6 +349,7 @@ impl<'a> Host<'a> {
             if !watched.load(Ordering::Acquire) {
                 log::error!("the shutdown after the crash did not finish; exiting without it");
                 watch_relaunch.start();
+                crate::log_out::flush();
                 std::process::exit(EXIT_CRASHED);
             }
         });
@@ -371,6 +372,7 @@ impl<'a> Host<'a> {
                 .set_buttons(rfd::MessageButtons::Ok)
                 .show();
         }
+        crate::log_out::flush();
         // Not through eframe's shutdown: dropping its renderer on a lost device can panic too.
         std::process::exit(EXIT_CRASHED);
     }

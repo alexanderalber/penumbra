@@ -33,6 +33,7 @@
 //! `--failed-starts N`.
 
 mod host;
+mod log_out;
 
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
@@ -45,7 +46,8 @@ use penumbra_ui::{AppOptions, Bridge, PenumbraApp};
 use serde_json::Value;
 
 fn main() -> std::process::ExitCode {
-    env_logger::Builder::from_env(env_logger::Env::default().default_filter_or("info")).init();
+    log_out::init();
+    let _last_lines = LastLines;
     // The commit the build script found, for the About window and `app.about`.
     penumbra_ui::about::set_build(option_env!("PENUMBRA_COMMIT"), option_env!("PENUMBRA_COMMIT_DATE"));
     match run() {
@@ -54,6 +56,15 @@ fn main() -> std::process::ExitCode {
             log::error!("{e}");
             std::process::ExitCode::FAILURE
         }
+    }
+}
+
+/// Lets the last log lines out when `main` ends, by a panic too.
+struct LastLines;
+
+impl Drop for LastLines {
+    fn drop(&mut self) {
+        log_out::flush();
     }
 }
 

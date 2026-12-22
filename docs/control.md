@@ -237,3 +237,7 @@ waits at most 4 ms and otherwise shows the result a frame later.
 | `PENUMBRA_PYTHON` | the Python for script nodes (see [Scripts](scripts.md#python)) |
 | `PENUMBRA_LIBRARY` | the component library folder (default `%LOCALAPPDATA%\penumbra\components`) |
 | `RUST_LOG` | log detail (`info` by default; `debug`, `warn`, ...) |
+
+The log goes to stderr, which is the console window when there is one. Selecting text in a Windows
+console stops its output until you press Esc or Enter. The show runs on meanwhile. Up to 4096 log
+lines wait for the console, and further ones are left out. The log then says how many.
