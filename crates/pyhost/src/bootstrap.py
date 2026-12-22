@@ -6,6 +6,7 @@ Python thread only. Not importable by scripts; nothing here is a public API exce
 and `Chans` offer.
 """
 
+import importlib.util
 import io
 import json
 import math
@@ -150,7 +151,45 @@ def _numpy_hint():
     )
 
 
+class _NumpyNeeded(Exception):
+    """numpy is installed and not imported yet. A call does not import it: that takes longer than
+    a call may run, and an import the watchdog interrupts can leave numpy unusable for as long as
+    the process lives. The node has it imported, then calls again."""
+
+
+# Why importing numpy failed, for the calls that need it. The next load tries again.
+_numpy_failed = None
+
+
+def _numpy_installed():
+    try:
+        return importlib.util.find_spec("numpy") is not None
+    except (ImportError, ValueError):
+        return False
+
+
+def _import_numpy():
+    """Imports numpy ahead of the calls, under a load's limit. That it is missing or broken only
+    matters to a call that needs it, which says so."""
+    global _numpy_failed
+    if not _numpy_installed():
+        return
+    try:
+        import numpy
+    except Timeout:
+        _numpy_failed = "importing numpy took too long"
+        raise
+    except BaseException as e:
+        _numpy_failed = "importing numpy failed: %s: %s" % (type(e).__name__, e)
+
+
 def _numpy():
+    if "numpy" not in sys.modules:
+        if _numpy_failed is not None:
+            raise NumpyMissing(_numpy_failed)
+        if not _numpy_installed():
+            raise NumpyMissing(_numpy_hint())
+        raise _NumpyNeeded()
     try:
         import numpy
     except ImportError:
@@ -300,16 +339,27 @@ def _out_mesh(cx, parts):
     return out
 
 
-def _uses_time(code):
-    """Whether any code in the module names `time` or `frame` (as `cx.time`, or the `time`
-    module): such a node recooks every frame. Static, like the shader node's check."""
+def _names(code):
+    """The variables, attributes and modules any code in the module names."""
     names = set()
     stack = [code]
     while stack:
         c = stack.pop()
         names.update(c.co_names)
         stack.extend(k for k in c.co_consts if isinstance(k, types.CodeType))
+    return names
+
+
+def _uses_time(names):
+    """Whether a script names `time` or `frame` (as `cx.time`, or the `time` module): such a node
+    recooks every frame. Static, like the shader node's check."""
     return "time" in names or "frame" in names
+
+
+def _uses_arrays(names):
+    """Whether a script names what needs numpy: numpy itself (perhaps imported inside `cook`),
+    or the pictures and meshes of `cx`."""
+    return any(n.split(".")[0] in ("numpy", "picture", "pictures", "mesh") for n in names)
 
 
 def _param(name, spec):
@@ -425,6 +475,8 @@ def _load(req):
     if generation < _generations.get(key, -1):
         return {"ok": False, "error": "superseded by a newer version"}
     _generations[key] = generation
+    global _numpy_failed
+    _numpy_failed = None
     folder = req.get("folder")
     if folder and folder not in sys.path:
         sys.path.insert(0, folder)
@@ -441,6 +493,9 @@ def _load(req):
             if not isinstance(spec, dict):
                 raise ValueError("PARAMS must be a dict")
             params = [_param(n, s) for n, s in spec.items()]
+            names = _names(code)
+            if _uses_arrays(names):
+                _import_numpy()
         except Timeout:
             return {"ok": False, "timeout": True, "error": "loading took too long", "printed": cap.text()}
         except BaseException as e:
@@ -450,7 +505,7 @@ def _load(req):
     for old in [g for g in versions if g != running]:
         del versions[old]
     versions[generation] = (module, cook, label)
-    return {"ok": True, "params": params, "uses_time": _uses_time(code), "printed": cap.text()}
+    return {"ok": True, "params": params, "uses_time": _uses_time(names), "printed": cap.text()}
 
 
 def _call(req, blob, parts):
@@ -477,6 +532,9 @@ def _call(req, blob, parts):
         except _Resend:
             del parts[:]
             return {"ok": False, "resend": True, "error": "an input picture is missing", "printed": cap.text()}
+        except _NumpyNeeded:
+            del parts[:]
+            return {"ok": False, "numpy": True, "error": "numpy is not imported yet", "printed": cap.text()}
         except BaseException as e:
             del parts[:]
             return {"ok": False, "error": _describe(e, label), "printed": cap.text()}
@@ -510,6 +568,9 @@ def handle(text, blob=None):
             reply = _call(req, blob, parts)
         elif op == "load":
             reply = _load(req)
+        elif op == "numpy":
+            _import_numpy()
+            reply = {"ok": True}
         elif op == "ping":
             reply = {"ok": True, "modules": len(_modules)}
         else:

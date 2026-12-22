@@ -89,6 +89,11 @@ Images and meshes use NumPy arrays. Run `script.info` to identify the interprete
 penumbra uses, then install NumPy with that interpreter using `python -m pip install numpy`.
 If NumPy is missing, scripts that use arrays display an error. Other scripts still run.
 
+Importing NumPy can take longer than a call may run, so penumbra imports it when the
+script loads. It does so if the script mentions `numpy`, `cx.picture`, `cx.pictures` or
+`cx.mesh`. If you connect an image to any other script, penumbra imports NumPy then and
+calls the script once that is done.
+
 **Outputs.** Assign an array to `cx.picture` for the `picture` output or a dictionary
 to `cx.mesh` for the `mesh` output. Each output retains its last result until you
 replace it, so you can update them less often than once per frame. If nothing reads an
@@ -188,6 +193,10 @@ line, so a global it was changing may be half updated. The results of the interr
 call are lost. Code in `finally` and `with` blocks still runs. If your script changes
 several globals that belong together, compute the new values first and assign them at
 the end.
+
+Import modules at the top of the script. Loading may take up to 10 seconds, but an import
+inside `cook` counts towards `timeout`. Some modules stay unusable until penumbra
+restarts if their import is interrupted.
 
 Scripts run without a sandbox and have full access to Python. A call to `os._exit`
 or a crash in a C extension can terminate penumbra. All scripts share one Python

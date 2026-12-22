@@ -3212,6 +3212,7 @@ def cook(cx):
 </code></pre>
 <h3 id="scripts-pictures-and-meshes">Pictures and meshes</h3>
 <p>Images and meshes use NumPy arrays. Run <a class="ref" href="#script.info"><code>script.info</code></a> to identify the interpreter penumbra uses, then install NumPy with that interpreter using <code>python -m pip install numpy</code>. If NumPy is missing, scripts that use arrays display an error. Other scripts still run.</p>
+<p>Importing NumPy can take longer than a call may run, so penumbra imports it when the script loads. It does so if the script mentions <code>numpy</code>, <code>cx.picture</code>, <code>cx.pictures</code> or <code>cx.mesh</code>. If you connect an image to any other script, penumbra imports NumPy then and calls the script once that is done.</p>
 <p><strong>Outputs.</strong> Assign an array to <code>cx.picture</code> for the <code>picture</code> output or a dictionary to <code>cx.mesh</code> for the <code>mesh</code> output. Each output retains its last result until you replace it, so you can update them less often than once per frame. If nothing reads an output, penumbra skips validation and conversion for that output. The script still runs.</p>
 <table>
 <thead><tr><th></th><th></th></tr></thead>
@@ -3274,8 +3275,9 @@ def cook(cx):
 </tbody>
 </table>
 <p>A call that ends in time starts the count again. The pauses return to 1 s once the script has run for 100 s without a timeout. A script that hangs now and then therefore never stops for good, but it also gets the longer pauses.</p>
-<p>The pauses are longer when a call blocks Python for longer: at least 10 times as long as the call for the first pause, and at least 100 times as long for the next ones. With <code>timeout</code> at 1 s they start at 10 s and 100 s.</p>
+<p>The pauses are longer when a call blocks Python for longer: at least 10 times as long as the call for the first pause, and at least 100 times as long for the next ones. With <code>timeout</code> at 1 s, the first two pauses are 10 s and 100 s. If penumbra can't interrupt the call, the pause starts once the call has returned.</p>
 <p>Module globals keep their values when a call is interrupted. The call can end at any line, so a global it was changing may be half updated. The results of the interrupted call are lost. Code in <code>finally</code> and <code>with</code> blocks still runs. If your script changes several globals that belong together, compute the new values first and assign them at the end.</p>
+<p>Import modules at the top of the script. Loading may take up to 10 seconds, but an import inside <code>cook</code> counts towards <code>timeout</code>. Some modules stay unusable until penumbra restarts if their import is interrupted.</p>
 <p>Scripts run without a sandbox and have full access to Python. A call to <code>os._exit</code> or a crash in a C extension can terminate penumbra. All scripts share one Python thread. If a script blocks in C code or <code>time.sleep</code>, penumbra can't interrupt it. Other scripts must wait for the call to return.</p>
 <p>Each call adds a few hundredths of a millisecond to the script's own running time. A 512 by 512 image or a mesh with 10,000 vertices adds about 2 milliseconds per call.</p>
 </div></details>

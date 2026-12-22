@@ -254,6 +254,8 @@ pub(crate) struct Reply {
     /// A call named an input picture by generation that the bootstrap does not hold: send it
     /// again with its bytes.
     pub resend: bool,
+    /// A call needs numpy, which is installed and not imported yet.
+    pub numpy: bool,
     pub printed: String,
     // load
     params: Vec<ParamJson>,
