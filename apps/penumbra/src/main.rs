@@ -192,6 +192,8 @@ fn run() -> Result<(), String> {
         Err(e) => log::warn!("a Python chosen for script nodes is not kept across restarts: {e}"),
     }
     let engine = Engine::start(session).map_err(|e| e.to_string())?;
+    let instance: host::InstanceSlot = Arc::new(Mutex::new(None));
+    close_with_console(&engine, &instance);
     engine.set_shipped_library(penumbra_engine::components::shipped_source());
     if args.fresh {
         // Before the GPU arrives, so the start restore leaves the state out.
@@ -260,11 +262,37 @@ fn run() -> Result<(), String> {
         // The same device serves the cook thread (textures up to 16384 pixels).
         setup.device_descriptor = Arc::new(penumbra_gpu::device_descriptor);
     }
-    let result = run_window(&engine, options, control, requests, bridge, args.failed_starts);
+    let result = run_window(&engine, instance, options, control, requests, bridge, args.failed_starts);
     // Normally done in `on_exit` already; repeated here for a window that failed to open.
     engine.shutdown();
     result
 }
+
+/// Ends the app properly when its console window is closed, also in show mode: Windows leaves
+/// about 5 seconds, enough to finish the recordings and write what is unsaved.
+fn close_with_console(engine: &Arc<Engine>, instance: &host::InstanceSlot) {
+    let (engine, instance) = (Arc::downgrade(engine), Arc::downgrade(instance));
+    let watched = penumbra_system::console::on_close(move || {
+        let Some(engine) = engine.upgrade() else { return };
+        log::warn!("the console window was closed: closing penumbra");
+        engine.shutdown_hurried();
+        let ctx = instance.upgrade().and_then(|slot| lock(&slot).as_ref().map(|(_, ctx)| ctx.clone()));
+        if let Some(ctx) = ctx {
+            // The editor window does the rest (its layout, the outputs), and the process ends with
+            // it. Windows ends it anyway if that takes too long.
+            ctx.send_viewport_cmd_to(egui::ViewportId::ROOT, egui::ViewportCommand::Close);
+            log_out::flush();
+            std::thread::sleep(CONSOLE_CLOSE);
+        }
+        log_out::flush();
+    });
+    if let Err(e) = watched {
+        log::warn!("closing the console window will end penumbra without finishing recordings: {e}");
+    }
+}
+
+/// Longer than Windows waits for a program whose console was closed.
+const CONSOLE_CLOSE: std::time::Duration = std::time::Duration::from_secs(10);
 
 /// How long a process started again by show mode waits for the crashed one to end.
 const AFTER_CRASH_WAIT: std::time::Duration = std::time::Duration::from_secs(20);
@@ -326,6 +354,7 @@ fn app_icon() -> Option<Arc<egui::IconData>> {
 /// ours, not eframe's, so the output windows' events stay with us (see `host`).
 fn run_window(
     engine: &Arc<Engine>,
+    instance: host::InstanceSlot,
     options: eframe::NativeOptions,
     control: Result<u16, String>,
     requests: std::sync::mpsc::Receiver<penumbra_ui::UiRequest>,
@@ -335,7 +364,6 @@ fn run_window(
     let event_loop = winit::event_loop::EventLoop::<eframe::UserEvent>::with_user_event()
         .build()
         .map_err(|e| format!("cannot start the event loop: {e}"))?;
-    let instance: host::InstanceSlot = Arc::new(Mutex::new(None));
     let slot = Arc::clone(&instance);
     let app_engine = Arc::clone(engine);
     let eframe_app = eframe::create_native(

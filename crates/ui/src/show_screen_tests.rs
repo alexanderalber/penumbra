@@ -137,6 +137,9 @@ fn the_editor_window_stays_open_in_show_mode() {
     engine.set_show(false).unwrap();
     harness.step();
     assert!(!close(&mut harness), "closes as usual out of show mode");
+    engine.set_show(true).unwrap();
+    engine.shutdown_hurried();
+    assert!(!close(&mut harness), "closes in show mode once the app is shutting down");
     drop(harness);
     engine.shutdown();
 }

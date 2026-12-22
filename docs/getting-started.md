@@ -317,6 +317,9 @@ Alt+Tab. It then stays in front of that projector until you minimise it or the c
 displays change. If the editor was on a projector's display when you turned show mode on,
 that projector stays closed.
 
+**The console window.** On Windows, closing the console window that penumbra was started with
+quits penumbra, also in show mode. Minimise it instead.
+
 **Crash recovery.** If the GPU device is lost or the editor fails (exit code 3), penumbra
 restarts immediately without prompting. The clock advances as if the show had continued.
 It opens the project the show was running and restores its node state, whatever

@@ -76,6 +76,40 @@ fn commands_start_and_stop_a_recording() {
     assert_eq!(d.info().frames as u64, s.frames + s.skipped + s.dropped, "{s:?}");
 }
 
+/// Windows ends an app a few seconds after its console window was closed. A cook thread busy for
+/// longer than that must not keep the recordings from finishing their files.
+#[test]
+fn a_hurried_shutdown_finishes_recordings_first() {
+    let Some(f) = with_gpu("video_out_hurried") else { return };
+    f.call("node.create", json!({"path": "/n", "kind": "tex.noise", "params": {"width": 64, "height": 32}}));
+    f.call("node.create", json!({"path": "/rec", "kind": "out.video", "params": {"codec": "prores_422"}}));
+    f.call("node.connect", json!({"from": "/n", "to": "/rec"}));
+    eventually("the node to cook", || f.engine.record().all().len() == 1);
+    f.call("video_out.start", json!({"path": "/rec"}));
+    eventually("frames", || {
+        f.call("video_out.status", json!({"path": "/rec"}))["frames"].as_u64() >= Some(5)
+    });
+    let (release, held) = std::sync::mpsc::channel::<()>();
+    f.engine.post_cook(move |_| {
+        held.recv_timeout(Duration::from_secs(60)).ok();
+    });
+    let engine = f.engine.clone();
+    let closing = std::thread::spawn(move || engine.shutdown_hurried());
+    eventually("the file finished", || f.engine.record().all()[0].1.done);
+    assert!(!closing.is_finished(), "the cook thread is still busy");
+    // A second shutdown, the window's, waits for the first.
+    let engine = f.engine.clone();
+    let second = std::thread::spawn(move || engine.shutdown());
+    std::thread::sleep(Duration::from_millis(100));
+    assert!(!second.is_finished());
+    release.send(()).unwrap();
+    closing.join().unwrap();
+    second.join().unwrap();
+    let s = f.engine.record().all()[0].1.clone();
+    assert!(s.error.is_none(), "{s:?}");
+    penumbra_video::open(std::path::Path::new(&s.file), &penumbra_video::Limits::default()).unwrap();
+}
+
 /// A clip of `n` flat frames getting lighter, 64 x 48 ProRes 422 at 20 frames per second.
 fn steps_clip(dir: &std::path::Path, n: u32) -> std::path::PathBuf {
     use penumbra_record::{Codec, Fps, H264Preset, Settings, Sink};
