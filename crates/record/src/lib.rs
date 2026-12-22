@@ -11,6 +11,7 @@
 //!   pictures the CPU encoder cannot.
 //! - [`wav`]: sound alone, recorded to a WAV file (24-bit PCM or 32-bit float) on a thread of
 //!   its own, placed by show time as the sound beside a picture is.
+//! - [`disk`]: the free space under a recording, watched so that the file can still be finished.
 //! - [`hub`]: the recordings of a process: their status, and finishing every file when the app
 //!   closes.
 //! - [`looping`]: a movie made from a recording that a player can repeat without a visible
@@ -22,6 +23,7 @@
 //! lives in `penumbra-ops`, the commands in `penumbra-engine`.
 
 pub mod audio;
+pub mod disk;
 pub mod hub;
 pub mod looping;
 pub mod nvenc;
@@ -33,6 +35,8 @@ mod wav_tests;
 
 #[cfg(test)]
 mod audio_tests;
+#[cfg(test)]
+mod disk_tests;
 #[cfg(test)]
 mod tests;
 

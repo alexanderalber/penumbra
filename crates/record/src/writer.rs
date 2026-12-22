@@ -11,9 +11,12 @@
 //! where each block goes and in which codec.
 //!
 //! Dropping the [`Recording`] stops it: the thread encodes what is queued, then finishes the
-//! file (writes its index, `moov`) and ends. A failure (the disk full, the folder not
-//! writable, the encoder failing) ends the recording early; the file is still finished as far
-//! as it got, where that is possible, and the error stays in the [`Status`].
+//! file (writes its index, `moov`) and ends. A failure (the folder not writable, the encoder
+//! failing) ends the recording early; the file is still finished as far as it got, where that is
+//! possible, and the error stays in the [`Status`].
+//!
+//! A disk that is nearly full ends it early as well, while there is still room for the queued
+//! frames and the index ([`crate::disk`]).
 
 use std::fs::File;
 use std::io::BufWriter;
@@ -31,6 +34,7 @@ use filmcraft_isobmff as iso;
 use penumbra_core::lock;
 
 use crate::audio::{AudioBlock, AudioCodec, AudioStatus};
+use crate::disk::{self, DiskFile, Disks, Load, Os, Volume, Watch};
 use crate::hub::Status;
 use crate::looping::{Job, Jobs, Spec};
 use crate::nvenc::{self, Nvenc};
@@ -41,6 +45,12 @@ use crate::{Codec, Fps, Frame, H264Encoder, H264Preset, Layout, Planes};
 pub const PLANES_TIMEOUT: Duration = Duration::from_secs(5);
 /// Write buffer in front of the file.
 const WRITE_BUFFER: usize = 8 << 20;
+/// Most frames an encoder holds back before it hands out their packets.
+const ENCODER_FRAMES: u64 = 32;
+/// Most the index of a movie file takes: a fixed part, and for every picture its size, time,
+/// keyframe mark and place, with the place of the sound written after it.
+const INDEX_BYTES: u64 = 64 << 10;
+const INDEX_BYTES_PER_FRAME: u64 = 64;
 /// How often a waiting thread looks at the stop flag.
 const NAP: Duration = Duration::from_millis(100);
 /// Most sound waiting for the recording thread, seconds; more is dropped and counted.
@@ -273,6 +283,7 @@ pub(crate) fn start(
     s: Settings,
     planes_timeout: Duration,
     loops: Jobs,
+    disks: Disks,
 ) -> Result<(Recording, Arc<Shared>, JoinHandle<()>), String> {
     let layout = s.layout();
     layout.check()?;
@@ -297,7 +308,7 @@ pub(crate) fn start(
     let thread_shared = shared.clone();
     let handle = std::thread::Builder::new()
         .name("record".into())
-        .spawn(move || run(&s, &rx, &audio_rx, &thread_shared, planes_timeout, &loops))
+        .spawn(move || run(&s, &rx, &audio_rx, &thread_shared, planes_timeout, &loops, &disks))
         .map_err(|e| format!("cannot start the recording thread: {e}"))?;
     let recording = Recording { tx: Some(tx), audio: Some(audio_tx), shared: shared.clone(), layout, fps };
     Ok((recording, shared, handle))
@@ -310,8 +321,9 @@ fn run(
     shared: &Shared,
     planes_timeout: Duration,
     loops: &Jobs,
+    disks: &Disks,
 ) {
-    let outcome = catch_unwind(AssertUnwindSafe(|| record(s, rx, audio, shared, planes_timeout)));
+    let outcome = catch_unwind(AssertUnwindSafe(|| record(s, rx, audio, shared, planes_timeout, disks)));
     let error = match outcome {
         Ok(Ok(())) => None,
         Ok(Err(e)) => Some(e),
@@ -376,8 +388,14 @@ fn record(
     audio: &Receiver<AudioBlock>,
     shared: &Shared,
     planes_timeout: Duration,
+    disks: &Disks,
 ) -> Result<(), String> {
-    let mut sink = Sink::create(s, |path| {
+    // Before the file is created: a disk that is full gets no more files.
+    let folder = s.path.parent().unwrap_or(Path::new(""));
+    let mut watch = disks
+        .watch(folder, Load { written: 0, hold: 2 * WRITE_BUFFER as u64 + INDEX_BYTES })
+        .inspect_err(|_| shared.update(|st| st.disk_full = true))?;
+    let mut sink = Sink::create_on(s, disks.volume.clone(), |path| {
         shared.update(|st| {
             st.file = path.display().to_string();
             st.opened = true;
@@ -390,9 +408,29 @@ fn record(
     });
     // A panic while frames go in (the muxer, a readback, the sound track) still finishes the
     // file with what was written: without its index a movie file plays nowhere.
-    let failure =
-        catch_unwind(AssertUnwindSafe(|| take_frames(s, rx, audio, shared, planes_timeout, &mut sink)))
-            .unwrap_or_else(|_| Some("the recording failed unexpectedly".to_string()));
+    let end = catch_unwind(AssertUnwindSafe(|| {
+        let mut taker = Taker { s, shared, planes_timeout, last_index: -1, busy: None };
+        let end = taker.run(rx, audio, &mut sink, &mut watch);
+        shared.update(|st| {
+            st.recording = false;
+            st.finishing = true;
+        });
+        if let End::DiskFull(_) = &end {
+            // Room is kept for what is queued. No more comes: the recording says it has ended.
+            while let Ok(frame) = rx.try_recv() {
+                if let Err(e) = taker.take(frame, &mut sink) {
+                    return End::Failed(e);
+                }
+            }
+        }
+        end
+    }))
+    .unwrap_or_else(|_| End::Failed("the recording failed unexpectedly".to_string()));
+    let (failure, full) = match end {
+        End::Stopped => (None, None),
+        End::DiskFull(e) => (None, Some(e)),
+        End::Failed(e) => (Some(e), None),
+    };
     shared.update(|st| {
         st.recording = false;
         st.finishing = true;
@@ -405,6 +443,7 @@ fn record(
             std::thread::sleep(Duration::from_millis(2));
         }
     }
+    let disk_full = sink.full.clone();
     let closed = sink.close(failure, shared.due.load(Ordering::Acquire));
     let audio_status = closed.audio.clone();
     shared.update(|st| {
@@ -416,49 +455,95 @@ fn record(
         if audio_status.is_some() {
             st.audio = audio_status;
         }
+        st.disk_full = full.is_some() || disk_full.load(Ordering::Acquire);
+        st.disk_seconds = None;
     });
-    closed.result
+    match (closed.result, full) {
+        (Ok(()), Some(e)) => Err(format!("{e} (the file is finished up to there)")),
+        (result, _) => result,
+    }
 }
 
-/// Encodes the frames handed over until the recording stops; says why it stopped early.
-fn take_frames(
-    s: &Settings,
-    rx: &Receiver<Frame>,
-    audio: &Receiver<AudioBlock>,
-    shared: &Shared,
+/// Why a recording takes no more frames.
+enum End {
+    /// It was stopped.
+    Stopped,
+    /// The disk has just enough left to finish the file.
+    DiskFull(String),
+    Failed(String),
+}
+
+/// Takes frames from the queue into the file.
+struct Taker<'a> {
+    s: &'a Settings,
+    shared: &'a Shared,
     planes_timeout: Duration,
-    sink: &mut Sink,
-) -> Option<String> {
-    let mut last_index = -1i64;
-    let mut busy: Option<f64> = None;
-    loop {
-        drain_audio(sink, audio, shared);
-        let mut frame = match rx.recv_timeout(NAP) {
-            Ok(f) => f,
-            Err(RecvTimeoutError::Timeout) if !shared.stop.load(Ordering::Acquire) => continue,
-            Err(_) => break,
-        };
-        shared.queued.fetch_sub(1, Ordering::AcqRel);
-        if frame.index <= last_index {
-            continue;
+    last_index: i64,
+    /// Smoothed seconds of work per frame.
+    busy: Option<f64>,
+}
+
+impl Taker<'_> {
+    /// Encodes the frames handed over until the recording stops, or has to.
+    fn run(
+        &mut self,
+        rx: &Receiver<Frame>,
+        audio: &Receiver<AudioBlock>,
+        sink: &mut Sink,
+        watch: &mut Watch,
+    ) -> End {
+        loop {
+            drain_audio(sink, audio, self.shared);
+            if let Some(e) = self.look(sink, watch) {
+                return End::DiskFull(e);
+            }
+            let frame = match rx.recv_timeout(NAP) {
+                Ok(f) => f,
+                Err(RecvTimeoutError::Timeout) if !self.shared.stop.load(Ordering::Acquire) => continue,
+                Err(_) => return End::Stopped,
+            };
+            if let Err(e) = self.take(frame, sink) {
+                return End::Failed(e);
+            }
         }
-        last_index = frame.index;
-        let took = match sink.encode(frame.index, frame.planes.as_mut(), planes_timeout) {
-            Ok(t) => t,
-            Err(e) => return Some(e),
-        };
+    }
+
+    /// Looks at the disk when it is time to; says when the recording has to stop for it.
+    fn look(&self, sink: &Sink, watch: &mut Watch) -> Option<String> {
+        let now = Instant::now();
+        if !watch.due(now) {
+            return None;
+        }
+        let load = sink.load(self.s.queue, self.shared.audio_queued.load(Ordering::Acquire));
+        let space = watch.look(load, now);
+        self.shared.update(|st| {
+            st.disk_free = space.map(|s| s.free);
+            st.disk_seconds = space.and_then(|s| s.low);
+        });
+        space.filter(|s| s.full).map(disk::stopped)
+    }
+
+    /// Encodes one frame.
+    fn take(&mut self, mut frame: Frame, sink: &mut Sink) -> Result<(), String> {
+        self.shared.queued.fetch_sub(1, Ordering::AcqRel);
+        if frame.index <= self.last_index {
+            return Ok(());
+        }
+        self.last_index = frame.index;
+        let took = sink.encode(frame.index, frame.planes.as_mut(), self.planes_timeout)?;
         drop(frame);
-        busy = Some(busy.map_or(took, |b| 0.9 * b + 0.1 * took));
-        let seconds = (last_index + 1) as f64 / s.fps.as_f64();
+        let busy = self.busy.map_or(took, |b| 0.9 * b + 0.1 * took);
+        self.busy = Some(busy);
+        let seconds = (self.last_index + 1) as f64 / self.s.fps.as_f64();
         let (frames, bytes) = (sink.frames(), sink.bytes());
-        shared.update(|st| {
+        self.shared.update(|st| {
             st.frames = frames;
             st.bytes = bytes;
             st.seconds = seconds;
-            st.encoder_fps = busy.filter(|b| *b > 0.0).map_or(0.0, |b| 1.0 / b);
+            st.encoder_fps = if busy > 0.0 { 1.0 / busy } else { 0.0 };
         });
+        Ok(())
     }
-    None
 }
 
 /// A movie file written frame after frame on the caller's thread. The recording thread uses
@@ -466,7 +551,7 @@ fn take_frames(
 /// recording). [`Sink::push`] encodes the frame before it returns; nothing is dropped.
 pub struct Sink {
     encoder: Encoder,
-    mux: iso::Mp4Writer<BufWriter<File>>,
+    mux: iso::Mp4Writer<BufWriter<DiskFile>>,
     track: usize,
     layout: Layout,
     fps: Fps,
@@ -485,6 +570,8 @@ pub struct Sink {
     /// Why H.264 runs on the CPU although the graphics card's encoder was asked for
     /// automatically.
     encoder_note: Option<String>,
+    /// A write failed because the disk is full.
+    full: Arc<AtomicBool>,
 }
 
 /// What [`Sink::close`] reports.
@@ -502,6 +589,10 @@ impl Sink {
     /// overwritten: the sink takes the first free `<stem>_<n>.<ext>` beside it. Missing folders
     /// are created. `on_file` hears the name actually created, before the encoder starts.
     pub fn create(s: &Settings, on_file: impl FnOnce(&Path)) -> Result<Sink, String> {
+        Sink::create_on(s, Arc::new(Os), on_file)
+    }
+
+    fn create_on(s: &Settings, volume: Arc<dyn Volume>, on_file: impl FnOnce(&Path)) -> Result<Sink, String> {
         check(s)?;
         let path = s.path.as_path();
         if let Some(dir) = path.parent().filter(|d| !d.as_os_str().is_empty()) {
@@ -510,13 +601,18 @@ impl Sink {
         }
         let (file, path) = penumbra_core::files::create_numbered(path)?;
         on_file(&path);
-        Sink::with_file(s, file, path)
+        Sink::on_volume(s, DiskFile::new(file, volume), path)
     }
 
     /// Writes into `file`, created empty as `path` (`s.path` is not looked at).
     pub fn with_file(s: &Settings, file: File, path: PathBuf) -> Result<Sink, String> {
+        Sink::on_volume(s, DiskFile::new(file, Arc::new(Os)), path)
+    }
+
+    fn on_volume(s: &Settings, file: DiskFile, path: PathBuf) -> Result<Sink, String> {
         check(s)?;
         let layout = s.layout();
+        let full = file.full();
         let (encoder, encoder_note) = Encoder::new(s)?;
         let mp4 = s.codec == Codec::H264
             && path
@@ -542,6 +638,7 @@ impl Sink {
             audio: None,
             audio_failed: None,
             encoder_note,
+            full,
         })
     }
 
@@ -610,6 +707,23 @@ impl Sink {
     /// Bytes of coded pictures so far.
     pub fn bytes(&self) -> u64 {
         self.written.bytes + self.held.as_ref().map_or(0, |h| h.data.len() as u64)
+    }
+
+    /// What the file has taken, and what is still to come with `queue` frames waiting at most
+    /// and `sound` samples of sound per channel waiting.
+    fn load(&self, queue: usize, sound: usize) -> Load {
+        let (samples, bytes) = self.audio.as_ref().map_or((0, 0), |t| {
+            // AAC at its fixed rate takes under a byte per sample of both channels.
+            let per = if t.status.codec == AudioCodec::Pcm24.name() { 6 } else { 1 };
+            (t.status.samples, t.status.samples * per)
+        });
+        // An AAC sample holds 1024 samples of sound, and the index has its size.
+        let index = INDEX_BYTES + INDEX_BYTES_PER_FRAME * (self.frames() + 1) + samples / 1024 * 8;
+        let frames = (queue as u64 + ENCODER_FRAMES) * self.written.largest;
+        Load {
+            written: self.bytes() + bytes,
+            hold: 2 * WRITE_BUFFER as u64 + index + frames + sound as u64 * 6,
+        }
     }
 
     /// Encodes frame `index`, waiting up to `timeout` for its planes; says how long the work
@@ -710,13 +824,15 @@ impl Planes for Slice<'_> {
 struct Written {
     frames: u64,
     bytes: u64,
+    /// Bytes of the largest packet.
+    largest: u64,
 }
 
 impl Written {
     /// Writes the held packet and each of `packets` but the last, which is held instead.
     fn pass(
         &mut self,
-        mux: &mut iso::Mp4Writer<BufWriter<File>>,
+        mux: &mut iso::Mp4Writer<BufWriter<DiskFile>>,
         track: usize,
         fps: Fps,
         held: &mut Option<Packet>,
@@ -734,7 +850,7 @@ impl Written {
     /// Writes `p`, lasting until frame `next`.
     fn put(
         &mut self,
-        mux: &mut iso::Mp4Writer<BufWriter<File>>,
+        mux: &mut iso::Mp4Writer<BufWriter<DiskFile>>,
         track: usize,
         fps: Fps,
         p: Packet,
@@ -746,6 +862,7 @@ impl Written {
         mux.write_sample(track, sample).map_err(write_error)?;
         self.frames += 1;
         self.bytes += p.data.len() as u64;
+        self.largest = self.largest.max(p.data.len() as u64);
         Ok(())
     }
 }

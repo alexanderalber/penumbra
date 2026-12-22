@@ -145,6 +145,9 @@ crash loses at most the last second. A WAV file holds at most 4 GB, about 4 hour
 48 kHz in `pcm24`. A recording that reaches it is finished there. `audio_file_out.status` shows
 the file, its length and what was dropped or left out.
 
+When the disk fills up, the recording stops by itself at about 270 MB free, and its file stays
+whole. The node warns before that, as `out.video` does (see [Recording](recording.md#recording)).
+
 ## Playing sound files
 
 `audio.file` plays a recorded sound: music, an atmosphere, a sample. Wire its `out` into an
