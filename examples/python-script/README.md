@@ -12,7 +12,8 @@ fading trail behind it (see the feedback example), which traces the arcs the scr
 
 Try:
 
-- `gravity` and `bounce` in `/physics`' params (declared by the script's `PARAMS`).
+- `gravity` and `bounce` in `/physics`' params (declared by the script's `PARAMS`). With `bounce`
+  0 the ball lands and rolls along the floor.
 - `opacity` in `/fade` closer to 1 for a longer trail.
 - Edit `bounce.py` in any editor and save: the node reloads it.
 
