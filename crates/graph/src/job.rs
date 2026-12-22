@@ -261,9 +261,15 @@ impl<T> AsyncSlot<T> {
         self.job.is_some()
     }
 
+    /// The state of what the node shows. A job that finished after the last [`AsyncSlot::poll`]
+    /// is not in it yet and still counts as running: who waits for the job to end (a snapshot
+    /// right after an edit) would otherwise read the result before it.
     pub fn status(&self) -> JobStatus {
         match (&self.job, &self.error, &self.latest) {
-            (Some(job), _, _) => job.status(),
+            (Some(job), _, _) => match job.status() {
+                JobStatus::Done | JobStatus::Failed { .. } => JobStatus::Running { progress: None },
+                s => s,
+            },
             (None, Some(e), _) => JobStatus::Failed { error: e.clone() },
             (None, None, Some(_)) => JobStatus::Done,
             (None, None, None) => JobStatus::Idle,
@@ -296,6 +302,25 @@ mod tests {
         rx.recv_timeout(Duration::from_secs(10)).unwrap();
         assert_eq!(job.status(), JobStatus::Done);
         assert!(job.take().is_none());
+    }
+
+    #[test]
+    fn a_result_not_yet_taken_counts_as_running() {
+        let pool = JobPool::new(1).unwrap();
+        for result in [Ok(1), Err("no file".to_string())] {
+            let (tx, rx) = mpsc::channel();
+            let mut slot = AsyncSlot::new();
+            let r = result.clone();
+            slot.start(pool.spawn(move |_| r, Some(Box::new(move || tx.send(()).unwrap()))));
+            rx.recv_timeout(Duration::from_secs(10)).unwrap();
+            assert_eq!(slot.status(), JobStatus::Running { progress: None }, "{result:?}");
+            slot.poll();
+            let taken = match result {
+                Ok(_) => JobStatus::Done,
+                Err(error) => JobStatus::Failed { error },
+            };
+            assert_eq!(slot.status(), taken);
+        }
     }
 
     #[test]
