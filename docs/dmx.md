@@ -110,7 +110,8 @@ or `byte` for 0 to 255. The node updates as packets arrive.
   sources disappear, the node retains the last values and displays a warning.
 - **Network settings.** Under *more*, set `interface` to the IP address of a specific
   network adapter. Leave it empty to listen on all adapters. In that case, sACN joins
-  multicast groups on the system's default adapter. Use `port` to override the default
+  multicast groups on the system's default adapter. If joining fails because the network is
+  not up yet, the node warns and tries again every second. Use `port` to override the default
   (6454 for Art-Net, 5568 for sACN).
 
 Only one program can listen on a port. When another one (a lighting visualizer, a second
