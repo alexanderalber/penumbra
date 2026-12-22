@@ -4,7 +4,9 @@
 //!
 //! - the project is locked ([`penumbra_project::Session::set_locked`]): every edit, undo and
 //!   redo is refused, from the editor and the control channel alike, and `project.ron` is
-//!   neither written nor reloaded when it changes on disk;
+//!   neither written nor reloaded when it changes on disk. Only a file that did not load at the
+//!   start (held by another program, damaged, missing) is read until it does
+//!   ([`penumbra_project::Session::unloaded`]);
 //! - commands that would write into the project folder or change the project are refused
 //!   ([`refuses`]): saving, switching projects, palettes, components, scans, OSC learn;
 //! - the show itself runs on: OSC and DMX values, the control channel's other commands, and the
@@ -198,7 +200,7 @@ pub fn register(registry: &mut Registry, engine: &Arc<Engine>) {
     add("show.unlock", "Show mode off: editing, saving and reloading as usual", show_unlock);
     add(
         "show.status",
-        "Whether show mode is on, since when, the project it locks, restarts after crashes in the last 10 minutes, \
+        "Whether show mode is on, since when, the project it locks, why its file did not load (`file_error`, usually null), restarts after crashes in the last 10 minutes, \
          and the controls on the show screen (chan.button, chan.slider and chan.dropdown with `show` on) with their values",
         show_status,
     );
@@ -226,6 +228,7 @@ fn show_status(e: &Engine, p: &Json) -> CmdResult<Json> {
     Ok(json!({
         "on": e.show_on(),
         "project": e.session().dir().display().to_string(),
+        "file_error": e.session().status(std::time::Instant::now()).file_error,
         "seconds_since_switched": if file.is_some() { json!(since) } else { Json::Null },
         "restarts_recent": restarts,
         "restarts_left": MAX_RESTARTS.saturating_sub(restarts),

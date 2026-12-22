@@ -204,6 +204,10 @@ impl Keeper {
     /// without.
     pub fn tick(&self, session: &Session) {
         let Some(file) = self.file() else { return };
+        if session.unloaded() {
+            // The document is not the project's yet: the kept values wait for it.
+            return;
+        }
         let mut state = lock(&self.state);
         if !session.locked() {
             state.written = None;

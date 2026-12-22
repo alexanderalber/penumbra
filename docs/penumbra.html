@@ -295,6 +295,7 @@ details.target { outline: 2px solid var(--accent); }
 <li><a class="ref" href="#chan.sequence"><code>chan.sequence</code></a> resumes at the current cue. <a class="ref" href="#audio.file"><code>audio.file</code></a> resumes within a second of its previous position. A cue list linked to the music (<a class="ref" href="#beats.cues"><code>beats.cues</code></a>) follows the corresponding section of the track.
 </li>
 </ul>
+<p>If <code>project.ron</code> is damaged, missing or held by another program (a backup, a virus scanner) when penumbra starts, the show stays empty. penumbra keeps trying to read the file, also in show mode. The project appears with its kept values as soon as the file loads. Until then, the editor and <code>file_error</code> in <a class="ref" href="#show.status"><code>show.status</code></a> say what is wrong, and penumbra leaves the file as it is.</p>
 <p><strong>Between runs.</strong> To preserve a particular version for a performance, copy the project folder or tag it in version control before enabling show mode. Show mode persists across restarts in <code>%LOCALAPPDATA%\penumbra\show-mode.json</code>. The adjacent <code>show-values.json</code> stores control values, parameters set by address and cue positions until you unlock.</p>
 <p>penumbra restores these values even after a normal shutdown. It ignores them if the project changed or someone edited <code>project.ron</code>. It also skips values that no longer fit their parameters and parameters that are now bound or locked.</p>
 </div></details>
@@ -10556,9 +10557,9 @@ node.bind {param: &quot;/sim.reset&quot;, from: &quot;/keys&quot;, channel: &quo
 <p>Show mode on: the project is locked against edits and moves, not written and not reloaded from disk; OSC, DMX and the control channel stay live, and so do the values of the show screen's controls (no history entry, kept across restarts, saved at unlock); after a crash (exit code 3) the app starts again with the clock running. Kept across restarts</p>
 <p class="mentions">Mentioned in: <a href="#control-taking-turns">Control › Taking turns</a></p>
 </div></details>
-<details class="entry command" id="show.status"><summary><code class="name">show.status</code><span class="sum">Whether show mode is on, since when, the project it locks, restarts after crashes in the last 10 minutes, and the controls on the show screen (chan.button, chan.slider and chan.dropdown with <code>show</code> on) with their values</span></summary>
+<details class="entry command" id="show.status"><summary><code class="name">show.status</code><span class="sum">Whether show mode is on, since when, the project it locks, why its file did not load (<code>file_error</code>, usually null), restarts after crashes in the last 10 minutes, and the controls on the show screen (chan.button, chan.slider and chan.dropdown with <code>show</code> on) with their values</span></summary>
 <div class="body">
-<p>Whether show mode is on, since when, the project it locks, restarts after crashes in the last 10 minutes, and the controls on the show screen (chan.button, chan.slider and chan.dropdown with <code>show</code> on) with their values</p>
+<p>Whether show mode is on, since when, the project it locks, why its file did not load (<code>file_error</code>, usually null), restarts after crashes in the last 10 minutes, and the controls on the show screen (chan.button, chan.slider and chan.dropdown with <code>show</code> on) with their values</p>
 <p class="mentions">Mentioned in: <a href="#getting-started-show-mode">Getting started › Show mode</a></p>
 </div></details>
 <details class="entry command" id="show.unlock"><summary><code class="name">show.unlock</code><span class="sum">Show mode off: editing, saving and reloading as usual</span></summary>

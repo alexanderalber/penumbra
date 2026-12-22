@@ -949,7 +949,7 @@ impl Engine {
     }
 
     /// Starts the cook, project and osc threads for `session`.
-    fn launch(&self, session: &Arc<Session>, pass_base: u64) -> Result<(), Error> {
+    fn launch(self: &Arc<Self>, session: &Arc<Session>, pass_base: u64) -> Result<(), Error> {
         let state = self.cook_state(session, pass_base);
         let period = state.clock.rate().period();
         let spawn_error = |e: std::io::Error| Error::new(format!("cannot start a thread: {e}"));
@@ -975,11 +975,19 @@ impl Engine {
         let project_session = session.clone();
         let show_values = self.show_values.clone();
         let places_tx = lock(&self.cook).clone();
+        let engine = Arc::downgrade(self);
+        let mut unloaded = session.unloaded();
         let project = std::thread::Builder::new()
             .name("project".into())
             .spawn(move || {
                 while let Err(RecvTimeoutError::Timeout) = stop_rx.recv_timeout(POLL_INTERVAL) {
                     project_session.poll(Instant::now());
+                    if unloaded && !project_session.unloaded() {
+                        unloaded = false;
+                        if let Some(engine) = engine.upgrade() {
+                            engine.loaded_late(&project_session);
+                        }
+                    }
                     if project_session.locked() {
                         // The cue lists' places for the next tick, collected between two frames
                         // without waiting for them.
@@ -1254,24 +1262,48 @@ impl Engine {
             let session = self.session();
             session.set_locked(true);
             // Before the keeper knows its file, so it cannot write the file's values over the
-            // kept ones first.
-            if let Some(values) = values.as_deref().filter(|v| v.exists()) {
-                match crate::show_values::restore(values, &session) {
-                    Ok(r) => {
-                        log::info!(
-                            "show mode: as before the restart, {} values of the show screen, {} params set                              by address and {} places in the show",
-                            r.values,
-                            r.live,
-                            r.places.len()
-                        );
-                        self.restore_places(r.places);
-                    }
-                    Err(e) => log::warn!("show mode: the show's kept values and cues are not used: {e}"),
-                }
+            // kept ones first. A project that has not loaded yet gets them once it does.
+            if let Some(values) = values.as_deref()
+                && !session.unloaded()
+            {
+                self.restore_show_values(values, &session);
             }
         }
         self.show_values.set_file(values);
         on
+    }
+
+    /// Sets what a show had changed before a restart again in the locked `session`, from the
+    /// file `values` if there is one ([`crate::show_values`]).
+    fn restore_show_values(&self, values: &std::path::Path, session: &Session) {
+        if !values.exists() {
+            return;
+        }
+        match crate::show_values::restore(values, session) {
+            Ok(r) => {
+                log::info!(
+                    "show mode: as before the restart, {} values of the show screen, {} params set by address \
+                     and {} places in the show",
+                    r.values,
+                    r.live,
+                    r.places.len()
+                );
+                self.restore_places(r.places);
+            }
+            Err(e) => log::warn!("show mode: the show's kept values and cues are not used: {e}"),
+        }
+    }
+
+    /// The project file of `session` loads at last ([`Session::unloaded`]): what a start gives
+    /// a project comes now, the values a show had set before a restart.
+    fn loaded_late(&self, session: &Session) {
+        // From the show file, which is known before the project is locked: a load right after
+        // that is not missed.
+        if session.locked()
+            && let Some(show) = self.show_file()
+        {
+            self.restore_show_values(&show.with_file_name(crate::show_values::FILE), session);
+        }
     }
 
     /// Gives nodes back their places in the show from before a restart, on the cook thread
