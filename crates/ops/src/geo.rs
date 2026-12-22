@@ -696,8 +696,8 @@ struct Transform;
 
 impl Operator for Transform {
     fn cook(&mut self, cx: &CookContext<'_>) -> Result<Cooked, CookError> {
-        gpu(cx)?;
         let Some(input) = cx.input_as::<Geo>(0) else { return Err(waiting(cx)) };
+        gpu(cx)?;
         let u = cx.float("uniform")?;
         let scale = vec3(cx, "scale")?.map(|s| s * u);
         let m = ordered(cx.text("order")?, vec3(cx, "translate")?, vec3(cx, "rotate")?, scale);

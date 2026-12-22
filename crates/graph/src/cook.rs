@@ -1039,12 +1039,12 @@ impl Cooker {
     }
 
     /// Makes `value` available to every operator through [`CookContext::resource`], replacing
-    /// an earlier value of the same type. Nodes that failed are tried again, since the failure
-    /// may have been the missing resource (a `tex` node cooked for a projector before the GPU
-    /// arrived).
+    /// an earlier value of the same type. Nodes that failed or have no result yet are tried
+    /// again, since the missing resource may be why (a `tex` node cooked for a projector before
+    /// the GPU arrived).
     pub fn provide<T: Any + Send + Sync>(&mut self, value: T) {
         self.services.resources.insert(TypeId::of::<T>(), Box::new(value));
-        for rt in self.runtimes.values_mut().filter(|rt| rt.error.is_some()) {
+        for rt in self.runtimes.values_mut().filter(|rt| rt.error.is_some() || rt.outputs.is_none()) {
             rt.notified = true;
         }
     }

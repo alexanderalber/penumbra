@@ -506,9 +506,10 @@ pub(crate) fn waiting_for(cx: &CookContext<'_>, hint: &'static str) -> CookError
     if cx.def().inputs.iter().any(Option::is_some) { CookError::Pending } else { CookError::failed(hint) }
 }
 
-/// The GPU, for nodes that need one; an error until it arrives.
+/// The GPU, for nodes that need one; pending until it arrives, since the first passes of every
+/// start cook without one.
 pub(crate) fn gpu<'a>(cx: &'a CookContext<'_>) -> Result<&'a Gpu, CookError> {
-    cx.resource::<Gpu>().ok_or_else(|| CookError::failed("no GPU yet"))
+    cx.resource::<Gpu>().ok_or(CookError::Pending)
 }
 
 /// A warm-up hook ([`penumbra_graph::WarmUp`]) that runs `f` with the GPU.

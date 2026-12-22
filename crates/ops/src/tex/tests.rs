@@ -1368,13 +1368,14 @@ fn image_file_as_data_keeps_every_channel_where_alpha_is_0() {
 }
 
 #[test]
-fn without_a_gpu_tex_nodes_fail_cleanly() {
+fn without_a_gpu_tex_nodes_wait() {
     let types = Arc::new(builtin_types().unwrap());
     let net = Arc::new(Network::new().apply(&types, &[create("/c", "tex.constant", &[])]).unwrap().network);
     let mut cooker = Cooker::new(types, Arc::new(JobPool::new(1).unwrap()));
     let id = net.resolve(&"/c".parse().unwrap()).unwrap();
     cooker.cook(&net, ShowClock::new(Rate::FPS_60, LatePolicy::Realtime).now(), &[id], &[]);
-    assert!(cooker.status(id).unwrap().error.unwrap().contains("no GPU"));
+    let status = cooker.status(id).unwrap();
+    assert!(status.error.is_none() && !status.has_output, "waiting, not failed: {:?}", status.error);
 }
 
 #[test]
@@ -1406,7 +1407,8 @@ fn files_load_once_the_gpu_arrives() {
     let mut clock = ShowClock::new(Rate::FPS_60, LatePolicy::Realtime);
     cooker.cook(&net, clock.now(), &ids, &[]);
     for id in &ids {
-        assert!(cooker.status(*id).unwrap().error.unwrap().contains("no GPU"));
+        let status = cooker.status(*id).unwrap();
+        assert!(status.error.is_none() && !status.has_output, "waiting, not failed: {:?}", status.error);
     }
     cooker.provide(gpu);
     let deadline = Instant::now() + Duration::from_secs(20);
