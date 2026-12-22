@@ -1,6 +1,7 @@
 //! The stateful part: background, detection and ids that stay with a blob.
 
 use crate::mask::{Mask, Region, components};
+use crate::shape::Rect;
 use crate::{Image, luma};
 
 /// What makes a pixel part of a blob.
@@ -72,6 +73,13 @@ pub struct Blob {
     pub height: f32,
     /// Fraction of the picture's area.
     pub area: f32,
+    /// How far the turned rectangle that stands for the blob is turned: degrees,
+    /// counter-clockwise on the picture, above -180 and up to 180. See [`crate::Moments::follow`].
+    pub angle: f32,
+    /// The sides of that rectangle: its width as a fraction of the picture's width, its height as
+    /// one of the picture's height, whatever its angle. At 0 degrees it lies as the box does.
+    pub rect_width: f32,
+    pub rect_height: f32,
     /// Mean colour of its pixels in the picture (straight linear RGB).
     pub color: [f32; 3],
     /// Seconds since it appeared.
@@ -83,6 +91,8 @@ pub struct Blob {
 
 struct Track {
     blob: Blob,
+    /// The blob's rectangle, in pixels of the frame it was last seen in.
+    rect: Rect,
     /// Seconds since it was last seen; 0 when seen in this frame.
     missing: f32,
 }
@@ -229,6 +239,9 @@ impl Tracker {
                     width: (r.max[0] + 1 - r.min[0]) as f32 / fw,
                     height: (r.max[1] + 1 - r.min[1]) as f32 / fh,
                     area: r.area as f32 / (fw * fh),
+                    angle: 0.0,
+                    rect_width: 0.0,
+                    rect_height: 0.0,
                     color: r.color_sum.map(|c| (c / n) as f32),
                     age: 0.0,
                     vx: 0.0,
@@ -262,8 +275,13 @@ impl Tracker {
         for t in &mut self.tracks {
             t.missing += dt;
         }
-        for (b, ti) in blobs.into_iter().zip(track_of) {
-            match ti.and_then(|i| self.tracks.get_mut(i)) {
+        for ((mut b, r), ti) in blobs.into_iter().zip(found).zip(track_of) {
+            let known = ti.and_then(|i| self.tracks.get_mut(i));
+            let rect = known.as_ref().map_or_else(|| r.moments.rect(), |t| r.moments.follow(&t.rect));
+            b.angle = rect.angle as f32;
+            b.rect_width = rect.width as f32 / fw;
+            b.rect_height = rect.height as f32 / fh;
+            match known {
                 Some(t) => {
                     let gap = t.missing;
                     let old = &t.blob;
@@ -273,12 +291,13 @@ impl Tracker {
                     let vx = 0.5 * (old.vx + vx);
                     let vy = 0.5 * (old.vy + vy);
                     t.blob = Blob { id: old.id, age: old.age + gap, vx, vy, ..b };
+                    t.rect = rect;
                     t.missing = 0.0;
                 }
                 None => {
                     let id = self.next_id;
                     self.next_id = self.next_id.saturating_add(1);
-                    self.tracks.push(Track { blob: Blob { id, ..b }, missing: 0.0 });
+                    self.tracks.push(Track { blob: Blob { id, ..b }, rect, missing: 0.0 });
                 }
             }
         }

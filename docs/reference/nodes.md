@@ -49,8 +49,8 @@ Inputs:
 Outputs:
 
 - `out` (tex): What the tracker sees, at the analysed size (`show`)
-- `blobs` (table): One row per blob: id, x, y, left, top, width, height, area, age, vx, vy, r, g, b
-- `chans` (chan): count, and id, x, y, area per slot (x1, y1, ...); a blob keeps its slot
+- `blobs` (table): One row per blob: id, x, y, left, top, width, height, area, age, vx, vy, r, g, b, angle, rect_width, rect_height. angle is in degrees, counter-clockwise, of the turned rectangle rect_width by rect_height that stands for the blob
+- `chans` (chan): count, and id, x, y, area, angle, rect_width, rect_height per slot (x1, y1, ...); a blob keeps its slot
 
 | param | type | default | range | meaning |
 |---|---|---|---|---|
@@ -60,13 +60,13 @@ Outputs:
 | `min_area` | float | `0.1` | 0 to 5 % (soft, held within 0 to 100 %) | Smaller blobs are ignored (of the picture's area) |
 | `max_area` | float | `50` | 1 to 100 % (soft, held within 0 to 100 %) | Larger blobs are ignored (the whole room changing is not a blob) |
 | `max_blobs` | int | `16` | 1 to 32 (soft, held within 1 to 256) | Most blobs reported; with more found, the largest are kept |
-| `show` | overlay \| mask \| difference \| background | `"overlay"` |  | What `out` shows; overlay: the picture with the blobs marked; mask: the pixels counted, white on black; difference: the difference to the background (the threshold is mid grey); background: the learned background |
+| `show` | overlay \| mask \| difference \| background | `"overlay"` |  | What `out` shows; overlay: the picture with the blobs marked: each one's box, and dimmer its turned rectangle; mask: the pixels counted, white on black; difference: the difference to the background (the threshold is mid grey); background: the learned background |
 | `size` *(more)* | int | `320` | 64 to 960 px (soft, held within 16 to 1920 px) | Width the input is analysed at; more finds smaller things and costs more |
 | `open` *(more)* | int | `1` | 0 to 6 px (soft, held within 0 to 16 px) | Removes specks and lines thinner than twice this (at the analysed size) |
 | `close` *(more)* | int | `2` | 0 to 6 px (soft, held within 0 to 16 px) | Fills holes and joins parts closer than twice this |
 | `reach` *(more)* | float | `0.15` | 0 to 0.5 (soft, held within 0 to 2) | How far a blob may jump between frames and keep its id, as a share of the width. Measured from where the blob's speed puts it |
 | `hold` *(more)* | float | `0.5` | 0 to 5 s (soft, held within 0 to 60 s) | A blob gone for less keeps its id when it comes back |
-| `slots` *(more)* | int | `4` | 0 to 8 (soft, held within 0 to 32) | Blobs in `chans`, each as id, x, y, area with the slot's number (id 0: empty) |
+| `slots` *(more)* | int | `4` | 0 to 8 (soft, held within 0 to 32) | Blobs in `chans`, each as id, x, y, area, angle, rect_width, rect_height with the slot's number (id 0: empty) |
 
 ### tex.blur
 

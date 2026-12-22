@@ -411,8 +411,8 @@ blobs (orange), one of them on its way through a stack.
   `physics.bodies` with a model of your own).
 - Params: `room_width`, `room_depth` (the metres the tracker's picture covers, 4 x 3), `center_x`,
   `center_y` (where its middle lies), `height` (of the bodies' middle above z = 0, 0.25),
-  `body_width` (0.5; 0: as wide as the blob), `body_height` (0: as tall as wide), `shape` (box or
-  sphere), `color`; `friction`, `bounce`.
+  `body_width` (0.5; 0: as large as the blob), `turned` (on: with `body_width` 0 a box takes the
+  blob's sides and angle), `body_height` (0: as tall as wide), `shape` (box or sphere), `color`; `friction`, `bounce`.
 - Steps: [A tracker's blobs as a driven
   group](../docs/nodes/physics.bodies.md#a-trackers-blobs-as-a-driven-group).
 

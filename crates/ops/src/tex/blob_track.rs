@@ -8,8 +8,8 @@
 //! the copy is there, and a frame arriving in between is skipped rather than queued.
 //!
 //! Outputs: `out`, a picture of what the tracker sees at the analysed size (`show`); `blobs`,
-//! a table with a header row and one row per blob; `chans`, `count` plus `id`, `x`, `y`,
-//! `area` per slot. A blob keeps its slot while it is tracked and a new one takes the lowest
+//! a table with a header row and one row per blob; `chans`, `count` plus [`SLOT_CHANNELS`]
+//! per slot. A blob keeps its slot while it is tracked and a new one takes the lowest
 //! free slot, so a binding to `x1` follows one person rather than whoever is first in the list.
 
 use std::collections::BTreeMap;
@@ -46,8 +46,27 @@ fn wait_for(cx: &CookContext<'_>) -> Duration {
 /// Most slots in `chans`.
 const MAX_SLOTS: i64 = 32;
 /// Columns of `blobs`.
-pub const COLUMNS: [&str; 14] =
-    ["id", "x", "y", "left", "top", "width", "height", "area", "age", "vx", "vy", "r", "g", "b"];
+pub const COLUMNS: [&str; 17] = [
+    "id",
+    "x",
+    "y",
+    "left",
+    "top",
+    "width",
+    "height",
+    "area",
+    "age",
+    "vx",
+    "vy",
+    "r",
+    "g",
+    "b",
+    "angle",
+    "rect_width",
+    "rect_height",
+];
+/// Channels of `chans` per slot, each with the slot's number.
+pub const SLOT_CHANNELS: [&str; 7] = ["id", "x", "y", "area", "angle", "rect_width", "rect_height"];
 
 fn desc() -> NodeDesc {
     NodeDesc::new(BLOB_TRACK, "Finds people, hands or spots of light in a camera picture and follows each with an id that stays: positions to drive content with")
@@ -104,7 +123,7 @@ fn desc() -> NodeDesc {
         .param(
             ParamSpec::choice("show", &["overlay", "mask", "difference", "background"])
                 .doc("What `out` shows")
-                .choice_doc("overlay", "the picture with the blobs marked")
+                .choice_doc("overlay", "the picture with the blobs marked: each one's box, and dimmer its turned rectangle")
                 .choice_doc("mask", "the pixels counted, white on black")
                 .choice_doc("difference", "the difference to the background (the threshold is mid grey)")
                 .choice_doc("background", "the learned background"),
@@ -150,7 +169,7 @@ fn desc() -> NodeDesc {
                 .doc("A blob gone for less keeps its id when it comes back"),
         )
         .param(ParamSpec::int("slots", 4).clamp(0.0, MAX_SLOTS as f64).range(0.0, 8.0).more().doc(
-            "Blobs in `chans`, each as id, x, y, area with the slot's number (id 0: empty)",
+            "Blobs in `chans`, each as id, x, y, area, angle, rect_width, rect_height with the slot's number (id 0: empty)",
         ))
         .input("in", DataKind::Tex)
         .input("background", DataKind::Tex)
@@ -160,9 +179,11 @@ fn desc() -> NodeDesc {
         .describe_output("out", "What the tracker sees, at the analysed size (`show`)")
         .describe_output(
             "blobs",
-            "One row per blob: id, x, y, left, top, width, height, area, age, vx, vy, r, g, b",
+            "One row per blob: id, x, y, left, top, width, height, area, age, vx, vy, r, g, b, angle, \
+             rect_width, rect_height. angle is in degrees, counter-clockwise, of the turned rectangle \
+             rect_width by rect_height that stands for the blob",
         )
-        .describe_output("chans", "count, and id, x, y, area per slot (x1, y1, ...); a blob keeps its slot")
+        .describe_output("chans", "count, and id, x, y, area, angle, rect_width, rect_height per slot (x1, y1, ...); a blob keeps its slot")
         .describe_input("in", "The picture to search, a camera usually")
         .describe_input("background", "The empty scene, for detect background; unconnected: learned")
 }
@@ -477,24 +498,31 @@ fn table(blobs: &[Blob]) -> Result<Table, Error> {
             n(b.color[0]),
             n(b.color[1]),
             n(b.color[2]),
+            format!("{:.2}", b.angle),
+            n(b.rect_width),
+            n(b.rect_height),
         ]);
     }
     Table::new(rows)
 }
 
 fn chans(slots: &[Option<u64>], blobs: &[Blob], rate: f64) -> Result<Chans, Error> {
-    let mut channels = Vec::with_capacity(1 + 4 * slots.len());
+    let mut channels = Vec::with_capacity(1 + SLOT_CHANNELS.len() * slots.len());
     channels.push(Channel { name: Name::new("count")?, samples: vec![blobs.len() as f64] });
     for (i, slot) in slots.iter().enumerate() {
         let b = slot.and_then(|id| blobs.iter().find(|b| b.id == id));
         let n = i + 1;
+        let value = |f: fn(&Blob) -> f32| b.map_or(0.0, |b| f64::from(f(b)));
         let values = [
-            ("id", b.map_or(0.0, |b| b.id as f64)),
-            ("x", b.map_or(0.0, |b| f64::from(b.x))),
-            ("y", b.map_or(0.0, |b| f64::from(b.y))),
-            ("area", b.map_or(0.0, |b| f64::from(b.area))),
+            b.map_or(0.0, |b| b.id as f64),
+            value(|b| b.x),
+            value(|b| b.y),
+            value(|b| b.area),
+            value(|b| b.angle),
+            value(|b| b.rect_width),
+            value(|b| b.rect_height),
         ];
-        for (name, v) in values {
+        for (name, v) in SLOT_CHANNELS.iter().zip(values) {
             channels.push(Channel { name: Name::new(&format!("{name}{n}"))?, samples: vec![v] });
         }
     }
@@ -547,11 +575,12 @@ fn view(show: &str, image: &Image, tracker: &Tracker, blobs: &[Blob], threshold:
     halves.iter().flat_map(|h| h.to_le_bytes()).collect()
 }
 
-/// The blob's box and a cross at its centre.
+/// The blob's box, dimmer the turned rectangle that stands for it, and a cross at its centre.
 fn outline(px: &mut [[f32; 3]], w: usize, h: usize, b: &Blob, color: [f32; 3]) {
     let to_px = |v: f32, n: usize| ((v * n as f32).max(0.0) as usize).min(n.saturating_sub(1));
     let (x0, y0) = (to_px(b.left, w), to_px(b.top, h));
     let (x1, y1) = (to_px(b.left + b.width, w), to_px(b.top + b.height, h));
+    turned(px, w, h, b, color.map(|c| c * 0.45));
     let mut set = |x: usize, y: usize| {
         if let Some(p) = px.get_mut(y * w + x) {
             *p = color;
@@ -574,6 +603,33 @@ fn outline(px: &mut [[f32; 3]], w: usize, h: usize, b: &Blob, color: [f32; 3]) {
     }
 }
 
+/// The outline of the blob's turned rectangle.
+fn turned(px: &mut [[f32; 3]], w: usize, h: usize, b: &Blob, color: [f32; 3]) {
+    let (fw, fh) = (w as f32, h as f32);
+    let (s, c) = b.angle.to_radians().sin_cos();
+    let (along, across) = (0.5 * b.rect_width * fw, 0.5 * b.rect_height * fh);
+    let corners = [[-1.0, -1.0], [1.0, -1.0], [1.0, 1.0], [-1.0, 1.0f32]].map(|[u, v]| {
+        let (u, v) = (u * along, v * across);
+        [b.x * fw + c * u + s * v, b.y * fh - s * u + c * v]
+    });
+    let ends = corners.iter().zip(corners.iter().cycle().skip(1));
+    for ([x0, y0], [x1, y1]) in ends {
+        let steps = (x1 - x0).abs().max((y1 - y0).abs()).ceil().clamp(1.0, 8192.0);
+        for i in 0..=steps as usize {
+            let t = i as f32 / steps;
+            let (x, y) = (x0 + (x1 - x0) * t, y0 + (y1 - y0) * t);
+            if x >= 0.0
+                && y >= 0.0
+                && x < fw
+                && y < fh
+                && let Some(p) = px.get_mut(y as usize * w + x as usize)
+            {
+                *p = color;
+            }
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -588,6 +644,9 @@ mod tests {
             width: 0.2,
             height: 0.2,
             area: 0.04,
+            angle: 30.0,
+            rect_width: 0.2,
+            rect_height: 0.1,
             color: [1.0; 3],
             age: 0.0,
             vx: 0.0,
@@ -615,6 +674,7 @@ mod tests {
         assert_eq!(c.value(Some("count")), Some(1.0));
         assert_eq!(c.value(Some("x1")), Some(0.5));
         assert_eq!(c.value(Some("id2")), Some(0.0));
+        assert_eq!((c.value(Some("angle1")), c.value(Some("angle2"))), (Some(30.0), Some(0.0)));
     }
 
     #[test]

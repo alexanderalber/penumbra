@@ -311,7 +311,42 @@ fn blob_bodies_gives_every_blob_a_body_of_its_own() {
     let b = bodies(2);
     assert!((b[0][8] - 1.2).abs() < 1e-4 && (b[0][6] - 0.4).abs() < 0.03, "{b:?}");
     waits(&b[2]);
+
+    // An oblong, crooked blob has an oblong, crooked box: 0.8 x 0.3 m, turned by 30 degrees.
+    let crooked = |rotate: f64| {
+        let size = [0.8 / 3.0, 0.3 / 3.0];
+        f.call("node.set", json!({"path": "/right", "params": {"size": size, "rotate": rotate}}));
+    };
+    let lies = |b: &[f64], turned: f64, long: f64, wide: f64| {
+        let off = (b[5] - turned + 90.0).rem_euclid(180.0) - 90.0;
+        assert!(off.abs() < 2.0, "{b:?} is not turned by {turned}");
+        assert!((b[6] - long).abs() < 0.04 && (b[7] - wide).abs() < 0.04, "{b:?} is not {long} x {wide}");
+        assert!((b[8] - 1.2).abs() < 1e-4, "{b:?}");
+    };
+    crooked(30.0);
+    lies(&bodies(90)[1], 30.0, 0.8, 0.3);
+    // It turns on past upright and keeps its long side.
+    for turned in [50.0, 70.0, 90.0, 110.0] {
+        crooked(turned);
+        lies(&bodies(3)[1], turned, 0.8, 0.3);
+    }
+    // In a mirrored picture it leans the other way.
+    f.call("node.set", json!({"path": "/blobs", "params": {"room_width": -4.0}}));
+    lies(&bodies(3)[1], 70.0, 0.8, 0.3);
+    f.call("node.set", json!({"path": "/blobs", "params": {"room_width": 4.0}}));
+    // Upright squares of the blob's area on request, and for balls always.
+    let upright = |b: &[f64]| {
+        let side = (0.8f64 * 0.3).sqrt();
+        assert!(b[5].abs() < 1e-3 && (b[6] - side).abs() < 0.03 && b[6] == b[7], "{b:?}");
+    };
+    f.call("node.set", json!({"path": "/blobs", "params": {"turned": false}}));
+    upright(&bodies(3)[1]);
+    f.call("node.set", json!({"path": "/blobs", "params": {"turned": true, "shape": "sphere"}}));
+    upright(&bodies(3)[1]);
+    f.call("node.set", json!({"path": "/blobs", "params": {"shape": "box"}}));
+    f.call("node.set", json!({"path": "/right", "params": {"size": [side, side], "rotate": 0.0}}));
     f.call("node.set", json!({"path": "/blobs", "params": {"body_width": 0.5, "body_height": 0.0}}));
+    bodies(60);
 
     // The first blob leaves: at no frame does the body of the second go elsewhere.
     put("/left", -9.0, 0.5);

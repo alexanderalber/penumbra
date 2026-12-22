@@ -23,7 +23,7 @@ frame and ignores both background learning and `adapt`.
 
 | `show` | what |
 |---|---|
-| `overlay` | Detected blobs have a bounding box and centre marker in a colour assigned to their ID. The rest of the image is darker. |
+| `overlay` | Detected blobs have a bounding box and centre marker in a colour assigned to their ID. A dimmer outline shows the turned rectangle (see [Angle and sides](#angle-and-sides)). The rest of the image is darker. |
 | `mask` | White pixels show the detected regions after `open` and `close`. |
 | `difference` | Brightness indicates how much each pixel differs from the background. Mid-grey corresponds to the threshold. |
 | `background` | The learned background. |
@@ -79,19 +79,49 @@ Coordinates range from 0 to 1, just like surface coordinates. The top left corne
 | `age` | seconds since it appeared |
 | `vx`, `vy` | speed in picture widths and heights per second, smoothed |
 | `r`, `g`, `b` | its mean colour in the picture (linear) |
+| `angle` | how far it is turned, in degrees counter-clockwise |
+| `rect_width`, `rect_height` | the sides of its turned rectangle, as shares of the picture's width and height |
 
 **`chans`** provides the current blob count (`count`) and a set of channels for each
-tracking slot. The first slot has `id1`, `x1`, `y1` and `area1`. For example, bind a
+tracking slot. The first slot has `id1`, `x1`, `y1`, `area1`, `angle1`, `rect_width1` and
+`rect_height1`. For example, bind a
 shape's position to `x1` and `y1` to follow the person in the first slot even as other
 people enter and leave. A blob keeps its slot as long as it is tracked. New blobs take
 the lowest available slot. All channels in an empty slot read 0. The `slots` parameter
 under "more" defaults to 4.
 
+### Angle and sides
+
+`left`, `top`, `width` and `height` describe an upright box around the blob. The turned
+rectangle fits a crooked blob better. It has the centre, the area, the proportions and the
+direction of the blob. `angle`, `rect_width` and `rect_height` describe it.
+
+**Angle.** 0 is upright. Positive angles turn counter-clockwise on the picture, like `rotate`
+on `tex.primitive` and `rz` in a table of bodies. A new blob starts between -45 and 45, so
+`rect_width` is the side closer to horizontal. From then on the angle follows the blob and
+keeps the names of its sides. A note turned by 100 degrees reads 100. The angle stays between
+-180 and 180 and jumps from 180 to -180 when a blob turns on past that point.
+
+**Oblong blobs.** If one side is at least 1.3 times the other, the angle follows the long side.
+
+**Square blobs.** The angle follows the sides. A square turned by a quarter looks the same, so
+a square note put back a quarter turn further keeps its old angle.
+
+**Round and irregular blobs** without a long side have no direction. A new one gets the angle 0.
+A blob that loses its direction keeps the angle it had. A disc gets a square of the same area.
+
+**Units.** `rect_width` is a share of the picture's width at any angle, and `rect_height` a share
+of its height. To draw the rectangle with `tex.primitive`, bind `rotate` to `angle1` and `center`
+to `x1` and `y1`. `size` counts in picture heights: use `rect_height1` as it is, and `rect_width1`
+times the picture's width divided by its height.
+
+Small blobs give rough angles. Raise `size` until a blob is at least 15 analysis pixels wide.
+
 ## Blobs that push things
 
 The library component [`blob_bodies`](../library/README.md#blob_bodies) turns each slot of `chans`
 into a rigid body. People under a camera can then shove a heap of boxes, and projected balls bounce
-off notes on a wall. Connect `chans` to the component and its `bodies` to a
+off notes on a wall. With `body_width` at 0 a crooked note is a crooked box. Connect `chans` to the component and its `bodies` to a
 `physics.rigid_bodies`. The [physics.bodies page](nodes/physics.bodies.md#a-trackers-blobs-as-a-driven-group)
 shows the steps and how to enter the size of the room.
 

@@ -1,5 +1,7 @@
 //! Binary pictures: morphology with square windows and connected regions.
 
+use crate::shape::Moments;
+
 /// One byte per pixel, 0 or 1, rows top to bottom.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct Mask {
@@ -140,6 +142,8 @@ pub struct Region {
     pub max: [usize; 2],
     /// Sum of the pixels' colours (of the picture handed to [`components`]).
     pub color_sum: [f64; 3],
+    /// How its pixels spread about the centre.
+    pub moments: Moments,
 }
 
 /// The 8-connected regions of `mask`, largest first, with the colours summed from `colors`
@@ -204,6 +208,7 @@ pub fn components(mask: &Mask, colors: &[[f32; 3]]) -> Vec<Region> {
                 min: [usize::MAX; 2],
                 max: [0; 2],
                 color_sum: [0.0; 3],
+                moments: Moments::default(),
             });
         }
         let Some(r) = regions.get_mut(*s) else { continue };
@@ -222,6 +227,19 @@ pub fn components(mask: &Mask, colors: &[[f32; 3]]) -> Vec<Region> {
     for r in &mut regions {
         let n = r.area.max(1) as f64;
         r.centre = r.centre.map(|c| c / n);
+    }
+    // The spread needs the centre, so a second look at the pixels.
+    for (i, l) in labels.iter().enumerate() {
+        if *l == 0 {
+            continue;
+        }
+        let root = find(&mut parent, *l) as usize;
+        if let Some(r) = slot.get(root).and_then(|s| regions.get_mut(*s)) {
+            r.moments.add((i % w) as f64 + 0.5 - r.centre[0], (i / w) as f64 + 0.5 - r.centre[1]);
+        }
+    }
+    for r in &mut regions {
+        r.moments.finish();
     }
     regions.sort_by(|a, b| b.area.cmp(&a.area).then(a.min.cmp(&b.min)));
     regions
