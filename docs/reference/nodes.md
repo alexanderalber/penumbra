@@ -430,7 +430,7 @@ Outputs:
 | `size` *(more)* | int | `256` | 64 to 512 px (soft, held within 16 to 1024 px) | Width of the simulation grid; the height follows the picture's shape. More gives finer swirls and costs more. The dye keeps the output's size |
 | `iterations` *(more)* | int | `20` | 4 to 60 (soft, held within 1 to 80) | Steps that keep the fluid from being squeezed together. Fewer cost less and let the fluid bulge and leak |
 | `splat_radius` *(more)* | float | `0.05` | 0.005 to 0.3 (soft, held within 0.0001 to 10) | Radius of a splat from the table without a radius column, in image heights |
-| `edges` *(more)* | walls \| open | `"walls"` |  | What the picture's edges are to the fluid; walls: the fluid turns along them; open: the fluid flows out, with the dye |
+| `edges` *(more)* | walls \| open | `"walls"` |  | What the picture's edges are to the fluid; walls: the fluid turns along them; open: the fluid flows out, with the dye; what flows in is still and clear |
 | `reset` | bool | `false` |  | Starts over from a still fluid without dye, every frame while on |
 | `persist` *(more)* | bool | `true` |  | Keep velocity and dye in the state snapshots, so a restart carries on from them |
 

@@ -81,6 +81,18 @@ fn pn_fl_side(p: vec2i, centre: vec2f, axis: i32) -> vec2f {
     return pn_fl_vel(p);
 }
 
+// How much of what a step carries to `back` comes from inside the picture, for a picture of
+// `size` texels. Walls: all of it. Open edges: what comes in from beyond is still and empty,
+// as if a row of zeros lay around the picture. Were the edge's own velocity carried in instead,
+// a stream across the whole picture would feed itself and never die down.
+fn pn_fl_from_inside(back: vec2f, size: vec2f) -> f32 {
+    if (params.edges == 0) {
+        return 1.0;
+    }
+    let edge = clamp(min(back, 1.0 - back) * size + 0.5, vec2f(0.0), vec2f(1.0));
+    return edge.x * edge.y;
+}
+
 // Curl of the velocity at p, per second.
 fn pn_fl_curl(p: vec2i) -> f32 {
     let l = pn_fl_vel(p - vec2i(1, 0));
@@ -155,7 +167,8 @@ fn pn_fl_advect(v: PnVertex) -> vec4f {
     }
     let here = pn_fl_clean(textureLoad(in0, p, 0), PN_FL_MAX_SPEED);
     let back = v.uv - params.dt * vec2f(here.x / params.aspect, here.y);
-    var carried = pn_fl_clean(textureSampleLevel(in0, pn_clamp, back, 0.0), PN_FL_MAX_SPEED).xy * params.vel_fade;
+    var carried = pn_fl_clean(textureSampleLevel(in0, pn_clamp, back, 0.0), PN_FL_MAX_SPEED).xy * params.vel_fade
+        * pn_fl_from_inside(back, pn.resolution);
     if (params.dye_last != 0) {
         // Buoyancy: dye pulls the fluid along `lift`, in proportion to its strength.
         let dye = clamp(pn_fl_clean(textureSampleLevel(in1, pn_clamp, v.uv, 0.0), PN_FL_MAX_DYE).a, 0.0, 1.0);
@@ -274,7 +287,8 @@ fn pn_fl_pressure_at(q: vec2i, centre: f32) -> f32 {
 fn pn_fl_dye(v: PnVertex) -> vec4f {
     let vel = pn_fl_clean(textureSampleLevel(in1, pn_clamp, v.uv, 0.0), PN_FL_MAX_SPEED);
     let back = v.uv - params.dt * vec2f(vel.x / params.aspect, vel.y);
-    var dye = pn_fl_clean(textureSampleLevel(in0, pn_clamp, back, 0.0), PN_FL_MAX_DYE) * params.dye_fade;
+    var dye = pn_fl_clean(textureSampleLevel(in0, pn_clamp, back, 0.0), PN_FL_MAX_DYE) * params.dye_fade
+        * pn_fl_from_inside(back, vec2f(textureDimensions(in0)));
     // Pouring in paints over what is there: the dye moves towards the colour poured, at
     // `amount` per second, so it never gets brighter than what comes in.
     let moving = params.moving != 0;
