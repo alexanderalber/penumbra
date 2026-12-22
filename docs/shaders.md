@@ -129,6 +129,10 @@ var in0, in1, ..., in7: texture_2d<f32>;      // inputs, transparent black when 
 var pn_clamp, pn_repeat, pn_mirror: sampler;  // linear filtering, three edge modes
 fn pn_noise(p: vec3f, seed: u32) -> f32       // gradient noise, about -1..1, the same on every GPU
 fn pn_value_noise(p: vec3f, seed: u32) -> f32
+fn pn_cycle(rate: f32) -> f32                 // 0..1, `rate` times per second (see Motion in a long show)
+fn pn_drift(rate: f32) -> PnDrift             // .cell (i32) + .part (f32): show time * rate
+fn pn_noise_at(cell: vec3i, part: vec3f, seed: u32) -> f32        // pn_noise(cell + part, seed)
+fn pn_value_noise_at(cell: vec3i, part: vec3f, seed: u32) -> f32
 fn pn_hash(p: vec3u) -> vec3u                 // PCG3D
 fn pn_unpremultiply(c: vec4f) -> vec4f
 fn pn_luma(rgb: vec3f) -> f32                 // Rec. 709 weights, linear light
@@ -150,8 +154,50 @@ input, and the next one appears. An input the shader reads stays
 visible while nothing is wired there, once the shader has compiled. An unwired input reads as
 transparent black.
 
+A shader that reads the time through `pn_cycle` or `pn_drift` cooks every frame as well.
+
 `pn_hash` returns three numbers, a `vec3u`: `.w` does not compile. For more random numbers,
 hash its result again: `pn_hash(h ^ vec3u(7u))`.
+
+## Motion in a long show
+
+`pn_time.seconds` is a 32-bit float, and the longer the show runs, the coarser it gets. It moves
+in steps of 8 ms after 18 hours, 16 ms after 36 hours and 31 ms after 73 hours. A frame at
+60 fps lasts 17 ms, so motion computed from `pn_time.seconds` stutters from the second day on.
+For an evening it is fine. A shader that runs for days takes its motion from one of these
+functions, which stay exact:
+
+| Motion | Up to a day | For days |
+|---|---|---|
+| a wave | `sin(6.2831853 * pn_time.seconds * rate)` | `sin(6.2831853 * pn_cycle(rate))` |
+| a wave whose speed is an angle | `cos(pn_time.seconds * w)` | `cos(6.2831853 * pn_cycle(w / 6.2831853))` |
+| a position that repeats | `fract(pn_time.seconds * rate)` | `pn_cycle(rate)` |
+| a loop of `n` seconds | `pn_time.seconds % n` | `n * pn_cycle(1.0 / n)` |
+
+`pn_cycle(rate)` runs from 0 to 1 `rate` times per second, and backwards for a rate below 0. Do
+not multiply its result by a speed: the product jumps each time the cycle starts again. Put the
+speed into the rate, and give each wave a `pn_cycle` of its own.
+
+Noise never repeats, so a cycle would jump there. `pn_drift(rate)` gives the way moved in two
+numbers, whole cells and the part of a cell, and `pn_noise_at` takes both. This noise changes
+`speed` cells per second:
+
+```wgsl
+let way = pn_drift(params.speed);
+let p = v.uv * params.scale;
+let n = pn_noise_at(vec3i(vec2i(floor(p)), way.cell), vec3f(fract(p), way.part), 1u);
+```
+
+For several octaves, call `pn_drift` once per octave, with the octave's own rate.
+
+- `pn_time.frame` is a whole number on every frame. Beyond 16777216 (77.7 hours at 60 fps) it
+  goes back to 8388608, again every 38.8 hours. Random numbers and odd and even frames go on as
+  before; a motion computed from the frame jumps there.
+- Material shaders and `pts.shader` have the same functions. `time` in `pts.shader` is
+  `pn_time.seconds` and gets as coarse.
+- A param is a 32-bit float too. A channel that counts up for days, such as `seconds` of a
+  `chan.clock`, stutters when it is bound to one. Channels themselves count in 64 bits, so wrap
+  the value first, with a `chan.math` set to `modulo`. The shader must not jump at the wrap.
 
 ## A program over points (`pts.shader`)
 
@@ -573,6 +619,7 @@ The names:
 | Shadertoy | penumbra |
 |---|---|
 | `iTime` | `pn_time.seconds`: show time, stands still while the clock is paused |
+| `sin(iTime * w)` in a show that runs for days | `sin(6.2831853 * pn_cycle(w / 6.2831853))`, see [Motion in a long show](#motion-in-a-long-show) |
 | `iFrame` | `pn_time.frame` (an `f32`) |
 | `iResolution.xy` | `pn.resolution` (a `vec2f`) |
 | `fragCoord` | `vec2f(v.pos.x, pn.resolution.y - v.pos.y)` |

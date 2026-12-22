@@ -44,7 +44,7 @@ use std::sync::{Arc, Mutex};
 use penumbra_core::{Error, ParamKind, ParamSpec, Value, lock};
 
 use super::{Pass, PipelineKey, Pipelines, Stage};
-use crate::pass::{Field, SHARED, ascii_frame, layout, pack, params_wgsl, pipeline_error};
+use crate::pass::{Field, SHARED, ascii_frame, layout, pack, params_wgsl, pipeline_error, time_words};
 use crate::{Gpu, Tex};
 
 /// Pictures a program samples (`pic0` to `pic3`).
@@ -63,7 +63,7 @@ const SURFACE_STUB: &str = "fn pn_surface(s: PnSurfaceIn) -> PnSurface { return 
 const PRELUDE: &str = r#"
 // ---- penumbra material prelude ----
 const PN_PROGRAM: bool = true;
-struct PnTime { seconds: f32, frame: f32, _pn0: f32, _pn1: f32 }
+struct PnTime { seconds: f32, frame: f32, rest: f32, _pn0: f32 }
 @group(1) @binding(1) var<uniform> pn_time: PnTime;
 @group(1) @binding(2) var<uniform> params: Params;
 @group(2) @binding(5) var pic0: texture_2d<f32>;
@@ -413,8 +413,7 @@ impl ProgramUse {
 
     /// `pn_time`'s bytes.
     pub(super) fn time_bytes(&self) -> [u8; TIME_BYTES as usize] {
-        let seconds = if self.seconds.is_finite() { self.seconds as f32 } else { 0.0 };
-        let words = [seconds, self.frame as f32, 0.0, 0.0];
+        let words = time_words(self.seconds, self.frame);
         let mut b = [0u8; TIME_BYTES as usize];
         for (chunk, w) in b.as_chunks_mut::<4>().0.iter_mut().zip(words) {
             chunk.copy_from_slice(&w.to_le_bytes());
