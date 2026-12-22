@@ -64,6 +64,8 @@ pub struct Saved {
     pub surroundings: u64,
     pub groups: Vec<Group>,
     pub hooks: Vec<HookState>,
+    /// The inputs whose groups have come back from here since. Not part of a snapshot.
+    pub back: Vec<usize>,
 }
 
 /// Tells what the bodies of a group start from: who moves them, the shape they collide as, and

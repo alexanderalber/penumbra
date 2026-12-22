@@ -637,6 +637,10 @@ impl Operator for RigidBodies {
             )),
         };
 
+        if let Some(saved) = waiting {
+            saved.back.retain(|i| !restart.iter().any(|(k, ..)| k == i));
+            saved.back.extend(resumed.iter().map(|(i, _)| *i));
+        }
         // A group starts after the step, so the frame it starts in shows it where its table
         // places it, while the other groups have moved on.
         for (i, data, bodies, print) in restart {
@@ -650,8 +654,7 @@ impl Operator for RigidBodies {
             changed = true;
         }
         if let Some(saved) = waiting {
-            let all = groups.iter().filter(|(_, _, bodies)| bodies.mode == Mode::Dynamic).count();
-            if !resumed.is_empty() && resumed.len() == all {
+            if !resumed.is_empty() {
                 settle(world, saved, &resumed, &groups);
             }
             let taken: Vec<usize> = resumed.iter().map(|(_, k)| *k).collect();
@@ -769,16 +772,19 @@ impl Operator for RigidBodies {
     }
 }
 
-/// Brings the bodies of `world` back to rest as they were, once every dynamic group has been
-/// resumed from `saved`: `resumed` has the input of each and its number there, `groups` what is
-/// on the inputs now.
+/// Brings the groups just resumed from `saved` back to what they hang on, and to rest as they
+/// were: `resumed` has the input of each and its number there, `groups` what is on the inputs
+/// now. A body at rest may lie on one of another group, so they rest only once every dynamic
+/// group is back. Groups resumed before the last one settle on their own until then.
 fn settle(world: &mut World, saved: &Saved, resumed: &[(usize, usize)], groups: &[(usize, &Data, &Bodies)]) {
     let others = groups.iter().filter(|(_, _, bodies)| bodies.mode != Mode::Dynamic);
     let others: Vec<(usize, u64)> = others.map(|(i, _, bodies)| (*i, state::print_of(bodies))).collect();
     let states = |(i, k): &(usize, usize)| Some((*i, saved.groups.get(*k)?.bodies.as_slice()));
     let held: Vec<_> = saved.held(&others).iter().filter_map(states).collect();
-    world.follow(&held, &saved.hooks_of(resumed));
-    if world.surroundings() == saved.surroundings {
+    let fresh: Vec<usize> = resumed.iter().map(|(i, _)| *i).collect();
+    world.follow(&fresh, &held, &saved.hooks_of(resumed));
+    let mut dynamic = groups.iter().filter(|(_, _, bodies)| bodies.mode == Mode::Dynamic);
+    if dynamic.all(|(i, ..)| saved.back.contains(i)) && world.surroundings() == saved.surroundings {
         world.lull(&resumed.iter().filter_map(states).collect::<Vec<_>>());
     }
 }
@@ -2503,6 +2509,42 @@ mod tests {
         for _ in 0..30 {
             let ((a, _), (b, _)) = (old.run(1), new.run(1));
             assert!(distance(at(&a, 1), at(&b, 2)) < 1e-3 && distance(at(&a, 2), at(&b, 1)) < 1e-3);
+        }
+    }
+
+    #[test]
+    fn groups_that_come_back_one_after_the_other_each_go_along_with_their_hold() {
+        let mut old = Rig::new(&["tx,tz\n0.6,4.2", "tx,tz\n10.6,4.2"]);
+        old.apply(&joints("/j", 0, "group_b,px,pz,bz\n0,0,5,1\n1,10,5,1"));
+        let (last, _) = old.run(40);
+        // Both points stand 3 m aside at the new start, and the second group shows another table
+        // for a second. Its stand-in hangs from the second point meanwhile.
+        let moved = set("/j.text", "group_b,py,pz,bz,px\n0,3,5,1,0\n1,3,5,1,10");
+        let mut new = old.reopened(&[moved, set("/t1.text", "tx,ty,tz\n10,3,4")]);
+        let along = |row: usize| {
+            let [x, y, z] = at(&last, row);
+            [x, y + 3.0, z]
+        };
+        let (first, _) = new.run(1);
+        assert!(distance(at(&first, 1), along(1)) < 1e-3, "{:?}, not {:?}", at(&first, 1), along(1));
+        assert_eq!(at(&first, 2), [10.0, 3.0, 4.0], "the stand-in is where its table puts it");
+        let (before, _) = new.run(60);
+        new.apply(&[set("/t1.text", "tx,tz\n10.6,4.2")]);
+        let (now, _) = new.run(1);
+        assert!(distance(at(&now, 2), along(2)) < 1e-3, "{:?}, not {:?}", at(&now, 2), along(2));
+        assert!(distance(at(&now, 1), at(&before, 1)) < 0.2, "the first swings on meanwhile");
+    }
+
+    #[test]
+    fn a_heap_that_comes_back_after_another_group_sleeps_on() {
+        let mut old = Rig::new(&["tx,tz\n9,0.5", &heap()]);
+        let (last, _) = old.run(700);
+        let mut new = old.reopened(&[set("/t1.text", "tx,tz\n0,0.5")]);
+        new.run(60);
+        new.apply(&[set("/t1.text", heap())]);
+        for _ in 0..60 {
+            let (now, _) = new.run(1);
+            assert!(moved(&last, &now, "1") < 1e-5, "{}", moved(&last, &now, "1"));
         }
     }
 

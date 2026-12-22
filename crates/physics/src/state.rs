@@ -281,13 +281,14 @@ impl World {
         }
     }
 
-    /// Brings dynamic bodies that were all just resumed back to what they hang on. A driven or
+    /// Brings the dynamic `groups` that were just resumed back to what they hang on. A driven or
     /// fixed body, or a point of the world, may stand elsewhere now than it did when the states
     /// were taken. This counts as a jump: what hangs on it alone goes there with it, and
-    /// nothing is pulled across the gap. `stood` has the states of the bodies of driven and
+    /// nothing is pulled across the gap. Bodies of other dynamic groups stay where they are, and
+    /// what is tied to them is drawn to them slowly. `stood` has the states of the bodies of driven and
     /// fixed groups, by group, `hooks` those of the points, both from when the states were
     /// taken.
-    pub fn follow(&mut self, stood: &[(usize, &[Option<BodyState>])], hooks: &[HookState]) {
+    pub fn follow(&mut self, groups: &[usize], stood: &[(usize, &[Option<BodyState>])], hooks: &[HookState]) {
         if self.links.is_empty() {
             return;
         }
@@ -321,7 +322,9 @@ impl World {
                 jumped(&self.world, hook, Pose::from_translation(within(at)));
             }
         }
-        self.carry(&jumps);
+        let fresh = groups.iter().filter_map(|g| self.group(*g)).flat_map(|g| &g.bodies);
+        let fresh = fresh.map(|b| b.body).collect();
+        self.carry_some(&jumps, Some(&fresh));
     }
 }
 
@@ -550,7 +553,7 @@ mod tests {
             run(&mut old, 50);
             assert!(fastest(&old) > 2.0);
             let mut new = chain(0.0, driven, Some(&old));
-            new.follow(&[(1, &old.states(1))], &old.hooks());
+            new.follow(&[0], &[(1, &old.states(1))], &old.hooks());
             assert_eq!(new.placements(0), old.placements(0));
             // The links have not struck each other yet, so where they are and how they move is
             // all there is to know: both take the same steps. A speed, a turn or a hold that
@@ -579,7 +582,7 @@ mod tests {
         for _ in 0..30 {
             run(&mut old, 40);
             let mut new = chain(0.0, false, Some(&old));
-            new.follow(&[], &old.hooks());
+            new.follow(&[0], &[], &old.hooks());
             assert_eq!(new.states(0), old.states(0), "places, turns and speeds to the last bit");
             let before = energy(&old);
             old.step(DT, 1);
@@ -611,7 +614,7 @@ mod tests {
             let mut new = chain(0.0, driven, Some(&old));
             new.apply(old.settings());
             let states = old.states(0);
-            new.follow(&[(1, &old.states(1))], &old.hooks());
+            new.follow(&[0], &[(1, &old.states(1))], &old.hooks());
             assert_eq!(new.surroundings(), old.surroundings());
             new.lull(&[(0, &states)]);
             run(&mut new, 120);
@@ -629,7 +632,7 @@ mod tests {
                 let before = old.placements(0);
                 let speed = fastest(&old);
                 let mut new = chain(way, driven, Some(&old));
-                new.follow(&[(1, &old.states(1))], &old.hooks());
+                new.follow(&[0], &[(1, &old.states(1))], &old.hooks());
                 for (a, b) in new.placements(0).iter().zip(&before) {
                     let off = a.translate[0] - b.translate[0] - f64::from(way);
                     assert!(off.abs() < 1e-4 && (a.translate[2] - b.translate[2]).abs() < 1e-4);
@@ -719,7 +722,11 @@ mod tests {
             BodyState { translate: [f32::MAX; 3], velocity: [f32::MAX; 3], spin: [f32::MIN; 3], ..good };
         w.resume(0, &Start::default(), &wild).unwrap();
         w.resume(0, &Start::default(), &BodyState { asleep: true, ..good }).unwrap();
-        w.follow(&[(0, &[None]), (7, &[Some(wild)])], &[HookState { group: 9, body: 9, at: [f32::NAN; 3] }]);
+        w.follow(
+            &[0, 9],
+            &[(0, &[None]), (7, &[Some(wild)])],
+            &[HookState { group: 9, body: 9, at: [f32::NAN; 3] }],
+        );
         w.lull(&[(0, &[None, Some(good), None]), (7, &[Some(wild)]), (0, &w.states(0))]);
         run(&mut w, 60);
         assert_eq!(w.disabled(), 0);

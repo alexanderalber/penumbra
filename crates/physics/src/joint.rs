@@ -397,6 +397,16 @@ impl World {
     /// `jumps` names each such body, where it stood and where it stands now. Bodies that hang
     /// on anything that did not jump as well stay, and their joints pull them back together.
     pub(super) fn carry(&mut self, jumps: &[(RigidBodyHandle, Pose, Pose)]) {
+        self.carry_some(jumps, None);
+    }
+
+    /// As [`World::carry`], but of the bodies the solver moves only those in `only` go along, if
+    /// it is given. The others hold what is tied to them, as a body that did not jump does.
+    pub(super) fn carry_some(
+        &mut self,
+        jumps: &[(RigidBodyHandle, Pose, Pose)],
+        only: Option<&HashSet<RigidBodyHandle>>,
+    ) {
         if self.links.is_empty() {
             return;
         }
@@ -415,6 +425,8 @@ impl World {
                         Some(jump) => holds.push(jump),
                         None => held = true,
                     }
+                } else if only.is_some_and(|only| !only.contains(&next)) {
+                    held = true;
                 } else if seen.insert(next) {
                     hanging.push(next);
                     open.extend(neighbours(&self.world, next));
