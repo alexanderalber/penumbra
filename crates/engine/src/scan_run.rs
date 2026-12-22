@@ -384,6 +384,8 @@ fn run(e: &Engine, plan: &Plan, ticket: &RunTicket, actor: Actor) -> CmdResult<J
             period: None,
             steps: None,
             gamma: (item.coding == "gray_phase").then_some(item.gamma),
+            // One camera for the whole run.
+            check: Some(k == 0),
         };
         let r = capture_watched(e, &args, Some(&watch)).map_err(|err| {
             if err.0 == CANCELLED { err } else { CommandError(format!("{}: {}", item.path, err.0)) }

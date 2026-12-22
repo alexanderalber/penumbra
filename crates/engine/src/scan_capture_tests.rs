@@ -127,6 +127,10 @@ struct Flaws {
     interval: Option<Duration>,
     /// See [`picture`].
     glare: bool,
+    /// The camera sets its exposure by itself: how fast it gets there.
+    exposure: Option<Duration>,
+    /// The same for its white balance.
+    white_balance: Option<Duration>,
 }
 
 /// Feeds the camera `key` every few milliseconds with what the projectors showed [`LATENCY`]
@@ -153,6 +157,8 @@ impl Camera {
             };
             let mut count = 0u64;
             let mut burst: Vec<bool> = Vec::new();
+            let (mut gain, mut tint) = (1.0f64, 0.0f64);
+            let mut before = Instant::now();
             while !s.load(Ordering::Relaxed) {
                 let now = Instant::now();
                 // What the outputs draw: the frame the cook thread published last.
@@ -193,7 +199,22 @@ impl Camera {
                         }
                     }
                 }
-                engine.camera().feed(&key, frame(luma));
+                let step = now.duration_since(std::mem::replace(&mut before, now)).as_secs_f64();
+                let towards = |speed: Duration| 1.0 - (-step / speed.as_secs_f64()).exp();
+                let mean = luma.iter().map(|v| f64::from(*v)).sum::<f64>() / (W * H) as f64;
+                if let Some(speed) = flaws.exposure {
+                    gain += (130.0 / mean.max(1.0) - gain) * towards(speed);
+                    for v in &mut luma {
+                        *v = (f64::from(*v) * gain).clamp(0.0, 255.0) as u8;
+                    }
+                }
+                let mut f = frame(luma);
+                if let Some(speed) = flaws.white_balance {
+                    let goal = if mean > 60.0 { 14.0 } else { 0.0 };
+                    tint += (goal - tint) * towards(speed);
+                    f.cr.fill(128 + tint as u8);
+                }
+                engine.camera().feed(&key, f);
                 std::thread::sleep(flaws.interval.unwrap_or(Duration::from_millis(4)));
             }
         });
@@ -436,6 +457,47 @@ fn scan_capture_with_sines_places_each_camera_pixel_to_a_fraction_of_a_pixel() {
         json!({"frames": "scan/proj_a/frames", "projector": [PW, PH], "coding": "gray_phase"}),
     );
     assert_eq!(d["camera_pixels"]["valid"], p["camera_pixels"]["valid"], "{d}");
+}
+
+/// The camera check of a capture with a camera of these `flaws`: its report and what it warns of.
+/// The scan itself may fail; it must not be refused for the check.
+fn camera_check(name: &str, flaws: Flaws) -> (serde_json::Value, Vec<String>) {
+    let f = Fixture::new(name);
+    let key = Key::new("sim", "");
+    f.engine.camera().feed(&key, frame(vec![40; W * H]));
+    f.call("node.create", json!({"path": "/cam", "kind": "tex.video_in", "params": {"device": "sim"}}));
+    let viewport = json!([0.0, 0.0, f64::from(PW) / 1920.0, f64::from(PH) / 1080.0]);
+    f.call(
+        "node.create",
+        json!({"path": "/proj_a", "kind": "out.projector", "params": {"viewport": viewport}}),
+    );
+    f.call("cook.play", json!({"playing": true}));
+    let net = f.engine.session().doc().snapshot();
+    let id = net.resolve(&"/proj_a".parse().unwrap()).unwrap();
+    let _camera = Camera::with(f.engine.clone(), key, vec![id], flaws);
+    let r = f.call("scan.capture", json!({"camera": "/cam", "settle": 0.0}));
+    let warnings = r["warnings"].as_array().unwrap().iter();
+    let about = warnings.filter_map(|w| w.as_str()).filter(|w| w.starts_with("camera /cam:"));
+    (r["camera_check"].clone(), about.map(str::to_string).collect())
+}
+
+#[test]
+fn a_scan_warns_of_a_camera_that_corrects_its_pictures_and_goes_on() {
+    let ms = |v| Some(Duration::from_millis(v));
+    let (check, warnings) = camera_check("scan-check-fixed", Flaws::default());
+    assert_eq!((&check["ok"], warnings.len()), (&json!(true), 0), "{check} {warnings:?}");
+    assert!(check["half_signal"].as_f64().unwrap() < 0.5, "{check}");
+    // Slow and quick exposure, then the white balance.
+    for (name, flaws, says) in [
+        ("scan-check-slow", Flaws { exposure: ms(400), ..Flaws::default() }, "stood still"),
+        ("scan-check-quick", Flaws { exposure: ms(5), ..Flaws::default() }, "half the projector's signal"),
+        ("scan-check-white", Flaws { white_balance: ms(300), ..Flaws::default() }, "colours shifted"),
+    ] {
+        let (check, warnings) = camera_check(name, flaws);
+        assert_eq!(check["ok"], false, "{name}: {check}");
+        assert!(warnings.len() == 1 && warnings[0].contains(says), "{name}: {check} {warnings:?}");
+        assert!(warnings[0].contains("manual"), "{warnings:?}");
+    }
 }
 
 #[test]

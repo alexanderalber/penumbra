@@ -42,6 +42,7 @@ pub mod projects;
 pub mod prolink;
 pub mod scan;
 pub mod scan_align;
+mod scan_camera_check;
 pub mod scan_capture;
 mod scan_content_corners;
 pub mod scan_faces;

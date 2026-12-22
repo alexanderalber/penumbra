@@ -95,6 +95,23 @@ the default scan captures 54 images per projector at about a quarter of a second
 It combines Gray-code stripes with sine waves (see "Finer than a pixel"). Plain Gray code
 (`"coding": "gray"`) takes 2 + 2 (log2 width + log2 height) images, 46 at 1920 x 1080.
 
+**Camera check.** The scan compares pictures, so the same light must always give the same
+picture. A camera that sets its exposure, white balance or dynamic range by itself spoils that.
+Before the first projector's patterns, penumbra therefore shows black, white and white at half the
+signal, and films each of the lit pictures for 0.8 seconds. This takes about 3 seconds once per
+scan. You get a warning in these cases:
+
+| what the camera shows | likely cause |
+|---|---|
+| the picture gets more than 8 % brighter or darker while the projector stands still | automatic exposure or gain, changing light in the room |
+| the colours shift by more than 6 % meanwhile | automatic white balance |
+| half the signal looks more than 70 % as bright as the full one. 20 % to 50 % is usual | fast automatic exposure, dynamic range (DRO, HDR), dynamic contrast in the projector |
+
+The scan goes on in any case. Set exposure, gain (ISO) and white balance to manual, turn off
+dynamic range, and scan again. The reply has the measurements in `camera_check` as shares:
+`still_change`, `colour_change` and `half_signal`. If the camera clips the white everywhere, the
+last one is empty. `"check": false` skips the check.
+
 **Timing.** During the scan, penumbra measures how long it takes for a change in the output
 window to appear in the first camera frame. The report lists both transitions under
 `latency_ms`, from black to white (`rise`) and white to black (`fall`).
