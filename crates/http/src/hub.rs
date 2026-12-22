@@ -43,6 +43,7 @@ use std::thread::JoinHandle;
 use std::time::{Duration, Instant};
 
 use penumbra_core::lock;
+use penumbra_core::tcp::Stream;
 use penumbra_osc::hub::{BUSY, Hub as OscHub, Store, Via};
 use penumbra_osc::pattern::is_pattern;
 use serde::{Deserialize, Serialize};
@@ -1184,7 +1185,7 @@ pub fn origin_ok(req: &Request) -> Result<(), &'static str> {
 /// Reads until `buf` holds `want` bytes; an error when the client stopped, the deadline passed
 /// or the listener stops.
 fn read_until(
-    stream: &mut TcpStream,
+    stream: &mut Stream,
     buf: &mut Vec<u8>,
     want: usize,
     deadline: Instant,
@@ -1211,9 +1212,11 @@ fn read_until(
 
 /// Serves one connection, then closes it so that the response arrives: closing a socket with
 /// unread bytes in it resets the connection, and the client may lose what was sent.
-fn serve(inner: &Weak<Inner>, l: &Listener, mut stream: TcpStream, from: SocketAddr) {
+fn serve(inner: &Weak<Inner>, l: &Listener, stream: TcpStream, from: SocketAddr) {
+    stream.set_nodelay(true).ok();
+    let Ok(mut stream) = Stream::new(stream, READ_POLL, WRITE_TIMEOUT) else { return };
     handle(inner, l, &mut stream, from);
-    stream.shutdown(std::net::Shutdown::Write).ok();
+    stream.socket().shutdown(std::net::Shutdown::Write).ok();
     let until = Instant::now() + LINGER;
     let mut chunk = [0u8; 4096];
     let mut drained = 0usize;
@@ -1227,16 +1230,8 @@ fn serve(inner: &Weak<Inner>, l: &Listener, mut stream: TcpStream, from: SocketA
     }
 }
 
-fn handle(inner: &Weak<Inner>, l: &Listener, stream: &mut TcpStream, from: SocketAddr) {
+fn handle(inner: &Weak<Inner>, l: &Listener, stream: &mut Stream, from: SocketAddr) {
     let Some(config) = inner.upgrade().map(|i| lock(&i.config).clone()) else { return };
-    let setup = stream
-        .set_nonblocking(false)
-        .and_then(|()| stream.set_read_timeout(Some(READ_POLL)))
-        .and_then(|()| stream.set_write_timeout(Some(WRITE_TIMEOUT)));
-    if setup.is_err() {
-        return;
-    }
-    stream.set_nodelay(true).ok();
     let deadline = Instant::now() + Duration::from_secs_f64(config.timeout);
     let mut buf: Vec<u8> = Vec::new();
     let mut chunk = [0u8; 4096];
@@ -1361,12 +1356,7 @@ fn take_text(
     Ok((parsed.len(), refused))
 }
 
-fn answer(
-    stream: &mut TcpStream,
-    l: &Listener,
-    from: SocketAddr,
-    reply: Result<(usize, Vec<String>), String>,
-) {
+fn answer(stream: &mut Stream, l: &Listener, from: SocketAddr, reply: Result<(usize, Vec<String>), String>) {
     match reply {
         Ok((n, refused)) if refused.is_empty() => {
             send(stream, &json_response(200, &json!({"ok": true, "addresses": n})));
@@ -1385,17 +1375,17 @@ fn serve_file(
     inner: &Inner,
     l: &Listener,
     port: u16,
-    stream: &mut TcpStream,
+    stream: &mut Stream,
     from: SocketAddr,
     path: &str,
     head: bool,
 ) {
-    let not_found = |stream: &mut TcpStream, why: &str| {
+    let not_found = |stream: &mut Stream, why: &str| {
         lock(&l.status).not_found += 1;
         send(stream, &response(404, "text/plain; charset=utf-8", why.as_bytes(), head));
     };
     let front = path == "/" || path == "/index.html";
-    let builtin = |stream: &mut TcpStream| {
+    let builtin = |stream: &mut Stream| {
         lock(&l.status).files += 1;
         send(stream, &response(200, "text/html; charset=utf-8", PAGE.as_bytes(), head));
     };
@@ -1468,7 +1458,7 @@ fn websocket(
     inner: &Inner,
     l: &Listener,
     port: u16,
-    stream: &mut TcpStream,
+    stream: &mut Stream,
     from: SocketAddr,
     req: &Request,
     rest: Vec<u8>,
@@ -1508,7 +1498,7 @@ fn websocket(
     // Declared after the entry, so dropped first: the buttons are let go before the socket
     // leaves the status.
     let mut holds = Holds::new(l, id);
-    let close = |stream: &mut TcpStream, code: u16, why: &str| send(stream, &ws::close_frame(code, why));
+    let close = |stream: &mut Stream, code: u16, why: &str| send(stream, &ws::close_frame(code, why));
     let mut buf = rest;
     let mut chunk = vec![0u8; 16_384];
     let mut assembler = Assembler::default();
