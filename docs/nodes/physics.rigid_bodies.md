@@ -82,8 +82,9 @@ Obstacles stand where their geometry is now, too. Bodies that overlap something 
 are pushed out of it.
 
 **A heap at rest** stays exactly where it was if nothing around it changed. If something did, such
-as an obstacle or a driven body at another place, the heap settles once more. Its bodies then move
-by a few hundredths of their size in the first half second.
+as an obstacle or a driven body at another place, the heap settles once more. The same happens the
+first time something hits it after the restart. Most bodies then move by a few hundredths of their
+size. Now and then some slip further, by about their own size.
 
 **Late inputs.** The solver waits for a model or a table that is still loading. If the node on a
 `bodies` input fails, the bodies of that group are kept until the node works again. If the input
