@@ -245,6 +245,35 @@ fn bypass_hands_each_input_to_its_output() {
     assert_eq!(first(&rig.pixels("/c")), [0.0; 4], "in2 is unwired: transparent black");
 }
 
+#[test]
+fn a_bypassed_shader_waits_for_a_picture_on_its_way() {
+    // The shader has compiled before anything is wired to it. Each picture it gets later comes
+    // from a node made in the same edit, whose compile cannot be done in the pass that starts it.
+    let ops = [shader("/m", "two.wgsl", &[("bypass", Value::Bool(true))]), shader("/b", "copy.wgsl", &[])];
+    let Some((mut rig, _dir)) = setup("outputs_bypass_late", &ops) else { return };
+    assert_eq!(first(&rig.pixels("/m")), [0.25, 0.0, 0.0, 1.0], "in0 is unwired: the shader's own");
+    let results = |rig: &Rig| rig.cooker.status(rig.id("/m")).unwrap().version;
+
+    let before = results(&rig);
+    rig.edit(&[shader("/x", "one.wgsl", &[]), wire("/x", 0, "/m", 0)]);
+    rig.cook("/m");
+    assert_eq!(results(&rig), before, "in0 is still compiling");
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(20);
+    while results(&rig) == before {
+        assert!(std::time::Instant::now() < deadline, "in0 never arrived");
+        std::thread::sleep(std::time::Duration::from_millis(1));
+        rig.cook("/m");
+    }
+    assert_eq!(first(&rig.pixels("/m")), [0.5; 4], "the first result after that is in0");
+
+    // in1 counts only while something reads out1.
+    let before = results(&rig);
+    rig.edit(&[shader("/y", "two.wgsl", &[]), wire("/y", 1, "/m", 1), wire("/m", 1, "/b", 0)]);
+    rig.cook("/b");
+    assert_eq!(results(&rig), before, "in1 is still compiling");
+    assert_eq!(first(&rig.pixels("/b")), [0.0, 0.5, 0.0, 1.0]);
+}
+
 fn error_of(rig: &mut Rig, path: &str) -> String {
     let id = rig.id(path);
     let deadline = std::time::Instant::now() + std::time::Duration::from_secs(20);
