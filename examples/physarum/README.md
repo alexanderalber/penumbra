@@ -22,7 +22,7 @@ Look at `/out`. Select `/physarum` to change what happens.
   In an installation this is a scan mask of the object.
 - `/blob` is the people input, moved by `/x` and `/y`. `people_mode` says what it does:
   attract a vein, repel the network, act as a wall, or feed the trail. In an installation this
-  is `tex.blob_track` of the people.
+  is `tex.blob_track` of the people, with `show` set to `mask`: white people on black.
 - `/points` is the food input: twelve dots, drawn by `points.wgsl`. Preset `network` links them
   with veins. In an installation this is a picture of things to link.
 - The channel outputs `coverage` and `alive` say how much of the area has visible trail and how

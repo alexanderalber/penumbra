@@ -14,7 +14,8 @@ Look at `/out`. Select `/sand` to change what happens.
 - `/letters` is the wall input: white where sand cannot go. In an installation this is a scan
   mask of the object.
 - `/blobs` is the source input: two dots moved by `/x`, `/y`, `/x2` and `/y2`. Sand pours from
-  them in scene `blob`. In an installation this is `tex.blob_track` of the people.
+  them in scene `blob`. In an installation this is `tex.blob_track` of the people, with
+  `show` set to `mask`: white people on black.
 - `/hole` is the drain input: sand vanishes there in scene `drain`.
 - `/sand`'s channel output `grains` is the number of grains.
 

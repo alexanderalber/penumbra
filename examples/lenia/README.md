@@ -21,7 +21,7 @@ Look at `/out`. Select `/lenia` to change what happens.
   mask of the object.
 - `/blob` is the people input, moved by `/x` and `/y`. `people_mode` says what it does: drop new
   creatures, feed life, kill it, or push it away. In an installation this is `tex.blob_track` of
-  the people.
+  the people, with `show` set to `mask`: white people on black.
 - The channel outputs `coverage` and `activity` say how much of the area is alive and how much
   the world still changes.
 
