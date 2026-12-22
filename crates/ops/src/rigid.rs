@@ -2632,6 +2632,10 @@ mod tests {
             (with(24 + 8, &9999u16.to_le_bytes()), "one too many"),
             (with(first_body, &f32::NAN.to_le_bytes()), "nowhere"),
             (with(first_body + 12, &[0; 16]), "nowhere"),
+            // A body the flags no longer own up to, and flags that mean nothing.
+            (with(first_body - 4, &0u32.to_le_bytes()), "flags"),
+            (with(first_body - 4, &1u32.to_le_bytes()), "flags"),
+            (with(first_body - 4, &6u32.to_le_bytes()), "flags"),
         ] {
             let why = Saved::decode(&bad).unwrap_err();
             assert!(why.contains(says), "{why}, not {says}");
