@@ -44,6 +44,7 @@ use crate::command::{CommandError, FnCommand, Registry, args};
 use crate::engine::Engine;
 use crate::projector::{CameraStream, Claim, projector_list, settle_of, timeout_of, wait_shown};
 use crate::scan::{CodingRecord, Decoded, coding_of, fill_of, ms, write_coding, write_decoded};
+use crate::scan_camera_check::{CameraCheck, judge};
 
 type CmdResult<T> = std::result::Result<T, CommandError>;
 
@@ -73,6 +74,9 @@ const MIN_MARGIN: f64 = 0.35;
 const CHECKED_BITS: u32 = 2;
 /// Most levels a projector is scanned at.
 const MAX_LEVELS: usize = 4;
+/// How long the camera check looks at a projector that stands still: automatic exposure moves
+/// within a few tenths of a second.
+const HOLD: Duration = Duration::from_millis(800);
 /// The projector's response to its signal that the sines of `coding: gray_phase` assume unless
 /// told otherwise (light = signal ^ gamma), and the range of `gamma`.
 pub const DEFAULT_GAMMA: f32 = 2.2;
@@ -93,7 +97,9 @@ pub fn register(registry: &mut Registry, engine: &Arc<Engine>) {
          merged per camera pixel, the surest decode winning, so the dim pass decodes where the bright one \
          clips; the first level's colour; 1 to 4 levels), frames? (keep the camera frames as PNG in \
          out/<projector>/frames, frames_1, ... per level, each with coding.json, the record scan.decode reads; false), verify? (take a picture only when two frames agree, true), \
-         retries? (frames that may disagree, 3), fill? (projector px, 32), options?: {min_contrast?, \
+         retries? (frames that may disagree, 3), check? (first look for automatic exposure, white balance \
+         and dynamic range of the camera, about 3 s; what it finds is a warning and `camera_check`, the \
+         scan goes on; true), fill? (projector px, 32), options?: {min_contrast?, \
          saturation?, min_confidence?, tolerance?, window? (camera px round a pixel over which the bits it resolves are judged, 7; 0 the whole picture), \
          epipolar? (px a decoded pixel may lie off the geometry the decode as a whole obeys, else it is dropped: light thrown on by the walls decodes wrong, 4; 0 off)}, \
          coding? (gray: Gray code alone, 46 pictures at 1080p, good to about a projector pixel; gray_phase: \
@@ -129,6 +135,7 @@ pub struct CaptureArgs {
     pub period: Option<u32>,
     pub steps: Option<u32>,
     pub gamma: Option<f32>,
+    pub check: Option<bool>,
 }
 
 pub use penumbra_ops::tex::scan::folder_name;
@@ -469,6 +476,7 @@ struct Settings {
     verify: bool,
     coding: Coding,
     gamma: f32,
+    check: bool,
 }
 
 fn settings(a: &CaptureArgs) -> CmdResult<Settings> {
@@ -509,6 +517,7 @@ fn settings(a: &CaptureArgs) -> CmdResult<Settings> {
         verify: a.verify.unwrap_or(true),
         coding,
         gamma,
+        check: a.check.unwrap_or(true),
     })
 }
 
@@ -598,6 +607,38 @@ struct Scanned {
     unchanged: u32,
     /// From the start of this projector to the last picture.
     captured: Duration,
+}
+
+/// Looks for corrections the camera makes by itself ([`judge`]): projector `id` shows black, white
+/// and white at half the signal, each lit picture looked at when it arrives and again after
+/// [`HOLD`].
+fn check_camera(s: &mut Scanner<'_>, (id, path): (NodeId, &str), size: (u32, u32)) -> CmdResult<CameraCheck> {
+    let level = s.level;
+    let samples = |s: &Scanner<'_>, f: &CameraFrame| -> CmdResult<Vec<[f32; 3]>> {
+        let p = colour::linear_picture(&s.camera.planes(f), SAMPLE)
+            .map_err(|e| format!("{}: {e}", s.camera.name))?;
+        Ok(p.rgb)
+    };
+    let shown = s.show(id, 1, size)?;
+    let black = s.take(path, shown, FIRST_WAIT, None, None, None)?;
+    let mut latency = Duration::ZERO;
+    let mut hold = |s: &mut Scanner<'_>, half: bool| -> CmdResult<[Vec<[f32; 3]>; 2]> {
+        s.level = if half { level * 0.5 } else { level };
+        let shown = s.show(id, 0, size)?;
+        let from = (!half).then_some((black.luma.as_slice(), Way::Brighter));
+        let first = s.take(&format!("{path}, white"), shown, latency, from, None, None)?;
+        if let Some(at) = first.changed_at {
+            latency = at.saturating_duration_since(shown) + s.interval();
+        }
+        let until = first.frame.arrived + HOLD;
+        let last = s.camera.next(s.e, s.timeout + HOLD, |f| f.arrived >= until)?;
+        Ok([samples(s, &first.frame)?, samples(s, &last)?])
+    };
+    let white = hold(s, false);
+    let half = white.is_ok().then(|| hold(s, true));
+    s.level = level;
+    let ([w0, w1], [h0, h1]) = (white?, half.ok_or("the camera check stopped")??);
+    Ok(judge(&samples(s, &black.frame)?, [&w0, &w1], [&h0, &h1]))
 }
 
 /// Scans projector `k` (`id` at `path`): black, white, black (the latency read from the changes),
@@ -874,7 +915,7 @@ pub fn capture(e: &Engine, a: &CaptureArgs) -> CmdResult<Json> {
 /// ([`scan_projector`]), then its decode written and its report; the reply ([`capture_reply`]).
 pub fn capture_watched(e: &Engine, a: &CaptureArgs, watch: Option<&Watch<'_>>) -> CmdResult<Json> {
     let started = Instant::now();
-    let Settings { settle, timeout, levels, retries, fill, keep_frames, verify, coding, gamma } =
+    let Settings { settle, timeout, levels, retries, fill, keep_frames, verify, coding, gamma, check } =
         settings(a)?;
 
     let session = e.session();
@@ -917,6 +958,12 @@ pub fn capture_watched(e: &Engine, a: &CaptureArgs, watch: Option<&Watch<'_>>) -
     // Before the first projector the latency is unknown and the content shown before may still be
     // in the camera's picture: a generous wait once.
     let mut known_latency = FIRST_WAIT;
+    let mut checked = None;
+    if check && let (Some((id, path)), Some(size)) = (projectors.first(), sizes.first()) {
+        let found = check_camera(&mut s, (*id, path), *size)?;
+        all_warnings.extend(found.warning(&s.camera.name));
+        checked = Some(found);
+    }
     for (k, (id, path)) in projectors.iter().enumerate() {
         let patterns = *all_patterns.get(k).ok_or("lost a projector")?;
         let folder = out.join(folders.get(k).map(String::as_str).unwrap_or("projector"));
@@ -960,7 +1007,11 @@ pub fn capture_watched(e: &Engine, a: &CaptureArgs, watch: Option<&Watch<'_>>) -
         });
     }
     drop(claim);
-    Ok(capture_reply(a, &folders, collected, all_warnings, started))
+    let mut reply = capture_reply(a, &folders, collected, all_warnings, started);
+    if let (Json::Object(o), Some(c)) = (&mut reply, checked) {
+        o.insert("camera_check".into(), c.report());
+    }
+    Ok(reply)
 }
 
 #[cfg(test)]
