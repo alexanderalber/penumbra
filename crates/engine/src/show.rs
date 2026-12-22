@@ -14,7 +14,9 @@
 //! - after a crash that ends the app with exit code 3 (a lost GPU device, a failed editor
 //!   window) the app starts again by itself with the clock running, at most
 //!   [`MAX_RESTARTS`] times within [`RESTART_WINDOW`]; a crash beyond that ends as without
-//!   show mode (a message, the next start paused).
+//!   show mode (a message, the next start paused);
+//! - a start whose window does not open, because the GPU is not ready, is tried again after
+//!   [`retry_delay`], as often as it takes. It does not count as one of those restarts.
 //!
 //! The switch is kept in [`FILE`] in penumbra's data directory, so it survives a restart and a
 //! crash. Nothing is written into the project folder for it. The node state the project keeps
@@ -42,6 +44,17 @@ pub const MAX_RESTARTS: usize = 3;
 /// The window [`MAX_RESTARTS`] counts in. A show that crashes more often than that has a cause
 /// a restart does not fix; starting it again and again would only flicker the projectors.
 pub const RESTART_WINDOW: Duration = Duration::from_secs(10 * 60);
+
+/// The longest wait between two failed starts.
+const LONGEST_RETRY: Duration = Duration::from_secs(60);
+
+/// How long show mode waits before it starts the app again when `failed` starts in a row had
+/// failed before this one: 2 s at first, twice as long each time, a minute at most. A driver
+/// that comes back in a few seconds costs the show no more than that, and one that takes an
+/// hour is not asked all the time.
+pub fn retry_delay(failed: u32) -> Duration {
+    Duration::from_secs(2_u64 << failed.min(8)).min(LONGEST_RETRY)
+}
 
 /// Why a project switch is refused in show mode.
 pub const SWITCH_REFUSED: &str = "show mode is on: the open project stays open; show.unlock ends show mode";
@@ -261,6 +274,13 @@ mod tests {
         let window = RESTART_WINDOW.as_millis() as u64;
         assert!(take_restart(&file, t0 + window + 500), "the first has left the window");
         assert_eq!(read(&file).restarts.len(), MAX_RESTARTS);
+    }
+
+    #[test]
+    fn failed_starts_are_tried_again_ever_more_slowly() {
+        let waits: Vec<u64> = (0..7).map(|n| retry_delay(n).as_secs()).collect();
+        assert_eq!(waits, [2, 4, 8, 16, 32, 60, 60]);
+        assert_eq!(retry_delay(u32::MAX), LONGEST_RETRY);
     }
 
     #[test]

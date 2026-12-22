@@ -14,6 +14,14 @@
 //! `--after-crash-of <pid>`; the new process waits for this one to end, then opens the project
 //! with the clock running. The show mode file counts these restarts, so a crash that comes
 //! back at once stops after a few.
+//!
+//! eframe answers an error of its own (no GPU adapter or device at the start, a paint that
+//! fails) by asking the event loop to exit, and keeps the error to itself. An exit nobody asked
+//! for is therefore told by what is missing, the shutdown that closing the window does first
+//! ([`ended_by_itself`]), and ends the app like a crash. If the app never got its GPU, a restart
+//! at once would fail again, so show mode waits first, longer each time
+//! ([`penumbra_engine::show::retry_delay`]), and the user can stop it: with the message box that
+//! says so, or with `show.unlock`.
 
 use std::ffi::OsString;
 use std::panic::{AssertUnwindSafe, catch_unwind};
@@ -40,6 +48,9 @@ pub const EXIT_CRASHED: i32 = 3;
 /// How long the shutdown after a crash may take before the process exits without it: a
 /// thread stuck in a call on the lost device must not keep a dead app open.
 const CRASH_SHUTDOWN: Duration = Duration::from_secs(10);
+
+/// How often the wait before a failed start is tried again looks whether to stop.
+const RETRY_STEP: Duration = Duration::from_millis(200);
 
 /// What winit's panic says when a monitor handle went stale. While Windows rearranges the
 /// displays (a projector unplugged, Win+P), a handle taken a moment before stops being valid,
@@ -83,22 +94,92 @@ fn panic_text(payload: &(dyn std::any::Any + Send)) -> String {
 /// The arguments to start again with after a crash in show mode, from the `args` this run was
 /// started with: on `project`, the one the show runs, which need not be the one the app was
 /// started on, and without `--fresh`, which would throw away the state the show goes on from.
-/// `--after-crash-of` is left out too, since the restart adds its own.
-fn restart_args(args: &[String], project: &Path) -> Vec<OsString> {
+/// After a start that `failed` (the count so far, this one included), `--fresh` has done nothing
+/// yet and stays. `--after-crash-of` is left out too, since the restart adds its own.
+fn restart_args(args: &[String], project: &Path, failed: Option<u32>) -> Vec<OsString> {
     let mut out: Vec<OsString> = Vec::new();
     let mut args = args.iter();
     while let Some(arg) = args.next() {
         match arg.as_str() {
-            "--project" | "--after-crash-of" => {
+            "--project" | "--after-crash-of" | "--failed-starts" => {
                 args.next();
             }
-            "--fresh" => {}
+            "--fresh" if failed.is_none() => {}
             _ => out.push(arg.into()),
         }
     }
     out.push("--project".into());
     out.push(project.into());
+    if let Some(n) = failed {
+        out.push("--failed-starts".into());
+        out.push(n.to_string().into());
+    }
     out
+}
+
+/// Whether the event loop ends without the user having closed the app: something asked it to
+/// exit (`exit_asked`; on macOS the system also ends it by itself, for Quit), but the engine was
+/// not shut down, which closing the window does before the loop exits (`closed`).
+fn ended_by_itself(exit_asked: bool, closed: bool) -> bool {
+    exit_asked && !closed
+}
+
+/// Waits `delay`, looking every [`RETRY_STEP`] whether to stop; true when the time is up, false
+/// when `stop` said so.
+fn wait_unless(delay: Duration, stop: impl Fn() -> bool) -> bool {
+    let end = Instant::now() + delay;
+    loop {
+        if stop() {
+            return false;
+        }
+        let left = end.saturating_duration_since(Instant::now());
+        if left.is_zero() {
+            return true;
+        }
+        std::thread::sleep(left.min(RETRY_STEP));
+    }
+}
+
+/// Says that a start failed and will be tried again, in a message box on a thread of its own;
+/// the flag it returns is set once the user has clicked OK to stop that. The box closes with
+/// the process.
+fn stop_box(message: &str, delay: Duration) -> Arc<AtomicBool> {
+    let stop = Arc::new(AtomicBool::new(false));
+    // Only Windows shows message boxes from any thread.
+    if !cfg!(windows) || std::env::var_os("PENUMBRA_NO_CRASH_DIALOG").is_some() {
+        return stop;
+    }
+    let text = format!(
+        "{message}\n\nShow mode is on: penumbra tries again in {} s. Click OK to stop trying.",
+        delay.as_secs()
+    );
+    let clicked = Arc::clone(&stop);
+    let spawned = std::thread::Builder::new().name("retry-box".into()).spawn(move || {
+        let answer = rfd::MessageDialog::new()
+            .set_level(rfd::MessageLevel::Warning)
+            .set_title("penumbra")
+            .set_description(text)
+            .set_buttons(rfd::MessageButtons::Ok)
+            .show();
+        // Anything else means the box could not be shown.
+        if matches!(answer, rfd::MessageDialogResult::Ok) {
+            clicked.store(true, Ordering::Release);
+        }
+    });
+    if let Err(e) = spawned {
+        log::warn!("no message box: {e}");
+    }
+    stop
+}
+
+/// What follows a crash.
+enum Next {
+    /// The app starts again, with these arguments (show mode).
+    Restart(Vec<OsString>),
+    /// A message box says what happened, and the app ends.
+    Tell,
+    /// The user stopped the retries: the app ends without another word.
+    Stopped,
 }
 
 pub struct Host<'a> {
@@ -113,6 +194,8 @@ pub struct Host<'a> {
     device_events_always: bool,
     /// The arguments this run was started with, for [`restart_args`].
     args: Vec<String>,
+    /// How many starts in a row had failed before this one.
+    failed_starts: u32,
     /// The recent stale-monitor panics ([`MONITOR_GONE`]).
     passing: Passing,
 }
@@ -123,6 +206,7 @@ impl<'a> Host<'a> {
         engine: Arc<Engine>,
         instance: InstanceSlot,
         args: Vec<String>,
+        failed_starts: u32,
     ) -> Self {
         Self {
             eframe,
@@ -133,6 +217,7 @@ impl<'a> Host<'a> {
             crashed: false,
             device_events_always: false,
             args,
+            failed_starts,
             passing: Passing::default(),
         }
     }
@@ -208,17 +293,31 @@ impl<'a> Host<'a> {
     fn crash(&mut self, message: &str) {
         self.crashed = true;
         log::error!("{message}");
-        // The lost-device hook has written the marker already; this covers a panic in eframe.
-        self.engine.record_crash(message.lines().next().unwrap_or(message));
+        let next = if self.engine.show_on() && self.engine.gpu().is_none() {
+            self.retry(message)
+        } else {
+            Next::Tell
+        };
+        // The lost-device hook has written the marker already; this covers the other endings.
+        // Not after the user stopped the retries: the project did nothing the next start would
+        // have to be paused for.
+        if !matches!(next, Next::Stopped) {
+            self.engine.record_crash(message.lines().next().unwrap_or(message));
+        }
         // Decided (and counted) before the shutdown, which may hang on the lost device.
-        let restart = self.engine.show_on()
-            && self
-                .engine
-                .show_file()
-                .is_some_and(|f| penumbra_engine::show::take_restart(&f, penumbra_engine::show::now_ms()));
+        let next = match next {
+            Next::Tell if self.engine.show_on() && self.may_restart() => {
+                // The project cannot be switched in show mode, so the open one is the locked one.
+                Next::Restart(restart_args(&self.args, self.engine.session().dir(), None))
+            }
+            next => next,
+        };
+        let tell = matches!(next, Next::Tell);
         let relaunch = Arc::new(Relaunch {
-            // The project cannot be switched in show mode, so the open one is the locked one.
-            args: restart.then(|| restart_args(&self.args, self.engine.session().dir())),
+            args: match next {
+                Next::Restart(args) => Some(args),
+                Next::Tell | Next::Stopped => None,
+            },
             done: AtomicBool::new(false),
         });
         let done = Arc::new(AtomicBool::new(false));
@@ -238,10 +337,9 @@ impl<'a> Host<'a> {
         self.outputs.shutdown();
         self.engine.shutdown();
         done.store(true, Ordering::Release);
-        if restart {
-            // No message box: nobody may be there to click it, and the show goes on.
-            relaunch.start();
-        } else if std::env::var_os("PENUMBRA_NO_CRASH_DIALOG").is_none() {
+        // No message box before a restart: nobody may be there to click it, and the show goes on.
+        relaunch.start();
+        if tell && std::env::var_os("PENUMBRA_NO_CRASH_DIALOG").is_none() {
             rfd::MessageDialog::new()
                 .set_level(rfd::MessageLevel::Error)
                 .set_title("penumbra")
@@ -255,12 +353,33 @@ impl<'a> Host<'a> {
         // Not through eframe's shutdown: dropping its renderer on a lost device can panic too.
         std::process::exit(EXIT_CRASHED);
     }
+
+    /// Whether show mode has a restart after a crash left; counts it.
+    fn may_restart(&self) -> bool {
+        self.engine
+            .show_file()
+            .is_some_and(|f| penumbra_engine::show::take_restart(&f, penumbra_engine::show::now_ms()))
+    }
+
+    /// After a start in show mode that never got a GPU: waits before the next one. The engine
+    /// runs on meanwhile, so the control channel answers and `show.unlock` stops the retries.
+    fn retry(&self, message: &str) -> Next {
+        let failed = self.failed_starts.saturating_add(1);
+        let delay = penumbra_engine::show::retry_delay(self.failed_starts);
+        log::warn!("start {failed} in a row failed; show mode tries again in {} s", delay.as_secs());
+        let clicked = stop_box(message, delay);
+        if !wait_unless(delay, || clicked.load(Ordering::Acquire) || !self.engine.show_on()) {
+            log::warn!("no further start: stopped by the user");
+            return Next::Stopped;
+        }
+        Next::Restart(restart_args(&self.args, self.engine.session().dir(), Some(failed)))
+    }
 }
 
-/// Starting the app again after a crash in show mode; once only, from the crash or from the
+/// Starting the app again after a crash or a failed start in show mode; once only, from the crash or from the
 /// watchdog, whichever gets there first.
 struct Relaunch {
-    /// `None`: no restart (show mode off, or its restarts used up).
+    /// `None`: no restart (show mode off, its restarts used up, or the user stopped them).
     args: Option<Vec<OsString>>,
     done: AtomicBool,
 }
@@ -389,6 +508,15 @@ impl ApplicationHandler<eframe::UserEvent> for Host<'_> {
     }
 
     fn exiting(&mut self, event_loop: &ActiveEventLoop) {
+        if !self.crashed && ended_by_itself(event_loop.exiting(), self.engine.shutting_down()) {
+            let message = if self.engine.gpu().is_none() {
+                "The editor window did not open, most likely because the GPU is not ready. The log has \
+                 the error."
+            } else {
+                "The editor window ended on an error. The log has it."
+            };
+            self.crash(message);
+        }
         self.outputs.shutdown();
         self.guard(|e| e.exiting(event_loop));
     }
@@ -422,9 +550,61 @@ mod tests {
         let args = |list: &[&str]| list.iter().map(|s| s.to_string()).collect::<Vec<_>>();
         let started = args(&["--project", "a", "--fresh", "--after-crash-of", "42", "--port", "1"]);
         // Started on `a`, then switched to `b` and locked.
-        assert_eq!(restart_args(&started, Path::new("b")), ["--port", "1", "--project", "b"]);
+        assert_eq!(restart_args(&started, Path::new("b"), None), ["--port", "1", "--project", "b"]);
         // Started without a project: the one open last, which a restart must not look up again.
-        assert_eq!(restart_args(&[], Path::new("shows/b")), ["--project", "shows/b"]);
+        assert_eq!(restart_args(&[], Path::new("shows/b"), None), ["--project", "shows/b"]);
+    }
+
+    #[test]
+    fn a_failed_start_is_counted_for_the_next_and_keeps_fresh() {
+        let args = |list: &[&str]| list.iter().map(|s| s.to_string()).collect::<Vec<_>>();
+        let started = args(&["--fresh", "--after-crash-of", "42", "--failed-starts", "1"]);
+        let next = ["--fresh", "--project", "b", "--failed-starts", "2"];
+        assert_eq!(restart_args(&started, Path::new("b"), Some(2)), next);
+        // Once the app ran and crashed, the count starts over.
+        assert_eq!(restart_args(&started, Path::new("b"), None), ["--project", "b"]);
+    }
+
+    #[test]
+    fn only_an_exit_without_a_close_is_a_failure() {
+        assert!(ended_by_itself(true, false), "eframe gave up: no adapter, no device");
+        assert!(!ended_by_itself(true, true), "the window was closed, also right after the start");
+        assert!(!ended_by_itself(false, false), "the system ends the app");
+    }
+
+    #[test]
+    fn the_wait_for_the_next_start_can_be_stopped() {
+        let start = Instant::now();
+        assert!(!wait_unless(Duration::from_secs(60), || start.elapsed() > Duration::from_millis(300)));
+        assert!(start.elapsed() < Duration::from_secs(20));
+        let start = Instant::now();
+        assert!(wait_unless(Duration::from_millis(250), || false));
+        assert!(start.elapsed() >= Duration::from_millis(250));
+    }
+
+    /// What [`Host::exiting`] relies on: winit calls it after an exit asked for while the app
+    /// starts, which is where eframe reports a missing GPU, and still says that one was asked
+    /// for. Opens no window.
+    #[cfg(windows)]
+    #[test]
+    fn winit_reports_an_exit_asked_for_at_the_start() {
+        use winit::platform::windows::EventLoopBuilderExtWindows;
+        struct Failing {
+            seen: Option<bool>,
+        }
+        impl ApplicationHandler for Failing {
+            fn resumed(&mut self, event_loop: &ActiveEventLoop) {
+                event_loop.exit();
+            }
+            fn window_event(&mut self, _: &ActiveEventLoop, _: WindowId, _: WindowEvent) {}
+            fn exiting(&mut self, event_loop: &ActiveEventLoop) {
+                self.seen = Some(event_loop.exiting());
+            }
+        }
+        let event_loop = winit::event_loop::EventLoop::builder().with_any_thread(true).build().unwrap();
+        let mut app = Failing { seen: None };
+        event_loop.run_app(&mut app).unwrap();
+        assert_eq!(app.seen, Some(true));
     }
 
     #[test]
