@@ -18,7 +18,7 @@
 //!   nobody asked for are not kept, and a universe tracks at most [`MAX_SOURCES`] sources.
 //! - **sACN multicast:** the thread joins the group of every universe asked for, on the
 //!   listen's interface (the system's default one for all interfaces); unicast packets arrive
-//!   either way.
+//!   either way. A group that could not be joined (no network yet) is tried again every second.
 //!
 //! Nothing here blocks the caller. A port that cannot be bound (another program holds it) is
 //! tried again every second.
@@ -46,7 +46,7 @@ pub const SACN_TIMEOUT: Duration = Duration::from_millis(2500);
 pub const ART_NET_TIMEOUT: Duration = Duration::from_secs(10);
 /// How long the thread blocks in one receive (and so how fast it notices a stop or a timeout).
 const RECV_TIMEOUT: Duration = Duration::from_millis(100);
-/// How often a port that could not be bound is tried again.
+/// How often a port that could not be bound, or a group that could not be joined, is tried again.
 const RETRY: Duration = Duration::from_secs(1);
 
 /// The protocols that can be received.
@@ -483,7 +483,7 @@ fn listen(l: &Arc<Listener>) {
     let mut socket: Option<Inbox> = None;
     let mut retry_at: Option<Instant> = None;
     let mut seen = u64::MAX;
-    let mut joined: BTreeSet<u16> = BTreeSet::new();
+    let mut groups = Groups::default();
     let mut buf = vec![0u8; 2048];
     while !l.stop.load(Ordering::Acquire) {
         if socket.is_none() && retry_at.is_none_or(|t| Instant::now() >= t) {
@@ -491,7 +491,7 @@ fn listen(l: &Arc<Listener>) {
                 Ok(s) => {
                     socket = Some(s);
                     retry_at = None;
-                    joined.clear();
+                    groups = Groups::default();
                     seen = u64::MAX;
                     {
                         let mut st = lock(&l.status);
@@ -520,15 +520,24 @@ fn listen(l: &Arc<Listener>) {
             continue;
         };
         let version = l.version.load(Ordering::Acquire);
-        if version != seen {
+        if version != seen || groups.due(Instant::now()) {
             seen = version;
             let wanted: BTreeSet<u16> =
                 lock(&l.wants).values().flat_map(|w| w.universes.iter().copied()).collect();
             // Forget universes nobody asks for any more.
             lock(&l.universes).retain(|u, _| wanted.contains(u));
             if l.listen.protocol == Protocol::Sacn {
-                let error = rejoin(s.socket(), &l.listen, &wanted, &mut joined);
-                lock(&l.status).multicast = error;
+                let error = rejoin(s.socket(), &l.listen, &wanted, &mut groups);
+                let changed = {
+                    let mut st = lock(&l.status);
+                    let changed = st.multicast != error;
+                    st.multicast = error;
+                    changed
+                };
+                // The readers show it.
+                if changed {
+                    l.wake(None);
+                }
             }
         }
         match s.receive(&mut buf, RECV_TIMEOUT) {
@@ -576,38 +585,66 @@ fn bind(listen: &Listen) -> Result<Inbox, String> {
     Inbox::new(s).map_err(|e| format!("cannot set up the socket: {e}"))
 }
 
-/// Joins the multicast groups of `wanted` and leaves the rest; the first error, if any. Not on
-/// the loopback interface, which carries no multicast.
-fn rejoin(
-    s: &UdpSocket,
-    listen: &Listen,
-    wanted: &BTreeSet<u16>,
-    joined: &mut BTreeSet<u16>,
-) -> Option<String> {
-    if listen.interface.is_loopback() {
-        return None;
+/// The multicast groups a socket is in.
+#[derive(Default)]
+struct Groups {
+    joined: BTreeSet<u16>,
+    /// When to try the ones again that could not be joined.
+    retry_at: Option<Instant>,
+}
+
+impl Groups {
+    fn due(&self, now: Instant) -> bool {
+        self.retry_at.is_some_and(|t| now >= t)
     }
-    let mut error = None;
-    for &u in joined.difference(wanted) {
-        s.leave_multicast_v4(&sacn::multicast(u), &listen.interface).ok();
-    }
-    joined.retain(|u| wanted.contains(u));
-    for &u in wanted {
-        if joined.contains(&u) {
-            continue;
+
+    /// Joins the groups of `wanted` with `join` and leaves the rest; the first error, if any.
+    fn update(
+        &mut self,
+        wanted: &BTreeSet<u16>,
+        now: Instant,
+        mut join: impl FnMut(u16) -> std::io::Result<()>,
+        mut leave: impl FnMut(u16),
+    ) -> Option<String> {
+        for &u in self.joined.difference(wanted) {
+            leave(u);
         }
-        match s.join_multicast_v4(&sacn::multicast(u), &listen.interface) {
-            Ok(()) => {
-                joined.insert(u);
+        self.joined.retain(|u| wanted.contains(u));
+        let mut error = None;
+        for &u in wanted {
+            if self.joined.contains(&u) {
+                continue;
             }
-            Err(e) => {
-                if error.is_none() {
-                    error = Some(format!("cannot join the multicast group of universe {u}: {e}"));
+            match join(u) {
+                Ok(()) => {
+                    self.joined.insert(u);
+                }
+                Err(e) => {
+                    if error.is_none() {
+                        error = Some(format!("cannot join the multicast group of universe {u}: {e}"));
+                    }
                 }
             }
         }
+        self.retry_at = error.is_some().then(|| now + RETRY);
+        error
     }
-    error
+}
+
+/// Brings the socket's multicast groups in line with `wanted`; the first error, if any. Not on
+/// the loopback interface, which carries no multicast.
+fn rejoin(s: &UdpSocket, listen: &Listen, wanted: &BTreeSet<u16>, groups: &mut Groups) -> Option<String> {
+    if listen.interface.is_loopback() {
+        return None;
+    }
+    groups.update(
+        wanted,
+        Instant::now(),
+        |u| s.join_multicast_v4(&sacn::multicast(u), &listen.interface),
+        |u| {
+            s.leave_multicast_v4(&sacn::multicast(u), &listen.interface).ok();
+        },
+    )
 }
 
 /// What one packet says, whatever the protocol.
@@ -814,6 +851,30 @@ mod tests {
         let slots = lock(&listener.universes).get(&1).and_then(|u| u.merged.clone());
         assert_eq!(slots, Some(vec![255; SLOTS]));
         assert_eq!(lock(&listener.status).dropped, 1);
+    }
+
+    #[test]
+    fn a_group_that_could_not_be_joined_is_tried_again() {
+        let mut groups = Groups::default();
+        let wanted = BTreeSet::from([1, 2]);
+        let t = Instant::now();
+        let mut tried = Vec::new();
+        let mut join = |online: bool| {
+            tried.push(online);
+            if online { Ok(()) } else { Err(std::io::Error::other("no network")) }
+        };
+        assert!(!groups.due(t));
+        let error = groups.update(&wanted, t, |u| join(u == 2), |_| {});
+        assert!(error.is_some_and(|e| e.contains("universe 1")));
+        assert!(!groups.due(t) && groups.due(t + RETRY));
+        // The network is back: only the missing group is joined, and that is that.
+        assert_eq!(groups.update(&wanted, t + RETRY, |_| join(true), |_| {}), None);
+        assert_eq!(tried, vec![false, true, true]);
+        assert!(!groups.due(t + RETRY * 100));
+        assert_eq!(groups.joined, wanted);
+        let mut left = Vec::new();
+        groups.update(&BTreeSet::from([2]), t, |_| Ok(()), |u| left.push(u));
+        assert_eq!(left, vec![1]);
     }
 
     #[test]
