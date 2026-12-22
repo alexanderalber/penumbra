@@ -229,11 +229,8 @@ fn osc_is_refused_while_claude_edits_and_learn_binds_the_next_address() {
 
     // Hostile input is counted, not fatal; the switch closes the port.
     let s = std::net::UdpSocket::bind("127.0.0.1:0").unwrap();
-    // Sent until one is counted: now and then a datagram does not reach the listener at all.
-    eventually("malformed", || {
-        s.send_to(b"\x00garbage", ("127.0.0.1", port)).unwrap();
-        f.call("osc.status", json!({}))["listeners"][0]["malformed"].as_u64() >= Some(1)
-    });
+    s.send_to(b"\x00garbage", ("127.0.0.1", port)).unwrap();
+    eventually("malformed", || f.call("osc.status", json!({}))["listeners"][0]["malformed"] == 1);
     f.call("osc.config", json!({"enabled": false}));
     assert_eq!(f.call("osc.status", json!({}))["listeners"], json!([]));
     f.call("node.watch", json!({"path": "/in"}));
