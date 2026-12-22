@@ -98,6 +98,8 @@ pub struct Loaded {
     /// Names `time` or `frame` somewhere: recook every frame.
     pub uses_time: bool,
     pub printed: String,
+    /// Lines printed after those in `printed`, which holds the first few thousand characters.
+    pub left_out: u64,
 }
 
 /// One call of a loaded script's `cook(cx)`.
@@ -131,6 +133,8 @@ pub struct CallOutput {
     pub mesh: Option<OutMesh>,
     pub warnings: Vec<String>,
     pub printed: String,
+    /// As [`Loaded::left_out`].
+    pub left_out: u64,
 }
 
 /// A reply as pyhost sends it: little-endian `u64`s for the JSON's length, the number `n` of
@@ -257,6 +261,7 @@ pub(crate) struct Reply {
     /// A call needs numpy, which is installed and not imported yet.
     pub numpy: bool,
     pub printed: String,
+    pub left_out: u64,
     // load
     params: Vec<ParamJson>,
     uses_time: bool,
@@ -378,7 +383,7 @@ pub(crate) fn parse(text: &str) -> Result<Reply, String> {
 impl Reply {
     pub(crate) fn loaded(self) -> Result<Loaded, String> {
         let params = self.params.into_iter().map(param_spec).collect::<Result<_, _>>()?;
-        Ok(Loaded { params, uses_time: self.uses_time, printed: self.printed })
+        Ok(Loaded { params, uses_time: self.uses_time, printed: self.printed, left_out: self.left_out })
     }
 
     pub(crate) fn output(self, show_rate: f64, frame: &Frame) -> Result<CallOutput, String> {
@@ -396,7 +401,15 @@ impl Reply {
         let chans =
             Chans::new(self.rate.unwrap_or(show_rate), channels).map_err(|e| format!("cx.out: {e}"))?;
         let table = Table::new(self.table).map_err(|e| format!("cx.table: {e}"))?;
-        Ok(CallOutput { chans, table, picture, mesh, warnings: self.warnings, printed: self.printed })
+        Ok(CallOutput {
+            chans,
+            table,
+            picture,
+            mesh,
+            warnings: self.warnings,
+            printed: self.printed,
+            left_out: self.left_out,
+        })
     }
 }
 

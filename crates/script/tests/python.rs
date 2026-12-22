@@ -163,7 +163,7 @@ def cook(cx):
         assert_eq!(out.chans.get("ramp").unwrap().samples, [0.0, 0.5, 0.0], "NaN becomes 0");
         assert_eq!(out.table.rows(), [vec!["row".to_string(), "p".into(), "q".into()]]);
         assert_eq!(out.warnings, ["b is not connected"]);
-        assert_eq!(out.printed, "cooked\n");
+        assert_eq!((out.printed.as_str(), out.left_out), ("cooked", 0));
 
         // Errors name the script's line.
         let e = load(2, "def cook(cx):\n    x = = 1\n").unwrap_err();
@@ -188,6 +188,13 @@ def cook(cx):
         assert_eq!((out.chans.value(Some("t")), out.chans.value(Some("f"))), (Some(2.5), Some(150.0)));
         let e = call(3, &Call { time: None, ..base.clone() }, limit).unwrap_err();
         assert!(e.to_string().contains("TypeError"), "None is not a number: {e}");
+
+        // Much text from one call: its first lines, and a count of the others.
+        load(11, "def cook(cx):\n    for i in range(1000): print('line', i)\n").unwrap();
+        let out = call(11, &base, limit).unwrap();
+        assert!(out.printed.starts_with("line 0\nline 1\n"), "{}", out.printed);
+        assert_eq!(out.printed.lines().count() as u64 + out.left_out, 1000);
+        assert!(out.printed.lines().count() > 300);
 
         // State lives in the module between calls.
         load(4, "n = 0\ndef cook(cx):\n    global n\n    n += 1\n    cx.out['n'] = n\n").unwrap();
