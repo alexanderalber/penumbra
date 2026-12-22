@@ -5,12 +5,17 @@
 //! closes and the user keeps the editor. In show mode the output has to stay, so the editor goes:
 //! to a display that shows no output, or, when there is none, it is minimised until one is back.
 //!
+//! It makes way for a picture only. While an output cannot open or its surface does not work, the
+//! editor stays, and one that was minimised comes back once the picture has been gone for
+//! [`GONE`]: the operator would otherwise be left with an empty desktop. An output that is opened
+//! again has its picture back sooner, and the editor does not move.
+//!
 //! The operator has the last word. An editor they bring up again on a projector (Alt+Tab, for
 //! lack of another display) stays there until the displays change. And a projector that was
 //! refused when show mode began, because the editor was on its display, stays refused while the
 //! editor is there: turning show mode on must not cover the only screen.
 
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 use std::time::{Duration, Instant};
 
 use penumbra_ops::out::DisplayInfo;
@@ -32,16 +37,38 @@ const MOST: u32 = 3;
 /// How long a display must be there before a minimised editor is shown on it: while displays
 /// come and go, one may be a projector that is not recognised yet.
 const SETTLED: Duration = Duration::from_secs(2);
+/// How long an output counts as showing after its last picture: longer than a window takes to give
+/// up a broken surface and the next one to open.
+const GONE: Duration = Duration::from_secs(10);
 /// Where the editor goes on a display it was not on before, and the least part of it that has
 /// to stay on the display so its title bar can be grabbed.
 const INSET: i32 = 40;
 const GRIP: i32 = 200;
 
+/// The pictures of one display's output.
+struct Pictures {
+    /// The last one, before the first since when the output is wanted.
+    last: Instant,
+    any: bool,
+}
+
+impl Pictures {
+    fn gone(&self, now: Instant) -> bool {
+        now.saturating_duration_since(self.last) >= GONE
+    }
+
+    fn showing(&self, now: Instant) -> bool {
+        self.any && !self.gone(now)
+    }
+}
+
 #[derive(Default)]
 pub struct Aside {
     /// The display the editor was on when show mode was last off.
     refused: Option<String>,
-    /// The displays that showed an output during this show; the editor does not go there even
+    /// The displays that are to show an output. Outlives their windows.
+    pictures: BTreeMap<String, Pictures>,
+    /// The displays that had an output during this show; the editor does not go there even
     /// while a projector on them is off.
     used: BTreeSet<String>,
     /// The last display without an output that the editor was on, and its place there.
@@ -51,8 +78,9 @@ pub struct Aside {
     since: Option<Instant>,
     asked: u32,
     last: Option<Instant>,
-    /// The editor was minimised here and is to come back when there is a display for it.
-    parked: bool,
+    /// The editor was minimised here, for the output on this display, and is to come back when
+    /// there is a display for it or that output has no picture.
+    parked: Option<String>,
     /// It was seen minimised since.
     gone: bool,
 }
@@ -83,12 +111,13 @@ impl Aside {
         changed
     }
 
-    /// What to do with the editor window now that the displays in `outputs` show an output.
-    /// `editor` is its place (`x, y, w, h`), `None` while it is minimised.
+    /// What to do with the editor window now that the displays in `outputs` are to show an output;
+    /// with each the time of its window's last picture, if it has a window that had one. `editor`
+    /// is the editor's place (`x, y, w, h`), `None` while it is minimised.
     pub fn tick(
         &mut self,
         infos: &[DisplayInfo],
-        outputs: &BTreeSet<String>,
+        outputs: &BTreeMap<String, Option<Instant>>,
         editor: Option<[i32; 4]>,
         show: bool,
         now: Instant,
@@ -96,41 +125,65 @@ impl Aside {
         if !show {
             self.used.clear();
         }
-        self.used.extend(outputs.iter().cloned());
-        self.gone |= self.parked && editor.is_none();
+        self.used.extend(outputs.keys().cloned());
+        self.pictures.retain(|display, _| outputs.contains_key(display));
+        for (display, picture) in outputs {
+            let p = self.pictures.entry(display.clone()).or_insert(Pictures { last: now, any: false });
+            if let Some(at) = *picture {
+                *p = Pictures { last: if p.any { p.last.max(at) } else { at }, any: true };
+            }
+        }
+        if self.parked.is_some() && editor.is_none() && !self.gone {
+            self.gone = true;
+            self.asked = 0;
+        }
         let on = infos.iter().find(|d| d.editor).filter(|_| editor.is_some());
-        let covered = show && on.is_some_and(|d| outputs.contains(&d.id));
-        if let (Some(d), Some([x, y, ..]), false) = (on, editor, covered) {
-            self.home = Some((d.id.clone(), [x - d.position[0], y - d.position[1]]));
-            self.parked = false;
+        let covered = on.filter(|d| show && self.pictures.get(&d.id).is_some_and(|p| p.showing(now)));
+        if let (Some(d), Some([x, y, ..]), None) = (on, editor, covered) {
+            // A projector without a picture is no place to come back to.
+            if !self.used.contains(&d.id) {
+                self.home = Some((d.id.clone(), [x - d.position[0], y - d.position[1]]));
+            }
+            self.parked = None;
+            self.gone = false;
             self.asked = 0;
             self.last = None;
             return None;
         }
-        if !covered && !self.parked {
+        if covered.is_none() && self.parked.is_none() {
             return None;
         }
         if self.asked >= MOST || self.last.is_some_and(|t| now.saturating_duration_since(t) < AGAIN) {
             return None;
         }
-        let ask = match self.place(infos) {
-            Some(position) => {
-                let settled = self.since.is_some_and(|t| now.saturating_duration_since(t) >= SETTLED);
-                if !covered && !settled {
+        let restore = editor.is_none();
+        let ask = match (self.place(infos).or_else(|| self.uncovered(infos, now)), covered) {
+            (Some(position), Some(_)) => EditorMove::To { position, restore },
+            (Some(position), None) => {
+                if self.since.is_none_or(|t| now.saturating_duration_since(t) < SETTLED) {
                     return None;
                 }
-                EditorMove::To { position, restore: self.parked }
+                EditorMove::To { position, restore }
             }
             // Back although it was minimised: the operator wants it here.
-            None if !covered || self.gone => return None,
-            None => {
-                self.parked = true;
+            (None, Some(_)) if self.gone => return None,
+            (None, Some(d)) => {
+                self.parked = Some(d.id.clone());
                 EditorMove::Minimise
             }
+            (None, None) => return None,
         };
         self.asked += 1;
         self.last = Some(now);
         Some(ask)
+    }
+
+    /// Where a minimised editor goes when the output it made way for has no picture any more: back
+    /// to that display.
+    fn uncovered(&self, infos: &[DisplayInfo], now: Instant) -> Option<[i32; 2]> {
+        let display = self.parked.as_ref()?;
+        let d = infos.iter().find(|d| &d.id == display)?;
+        self.pictures.get(display)?.gone(now).then(|| place_on(d, [INSET, INSET]))
     }
 
     /// Where the editor can go: the display it was on last, else the first one that showed no
@@ -142,12 +195,17 @@ impl Aside {
             Some((d, *at))
         });
         let (d, at) = home.or_else(|| infos.iter().find(free).map(|d| (d, [INSET, INSET])))?;
-        let along = |start: i32, size: u32, at: i32| {
-            let size = i32::try_from(size).unwrap_or(i32::MAX);
-            start.saturating_add(at.min(size.saturating_sub(GRIP)).max(0))
-        };
-        Some([along(d.position[0], d.size[0], at[0]), along(d.position[1], d.size[1], at[1])])
+        Some(place_on(d, at))
     }
+}
+
+/// `at` on the display `d`, in desktop pixels.
+fn place_on(d: &DisplayInfo, at: [i32; 2]) -> [i32; 2] {
+    let along = |start: i32, size: u32, at: i32| {
+        let size = i32::try_from(size).unwrap_or(i32::MAX);
+        start.saturating_add(at.min(size.saturating_sub(GRIP)).max(0))
+    };
+    [along(d.position[0], d.size[0], at[0]), along(d.position[1], d.size[1], at[1])]
 }
 
 #[cfg(test)]
@@ -171,6 +229,8 @@ mod tests {
         aside: Aside,
         now: Instant,
         show: bool,
+        /// The outputs that show no picture now.
+        dark: Vec<&'static str>,
     }
 
     impl Rig {
@@ -189,14 +249,18 @@ mod tests {
                 .filter(|d| !d.editor || !self.aside.refuses(&d.id, self.show))
                 .map(|d| d.id.clone())
                 .collect();
-            let ask = self.aside.tick(infos, &outputs, editor, self.show, self.now);
+            let pictures = outputs
+                .iter()
+                .map(|d| (d.clone(), (!self.dark.contains(&d.as_str())).then_some(self.now)))
+                .collect();
+            let ask = self.aside.tick(infos, &pictures, editor, self.show, self.now);
             (outputs.into_iter().collect(), ask)
         }
     }
 
     /// An operator's monitor `op` with the editor and two projectors.
     fn running(show: bool) -> Rig {
-        let mut rig = Rig { aside: Aside::default(), now: Instant::now(), show: false };
+        let mut rig = Rig { aside: Aside::default(), now: Instant::now(), show: false, dark: Vec::new() };
         let infos = [display("op", 0, true), display("p1", 1920, false), display("p2", 3840, false)];
         rig.tick(&infos, &["p1", "p2"], Some([100, 50, 1200, 800]));
         rig.show = show;
@@ -281,9 +345,82 @@ mod tests {
 
     #[test]
     fn a_start_in_show_mode_opens_the_output_under_the_editor() {
-        let mut rig = Rig { aside: Aside::default(), now: Instant::now(), show: true };
+        let mut rig = Rig { aside: Aside::default(), now: Instant::now(), show: true, dark: Vec::new() };
         let infos = [display("p1", 0, true)];
         let (outputs, ask) = rig.tick(&infos, &["p1"], ON_P1);
         assert_eq!((outputs.as_slice(), ask), (["p1".to_string()].as_slice(), Some(EditorMove::Minimise)));
+    }
+
+    #[test]
+    fn the_editor_stays_while_the_output_has_no_picture() {
+        let mut rig = Rig { aside: Aside::default(), now: Instant::now(), show: true, dark: vec!["p1"] };
+        let infos = [display("p1", 0, true)];
+        for _ in 0..200 {
+            assert_eq!(rig.tick(&infos, &["p1"], ON_P1).1, None, "it is all the operator sees");
+        }
+        rig.dark.clear();
+        assert_eq!(rig.tick(&infos, &["p1"], ON_P1).1, Some(EditorMove::Minimise));
+    }
+
+    /// The operator's monitor is gone and the editor minimised; what is left of the displays,
+    /// with the editor up and minimised.
+    fn parked() -> (Rig, [DisplayInfo; 2], [DisplayInfo; 2]) {
+        let mut rig = running(true);
+        let up = [display("p1", 0, true), display("p2", 1920, false)];
+        let hidden = [display("p1", 0, false), display("p2", 1920, false)];
+        assert_eq!(rig.tick(&up, &["p1", "p2"], ON_P1).1, Some(EditorMove::Minimise));
+        for _ in 0..20 {
+            assert_eq!(rig.tick(&hidden, &["p1", "p2"], None).1, None);
+        }
+        (rig, up, hidden)
+    }
+
+    #[test]
+    fn a_minimised_editor_comes_back_when_the_output_stays_dark() {
+        let (mut rig, up, hidden) = parked();
+        rig.dark = vec!["p1"];
+        let start = rig.now;
+        let ask = (0..200).find_map(|_| rig.tick(&hidden, &["p1", "p2"], None).1);
+        assert_eq!(ask, Some(EditorMove::To { position: [40, 40], restore: true }));
+        assert!(rig.now - start >= GONE);
+        // There it stays, until the output has a picture again.
+        for _ in 0..200 {
+            assert_eq!(rig.tick(&up, &["p1", "p2"], ON_P1).1, None);
+        }
+        rig.dark.clear();
+        assert_eq!(rig.tick(&up, &["p1", "p2"], ON_P1).1, Some(EditorMove::Minimise));
+        // The operator's monitor is back: the editor goes to its place there, not to p1.
+        let back = [display("op", 0, false), display("p1", 1920, false), display("p2", 3840, false)];
+        let ask = (0..20).find_map(|_| rig.tick(&back, &["p1", "p2"], None).1);
+        assert_eq!(ask, Some(EditorMove::To { position: [100, 50], restore: true }));
+    }
+
+    #[test]
+    fn an_output_that_is_opened_again_does_not_move_the_editor() {
+        let (mut rig, _, hidden) = parked();
+        // Dark for 8 s, and for a moment not wanted at all.
+        for _ in 0..3 {
+            rig.dark = vec!["p1"];
+            for _ in 0..32 {
+                assert_eq!(rig.tick(&hidden, &["p1", "p2"], None).1, None);
+            }
+            rig.dark.clear();
+            assert_eq!(rig.tick(&hidden, &["p1", "p2"], None).1, None);
+            assert_eq!(rig.tick(&hidden, &["p2"], None).1, None);
+        }
+        // Nor an editor the operator brought up in front of it.
+        let (mut rig, up, _) = parked();
+        for i in 0..100 {
+            rig.dark = if i % 10 < 8 { vec!["p1"] } else { Vec::new() };
+            assert_eq!(rig.tick(&up, &["p1", "p2"], ON_P1).1, None);
+        }
+    }
+
+    #[test]
+    fn the_editor_does_not_move_to_a_projector_without_a_picture() {
+        let mut rig = running(true);
+        rig.dark = vec!["p2"];
+        let left = [display("p1", 0, true), display("p2", 1920, false)];
+        assert_eq!(rig.tick(&left, &["p1", "p2"], ON_P1).1, Some(EditorMove::Minimise));
     }
 }

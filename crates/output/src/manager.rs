@@ -446,15 +446,27 @@ impl Outputs {
             w.set_nodes(wanted.get(&w.display).cloned().unwrap_or_default());
         }
         self.keep_places(&desks, &rects, now);
-        let covered: BTreeSet<String> = wanted.keys().filter(|d| !is_window(d)).cloned().collect();
-        let ask = self.aside.tick(&infos, &covered, editor, show, now);
+        let outputs: BTreeMap<String, Option<Instant>> = wanted
+            .keys()
+            .filter(|d| !is_window(d))
+            .map(|d| {
+                let window = self.windows.iter().find(|w| &w.display == d);
+                (d.clone(), window.and_then(OutputWindow::last_picture))
+            })
+            .collect();
+        let ask = self.aside.tick(&infos, &outputs, editor, show, now);
+        let comes_back = matches!(ask, Some(EditorMove::To { restore: true, .. }));
         if let Some(ask) = ask {
-            log::warn!("the editor window is on the display of an output in show mode: {ask:?}");
+            if comes_back {
+                log::info!("the editor window comes back: {ask:?}");
+            } else {
+                log::warn!("the editor window is on the display of an output in show mode: {ask:?}");
+            }
             self.editor_move = Some(ask);
         }
         // Whatever the system moved onto the outputs' displays goes behind them, also if the
-        // editor does not answer.
-        if show && (displays_changed || ask.is_some()) {
+        // editor does not answer. Not when the editor comes back: it is to have the focus.
+        if show && (displays_changed || (ask.is_some() && !comes_back)) {
             for w in self.windows.iter().filter(|w| !is_window(&w.display)) {
                 raise(&w.window);
             }

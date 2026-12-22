@@ -312,7 +312,9 @@ edit `project.ron` on disk, penumbra loads the changes at the next file check af
 **If the operator's monitor goes away.** Windows can move the editor onto a projector. In show
 mode the projector keeps its picture, in front of the editor. penumbra moves the editor to a
 display that shows no output. Without such a display it minimises the editor, and brings it
-back about two seconds after the monitor returns. To get to the editor before that, press
+back about two seconds after the monitor returns. The editor only makes way for a projector that
+shows a picture. If the output window can't open, or its picture is gone for ten seconds, the
+minimised editor comes back so that you can see the error. To get to the editor before that, press
 Alt+Tab. It then stays in front of that projector until you minimise it or the connected
 displays change. If the editor was on a projector's display when you turned show mode on,
 that projector stays closed.
