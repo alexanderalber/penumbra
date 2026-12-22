@@ -16,7 +16,8 @@ Look at `/out`. Select `/waves` to change what happens.
 - `/word` is the mask input: the word stands in the water, and waves reflect off it and bend
   around it. In an installation this is a scan mask of the object.
 - `/blob` is the people input, moved by `/x` and `/y`. It pushes the water where it moves. In an
-  installation this is `tex.blob_track` of the people.
+  installation this is `tex.blob_track` of the people, with
+  `show` set to `mask`: white people on black.
 - `/metronome` is the beat input, 100 beats a minute. Scene `beat` drops a drop on each beat. In
   an installation this is a beat from the music.
 - `/waves`'s channel output `ripple` says how much the water moves: 0 when still, about 0.04

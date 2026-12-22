@@ -17,7 +17,8 @@ Look at `/out`. Select `/growth` to change what happens.
 - `/word` is the mask input: growth starts on its edges. In an installation this is a scan mask
   of the object.
 - `/blob` is the heat input: a soft dot moved by `/x` and `/y`. Frost melts there. In an
-  installation this is `tex.blob_track` of the people.
+  installation this is `tex.blob_track` of the people, with
+  `show` set to `mask`: white people on black.
 - `/points` is the dots input: seven bright dots, drawn by `dots.wgsl`. Preset `dots` starts a
   crystal at each.
 - `/growth`'s channel output `coverage` is the share of the area that is covered.

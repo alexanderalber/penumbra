@@ -21,7 +21,7 @@ Look at `/out`. Select `/reaction_diffusion` to change what happens.
 - `/word` is the mask input. In an installation this is a scan mask of the object.
 - `/blob` is the people input, moved by `/x` and `/y`. `touch` says what it does: wipe the
   pattern, seed new pattern, or let it die away. In an installation this is `tex.blob_track` of
-  the people.
+  the people, with `show` set to `mask`: white people on black.
 - The channel outputs `coverage` and `activity` say how much of the surface has pattern and how
   much it still changes.
 
