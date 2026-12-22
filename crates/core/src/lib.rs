@@ -1,6 +1,6 @@
 //! The vocabulary every other penumbra crate shares: show time in integer ticks, ids, names
-//! and parameter paths, parameter values and their metadata, the common error type, and a lock
-//! that survives a panic elsewhere.
+//! and parameter paths, parameter values and their metadata, the common error type, a lock
+//! that survives a panic elsewhere, and the receiving end of a UDP socket ([`udp`]).
 //!
 //! No GPU, no UI, no threads (one thread-local: the node being cooked, [`cooking`]).
 
@@ -18,6 +18,7 @@ pub mod scratch;
 pub mod sync;
 pub mod table;
 pub mod time;
+pub mod udp;
 pub mod value;
 
 pub use bind::{Cell, Index, NumberFormat};
