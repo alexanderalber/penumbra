@@ -9,14 +9,14 @@
 //! 3 ms here: far above the 88 us minimum, far below the one second maximum). The mark after the break is
 //! the gap until the first data byte leaves, again at least one USB frame. A break must not
 //! start before the previous frame has left the chip, or it cuts the last slots short; so after
-//! writing, [`Line::send`] waits for the driver to drain (flush) and in any case until the
-//! frame's time on the wire has passed.
+//! writing, [`Line::send`] waits for the driver to drain and in any case until the frame's time on
+//! the wire has passed. A driver that never drains is an error after [`WRITE_TIMEOUT`].
 
 use std::io::Write;
 use std::time::{Duration, Instant};
 
 use serde::Serialize;
-use serialport::{DataBits, FlowControl, Parity, SerialPort, SerialPortType, StopBits};
+use serialport::{ClearBuffer, DataBits, FlowControl, Parity, SerialPort, SerialPortType, StopBits};
 
 use crate::SLOTS;
 
@@ -35,6 +35,8 @@ pub const FRAME_ON_WIRE: Duration = Duration::from_micros(11 * 4 * (SLOTS as u64
 pub const DRAIN_MARGIN: Duration = Duration::from_millis(2);
 /// How long a write may block before it counts as failed (a full frame takes 23 ms).
 const WRITE_TIMEOUT: Duration = Duration::from_millis(250);
+/// How often the driver is asked whether it has sent the frame.
+const DRAIN_POLL: Duration = Duration::from_millis(1);
 
 /// A serial port of this machine, for choosing one.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize)]
@@ -115,7 +117,7 @@ impl Line {
         // As Enttec's and QLC+'s drivers do; RTS is not wired to the line driver on every
         // revision, but low is the documented state.
         port.write_request_to_send(false).ok();
-        port.clear(serialport::ClearBuffer::All).ok();
+        port.clear(ClearBuffer::All).ok();
         Ok(Line { port, name: name.to_string() })
     }
 
@@ -135,7 +137,7 @@ impl Line {
         self.port.clear_break().map_err(|e| self.failed("break", e))?;
         let t1 = Instant::now();
         self.port.write_all(&frame).map_err(|e| self.failed("write", e))?;
-        self.port.flush().map_err(|e| self.failed("write", e))?;
+        self.drain().map_err(|e| self.failed("write", e))?;
         // The driver reports the data as sent while the last of it still sits in the chip
         // (measured with FTDI's VCP driver: 20.4 ms for a frame that takes 22.6 ms on the wire,
         // from a mark after the break of unknown length). A break then would cut the last
@@ -147,7 +149,170 @@ impl Line {
         Ok(Timing { brk: t1 - t0, write: on_wire })
     }
 
+    /// Waits until the driver has sent what was written. A flush alone has no time limit, so it
+    /// comes only once the queue is empty.
+    fn drain(&mut self) -> std::io::Result<()> {
+        let start = Instant::now();
+        while self.port.bytes_to_write()? > 0 {
+            if start.elapsed() >= WRITE_TIMEOUT {
+                // Closing the port must not wait for it either.
+                self.port.clear(ClearBuffer::Output).ok();
+                return Err(std::io::Error::new(
+                    std::io::ErrorKind::TimedOut,
+                    "the driver does not send what was written",
+                ));
+            }
+            std::thread::sleep(DRAIN_POLL);
+        }
+        self.port.flush()
+    }
+
     fn failed(&self, what: &str, e: impl std::fmt::Display) -> String {
         format!("{} {what}: {e}", self.name)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::io::{self, Read};
+    use std::sync::Arc;
+    use std::sync::atomic::{AtomicU32, AtomicU64, Ordering};
+
+    use serialport::Result;
+
+    use super::*;
+
+    /// A port whose driver takes every write and sends `per_ask` bytes of it each time it is asked
+    /// how much is left.
+    struct Fake {
+        queued: Arc<AtomicU32>,
+        flushes: Arc<AtomicU64>,
+        per_ask: u32,
+    }
+
+    impl Read for Fake {
+        fn read(&mut self, _: &mut [u8]) -> io::Result<usize> {
+            Ok(0)
+        }
+    }
+
+    impl Write for Fake {
+        fn write(&mut self, buf: &[u8]) -> io::Result<usize> {
+            self.queued.fetch_add(u32::try_from(buf.len()).unwrap(), Ordering::Relaxed);
+            Ok(buf.len())
+        }
+
+        /// The real one waits here for as long as it takes.
+        fn flush(&mut self) -> io::Result<()> {
+            assert_eq!(self.queued.load(Ordering::Relaxed), 0, "this flush would never return");
+            self.flushes.fetch_add(1, Ordering::Relaxed);
+            Ok(())
+        }
+    }
+
+    impl SerialPort for Fake {
+        fn name(&self) -> Option<String> {
+            None
+        }
+        fn baud_rate(&self) -> Result<u32> {
+            Ok(BAUD)
+        }
+        fn data_bits(&self) -> Result<DataBits> {
+            Ok(DataBits::Eight)
+        }
+        fn flow_control(&self) -> Result<FlowControl> {
+            Ok(FlowControl::None)
+        }
+        fn parity(&self) -> Result<Parity> {
+            Ok(Parity::None)
+        }
+        fn stop_bits(&self) -> Result<StopBits> {
+            Ok(StopBits::Two)
+        }
+        fn timeout(&self) -> Duration {
+            WRITE_TIMEOUT
+        }
+        fn set_baud_rate(&mut self, _: u32) -> Result<()> {
+            Ok(())
+        }
+        fn set_data_bits(&mut self, _: DataBits) -> Result<()> {
+            Ok(())
+        }
+        fn set_flow_control(&mut self, _: FlowControl) -> Result<()> {
+            Ok(())
+        }
+        fn set_parity(&mut self, _: Parity) -> Result<()> {
+            Ok(())
+        }
+        fn set_stop_bits(&mut self, _: StopBits) -> Result<()> {
+            Ok(())
+        }
+        fn set_timeout(&mut self, _: Duration) -> Result<()> {
+            Ok(())
+        }
+        fn write_request_to_send(&mut self, _: bool) -> Result<()> {
+            Ok(())
+        }
+        fn write_data_terminal_ready(&mut self, _: bool) -> Result<()> {
+            Ok(())
+        }
+        fn read_clear_to_send(&mut self) -> Result<bool> {
+            Ok(false)
+        }
+        fn read_data_set_ready(&mut self) -> Result<bool> {
+            Ok(false)
+        }
+        fn read_ring_indicator(&mut self) -> Result<bool> {
+            Ok(false)
+        }
+        fn read_carrier_detect(&mut self) -> Result<bool> {
+            Ok(false)
+        }
+        fn bytes_to_read(&self) -> Result<u32> {
+            Ok(0)
+        }
+        fn bytes_to_write(&self) -> Result<u32> {
+            let left = self.queued.load(Ordering::Relaxed).saturating_sub(self.per_ask);
+            self.queued.store(left, Ordering::Relaxed);
+            Ok(left)
+        }
+        fn clear(&self, _: ClearBuffer) -> Result<()> {
+            self.queued.store(0, Ordering::Relaxed);
+            Ok(())
+        }
+        fn try_clone(&self) -> Result<Box<dyn SerialPort>> {
+            Err(serialport::Error::new(serialport::ErrorKind::Unknown, "not here"))
+        }
+        fn set_break(&self) -> Result<()> {
+            Ok(())
+        }
+        fn clear_break(&self) -> Result<()> {
+            Ok(())
+        }
+    }
+
+    fn line(per_ask: u32) -> (Line, Arc<AtomicU32>, Arc<AtomicU64>) {
+        let (queued, flushes) = (Arc::new(AtomicU32::new(0)), Arc::new(AtomicU64::new(0)));
+        let port = Fake { queued: queued.clone(), flushes: flushes.clone(), per_ask };
+        (Line { port: Box::new(port), name: "fake".into() }, queued, flushes)
+    }
+
+    #[test]
+    fn a_frame_waits_for_the_driver_to_drain() {
+        let (mut l, queued, flushes) = line(200);
+        let t = l.send(&[1; SLOTS]).unwrap();
+        assert_eq!((queued.load(Ordering::Relaxed), flushes.load(Ordering::Relaxed)), (0, 1));
+        assert!(t.write < WRITE_TIMEOUT, "{t:?}");
+    }
+
+    #[test]
+    fn a_driver_that_never_drains_is_an_error() {
+        let (mut l, queued, flushes) = line(0);
+        let start = Instant::now();
+        let e = l.send(&[1; SLOTS]).unwrap_err();
+        assert!(e.contains("does not send"), "{e}");
+        assert!(start.elapsed() >= WRITE_TIMEOUT);
+        // Nothing is left for closing the port to wait for.
+        assert_eq!((queued.load(Ordering::Relaxed), flushes.load(Ordering::Relaxed)), (0, 0));
     }
 }
