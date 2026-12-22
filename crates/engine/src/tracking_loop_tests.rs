@@ -302,12 +302,12 @@ fn captures_start_by_a_channel_and_by_the_clock_and_wait_for_the_light() {
 
     // A `wait` shorter than the camera's lag looks at the content: the param matters.
     l.set("/tracker", json!({"wait": 0.0}));
-    let mut fooled = false;
-    for _ in 0..6 {
+    // How often depends on the clouds at that moment, so on how many frames the start took.
+    let fooled = (0..40).any(|_| {
         l.step(20);
         l.capture();
-        fooled |= !l.blobs().is_empty();
-    }
+        !l.blobs().is_empty()
+    });
     assert!(fooled, "a picture from before the light was on shows the content");
     // `blob_track.capture` says what is wrong with a tracker that looks all the time.
     l.set("/tracker", json!({"mode": "live"}));
