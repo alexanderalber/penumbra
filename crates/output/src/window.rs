@@ -19,6 +19,8 @@ use penumbra_gpu::{Gpu, Projection};
 use penumbra_ops::out::{Shows, TestClock, WindowInfo, item};
 use winit::window::Window;
 
+use crate::surface::{GIVE_UP, MAX_BACKOFF, Next, Upkeep};
+
 /// Frame statistics, reset every [`REPORT`].
 const REPORT: Duration = Duration::from_secs(1);
 /// Missed frames are not counted this long after the window opens (the display mode settles).
@@ -85,6 +87,7 @@ pub struct OutputWindow {
     /// The display id it was opened for, and the OS name of that display.
     pub display: String,
     pub os_name: String,
+    pub opened: Instant,
     shared: Arc<Shared>,
     thread: Option<JoinHandle<()>>,
 }
@@ -129,7 +132,7 @@ impl OutputWindow {
                 }
             })
             .map_err(|e| format!("cannot start the output thread: {e}"))?;
-        Ok(Self { window, display, os_name, shared, thread: Some(thread) })
+        Ok(Self { window, display, os_name, opened: Instant::now(), shared, thread: Some(thread) })
     }
 
     pub fn resized(&self, width: u32, height: u32) {
@@ -207,14 +210,16 @@ fn present_loop(
         .find(|f| f.is_srgb())
         .or_else(|| caps.formats.first().copied())
         .ok_or("the display's surface does not work with this GPU")?;
-    let (mut w, mut h) = unpack(shared.size.load(Ordering::Relaxed));
+    let size = unpack(shared.size.load(Ordering::Relaxed));
+    let (w, h) = (size.0.max(1), size.1.max(1));
     let mut config = surface
-        .get_default_config(gpu.adapter(), w.max(1), h.max(1))
+        .get_default_config(gpu.adapter(), w, h)
         .ok_or("the display's surface does not work with this GPU")?;
     config.format = format;
     config.present_mode = wgpu::PresentMode::Fifo;
     config.desired_maximum_frame_latency = 1;
     gpu.configure_surface(surface, &config).map_err(|e| e.0)?;
+    let mut upkeep = Upkeep::new((w, h));
     let mut drawer = Projection::new(gpu);
     // What a projector showing its test pattern binds as its (unread) texture.
     let blank = penumbra_gpu::Tex::new(gpu, 1, 1, "blank").map_err(|e| e.to_string())?;
@@ -224,40 +229,53 @@ fn present_loop(
     // pattern, which moves on by presented frames.
     let mut presented: u64 = 0;
     let mut motion: Option<(u64, u64)> = None;
-    // Reconfigures in a row without a frame in between.
-    let mut retries: u32 = 0;
+    // The last configure error, for the message if the window is given up.
+    let mut problem = String::new();
     while !shared.stop.load(Ordering::Relaxed) {
-        let (nw, nh) = unpack(shared.size.load(Ordering::Relaxed));
-        if (nw, nh) != (w, h) && nw > 0 && nh > 0 {
-            (w, h) = (nw, nh);
-            config.width = w;
-            config.height = h;
-            // On failure the surface reports itself outdated next, and that path retries.
-            if let Err(e) = gpu.configure_surface(surface, &config) {
-                log::warn!("output: {}", e.0);
+        match upkeep.next(unpack(shared.size.load(Ordering::Relaxed)), Instant::now()) {
+            Next::Acquire => {}
+            Next::Configure { size, wait } => {
+                // Each attempt waits for the GPU to idle and holds off every other submission,
+                // so retrying at full speed would stall the editor and the cook thread.
+                std::thread::sleep(wait);
+                (config.width, config.height) = size;
+                let result = gpu.configure_surface(surface, &config);
+                let first = upkeep.configured(size, result.is_ok(), Instant::now());
+                if let Err(e) = result {
+                    if first {
+                        log::warn!("output: {}, trying again", e.0);
+                    }
+                    problem = e.0;
+                }
+                continue;
+            }
+            Next::Sleep => {
+                std::thread::sleep(MAX_BACKOFF);
+                continue;
+            }
+            Next::GiveUp => {
+                let seconds = GIVE_UP.as_secs();
+                return Err(format!("no picture for {seconds} s, a new window is needed: {problem}"));
             }
         }
         let frame = match surface.get_current_texture() {
             wgpu::CurrentSurfaceTexture::Success(t) | wgpu::CurrentSurfaceTexture::Suboptimal(t) => {
-                if retries > 1 {
-                    log::info!("output: surface back after {retries} reconfigures");
+                if let Some(n) = upkeep.frame() {
+                    log::info!("output: surface back after {n} reconfigures");
                 }
-                retries = 0;
                 t
             }
             wgpu::CurrentSurfaceTexture::Outdated | wgpu::CurrentSurfaceTexture::Lost => {
-                // One reconfigure normally fixes it (a resize, a mode change), so the first is
-                // immediate. If the cause persists (a display renegotiating its signal), each
-                // attempt waits for the GPU to idle and holds off every other submission, so
-                // retrying at full speed would stall the editor and the cook thread. Back off
-                // instead, and keep trying: giving up would leave the projector black.
-                std::thread::sleep(backoff(retries));
-                retries = retries.saturating_add(1);
-                if retries == 2 {
+                if upkeep.outdated() {
                     log::warn!("output: the surface stays outdated, retrying with backoff");
                 }
-                if let Err(e) = gpu.configure_surface(surface, &config) {
-                    log::debug!("output: {}", e.0);
+                continue;
+            }
+            // Not configured, whatever the last configure said.
+            wgpu::CurrentSurfaceTexture::Validation => {
+                if upkeep.invalid(Instant::now()) {
+                    log::warn!("output: the surface is not usable, configuring it again");
+                    problem = "the surface is not usable".to_string();
                 }
                 continue;
             }
@@ -321,18 +339,6 @@ fn present_loop(
     Ok(())
 }
 
-/// The wait before reconfigure number `retries + 1` of a streak: none for the first, then
-/// doubling from 1 ms up to [`MAX_BACKOFF`].
-fn backoff(retries: u32) -> Duration {
-    match retries {
-        0 => Duration::ZERO,
-        n => Duration::from_millis(1u64 << (n - 1).min(16)).min(MAX_BACKOFF),
-    }
-}
-
-/// The longest wait between two reconfigures while a surface stays outdated.
-const MAX_BACKOFF: Duration = Duration::from_millis(100);
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -356,15 +362,5 @@ mod tests {
         assert_eq!(s.missed, 1);
         assert!(s.fps > 55.0 && s.fps < 61.0, "{}", s.fps);
         assert!(s.max_ms > 49.0, "{}", s.max_ms);
-    }
-
-    #[test]
-    fn backoff_starts_immediate_and_is_capped() {
-        assert_eq!(backoff(0), Duration::ZERO);
-        assert_eq!(backoff(1), Duration::from_millis(1));
-        assert_eq!(backoff(2), Duration::from_millis(2));
-        assert_eq!(backoff(7), Duration::from_millis(64));
-        assert_eq!(backoff(8), MAX_BACKOFF);
-        assert_eq!(backoff(u32::MAX), MAX_BACKOFF);
     }
 }

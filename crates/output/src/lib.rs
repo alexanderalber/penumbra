@@ -7,6 +7,7 @@
 
 pub mod manager;
 pub mod place;
+mod surface;
 pub mod window;
 
 pub use manager::Outputs;

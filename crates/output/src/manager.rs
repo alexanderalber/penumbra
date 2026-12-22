@@ -102,6 +102,25 @@ fn retry_after(failures: u32) -> Duration {
     RETRY_AFTER.saturating_mul(1 << failures.saturating_sub(1).min(8)).min(MAX_RETRY_AFTER)
 }
 
+/// A window that showed its picture this long was fine: its failure starts a new count.
+const RAN_WELL: Duration = Duration::from_secs(60);
+
+/// Notes that a window for `display` that was open for `ran` stopped with `error` at `now`. After
+/// it ran well the next one opens at once, so the audience sees the desktop as briefly as possible.
+fn note_stopped(
+    failed: &mut BTreeMap<String, Failure>,
+    display: &str,
+    error: String,
+    ran: Duration,
+    now: Instant,
+) {
+    if ran >= RAN_WELL {
+        failed.insert(display.to_string(), Failure { error, failures: 0, retry_at: now });
+    } else {
+        note_failure(failed, display, error, now);
+    }
+}
+
 /// Notes that the window for `display` failed with `error` at `now`.
 fn note_failure(failed: &mut BTreeMap<String, Failure>, display: &str, error: String, now: Instant) {
     let failures = failed.get(display).map_or(0, |f| f.failures).saturating_add(1);
@@ -344,7 +363,7 @@ impl Outputs {
                 continue;
             }
             if let Some(e) = w.failed() {
-                note_failure(&mut self.failed, &w.display, e, now);
+                note_stopped(&mut self.failed, &w.display, e, now.saturating_duration_since(w.opened), now);
             }
             log::info!("output {}: closing", w.display);
             let mut w = self.windows.remove(i);
@@ -777,6 +796,11 @@ mod tests {
         note_failure(&mut failed, "DP-1", "no surface".into(), now);
         let f = &failed["DP-1"];
         assert_eq!((f.failures, f.retry_at), (2, now + RETRY_AFTER * 2));
+        // Failures of a show days ago do not count for a window that ran well since.
+        note_stopped(&mut failed, "DP-1", "no picture".into(), RAN_WELL, now);
+        assert_eq!((failed["DP-1"].failures, failed["DP-1"].retry_at), (0, now));
+        note_stopped(&mut failed, "DP-1", "no picture".into(), Duration::ZERO, now);
+        assert_eq!((failed["DP-1"].failures, failed["DP-1"].retry_at), (1, now + RETRY_AFTER));
     }
 
     fn info(id: &str, x: i32, w: u32) -> DisplayInfo {
