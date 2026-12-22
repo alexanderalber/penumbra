@@ -36,6 +36,8 @@ struct Stats {
     fps: f64,
     max_ms: f64,
     missed: u64,
+    /// The last picture that reached the window, or would have if nothing covered it.
+    picture: Option<Instant>,
     error: Option<String>,
 }
 
@@ -164,6 +166,12 @@ impl OutputWindow {
         lock(&self.shared.stats).error.clone()
     }
 
+    /// When it last had a picture. A window that something covers completely may get none and
+    /// counts as if it did.
+    pub fn last_picture(&self) -> Option<Instant> {
+        lock(&self.shared.stats).picture
+    }
+
     pub fn info(&self) -> WindowInfo {
         let (w, h) = unpack(self.shared.size.load(Ordering::Relaxed));
         let stats = lock(&self.shared.stats);
@@ -282,7 +290,10 @@ fn present_loop(
                 continue;
             }
             other => {
-                // Occluded (minimised) or a timeout: try again shortly.
+                // Occluded (minimised, or covered on some systems) or a timeout: try again shortly.
+                if matches!(other, wgpu::CurrentSurfaceTexture::Occluded) {
+                    lock(&shared.stats).picture = Some(Instant::now());
+                }
                 log::debug!("output: no surface texture ({other:?})");
                 std::thread::sleep(Duration::from_millis(10));
                 continue;
@@ -331,6 +342,7 @@ fn present_loop(
         drop(view);
         gpu.present(frame);
         presented += 1;
+        lock(&shared.stats).picture = Some(Instant::now());
         if let Some(n) = upkeep.frame() {
             log::info!("output: surface back after {n} reconfigures");
         }
