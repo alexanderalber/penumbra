@@ -1339,6 +1339,58 @@ fn warp() -> Option<penumbra_gpu::Gpu> {
     }
 }
 
+/// A project file that does not load gives an empty document. Its nodes hold nothing, and a
+/// snapshot of that must not replace the state the real project left.
+#[test]
+fn a_project_that_did_not_load_keeps_its_saved_state() {
+    let dir = ScratchDir::unborn("engine-state-damaged");
+    let Some(gpu) = warp() else { return };
+    let start = || {
+        let types = Arc::new(penumbra_ops::builtin_types().unwrap());
+        let session = Arc::new(Session::open(dir.path(), types, &Content::default()).unwrap());
+        let engine = Engine::start(session).unwrap();
+        let registry = crate::engine_registry(&engine);
+        ok(&registry, "state.config", json!({"interval": 1}));
+        engine.attach_gpu(gpu.clone()).unwrap();
+        (engine, registry)
+    };
+    let (engine, r) = start();
+    eventually("the start restore", || !engine.state().holding());
+    ok(&r, "node.create", json!({"path": "/k", "kind": "chan.constant", "params": {"value0": 2.5}}));
+    ok(&r, "node.watch", json!({"path": "/k"}));
+    eventually("a cook", || ok(&r, "node.info", json!({"path": "/k"}))["status"]["has_output"] == true);
+    ok(&r, "node.lock", json!({"path": "/k"}));
+    ok(&r, "state.save", json!({}));
+    engine.shutdown();
+
+    let file = dir.path().join("project.ron");
+    let state = crate::state::dir_of(dir.path());
+    let good = std::fs::read_to_string(&file).unwrap();
+    let files = || [crate::state::LATEST, crate::state::PREVIOUS].map(|n| std::fs::read(state.join(n)).ok());
+    let before = files();
+    assert!(before[0].is_some());
+    std::fs::write(&file, &good[..good.len() / 2]).unwrap();
+    // Two runs, each past the periodic snapshot and through the one on closing.
+    for run in 0..2 {
+        let (engine, r) = start();
+        std::thread::sleep(Duration::from_millis(2500));
+        let refused = r.dispatch("state.save", &json!({}));
+        assert!(refused["error"].as_str().is_some_and(|e| e.contains("has not loaded")), "{refused}");
+        engine.shutdown();
+        assert!(files() == before, "run {run}: the saved state is as the project left it");
+    }
+    // Repaired while the app runs: the state comes back with the project.
+    let (engine, r) = start();
+    std::thread::sleep(Duration::from_millis(500));
+    std::fs::write(&file, &good).unwrap();
+    eventually("the state of the project", || {
+        engine.state().status().restore.is_some_and(|s| s.restored == ["/k"])
+    });
+    assert!(!engine.state().holding());
+    ok(&r, "state.save", json!({}));
+    engine.shutdown();
+}
+
 #[test]
 fn feedback_and_locked_textures_survive_a_restart() {
     let dir = ScratchDir::unborn("engine-state");

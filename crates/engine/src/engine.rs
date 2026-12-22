@@ -390,7 +390,8 @@ impl CookState {
             &net,
             self.gpu.as_ref(),
             self.clock.now().frame,
-            session.autosave_on(),
+            // Before the project file loads, the empty document has no state of the project.
+            session.autosave_on() && !session.unloaded(),
         );
     }
 
@@ -1021,9 +1022,11 @@ impl Engine {
         let session = self.session();
         let snapshot = session.clone();
         // A run that writes nothing by itself (headless without `--save`) takes no closing
-        // snapshot either; `state.save` still writes one.
+        // snapshot either; `state.save` still writes one. Nor does a project whose file never
+        // loaded: its state on disk belongs to the nodes that are not there.
         let due = save_state
             && session.autosave_on()
+            && !session.unloaded()
             && match self.on_cook(move |st| st.state.due(&st.cooker, &snapshot.doc().snapshot())) {
                 Ok(due) => due,
                 Err(e) => {
@@ -1295,14 +1298,18 @@ impl Engine {
     }
 
     /// The project file of `session` loads at last ([`Session::unloaded`]): what a start gives
-    /// a project comes now, the values a show had set before a restart.
-    fn loaded_late(&self, session: &Session) {
+    /// a project comes now, the values a show had set before a restart and the saved state.
+    fn loaded_late(self: &Arc<Self>, session: &Session) {
         // From the show file, which is known before the project is locked: a load right after
         // that is not missed.
         if session.locked()
             && let Some(show) = self.show_file()
         {
             self.restore_show_values(&show.with_file_name(crate::show_values::FILE), session);
+        }
+        // Without a GPU yet, its arrival reads the state back.
+        if self.gpu().is_some() {
+            self.restore_in_background();
         }
     }
 
@@ -1435,6 +1442,12 @@ impl Engine {
             // project or end the next project's holding early.
             let _switch = lock(&engine.switching);
             if engine.generation() != generation || engine.shut.load(Ordering::Acquire) {
+                return;
+            }
+            // Without the project's nodes there is nothing to give the state to: it is read
+            // back once the project file loads ([`Engine::loaded_late`]). That may have happened
+            // between the two starts of this thread; the state is given back once.
+            if engine.session().unloaded() || !engine.state.holding() {
                 return;
             }
             let fresh = engine.state.take_fresh();
@@ -1624,6 +1637,11 @@ impl Engine {
             // What a lost device reads back is garbage; the last good file stays.
             return Err(Error::new(format!("not saving the state: the GPU device is lost ({why})")));
         }
+        if self.session().unloaded() {
+            return Err(Error::new(
+                "not saving the state: the project file has not loaded, and the saved state belongs to it",
+            ));
+        }
         let seq = self.on_cook(|st| st.state.request())??;
         self.state.wait_for(seq, timeout)
     }
@@ -1678,6 +1696,9 @@ impl Engine {
             // The start restore has not run yet: let it leave the state out instead.
             self.state.start_fresh();
             return Ok("the saved state will not be read back".into());
+        }
+        if self.session().unloaded() {
+            return Err(Error::new("not discarding the state: the project file has not loaded"));
         }
         if let Some(why) = self.gpu().and_then(Gpu::lost) {
             return Err(Error::new(format!("not discarding the state: the GPU device is lost ({why})")));
