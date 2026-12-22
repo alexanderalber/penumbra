@@ -19,6 +19,10 @@ displays the latest frame. If nothing uses the feed, the node skips frames witho
 them. If you unplug the camera, the node displays the last frame and a warning. It tries
 to reconnect every two seconds.
 
+A camera that opens but sends no frame for 15 seconds shows an error on the node. So does one that
+stops for 5 seconds after it was running, or for four frames at a very low frame rate. The node
+goes on as soon as a frame arrives.
+
 The node skips frames that are byte-for-byte identical to the previous one. For example,
 a camera sending 30p over a 60 Hz HDMI connection repeats each frame. A Cam Link may
 report 59.94 fps, but only about 30 frames per second are new. Including the duplicates

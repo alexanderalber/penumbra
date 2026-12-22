@@ -1656,6 +1656,27 @@ fn a_camera_frame_becomes_a_texture_and_every_new_one_a_new_result() {
     assert!(grey > 0.003 && grey < 0.01, "{grey}");
 }
 
+/// A camera that opens and never sends a frame is an error on the node; a slow one is not.
+#[test]
+fn a_camera_that_never_sends_a_frame_is_an_error() {
+    let Some(gpu) = gpu() else { return };
+    let mut rig = Rig::new(gpu, None, &[create("/cam", "tex.video_in", &[("device", "dead".into())])]);
+    let key = penumbra_camera::Key::new("dead", "");
+    let error = |rig: &Rig| rig.cooker.status(rig.id("/cam")).and_then(|s| s.error);
+    rig.camera.feed_silence(&key, Duration::from_secs(8));
+    rig.cook("/cam");
+    assert_eq!(error(&rig), None);
+    rig.camera.feed_silence(&key, Duration::from_secs(20));
+    let deadline = Instant::now() + Duration::from_secs(10);
+    while error(&rig).is_none() {
+        assert!(Instant::now() < deadline, "no error");
+        rig.clock.advance(1);
+        rig.cook("/cam");
+        std::thread::sleep(Duration::from_millis(5));
+    }
+    assert!(error(&rig).unwrap().contains("no frame"));
+}
+
 /// Red of the top left pixel of a node's output, after cooking it.
 fn red(rig: &mut Rig, path: &str) -> f32 {
     rig.cook(path);

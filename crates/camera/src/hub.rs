@@ -37,6 +37,12 @@ const RATE_WINDOW: Duration = Duration::from_secs(2);
 /// the camera still answers.
 pub const STALL: Duration = Duration::from_secs(5);
 
+/// How long a camera may take from its opening to its first frame: some need several seconds to
+/// start, and one that is opened again too soon never gets there.
+pub const FIRST_FRAME: Duration = Duration::from_secs(15);
+/// How often a stream's status is looked at for a camera that has stopped.
+const LOOK: Duration = Duration::from_millis(250);
+
 /// When an open camera at `fps` counts as stopped.
 fn stall_after(fps: f64) -> Duration {
     let frames = if fps > 0.0 { Duration::try_from_secs_f64(4.0 / fps).unwrap_or(STALL) } else { STALL };
@@ -109,6 +115,10 @@ pub struct StreamStatus {
 
 #[derive(Default)]
 struct Meter {
+    /// When the thread began to open the camera, then when it was open.
+    opened: Option<Instant>,
+    /// When the camera counts as stopped at its mode's frame rate ([`stall_after`]).
+    stall: Duration,
     arrivals: VecDeque<Instant>,
     last_stamp: Option<i64>,
     delay: Option<f64>,
@@ -121,6 +131,20 @@ struct Stream {
     status: Mutex<StreamStatus>,
     meter: Mutex<Meter>,
     stop: AtomicBool,
+}
+
+impl Meter {
+    /// How long the camera has kept its next frame waiting, when that is too long.
+    fn stalled(&self, now: Instant) -> Option<Duration> {
+        let stall = self.stall.max(STALL);
+        let last = self.arrivals.back().copied().filter(|a| self.opened.is_none_or(|o| *a >= o));
+        let (since, most) = match last {
+            Some(t) => (t, stall),
+            // Not a frame since it was opened.
+            None => (self.opened?, stall.max(FIRST_FRAME)),
+        };
+        Some(now.saturating_duration_since(since)).filter(|d| *d > most)
+    }
 }
 
 impl Stream {
@@ -398,6 +422,18 @@ impl Hub {
         wake(&self.inner, &key);
     }
 
+    /// Makes stream `key` one of a camera opened `ago` that has sent nothing yet (for tests).
+    #[doc(hidden)]
+    pub fn feed_silence(&self, key: &Key, ago: Duration) {
+        let key = Key::new(&key.device, &key.mode);
+        let s = Arc::new(Stream::new(&key, false));
+        lock(&s.status).open = true;
+        lock(&s.meter).opened = Instant::now().checked_sub(ago);
+        let (inner, stream) = (Arc::downgrade(&self.inner), s.clone());
+        let thread = std::thread::Builder::new().spawn(move || watch_stalls(&inner, &stream)).ok();
+        lock(&self.inner.streams).insert(key, (s, thread));
+    }
+
     /// Closes every camera (at shutdown) and waits briefly for the threads.
     pub fn shutdown(&self) {
         let all = std::mem::take(&mut *lock(&self.inner.streams));
@@ -442,20 +478,41 @@ fn status_of(s: &Stream) -> StreamStatus {
     let since = m.arrivals.back().map(|t| now.saturating_duration_since(*t));
     st.since_frame_ms = since.map(|d| d.as_secs_f64() * 1000.0);
     // A camera whose read never comes back cannot report itself; the status does.
-    if let Some(since) = since
-        && st.open
+    if let Some(since) = m.stalled(now)
         && !st.fed
         && st.error.is_none()
-        && since > STALL
     {
-        st.error = Some(format!("the camera has sent no frame for {:.0} s", since.as_secs_f64()));
+        let what = if st.open { "the camera has sent no frame" } else { "the camera has not opened" };
+        st.error = Some(format!("{what} for {:.0} s", since.as_secs_f64()));
     }
     st
+}
+
+/// Tells the watchers of `s` when its camera stops or comes back, which its own thread cannot
+/// while it is blocked in a read. Ends with the stream.
+fn watch_stalls(inner: &Weak<Inner>, s: &Stream) {
+    let mut was = false;
+    while !s.stop.load(Ordering::Acquire) {
+        let Some(hub) = inner.upgrade() else { return };
+        let stalled = lock(&s.meter).stalled(Instant::now()).is_some();
+        if stalled != was {
+            was = stalled;
+            wake(&hub, &s.key);
+        }
+        drop(hub);
+        std::thread::sleep(LOOK);
+    }
 }
 
 /// The stream thread: opens the camera, reads it, reopens it after trouble.
 fn run(inner: &Weak<Inner>, s: &Arc<Stream>) {
     let stopped = || s.stop.load(Ordering::Acquire);
+    let (hub, stream) = (inner.clone(), s.clone());
+    let watching =
+        std::thread::Builder::new().name("camera watch".into()).spawn(move || watch_stalls(&hub, &stream));
+    if let Err(e) = watching {
+        log::warn!("camera `{}`: a camera that stops may go unnoticed: {e}", s.key.label());
+    }
     while !stopped() {
         let trouble = catch_unwind(AssertUnwindSafe(|| capture(inner, s)))
             .unwrap_or_else(|_| Some("the camera thread panicked".to_string()));
@@ -485,6 +542,7 @@ fn capture(inner: &Weak<Inner>, s: &Arc<Stream>) -> Option<String> {
         Ok(w) => w,
         Err(e) => return Some(e),
     };
+    lock(&s.meter).opened = Some(Instant::now());
     let (mut cam, opened) = match Capture::open(&s.key.device, &wanted) {
         Ok(c) => c,
         Err(e) => return Some(e),
@@ -500,16 +558,23 @@ fn capture(inner: &Weak<Inner>, s: &Arc<Stream>) -> Option<String> {
         st.opens += 1;
     }
     log::info!("camera `{}`: {} in {}", s.key.label(), opened.device, mode.label());
-    lock(&s.meter).last_stamp = None;
+    let stall = stall_after(mode.fps());
+    let mut last_frame = Instant::now();
+    {
+        let mut m = lock(&s.meter);
+        m.last_stamp = None;
+        m.opened = Some(last_frame);
+        m.stall = stall;
+    }
     if let Some(i) = inner.upgrade() {
         wake(&i, &s.key);
     }
-    let stall = stall_after(mode.fps());
-    let mut last_frame = Instant::now();
+    let mut most = stall.max(FIRST_FRAME);
     while !s.stop.load(Ordering::Acquire) {
         match cam.read() {
             Ok(Some(sample)) => {
                 last_frame = Instant::now();
+                most = stall;
                 let (sx, sy) = mode.format.shift();
                 let frame = CameraFrame {
                     width: mode.width,
@@ -530,7 +595,7 @@ fn capture(inner: &Weak<Inner>, s: &Arc<Stream>) -> Option<String> {
                 wake(&i, &s.key);
             }
             // Gaps only: a camera that reports them but no frame for long is opened again.
-            Ok(None) if last_frame.elapsed() > stall => {
+            Ok(None) if last_frame.elapsed() > most => {
                 return Some(format!(
                     "the camera sent no frame for {:.0} s",
                     last_frame.elapsed().as_secs_f64()
@@ -570,6 +635,46 @@ mod tests {
         assert_eq!(stall_after(30.0), STALL);
         assert_eq!(stall_after(0.0), STALL);
         assert_eq!(stall_after(0.5), Duration::from_secs(8));
+    }
+
+    #[test]
+    fn a_camera_without_a_first_frame_says_so() {
+        let hub = Hub::new();
+        let key = Key::new("silent", "");
+        // A slow camera gets its time.
+        hub.feed_silence(&key, FIRST_FRAME - Duration::from_secs(5));
+        assert_eq!(hub.stream_status(&key).unwrap().error, None);
+
+        let key = Key::new("dead", "");
+        let (woken, wakes) = std::sync::mpsc::channel();
+        let _watch = hub.watch(
+            &key,
+            Arc::new(move || {
+                woken.send(()).ok();
+            }),
+        );
+        hub.feed_silence(&key, FIRST_FRAME + Duration::from_secs(1));
+        let error = hub.stream_status(&key).unwrap().error.unwrap();
+        assert!(error.contains("no frame for 16 s"), "{error}");
+        wakes.recv_timeout(Duration::from_secs(10)).expect("the node is not told");
+        hub.shutdown();
+    }
+
+    #[test]
+    fn a_camera_opened_again_gets_time_for_its_first_frame() {
+        let now = Instant::now();
+        let at = |s: u64| now + Duration::from_secs(s);
+        let mut m = Meter { opened: Some(at(0)), ..Meter::default() };
+        m.arrivals.push_back(at(2));
+        assert_eq!(m.stalled(at(7)), None);
+        assert_eq!(m.stalled(at(8)), Some(Duration::from_secs(6)), "it had sent frames");
+        m.opened = Some(at(10));
+        assert_eq!(m.stalled(at(25)), None);
+        assert_eq!(m.stalled(at(26)), Some(Duration::from_secs(16)));
+        // One frame in four seconds: 16 s for four of them.
+        let slow = Meter { opened: Some(at(0)), stall: stall_after(0.25), ..Meter::default() };
+        assert_eq!(slow.stalled(at(16)), None);
+        assert!(slow.stalled(at(17)).is_some());
     }
 
     #[test]

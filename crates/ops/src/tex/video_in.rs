@@ -183,12 +183,13 @@ impl VideoIn {
                 }
                 Ok(Cooked::Outputs(vec![Data::new(DataKind::Tex, target), Data::new(DataKind::Chan, info)]))
             }
-            _ => match (status.open, status.error) {
-                (false, Some(e)) if self.has_output => {
+            // An open camera has an error too, when it has stopped sending.
+            _ => match status.error {
+                Some(e) if self.has_output => {
                     cx.warn(e);
                     Ok(Cooked::Unchanged)
                 }
-                (false, Some(e)) => Err(CookError::failed(e)),
+                Some(e) => Err(CookError::failed(e)),
                 _ if self.has_output => Ok(Cooked::Unchanged),
                 _ => Err(CookError::Pending),
             },
