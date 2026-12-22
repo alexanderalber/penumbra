@@ -184,6 +184,10 @@ enum Nudge {
 
 impl PenumbraApp {
     pub fn new(cc: &eframe::CreationContext<'_>, engine: Arc<Engine>, options: AppOptions) -> Self {
+        // First of all, while there is video memory left for it.
+        if let Some(rs) = &cc.wgpu_render_state {
+            crate::egui_buffers::reserve(rs);
+        }
         // Where the window was last time, if that is known and still on a display; else
         // maximised, by command once the window exists: as a creation flag, Windows left the
         // window at its inner size, in the corner and without a frame.
