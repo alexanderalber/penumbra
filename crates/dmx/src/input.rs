@@ -31,6 +31,7 @@ use std::thread::JoinHandle;
 use std::time::{Duration, Instant};
 
 use penumbra_core::lock;
+use penumbra_core::udp::Inbox;
 use serde::Serialize;
 
 use crate::{SLOTS, artnet, sacn};
@@ -479,7 +480,7 @@ fn run(l: &Arc<Listener>) {
 }
 
 fn listen(l: &Arc<Listener>) {
-    let mut socket: Option<UdpSocket> = None;
+    let mut socket: Option<Inbox> = None;
     let mut retry_at: Option<Instant> = None;
     let mut seen = u64::MAX;
     let mut joined: BTreeSet<u16> = BTreeSet::new();
@@ -526,19 +527,19 @@ fn listen(l: &Arc<Listener>) {
             // Forget universes nobody asks for any more.
             lock(&l.universes).retain(|u, _| wanted.contains(u));
             if l.listen.protocol == Protocol::Sacn {
-                let error = rejoin(s, &l.listen, &wanted, &mut joined);
+                let error = rejoin(s.socket(), &l.listen, &wanted, &mut joined);
                 lock(&l.status).multicast = error;
             }
         }
-        match s.recv_from(&mut buf) {
-            Ok((n, from)) => {
+        match s.receive(&mut buf, RECV_TIMEOUT) {
+            Ok(Some((n, from))) => {
                 let packet = buf.get(..n).unwrap_or_default();
                 let changed = take(l, packet, from);
                 if let Some(u) = changed {
                     l.wake(Some(&BTreeSet::from([u])));
                 }
             }
-            Err(e) if matches!(e.kind(), std::io::ErrorKind::WouldBlock | std::io::ErrorKind::TimedOut) => {}
+            Ok(None) => {}
             // Windows reports an ICMP "port unreachable" for an earlier send on the next receive;
             // nothing here sends, but a stray one must not close the socket.
             Err(e) if e.kind() == std::io::ErrorKind::ConnectionReset => {}
@@ -561,7 +562,7 @@ fn listen(l: &Arc<Listener>) {
     }
 }
 
-fn bind(listen: &Listen) -> Result<UdpSocket, String> {
+fn bind(listen: &Listen) -> Result<Inbox, String> {
     let s = UdpSocket::bind((listen.interface, listen.port)).map_err(|e| {
         let what = match listen.protocol {
             Protocol::ArtNet => "Art-Net",
@@ -572,8 +573,7 @@ fn bind(listen: &Listen) -> Result<UdpSocket, String> {
             listen.interface, listen.port
         )
     })?;
-    s.set_read_timeout(Some(RECV_TIMEOUT)).map_err(|e| format!("cannot set up the socket: {e}"))?;
-    Ok(s)
+    Inbox::new(s).map_err(|e| format!("cannot set up the socket: {e}"))
 }
 
 /// Joins the multicast groups of `wanted` and leaves the rest; the first error, if any. Not on

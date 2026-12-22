@@ -39,6 +39,7 @@ use std::thread::JoinHandle;
 use std::time::{Duration, Instant};
 
 use penumbra_core::lock;
+use penumbra_core::udp::Inbox;
 use serde::Serialize;
 
 use crate::frame::{Framer, Frames};
@@ -814,7 +815,7 @@ fn bind_ip(lan: bool) -> Ipv4Addr {
 fn udp_in(link: &Link, lan: bool, port: u16) {
     let mut buf = vec![0u8; MAX_DATAGRAM + 1];
     while !link.stopped() {
-        let socket = match UdpSocket::bind((bind_ip(lan), port)) {
+        let inbox = match UdpSocket::bind((bind_ip(lan), port)).and_then(Inbox::new) {
             Ok(s) => s,
             Err(e) => {
                 link.set_status(|st| {
@@ -827,8 +828,7 @@ fn udp_in(link: &Link, lan: bool, port: u16) {
                 continue;
             }
         };
-        socket.set_read_timeout(Some(UDP_POLL)).ok();
-        let local = socket.local_addr().ok().map(|a| a.to_string());
+        let local = inbox.socket().local_addr().ok().map(|a| a.to_string());
         link.set_status(|st| {
             st.open = true;
             st.error = None;
@@ -836,15 +836,15 @@ fn udp_in(link: &Link, lan: bool, port: u16) {
             st.connects += 1;
         });
         while !link.stopped() {
-            match socket.recv_from(&mut buf) {
-                Ok((n, from)) => {
+            match inbox.receive(&mut buf, UDP_POLL) {
+                Ok(Some((n, from))) => {
                     link.incoming(0, buf.get(..n).unwrap_or_default(), true);
                     let mut st = lock(&link.status);
                     if st.peers.first() != Some(&from.to_string()) {
                         st.peers = vec![from.to_string()];
                     }
                 }
-                Err(e) if is_timeout(&e) => {}
+                Ok(None) => {}
                 // Windows reports an earlier send's "port unreachable" on the next receive.
                 Err(e) if e.kind() == ErrorKind::ConnectionReset => {}
                 Err(e) => {

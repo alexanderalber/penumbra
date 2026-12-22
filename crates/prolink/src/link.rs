@@ -27,6 +27,7 @@ use std::thread::JoinHandle;
 use std::time::{Duration, Instant};
 
 use penumbra_core::lock;
+use penumbra_core::udp::Inbox;
 use serde::Serialize;
 
 use crate::follow::{Beats, Kind, STATUS_FRESH, Seen, Status as SeenStatus};
@@ -617,19 +618,18 @@ fn listen_guarded(inner: &Arc<Inner>, interface: Ipv4Addr, port: u16, stop: &Ato
     }
 }
 
-fn bind(interface: Ipv4Addr, port: u16) -> Result<UdpSocket, String> {
+fn bind(interface: Ipv4Addr, port: u16) -> Result<Inbox, String> {
     let s = UdpSocket::bind((interface, port)).map_err(|e| {
         format!("cannot listen on UDP port {port} ({e}); another program may hold it, such as rekordbox on this machine")
     })?;
-    s.set_read_timeout(Some(RECV_TIMEOUT)).map_err(|e| format!("cannot set up the socket: {e}"))?;
     if port == ANNOUNCE_PORT {
         s.set_broadcast(true).map_err(|e| format!("cannot send broadcasts: {e}"))?;
     }
-    Ok(s)
+    Inbox::new(s).map_err(|e| format!("cannot set up the socket: {e}"))
 }
 
 fn listen(inner: &Arc<Inner>, interface: Ipv4Addr, port: u16, stop: &AtomicBool) {
-    let mut socket: Option<UdpSocket> = None;
+    let mut socket: Option<Inbox> = None;
     let mut retry_at: Option<Instant> = None;
     let mut next_keep_alive = Instant::now();
     let mut buf = vec![0u8; 2048];
@@ -651,14 +651,14 @@ fn listen(inner: &Arc<Inner>, interface: Ipv4Addr, port: u16, stop: &AtomicBool)
             std::thread::sleep(RECV_TIMEOUT);
             continue;
         };
-        match s.recv_from(&mut buf) {
-            Ok((n, from)) => {
+        match s.receive(&mut buf, RECV_TIMEOUT) {
+            Ok(Some((n, from))) => {
                 let now = Instant::now();
                 if let SocketAddr::V4(from) = from {
                     inner.take(port, buf.get(..n).unwrap_or_default(), *from.ip(), now, false);
                 }
             }
-            Err(e) if matches!(e.kind(), std::io::ErrorKind::WouldBlock | std::io::ErrorKind::TimedOut) => {}
+            Ok(None) => {}
             // Windows reports an ICMP "port unreachable" for an earlier send on the next receive.
             Err(e) if e.kind() == std::io::ErrorKind::ConnectionReset => {}
             Err(e) => {
@@ -673,7 +673,7 @@ fn listen(inner: &Arc<Inner>, interface: Ipv4Addr, port: u16, stop: &AtomicBool)
             inner.expire(now);
             if now >= next_keep_alive {
                 next_keep_alive = now + KEEP_ALIVE;
-                keep_alive(inner, s);
+                keep_alive(inner, s.socket());
             }
         }
     }
