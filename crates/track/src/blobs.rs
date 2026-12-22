@@ -39,6 +39,10 @@ pub struct Settings {
     pub reach: f32,
     /// Seconds a blob may go missing and come back with its id.
     pub hold: f32,
+    /// The frames are single looks, seconds or minutes apart, at things that stay where they
+    /// are. Blobs then have no speed (where one was moved to says nothing about where it goes
+    /// next), and what stands in front of the background never becomes part of it.
+    pub looks: bool,
 }
 
 impl Default for Settings {
@@ -54,6 +58,7 @@ impl Default for Settings {
             max_blobs: 16,
             reach: 0.15,
             hold: 0.5,
+            looks: false,
         }
     }
 }
@@ -95,6 +100,8 @@ struct Track {
     rect: Rect,
     /// Seconds since it was last seen; 0 when seen in this frame.
     missing: f32,
+    /// It is in the last frame.
+    seen: bool,
 }
 
 /// Background, the blobs of the frames before and the next id.
@@ -154,7 +161,9 @@ impl Tracker {
 
     /// Takes a frame `dt` seconds after the one before and returns the blobs seen in it, by id.
     pub fn update(&mut self, frame: &Image, dt: f32, s: &Settings) -> Vec<Blob> {
-        let dt = if dt.is_finite() { dt.clamp(0.0, 1.0) } else { 0.0 };
+        // A long gap between frames is a hitch, one between looks is how long it was.
+        let longest = if s.looks { 1e6 } else { 1.0 };
+        let dt = if dt.is_finite() { dt.clamp(0.0, longest) } else { 0.0 };
         let (w, h) = (frame.width, frame.height);
         if frame.data.len() != w.saturating_mul(h) {
             return self.age(dt, s);
@@ -185,7 +194,11 @@ impl Tracker {
                     self.value.push(v);
                     let set = v >= threshold;
                     *m = u8::from(set);
-                    let r = if set { rate * 0.1 } else { rate };
+                    let r = match (set, s.looks) {
+                        (true, true) => 0.0,
+                        (true, false) => rate * 0.1,
+                        (false, _) => rate,
+                    };
                     if r > 0.0 {
                         for (bc, cc) in b.iter_mut().zip(c) {
                             if cc.is_finite() {
@@ -212,10 +225,18 @@ impl Tracker {
         self.follow(&found, w, h, dt, s)
     }
 
+    /// Forgets the background and every blob; ids go on counting.
+    pub fn forget(&mut self) {
+        self.background = None;
+        self.learn = false;
+        self.tracks.clear();
+    }
+
     /// No picture this frame: blobs go missing.
     fn age(&mut self, dt: f32, s: &Settings) -> Vec<Blob> {
         for t in &mut self.tracks {
             t.missing += dt;
+            t.seen = false;
         }
         self.tracks.retain(|t| t.missing <= s.hold);
         Vec::new()
@@ -274,6 +295,7 @@ impl Tracker {
         }
         for t in &mut self.tracks {
             t.missing += dt;
+            t.seen = false;
         }
         for ((mut b, r), ti) in blobs.into_iter().zip(found).zip(track_of) {
             let known = ti.and_then(|i| self.tracks.get_mut(i));
@@ -285,25 +307,30 @@ impl Tracker {
                 Some(t) => {
                     let gap = t.missing;
                     let old = &t.blob;
-                    let (vx, vy) =
-                        if gap > 0.0 { ((b.x - old.x) / gap, (b.y - old.y) / gap) } else { (old.vx, old.vy) };
+                    let (vx, vy) = if s.looks {
+                        (0.0, 0.0)
+                    } else if gap > 0.0 {
+                        ((b.x - old.x) / gap, (b.y - old.y) / gap)
+                    } else {
+                        (old.vx, old.vy)
+                    };
                     // Half the new measurement: a camera's centroids jitter by a pixel or two.
                     let vx = 0.5 * (old.vx + vx);
                     let vy = 0.5 * (old.vy + vy);
                     t.blob = Blob { id: old.id, age: old.age + gap, vx, vy, ..b };
                     t.rect = rect;
                     t.missing = 0.0;
+                    t.seen = true;
                 }
                 None => {
                     let id = self.next_id;
                     self.next_id = self.next_id.saturating_add(1);
-                    self.tracks.push(Track { blob: Blob { id, ..b }, rect, missing: 0.0 });
+                    self.tracks.push(Track { blob: Blob { id, ..b }, rect, missing: 0.0, seen: true });
                 }
             }
         }
         self.tracks.retain(|t| t.missing <= s.hold);
-        let mut seen: Vec<Blob> =
-            self.tracks.iter().filter(|t| t.missing == 0.0).map(|t| t.blob.clone()).collect();
+        let mut seen: Vec<Blob> = self.tracks.iter().filter(|t| t.seen).map(|t| t.blob.clone()).collect();
         seen.sort_by_key(|b| b.id);
         seen
     }

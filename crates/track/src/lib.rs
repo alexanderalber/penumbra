@@ -43,6 +43,35 @@ impl Image {
         Image { width, height, data: vec![color; width.saturating_mul(height)] }
     }
 
+    /// The picture at another size, each pixel the mean of what it covers.
+    pub fn resized(&self, width: usize, height: usize) -> Image {
+        let mut out = Image::filled(width, height, [0.0; 3]);
+        if self.width == 0 || self.height == 0 || width == 0 || height == 0 {
+            return out;
+        }
+        // The old pixels of a new one: every one it touches, at least one.
+        let span = |i: usize, new: usize, old: usize| {
+            let from = (i * old / new).min(old - 1);
+            from..((i + 1) * old).div_ceil(new).clamp(from + 1, old)
+        };
+        for y in 0..height {
+            for x in 0..width {
+                let mut sum = [0.0f32; 3];
+                let mut n = 0.0f32;
+                for oy in span(y, height, self.height) {
+                    for ox in span(x, width, self.width) {
+                        if let Some(c) = self.get(ox, oy) {
+                            sum = [sum[0] + c[0], sum[1] + c[1], sum[2] + c[2]];
+                            n += 1.0;
+                        }
+                    }
+                }
+                out.set(x, y, sum.map(|v| v / n.max(1.0)));
+            }
+        }
+        out
+    }
+
     pub fn get(&self, x: usize, y: usize) -> Option<[f32; 3]> {
         if x >= self.width {
             return None;

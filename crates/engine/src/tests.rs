@@ -1816,6 +1816,9 @@ mod flatfield_tests;
 #[path = "scan_capture_tests.rs"]
 mod scan_capture_tests;
 
+#[path = "tracking_loop_tests.rs"]
+mod tracking_loop_tests;
+
 #[test]
 fn copy_and_paste_nodes() {
     let f = Fixture::new("clipboard");

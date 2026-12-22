@@ -1558,12 +1558,37 @@ water      15
 </li>
 </ol>
 <p>Repeat step 3 when the camera, a projector or a mapper moves.</p>
+<h3 id="tracking-looking-under-an-even-light-mode-capture">Looking under an even light: <code>mode</code> <code>capture</code></h3>
+<p>On a surface you project on, a tracker that looks all the time takes your own picture for blobs. With <code>mode</code> set to <code>capture</code> it looks only when asked. Your content shows an even light for a moment, the tracker takes one camera picture, and the content comes back. The blobs, the channels and the mask stand still until the next capture. Use it for things that stay where they are, such as notes on a wall or crates. A hand that moves needs a capture for every new position.</p>
+<ol>
+<li><p>Bring the camera's picture into the coordinates of your content, as described above.</p>
+</li>
+<li><p>Add a <a class="ref" href="#tex.constant"><code>tex.constant</code></a> in a light grey and a <a class="ref" href="#tex.switch"><code>tex.switch</code></a>. Connect your content to <code>in0</code>, the grey to <code>in1</code> and the switch to the mappers or projectors.</p>
+</li>
+<li><p>Set <code>mode</code> on the tracker to <code>capture</code>. Bind <code>index</code> of the switch to the tracker's channel <code>light</code>:</p>
+<p>penumbra-cli ctl node.bind '{&quot;param&quot;: &quot;/switch.index&quot;, &quot;from&quot;: &quot;/tracker&quot;, &quot;channel&quot;: &quot;light&quot;}'</p>
+<p><code>light</code> is 1 while a capture needs the even light, else 0.</p>
+</li>
+<li><p>Set <code>wait</code> to more than the time the light takes to come back through the camera. <a class="ref" href="#scan.capture"><code>scan.capture</code></a> reports that time as <code>latency_ms</code>. Add 0.1 seconds to the larger value. The default of 0.25 suits a camera that takes up to 0.15 seconds.</p>
+</li>
+<li><p>Clear the surface and press <strong>learn background</strong>. The tracker asks for the even light for this too. It has to be the light of the later captures: learn again after you change the grey, the room's light or the camera.</p>
+</li>
+<li><p>Put things on the surface and press <strong>capture</strong>.</p>
+</li>
+</ol>
+<p><strong>What starts a capture.</strong> The <strong>capture</strong> button in the parameter panel, the command <a class="ref" href="#blob_track.capture"><code>blob_track.capture {path, wait?}</code></a>, a channel bound to <code>trigger</code> that rises past 0.5, or the clock: <code>every</code> sets the seconds from one capture to the next. A capture that is still going on ignores the button, <code>trigger</code> and <code>every</code>.</p>
+<p><strong>How long the light is on.</strong> For <code>wait</code> and two more camera pictures, about 0.3 seconds in all. The tracker ignores every picture that arrives during <code>wait</code>. It also skips the first one after it, which may have been exposed too early.</p>
+<p><strong>If the content is taken for blobs,</strong> <code>wait</code> is too short. If blobs appear at bright or dark spots of the wall, learn the background again. If the camera stands still, the tracker keeps the old blobs and shows a warning.</p>
+<p><strong>Tuning.</strong> A change to <code>threshold</code>, <code>min_area</code> or another param looks at the captured picture again. <code>size</code> counts from the next capture.</p>
+<p><strong>Ids.</strong> A blob keeps its ID from one capture to the next if it moved less than <code>reach</code>. For it to survive a capture that misses it, set <code>hold</code> to more seconds than lie between two captures. Blobs have no speed in this mode.</p>
+<p><strong><code>adapt</code></strong> follows the room's light from capture to capture, and things on the surface never become background. A fixed exposure and white balance on the camera matter more here than in <code>live</code>. Automatic ones react to the even light.</p>
+<p><strong>The first capture becomes the background</strong> if none was learned, and finds nothing. This also happens after a change of <code>mode</code> and after a restart of penumbra.</p>
 <h3 id="tracking-blobs-that-push-things">Blobs that push things</h3>
 <p>The library component <a href="../library/README.md"><code>blob_bodies</code></a> turns each slot of <code>chans</code> into a rigid body. People under a camera can then shove a heap of boxes, and projected balls bounce off notes on a wall. With <code>body_width</code> at 0 a crooked note is a crooked box. Connect <code>chans</code> to the component and its <code>bodies</code> to a <a class="ref" href="#physics.rigid_bodies"><code>physics.rigid_bodies</code></a>. The <a href="nodes/physics.bodies.md">physics.bodies page</a> shows the steps and how to enter the size of the room.</p>
 <h3 id="tracking-timing">Timing</h3>
 <p>The GPU scales down the image for analysis on the CPU. The node waits up to 4 ms for the GPU to return the image. If the transfer takes longer, the node updates as soon as the data arrives and skips any intervening frame.</p>
 <h3 id="tracking-not-there-yet">Not there yet</h3>
-<p>The tracker can't yet classify spots by colour or mask out the projector's own light. After a restart, you need to capture the background again.</p>
+<p>The tracker can't yet classify spots by colour. It can't follow things that move under projected content: it finds them only at each capture. After a restart, you need to learn the background again.</p>
 </div></details>
 <details class="entry guide" id="audio"><summary><span class="name">Audio</span></summary>
 <div class="body">
@@ -3395,12 +3420,16 @@ claude mcp add penumbra -- C:\penumbra\penumbra-cli.exe --port 9881 mcp
 <ul>
 <li><code>out</code> <span class="kind">tex</span>: What the tracker sees, at the analysed size (<code>show</code>)</li>
 <li><code>blobs</code> <span class="kind">table</span>: One row per blob: id, x, y, left, top, width, height, area, age, vx, vy, r, g, b, angle, rect_width, rect_height. angle is in degrees, counter-clockwise, of the turned rectangle rect_width by rect_height that stands for the blob</li>
-<li><code>chans</code> <span class="kind">chan</span>: count, and id, x, y, area, angle, rect_width, rect_height per slot (x1, y1, ...); a blob keeps its slot</li>
+<li><code>chans</code> <span class="kind">chan</span>: count, and id, x, y, area, angle, rect_width, rect_height per slot (x1, y1, ...); a blob keeps its slot. light: 1 while a capture needs the even light, else 0</li>
 </ul>
 <h4>Params</h4>
 <table class="params">
 <thead><tr><th>param</th><th>type</th><th>default</th><th>range</th><th>meaning</th></tr></thead>
 <tbody>
+<tr><td><code>mode</code></td><td>live | capture</td><td><code>&quot;live&quot;</code></td><td></td><td>When the tracker looks at the picture<ul><li><code>live</code>: at every new picture</li><li><code>capture</code>: at one picture per capture, under an even light, and the blobs stand still until the next: for things on a surface you project on. The channel <code>light</code> is 1 while your content has to show that light</li></ul></td></tr>
+<tr><td><code>trigger</code></td><td>float</td><td><code>0</code></td><td>0 to 1 (soft)</td><td>Each time it rises past 0.5 a capture starts: bind a button, a key or a channel. blob_track.capture does the same</td></tr>
+<tr><td><code>every</code></td><td>float</td><td><code>0</code> (off)</td><td>0 to 60 s (soft, held within 0 to 86400 s)</td><td>A capture starts by itself this long after the start of the last one<ul><li>0: off</li></ul></td></tr>
+<tr><td><code>wait</code></td><td>float</td><td><code>0.25</code></td><td>0 to 1 s (soft, held within 0 to 10 s)</td><td>From <code>light</code> turning 1 until a camera picture may be used. It must be longer than the light takes to come back through the camera: scan.capture reports that time as latency_ms. Too short, and the projected content is taken for blobs</td></tr>
 <tr><td><code>detect</code></td><td>background | bright</td><td><code>&quot;background&quot;</code></td><td></td><td>What counts as part of a blob<ul><li><code>background</code>: what differs from the empty scene (the <code>background</code> input where connected, else learned: <a class="ref" href="#blob_track.learn"><code>blob_track.learn</code></a>)</li><li><code>bright</code>: whatever is brighter than <code>threshold</code></li></ul></td></tr>
 <tr><td><code>threshold</code></td><td>float</td><td><code>0.1</code></td><td>0 to 0.5 (soft, held within 0 to 1)</td><td>Difference to the background (in any channel), or brightness, from which a pixel counts</td></tr>
 <tr><td><code>adapt</code></td><td>float</td><td><code>30</code></td><td>0 to 300 s (soft, held within 0 to 3600 s)</td><td>How soon a lasting change (light, a moved chair) becomes background; someone standing still fades ten times slower<ul><li>0: never</li></ul></td></tr>
@@ -3571,7 +3600,7 @@ claude mcp add penumbra -- C:\penumbra\penumbra-cli.exe --port 9881 mcp
 <tr><td><code>format</code></td><td>8 | 16f | 32f</td><td><code>&quot;16f&quot;</code></td><td></td><td>Number format of the output, TouchDesigner's Pixel Format. 16f suits most pictures. 8 takes half the memory and clips values to 0 to 1. 32f takes twice the memory. A colour below 0 or above 1 survives only in 16f and 32f<ul><li><code>8</code>: 8 bits per channel, sRGB-encoded so dark tones keep fine steps. Values below 0 and above 1 are clipped: brighter than white, negative values and data such as positions or displacement maps get lost</li><li><code>16f</code>: half floats, about 3 decimal digits, like every other picture</li><li><code>32f</code>: 32-bit floats, about 7 decimal digits. A GPU that cannot filter 32-bit floats gets 16f and a warning</li></ul></td></tr>
 </tbody>
 </table>
-<p class="mentions">Mentioned in: <a href="#audio-the-meters-as-a-picture">Audio › The meters as a picture</a>, <a href="#points-soft-glowing-particles">Points › Soft, glowing particles</a>, <a href="#shaders-precision-8-16f-or-32f">Shaders › Precision: 8, 16f or 32f</a>, <a href="#shaders-from-a-snippet-to-a-loop-that-moves-with-the-music">Shaders › From a snippet to a loop that moves with the music</a></p>
+<p class="mentions">Mentioned in: <a href="#tracking-looking-under-an-even-light-mode-capture">Tracking › Looking under an even light: mode capture</a>, <a href="#audio-the-meters-as-a-picture">Audio › The meters as a picture</a>, <a href="#points-soft-glowing-particles">Points › Soft, glowing particles</a>, <a href="#shaders-precision-8-16f-or-32f">Shaders › Precision: 8, 16f or 32f</a>, <a href="#shaders-from-a-snippet-to-a-loop-that-moves-with-the-music">Shaders › From a snippet to a loop that moves with the music</a></p>
 </div></details>
 <details class="entry node" id="tex.contour"><summary><code class="name">tex.contour</code><span class="sum">Contour lines as on a map: a line wherever a channel (a height map, say) crosses a step of <code>interval</code></span></summary>
 <div class="body">
@@ -5169,7 +5198,7 @@ claude mcp add penumbra -- C:\penumbra\penumbra-cli.exe --port 9881 mcp
 <h5 id="tex.switch-example">Example</h5>
 <p>Scenes on the number keys: wire four scenes into <code>in0</code> to <code>in3</code>, add a <a class="ref" href="#chan.keyboard_in"><code>chan.keyboard_in</code></a> (its <code>keys</code> are <code>1 2 3 4</code> by default) and bind <code>index</code> to its <code>last</code> channel. Key 1 shows <code>in0</code>, key 2 <code>in1</code>, and so on. With <code>inactive: skip</code>, only the scene on screen costs anything.</p>
 </div>
-<p class="mentions">Mentioned in: <a href="#concepts-inputs-and-nodes-that-cook-differently">Concepts › Inputs and nodes that cook differently</a>, <a href="#concepts-nodes-families-and-data-kinds">Concepts › Nodes, families and data kinds</a>, <a href="#concepts-a-clock-per-piece">Concepts › A clock per piece</a>, <a href="#concepts-video-clips-on-cue">Concepts › Video clips on cue</a>, <a href="#concepts-what-the-editor-shows">Concepts › What the editor shows</a>, <a href="#glossary">Glossary</a>, <a href="#audio-beats-of-a-sound-file">Audio › Beats of a sound file</a>, <a href="#shaders-precision-8-16f-or-32f">Shaders › Precision: 8, 16f or 32f</a></p>
+<p class="mentions">Mentioned in: <a href="#concepts-inputs-and-nodes-that-cook-differently">Concepts › Inputs and nodes that cook differently</a>, <a href="#concepts-nodes-families-and-data-kinds">Concepts › Nodes, families and data kinds</a>, <a href="#concepts-a-clock-per-piece">Concepts › A clock per piece</a>, <a href="#concepts-video-clips-on-cue">Concepts › Video clips on cue</a>, <a href="#concepts-what-the-editor-shows">Concepts › What the editor shows</a>, <a href="#glossary">Glossary</a>, <a href="#tracking-looking-under-an-even-light-mode-capture">Tracking › Looking under an even light: mode capture</a>, <a href="#audio-beats-of-a-sound-file">Audio › Beats of a sound file</a>, <a href="#shaders-precision-8-16f-or-32f">Shaders › Precision: 8, 16f or 32f</a></p>
 </div></details>
 <details class="entry node" id="tex.text"><summary><code class="name">tex.text</code><span class="sum">Writes text into a picture, in an installed font or a bundled one</span></summary>
 <div class="body">
@@ -9771,9 +9800,14 @@ node.bind {param: &quot;/sim.reset&quot;, from: &quot;/keys&quot;, channel: &quo
 </div>
 <div class="group" id="group-blob_track">
 <h3>blob_track</h3>
-<details class="entry command" id="blob_track.learn"><summary><code class="name">blob_track.learn</code><span class="sum">A tex.blob_track takes a frame as the background (the empty scene): {path, delay?} (seconds before it does, default 0)</span></summary>
+<details class="entry command" id="blob_track.capture"><summary><code class="name">blob_track.capture</code><span class="sum">A tex.blob_track in <code>mode</code> capture looks at the surface now: its channel <code>light</code> turns 1, it waits for the light to reach the camera (<code>wait</code>), takes one picture and holds its blobs until the next capture</span></summary>
 <div class="body">
-<p>A tex.blob_track takes a frame as the background (the empty scene): {path, delay?} (seconds before it does, default 0)</p>
+<p>A tex.blob_track in <code>mode</code> capture looks at the surface now: its channel <code>light</code> turns 1, it waits for the light to reach the camera (<code>wait</code>), takes one picture and holds its blobs until the next capture; {path, wait?} (true: return when done, with the number of blobs; default false)</p>
+<p class="mentions">Mentioned in: <a href="#tracking-looking-under-an-even-light-mode-capture">Tracking › Looking under an even light: mode capture</a></p>
+</div></details>
+<details class="entry command" id="blob_track.learn"><summary><code class="name">blob_track.learn</code><span class="sum">A tex.blob_track takes a frame as the background (the empty scene): {path, delay?} (seconds before it does, default 0). With <code>mode</code> capture it asks for the even light first, as a capture does</span></summary>
+<div class="body">
+<p>A tex.blob_track takes a frame as the background (the empty scene): {path, delay?} (seconds before it does, default 0). With <code>mode</code> capture it asks for the even light first, as a capture does</p>
 <p class="mentions">Mentioned in: <a href="#tracking-setting-up">Tracking › Setting up</a></p>
 </div></details>
 </div>
@@ -10403,7 +10437,7 @@ node.bind {param: &quot;/sim.reset&quot;, from: &quot;/keys&quot;, channel: &quo
 <details class="entry command" id="scan.capture"><summary><code class="name">scan.capture</code><span class="sum">Scan projectors with a camera, live. Each projector alone shows the structured light patterns (in its own pixels, past its colour correction, the network untouched) while the others show black. The camera's frames are decoded and written as scan.decode writes them, into out/&lt;projector&gt; (the path without its leading slash, slashes as _). Measures the light-to-camera latency on the way. Blocks about 15 s per projector</span></summary>
 <div class="body">
 <p>Scan projectors with a camera, live. Each projector alone shows the structured light patterns (in its own pixels, past its colour correction, the network untouched) while the others show black. The camera's frames are decoded and written as scan.decode writes them, into out/&lt;projector&gt; (the path without its leading slash, slashes as _). Measures the light-to-camera latency on the way. Blocks about 15 s per projector; {camera (tex.video_in path), projectors? (paths, default every active out.projector), out? (folder, scan), settle? (s after the latency, 0.05), timeout? (s, 5), level? (signal of the lit stripes, 1), levels? (instead of level: a scan per level, e.g. [1, 0.4], merged per camera pixel, the surest decode winning, so the dim pass decodes where the bright one clips; the first level's colour; 1 to 4 levels), frames? (keep the camera frames as PNG in out/&lt;projector&gt;/frames, frames_1, ... per level, each with coding.json, the record scan.decode reads; false), verify? (take a picture only when two frames agree, true), retries? (frames that may disagree, 3), fill? (projector px, 32), options?: {min_contrast?, saturation?, min_confidence?, tolerance?, window? (camera px round a pixel over which the bits it resolves are judged, 7; 0 the whole picture), epipolar? (px a decoded pixel may lie off the geometry the decode as a whole obeys, else it is dropped: light thrown on by the walls decodes wrong, 4; 0 off)}, coding? (gray: Gray code alone, 46 pictures at 1080p, good to about a projector pixel; gray_phase: the Gray code down to stripes of half a period, then sines per axis, 54 pictures, good to a tenth of a pixel where the camera sees the sines; gray_phase), period? (gray_phase: the sines' period, 8, 16, 32 or 64 projector px; 16), steps? (gray_phase: sines per axis, 3 to 16; 8), gamma? (gray_phase: the projector's response, light = signal ^ gamma, so the sines leave it as sines; measure it or leave 2.2; 1 to 3)}</p>
-<p class="mentions">Mentioned in: <a href="#helpers-even-light-across-a-projector-and-black-in-overlaps">The Helpers window › Even light across a projector, and black in overlaps</a>, <a href="#scanning-the-scan-button-texscan">Scanning › The scan button: tex.scan</a>, <a href="#scanning-1-scan-scancapture">Scanning › 1. Scan: scan.capture</a>, <a href="#scanning-3-objects-scanobjects">Scanning › 3. Objects: scan.objects</a>, <a href="#scanning-a-relief-from-scan-to-picture">Scanning › A relief from scan to picture</a></p>
+<p class="mentions">Mentioned in: <a href="#helpers-even-light-across-a-projector-and-black-in-overlaps">The Helpers window › Even light across a projector, and black in overlaps</a>, <a href="#scanning-the-scan-button-texscan">Scanning › The scan button: tex.scan</a>, <a href="#scanning-1-scan-scancapture">Scanning › 1. Scan: scan.capture</a>, <a href="#scanning-3-objects-scanobjects">Scanning › 3. Objects: scan.objects</a>, <a href="#scanning-a-relief-from-scan-to-picture">Scanning › A relief from scan to picture</a>, <a href="#tracking-looking-under-an-even-light-mode-capture">Tracking › Looking under an even light: mode capture</a></p>
 </div></details>
 <details class="entry command" id="scan.content_corners"><summary><code class="name">scan.content_corners</code><span class="sum">Where the camera sees the four corners of the content on a flat surface, from scans (folders scan.capture or scan.decode wrote) and the tex.mapper of each projector. With <code>node</code> the corners go into its params corner_tl, corner_tr, corner_br and corner_bl, as one undo step: a camera_to_surface from the library then shows the surface in the content's coordinates. Reports the corners as shares of the camera's picture and the fit's error in camera pixels</span></summary>
 <div class="body">

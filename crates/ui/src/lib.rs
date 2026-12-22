@@ -138,6 +138,8 @@ pub enum Action {
         node: NodeId,
         delay: f64,
     },
+    /// A `tex.blob_track` in `mode` capture looks at the surface now.
+    CaptureBlobs(NodeId),
     /// A `tex.video_file` starts its clip over (`video_file.restart`).
     RestartVideo(NodeId),
     /// Ask for the Python that script nodes use, in a file dialog (`script.choose`).
