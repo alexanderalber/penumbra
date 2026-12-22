@@ -99,7 +99,7 @@ pub fn register(registry: &mut Registry, engine: &Arc<Engine>) {
          out/<projector>/frames, frames_1, ... per level, each with coding.json, the record scan.decode reads; false), verify? (take a picture only when two frames agree, true), \
          retries? (frames that may disagree, 3), check? (first look for automatic exposure, white balance \
          and dynamic range of the camera, about 3 s; what it finds is a warning and `camera_check`, the \
-         scan goes on; true), fill? (projector px, 32), options?: {min_contrast?, \
+         scan goes on; a check that fails is a warning only; true), fill? (projector px, 32), options?: {min_contrast?, \
          saturation?, min_confidence?, tolerance?, window? (camera px round a pixel over which the bits it resolves are judged, 7; 0 the whole picture), \
          epipolar? (px a decoded pixel may lie off the geometry the decode as a whole obeys, else it is dropped: light thrown on by the walls decodes wrong, 4; 0 off)}, \
          coding? (gray: Gray code alone, 46 pictures at 1080p, good to about a projector pixel; gray_phase: \
@@ -245,12 +245,21 @@ struct Scanner<'a> {
 }
 
 impl Scanner<'_> {
-    /// Shows `pattern` of a `size` projector on projector `lit`, black on every other active
-    /// one, and waits until all are presented.
-    fn show(&mut self, lit: NodeId, pattern: usize, size: (u32, u32)) -> CmdResult<Instant> {
+    /// Fails when the scan is to end whatever state it is in: cancelled, or the app closes.
+    fn wanted(&self) -> CmdResult<()> {
         if self.watch.is_some_and(|w| w.cancel.load(Ordering::Relaxed)) {
             return Err(CANCELLED.into());
         }
+        if self.e.shutting_down() {
+            return Err("the app is closing".into());
+        }
+        Ok(())
+    }
+
+    /// Shows `pattern` of a `size` projector on projector `lit`, black on every other active
+    /// one, and waits until all are presented.
+    fn show(&mut self, lit: NodeId, pattern: usize, size: (u32, u32)) -> CmdResult<Instant> {
+        self.wanted()?;
         let (period, steps) = match self.coding {
             Coding::Gray => (0, 0),
             Coding::GrayPhase { period, steps } => (period, steps),
@@ -611,7 +620,7 @@ struct Scanned {
 
 /// Looks for corrections the camera makes by itself ([`judge`]): projector `id` shows black, white
 /// and white at half the signal, each lit picture looked at when it arrives and again after
-/// [`HOLD`].
+/// [`HOLD`]. Leaves the scanner's level as it was, also when it fails.
 fn check_camera(s: &mut Scanner<'_>, (id, path): (NodeId, &str), size: (u32, u32)) -> CmdResult<CameraCheck> {
     let level = s.level;
     let samples = |s: &Scanner<'_>, f: &CameraFrame| -> CmdResult<Vec<[f32; 3]>> {
@@ -960,9 +969,24 @@ pub fn capture_watched(e: &Engine, a: &CaptureArgs, watch: Option<&Watch<'_>>) -
     let mut known_latency = FIRST_WAIT;
     let mut checked = None;
     if check && let (Some((id, path)), Some(size)) = (projectors.first(), sizes.first()) {
-        let found = check_camera(&mut s, (*id, path), *size)?;
-        all_warnings.extend(found.warning(&s.camera.name));
-        checked = Some(found);
+        match check_camera(&mut s, (*id, path), *size) {
+            Ok(found) => {
+                all_warnings.extend(found.warning(&s.camera.name));
+                checked = Some(found);
+            }
+            // The check only advises. If the camera or a projector is really gone, the scan
+            // meets that itself.
+            Err(why) => {
+                s.wanted()?;
+                // The times between frames that a stalling camera left behind.
+                s.intervals.clear();
+                all_warnings.push(format!(
+                    "camera {}: it could not be checked for automatic exposure, white balance and dynamic range \
+                     ({}). The scan went on without the check. Make sure they are set to manual or off",
+                    s.camera.name, why.0
+                ));
+            }
+        }
     }
     for (k, (id, path)) in projectors.iter().enumerate() {
         let patterns = *all_patterns.get(k).ok_or("lost a projector")?;
