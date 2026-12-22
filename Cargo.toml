@@ -121,6 +121,9 @@ raw-window-handle = "0.6"
 rfd = { version = "0.17", default-features = false, features = ["xdg-portal"] }
 # Media Foundation for camera input (crates/camera); the COM interfaces need the full crate.
 windows = "0.62"
+# Waiting on a socket with `poll` (crates/core/src/udp.rs): WSAPoll on Windows, behind a safe
+# function. Already in the tree on Linux.
+rustix = { version = "1.1", default-features = false, features = ["std", "event"] }
 # Serial ports for the Open DMX USB (crates/dmx): break control on Windows and Linux. Without
 # libudev, so Linux builds need no system library (ports are listed from sysfs).
 serialport = { version = "4.10", default-features = false }

@@ -34,6 +34,7 @@ use std::thread::JoinHandle;
 use std::time::{Duration, Instant};
 
 use penumbra_core::lock;
+use penumbra_core::udp::Inbox;
 use serde::Serialize;
 
 use crate::codec::{self, Arg, Limits, Message};
@@ -54,7 +55,7 @@ pub const PATTERN_STEPS: u64 = 200_000;
 pub const MAX_QUEUED: usize = 1024;
 /// An address heard this recently when learn is armed is passed over by learn.
 pub const BUSY: Duration = Duration::from_millis(1500);
-/// How long a listener thread blocks in one receive (and so how fast it notices a stop).
+/// How long a listener thread waits in one receive (and so how fast it notices a stop).
 const RECV_TIMEOUT: Duration = Duration::from_millis(100);
 /// How often a listener retries a port it could not bind.
 const RETRY: Duration = Duration::from_secs(1);
@@ -857,15 +858,13 @@ pub fn local_ip() -> Option<IpAddr> {
 // ---------------------------------------------------------------------------------------------
 // The listener thread
 
-fn bind(want: Want) -> std::io::Result<UdpSocket> {
+fn bind(want: Want) -> std::io::Result<Inbox> {
     let ip = if want.lan { Ipv4Addr::UNSPECIFIED } else { Ipv4Addr::LOCALHOST };
-    let s = UdpSocket::bind((ip, want.port))?;
-    s.set_read_timeout(Some(RECV_TIMEOUT))?;
-    Ok(s)
+    Inbox::new(UdpSocket::bind((ip, want.port))?)
 }
 
 fn listen(inner: &Weak<Inner>, l: &Arc<Listener>) {
-    let mut socket: Option<(UdpSocket, bool)> = None;
+    let mut socket: Option<(Inbox, bool)> = None;
     let mut retry_at: Option<Instant> = None;
     // Receive errors in a row, with no packet or timeout between them.
     let mut failures = 0u32;
@@ -889,7 +888,7 @@ fn listen(inner: &Weak<Inner>, l: &Arc<Listener>) {
             match bind(want) {
                 Ok(s) => {
                     let mut st = lock(&l.status);
-                    st.bound = s.local_addr().ok().map(|a| a.to_string());
+                    st.bound = s.socket().local_addr().ok().map(|a| a.to_string());
                     st.error = None;
                     log::info!("OSC: listening on {}", st.bound.as_deref().unwrap_or("?"));
                     drop(st);
@@ -917,8 +916,8 @@ fn listen(inner: &Weak<Inner>, l: &Arc<Listener>) {
             }
             continue;
         };
-        match sock.recv_from(&mut buf) {
-            Ok((n, from)) => {
+        match sock.receive(&mut buf, RECV_TIMEOUT) {
+            Ok(Some((n, from))) => {
                 failures = 0;
                 let Some(inner) = inner.upgrade() else { return };
                 let data = buf.get(..n).unwrap_or(&[]);
@@ -926,9 +925,7 @@ fn listen(inner: &Weak<Inner>, l: &Arc<Listener>) {
                     log::error!("OSC: handling a packet panicked; dropped");
                 }
             }
-            Err(e) if matches!(e.kind(), std::io::ErrorKind::WouldBlock | std::io::ErrorKind::TimedOut) => {
-                failures = 0;
-            }
+            Ok(None) => failures = 0,
             Err(e) => {
                 // A datagram larger than the buffer (WSAEMSGSIZE on Windows) or an ICMP error
                 // reported on the socket: count it and go on.
