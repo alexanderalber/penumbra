@@ -243,8 +243,10 @@ fn blob_bodies_gives_every_blob_a_body_of_its_own() {
     let wire = |from: &str, output: &str, to: &str, input: &str| {
         f.call("node.connect", json!({"from": from, "output": output, "to": to, "input": input}));
     };
-    // A square as wide as a tenth of a picture of 4 : 3: 0.4 m in the room of 4 x 3 m.
-    let side = 0.4 / 3.0;
+    // A square of 0.4 m in the room of 4 x 3 m: 32 pixels of 12.5 mm. The tracker takes every
+    // pixel with a trace of the square for a full one, so the edges lie a quarter pixel inside
+    // the outer pixels: exactly on a pixel's border, rounding would add rows on one side.
+    let side = 31.5 / 240.0;
     for spot in ["/left", "/right"] {
         let params = json!({"width": 320, "height": 240, "size": [side, side]});
         create(spot, "tex.primitive", params);
@@ -287,7 +289,9 @@ fn blob_bodies_gives_every_blob_a_body_of_its_own() {
     };
     let stands = |b: &[f64], x: f64, y: f64, size: f64| {
         let off = [b[0] - x, b[1] - y, b[2] - 0.25];
-        assert!(off.iter().all(|v| v.abs() < 0.01), "{b:?} is not at {x}, {y}");
+        // Less than a pixel: a row too many on one side (half a pixel) passes, a shift does not.
+        let blobs = || numbers(&f, "/tracker", "blobs");
+        assert!(off.iter().all(|v| v.abs() < 0.01), "{b:?} is not at {x}, {y}; blobs {:?}", blobs());
         assert!(b[6..9].iter().all(|s| (s - size).abs() < 0.03), "{b:?} is not {size} m wide");
     };
     let waits = |b: &[f64]| assert!(b[2] > 6.0 && b[6..9].iter().all(|s| *s < 0.002), "{b:?} is in the room");
