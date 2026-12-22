@@ -138,6 +138,21 @@ pub struct Hub {
     disks: Disks,
 }
 
+/// Asks every recording to finish its file and lets no new one start.
+fn stop_all(inner: &mut Inner) {
+    inner.closed = true;
+    for e in inner.nodes.values() {
+        if let Some(c) = &e.current {
+            c.stop.store(true, Ordering::Release);
+        }
+    }
+    for e in inner.sounds.values() {
+        if let Some(c) = &e.current {
+            c.stop.store(true, Ordering::Release);
+        }
+    }
+}
+
 impl Hub {
     pub fn new() -> Self {
         Self::default()
@@ -295,6 +310,12 @@ impl Hub {
             .collect()
     }
 
+    /// Stops every recording, without waiting: the files are finished in the background. No new
+    /// ones start afterwards.
+    pub fn stop_all(&self) {
+        stop_all(&mut lock(&self.inner));
+    }
+
     /// Stops every recording and waits up to `timeout` for their files to be finished; no new
     /// ones start afterwards. Loops being made stop, and their files are removed. Returns how
     /// many threads were still busy at the deadline.
@@ -302,17 +323,7 @@ impl Hub {
         self.loops.close();
         let threads = {
             let mut inner = lock(&self.inner);
-            inner.closed = true;
-            for e in inner.nodes.values() {
-                if let Some(c) = &e.current {
-                    c.stop.store(true, Ordering::Release);
-                }
-            }
-            for e in inner.sounds.values() {
-                if let Some(c) = &e.current {
-                    c.stop.store(true, Ordering::Release);
-                }
-            }
+            stop_all(&mut inner);
             std::mem::take(&mut inner.threads)
         };
         let deadline = Instant::now() + timeout;

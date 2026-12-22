@@ -1800,9 +1800,13 @@ impl PenumbraApp {
     }
 
     /// Closing the editor window (its close button, Alt+F4) would end the show; in show mode it
-    /// stays open and says how to close it.
+    /// stays open and says how to close it. An app that is shutting down already (its console was
+    /// closed) closes.
     fn keep_open_in_show(&mut self, ctx: &egui::Context) {
-        if self.engine.show_on() && ctx.input(|i| i.viewport().close_requested()) {
+        if self.engine.show_on()
+            && !self.engine.shutting_down()
+            && ctx.input(|i| i.viewport().close_requested())
+        {
             ctx.send_viewport_cmd_to(egui::ViewportId::ROOT, egui::ViewportCommand::CancelClose);
             let text = "the show is on: Unlock it before closing penumbra";
             self.message = Some((text.to_string(), Instant::now()));

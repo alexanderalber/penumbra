@@ -119,6 +119,9 @@ use crate::ticker::Ticker;
 pub const POLL_INTERVAL: Duration = Duration::from_millis(250);
 /// How long closing the app waits for recordings to finish their files.
 pub const RECORD_FINISH: Duration = Duration::from_secs(5);
+/// How long the state snapshot at closing may take, and when the system is about to end the app.
+const STATE_SAVE: Duration = Duration::from_secs(10);
+const STATE_SAVE_HURRIED: Duration = Duration::from_secs(1);
 /// How long a command waits for the cook thread before giving up.
 pub const COOK_TASK_TIMEOUT: Duration = Duration::from_secs(5);
 /// Frames a `cook.step` may run ahead of the GPU. The CPU cooks a frame faster than the GPU draws
@@ -814,6 +817,9 @@ pub struct Engine {
     /// The helper job going on and the last of each (`job.status`).
     jobs: crate::jobs::Jobs,
     shut: AtomicBool,
+    /// Whether the shutdown has run; held while it does, so that whoever asks for a second one
+    /// waits for the first.
+    shut_down: Mutex<bool>,
 }
 
 /// What [`Engine::reset_nodes`] did, by node path.
@@ -892,6 +898,7 @@ impl Engine {
             measuring: AtomicBool::new(false),
             jobs: crate::jobs::Jobs::default(),
             shut: AtomicBool::new(false),
+            shut_down: Mutex::new(false),
         });
         engine.launch(&session, 0)?;
         Ok(engine)
@@ -1016,9 +1023,9 @@ impl Engine {
         Ok(())
     }
 
-    /// Saves the state if due (and `save_state`), stops the project's threads and writes its
+    /// Saves the state if due (and `save_state`; for `save_timeout` at most), stops the project's threads and writes its
     /// unsaved changes.
-    fn stop_threads(&self, save_state: bool) {
+    fn stop_threads(&self, save_state: bool, save_timeout: Duration) {
         let session = self.session();
         let snapshot = session.clone();
         // A run that writes nothing by itself (headless without `--save`) takes no closing
@@ -1036,7 +1043,7 @@ impl Engine {
             };
         if due
             && !self.state.holding()
-            && let Err(e) = self.save_state(Duration::from_secs(10))
+            && let Err(e) = self.save_state(save_timeout)
         {
             log::warn!("state at closing: {e}");
         }
@@ -1081,7 +1088,7 @@ impl Engine {
         for hub in self.hubs.all() {
             hub.project_closing();
         }
-        self.stop_threads(save_state);
+        self.stop_threads(save_state, STATE_SAVE);
         // The old project's threads are stopped: a panic here must not leave none running.
         let made = catch_unwind(AssertUnwindSafe(make))
             .unwrap_or_else(|_| Err(Error::new("opening the project failed unexpectedly (a panic)")));
@@ -1926,13 +1933,29 @@ impl Engine {
     }
 
     /// Stops both threads and writes unsaved changes (unless the file holds an edit that has not
-    /// merged, see [`Session::flush`]). Called when the app closes.
+    /// merged, see [`Session::flush`]). Called when the app closes. When it runs already on
+    /// another thread, this waits for its end.
     pub fn shutdown(&self) {
-        if self.shut.swap(true, Ordering::AcqRel) {
+        self.shut_down_within(STATE_SAVE);
+    }
+
+    /// [`Engine::shutdown`] for an app the system ends within seconds: every recording begins to
+    /// finish its file at once, beside the rest of the shutdown, and the state snapshot gets less
+    /// time.
+    pub fn shutdown_hurried(&self) {
+        self.shut.store(true, Ordering::Release);
+        self.hubs.record.stop_all();
+        self.shut_down_within(STATE_SAVE_HURRIED);
+    }
+
+    fn shut_down_within(&self, save_timeout: Duration) {
+        self.shut.store(true, Ordering::Release);
+        let mut shut_down = lock(&self.shut_down);
+        if std::mem::replace(&mut *shut_down, true) {
             return;
         }
         let _switch = lock(&self.switching);
-        self.stop_threads(true);
+        self.stop_threads(true, save_timeout);
         // In the order of the list: the cook thread has dropped its nodes, so every recording
         // is finishing its file, which comes first.
         for hub in self.hubs.all() {
