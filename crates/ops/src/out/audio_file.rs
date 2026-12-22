@@ -309,6 +309,9 @@ impl Operator for AudioFileOut {
         if let Some(e) = s.error {
             return Err(CookError::failed(format!("{e}; turn record off and on to try again")));
         }
+        if let Some((free, seconds)) = s.disk_free.zip(s.disk_seconds) {
+            cx.warn(penumbra_record::disk::warning(free, seconds));
+        }
         if s.dropped > 0 {
             cx.warn(format!("{} blocks dropped: the disk did not keep up", s.dropped));
         }

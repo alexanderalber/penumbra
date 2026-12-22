@@ -21,6 +21,18 @@ extension, the codec determines it.
 finishes the recording. The app waits up to 5 seconds on shutdown. A crash or power
 failure can leave the file unplayable.
 
+**When the disk fills up.** A movie file plays only once its index is written, and the index
+comes last. The recorder checks the free space every 2 seconds. It stops by itself and
+finishes the file while there is still room for the index: at about 300 MB free with H.264,
+at about 800 MB with ProRes 422 HQ at 1080p60. Long recordings, high data rates and
+several recordings at once raise that figure.
+
+The node warns when the space lasts for less than 30 minutes at the present rate, or when
+less than 1 GB is left before the recorder stops. After the stop, free some space and switch
+`record` off and on. With too little space at the start, no file is created and the node says
+so. Some network drives don't report their free space. The recorder can't warn there, and a
+full drive can cost the file.
+
 **Automatic recording.** Bind `record` to a channel from an OSC button, timer or beat
 tracker. Switching the channel on starts a new file and switching it off finishes the
 file. While the binding is active, the button is disabled and the commands return an

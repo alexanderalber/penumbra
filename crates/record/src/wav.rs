@@ -19,11 +19,12 @@
 //!   Stopping writes the final sizes and syncs the file.
 //! - **The limit:** a WAV file holds at most 4 GiB of samples (its sizes are 32-bit). A
 //!   recording that reaches it is finished there and ends with an error.
+//! - **A disk that is nearly full** ends the recording early, while there is room to finish the
+//!   file and those of the other recordings ([`crate::disk`]).
 //!
 //! [`SoundRecording::push`] never waits for the disk: blocks queue for the thread, at most
 //! [`QUEUE_SECONDS`] of them; more are dropped and counted.
 
-use std::fs::File;
 use std::io::{BufWriter, Seek, SeekFrom, Write};
 use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::path::{Path, PathBuf};
@@ -37,6 +38,7 @@ use penumbra_core::lock;
 use serde::Serialize;
 
 use crate::audio::{self, AudioBlock, Placer};
+use crate::disk::{self, DiskFile, Disks, Load, Volume, Watch};
 
 /// Most channels a WAV recording takes.
 pub const MAX_CHANNELS: usize = 64;
@@ -147,6 +149,13 @@ pub struct SoundStatus {
     pub dropped: u64,
     /// The `out.audio` nodes heard, when the sound comes from all of them; `None` otherwise.
     pub sources: Option<usize>,
+    /// Bytes free on the file's disk at the last look; `None` when the disk does not say.
+    pub disk_free: Option<u64>,
+    /// Seconds until the recording has to stop for a full disk at the present rate, while that
+    /// is near; `None` while there is room.
+    pub disk_seconds: Option<f64>,
+    /// The recording ended because the disk is full.
+    pub disk_full: bool,
     pub error: Option<String>,
 }
 
@@ -248,6 +257,7 @@ impl Drop for SoundRecording {
 pub(crate) fn start(
     node: &str,
     s: WavSettings,
+    disks: Disks,
 ) -> Result<(SoundRecording, Arc<Shared>, JoinHandle<()>), String> {
     let status = SoundStatus {
         node: node.to_string(),
@@ -266,13 +276,13 @@ pub(crate) fn start(
     let thread_shared = shared.clone();
     let handle = std::thread::Builder::new()
         .name("record-sound".into())
-        .spawn(move || run(&s, &rx, &thread_shared))
+        .spawn(move || run(&s, &rx, &thread_shared, &disks))
         .map_err(|e| format!("cannot start the recording thread: {e}"))?;
     Ok((SoundRecording { tx: Some(tx), shared: shared.clone() }, shared, handle))
 }
 
-fn run(s: &WavSettings, rx: &Receiver<AudioBlock>, shared: &Shared) {
-    let outcome = catch_unwind(AssertUnwindSafe(|| record(s, rx, shared)));
+fn run(s: &WavSettings, rx: &Receiver<AudioBlock>, shared: &Shared, disks: &Disks) {
+    let outcome = catch_unwind(AssertUnwindSafe(|| record(s, rx, shared, disks)));
     let error = match outcome {
         Ok(Ok(())) => None,
         Ok(Err(e)) => Some(e),
@@ -292,8 +302,13 @@ fn run(s: &WavSettings, rx: &Receiver<AudioBlock>, shared: &Shared) {
     shared.queued.store(0, Ordering::Release);
 }
 
-fn record(s: &WavSettings, rx: &Receiver<AudioBlock>, shared: &Shared) -> Result<(), String> {
+fn record(s: &WavSettings, rx: &Receiver<AudioBlock>, shared: &Shared, disks: &Disks) -> Result<(), String> {
     let mut file: Option<Wav> = None;
+    // Before the file is created: a disk that is full gets no more files.
+    let folder = s.path.parent().unwrap_or(Path::new(""));
+    let mut watch = disks
+        .watch(folder, Load { written: 0, hold: 2 * WRITE_BUFFER as u64 })
+        .inspect_err(|_| shared.update(|st| st.disk_full = true))?;
     let mut joiner = Joiner::default();
     let mut outcome = Ok(());
     let mut take = |block: AudioBlock, file: &mut Option<Wav>| -> Result<(), String> {
@@ -305,7 +320,7 @@ fn record(s: &WavSettings, rx: &Receiver<AudioBlock>, shared: &Shared) -> Result
         let wav = match file {
             Some(w) => w,
             None => {
-                let w = Wav::create(s, block.rate, block.channels.len())?;
+                let w = Wav::create(s, block.rate, block.channels.len(), disks.volume.clone())?;
                 shared.update(|st| {
                     st.file = w.path.display().to_string();
                     st.opened = true;
@@ -337,6 +352,10 @@ fn record(s: &WavSettings, rx: &Receiver<AudioBlock>, shared: &Shared) -> Result
         result
     };
     loop {
+        if let Some(e) = look(shared, file.as_ref(), &mut watch) {
+            outcome = Err(e);
+            break;
+        }
         let block = match rx.recv_timeout(NAP) {
             Ok(b) => b,
             Err(RecvTimeoutError::Timeout) if !shared.stop.load(Ordering::Acquire) => {
@@ -380,7 +399,11 @@ fn record(s: &WavSettings, rx: &Receiver<AudioBlock>, shared: &Shared) -> Result
         }
     }
     let Some(wav) = file else { return outcome };
+    let disk_full = wav.full.clone();
     let finished = wav.finish();
+    if disk_full.load(Ordering::Acquire) {
+        shared.update(|st| st.disk_full = true);
+    }
     if let Ok(bytes) = &finished {
         shared.update(|st| st.bytes = *bytes);
     }
@@ -389,6 +412,24 @@ fn record(s: &WavSettings, rx: &Receiver<AudioBlock>, shared: &Shared) -> Result
         (Err(e), Err(_)) | (Ok(()), Err(e)) => Err(e),
         (Ok(()), Ok(_)) => Ok(()),
     }
+}
+
+/// Looks at the disk when it is time to; says when the recording has to stop for it.
+fn look(shared: &Shared, file: Option<&Wav>, watch: &mut Watch) -> Option<String> {
+    let now = Instant::now();
+    if !watch.due(now) {
+        return None;
+    }
+    let queued = shared.queued.load(Ordering::Acquire) as u64 * 4;
+    let load = Load { written: file.map_or(0, Wav::bytes), hold: 2 * WRITE_BUFFER as u64 + queued };
+    let space = watch.look(load, now);
+    let full = space.filter(|s| s.full).map(disk::stopped);
+    shared.update(|st| {
+        st.disk_free = space.map(|s| s.free);
+        st.disk_seconds = space.and_then(|s| s.low).filter(|_| full.is_none());
+        st.disk_full = full.is_some();
+    });
+    full
 }
 
 /// Where blocks go: [`Placer`] with the jumps of the module doc taken out.
@@ -428,7 +469,7 @@ impl Joiner {
 
 /// The WAV file being written.
 struct Wav {
-    out: BufWriter<File>,
+    out: BufWriter<DiskFile>,
     path: PathBuf,
     format: WavFormat,
     rate: u32,
@@ -441,10 +482,12 @@ struct Wav {
     patched: Instant,
     /// Samples came since the header last got the sizes.
     dirty: bool,
+    /// A write failed because the disk is full.
+    full: Arc<AtomicBool>,
 }
 
 impl Wav {
-    fn create(s: &WavSettings, rate: u32, channels: usize) -> Result<Wav, String> {
+    fn create(s: &WavSettings, rate: u32, channels: usize, volume: Arc<dyn Volume>) -> Result<Wav, String> {
         if rate == 0 {
             return Err("the sound has a rate of 0".into());
         }
@@ -457,7 +500,9 @@ impl Wav {
                 .map_err(|e| format!("cannot create the folder {}: {e}", dir.display()))?;
         }
         let (file, path) = penumbra_core::files::create_numbered(path)?;
+        let file = DiskFile::new(file, volume);
         let mut wav = Wav {
+            full: file.full(),
             out: BufWriter::with_capacity(WRITE_BUFFER, file),
             path,
             format: s.format,

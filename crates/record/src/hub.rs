@@ -18,6 +18,7 @@ use std::time::{Duration, Instant};
 use penumbra_core::{NodeId, lock};
 use serde::Serialize;
 
+use crate::disk::{Disks, Volume};
 use crate::looping::{Jobs, LoopStatus};
 use crate::wav::{self, SoundRecording, SoundStatus, WavSettings};
 use crate::writer::{self, Recording, Settings, Shared};
@@ -67,6 +68,13 @@ pub struct Status {
     pub error: Option<String>,
     /// The sound track: `None` when the recording takes no sound.
     pub audio: Option<crate::audio::AudioStatus>,
+    /// Bytes free on the file's disk at the last look; `None` when the disk does not say.
+    pub disk_free: Option<u64>,
+    /// Seconds until the recording has to stop for a full disk at the present rate, while that
+    /// is near; `None` while there is room.
+    pub disk_seconds: Option<f64>,
+    /// The recording ended because the disk is full.
+    pub disk_full: bool,
     /// The loop made of the finished file, when one was asked for.
     #[serde(rename = "loop", skip_serializing_if = "Option::is_none")]
     pub looping: Option<LoopStatus>,
@@ -120,6 +128,8 @@ pub struct Hub {
     inner: Arc<Mutex<Inner>>,
     /// Loops of recordings, asked for by a recording or by command.
     loops: Jobs,
+    /// The disks and what the recordings keep free on them.
+    disks: Disks,
 }
 
 impl Hub {
@@ -134,6 +144,12 @@ impl Hub {
         let hub = Self::default();
         lock(&hub.inner).planes_timeout = Some(timeout);
         hub
+    }
+
+    /// A hub whose recordings write to `volume` instead of [`crate::disk::Os`]: for tests of a
+    /// full or failing disk.
+    pub fn with_volume(volume: Arc<dyn Volume>) -> Self {
+        Self { disks: Disks::new(volume), ..Self::default() }
     }
 
     /// Registers `node` under `label` (its name; the engine shows paths). Called on every cook;
@@ -174,7 +190,8 @@ impl Hub {
         reap(&mut inner);
         let path = inner.nodes.get(&node).map(|e| e.path.clone()).unwrap_or_default();
         let timeout = inner.planes_timeout.unwrap_or(writer::PLANES_TIMEOUT);
-        let (recording, shared, handle) = writer::start(&path, settings, timeout, self.loops.clone())?;
+        let (recording, shared, handle) =
+            writer::start(&path, settings, timeout, self.loops.clone(), self.disks.clone())?;
         inner.threads.push(handle);
         inner.nodes.entry(node).or_default().current = Some(shared);
         Ok(recording)
@@ -213,7 +230,7 @@ impl Hub {
         }
         reap(&mut inner);
         let path = inner.sounds.get(&node).map(|e| e.path.clone()).unwrap_or_default();
-        let (recording, shared, handle) = wav::start(&path, settings)?;
+        let (recording, shared, handle) = wav::start(&path, settings, self.disks.clone())?;
         inner.threads.push(handle);
         inner.sounds.entry(node).or_default().current = Some(shared);
         Ok(recording)

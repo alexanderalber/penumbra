@@ -28,8 +28,13 @@ windows = { workspace = true, features = [
     "Win32_Graphics_Direct3D11",
     "Win32_Graphics_Dxgi",
     "Win32_Graphics_Dxgi_Common",
+    "Win32_Storage_FileSystem",
     "Win32_System_LibraryLoader",
 ] }
+
+# The free space of a disk (src/disk.rs).
+[target.'cfg(unix)'.dependencies]
+rustix = { workspace = true, features = ["fs"] }
 
 [dev-dependencies]
 # The status as the commands show it, in the tests.
