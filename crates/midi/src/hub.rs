@@ -470,6 +470,15 @@ impl Hub {
         take(&self.inner, &input, stamp, bytes);
     }
 
+    /// Shows the injected input `name` as unplugged until the next [`Hub::inject`], as a device
+    /// that is gone. For tests.
+    pub fn unplug(&self, name: &str) {
+        if let Some(input) = lock(&self.inner.inputs).get(name) {
+            lock(&input.state).status.connected = false;
+        }
+        wake(&self.inner);
+    }
+
     pub fn status(&self) -> Status {
         let now = Instant::now();
         let (wanted_inputs, wanted_outputs) = lock(&self.inner.wanted).clone();

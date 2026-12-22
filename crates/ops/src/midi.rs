@@ -8,7 +8,8 @@
 //!   with the same channels as `chan.beat_analysis` (`bpm`, `beat`, `tick`, `bar`,
 //!   `bar_beat`), plus `beats`, `playing` and `clock`. Learn binds a param to the next control
 //!   moved (the engine does that, through the OSC hub). The node recooks when something
-//!   arrives, and every frame while the clock plays.
+//!   arrives, and every frame while the clock plays. An unplugged device keeps its values, and
+//!   one that comes back under another name takes its controls over as they move.
 //! - **`out.midi`** sends its input's channels to a device, named as `chan.midi_in` makes
 //!   them (`cc_1_7`, `note_1_36`; `cc_7` and `note_36` on the node's `channel`): pad lights,
 //!   motor faders, another program. Only what changed is sent, and everything again when the
@@ -19,6 +20,7 @@
 
 use std::collections::BTreeMap;
 use std::sync::Arc;
+use std::time::Instant;
 
 use penumbra_core::chan::MAX_CHANNELS;
 use penumbra_core::{Channel, Chans, Error, Name, ParamSpec, Table, Unit, Value};
@@ -167,9 +169,29 @@ struct MidiIn {
     notes: BTreeMap<(String, Control), NoteSeen>,
     /// The whole beat at the last cook, for `tick`.
     last_beat: Option<i64>,
-    /// `playing` and `clock` at the last cook: a stop or the clocks falling silent change them
-    /// without a new message.
-    last_clock: Option<(bool, bool)>,
+    /// The clock's device, `playing` and `clock` at the last cook: a stop or the clocks falling
+    /// silent change them without a new message.
+    last_clock: Option<(String, bool, bool)>,
+}
+
+/// Who made a channel, for a second device that makes it too.
+struct Maker {
+    device: String,
+    connected: bool,
+    /// When its control last moved.
+    at: Option<Instant>,
+    /// Its place in the channels.
+    index: usize,
+}
+
+/// The input whose clock counts: the first that ticks, else the one it was at the last cook (so
+/// a tempo that fell silent holds), else the first that ever ticked.
+fn clock_of<'a>(inputs: &'a [Snapshot], last: Option<&str>) -> Option<&'a Snapshot> {
+    let heard = || inputs.iter().filter(|s| s.clock.clocks > 0);
+    heard()
+        .find(|s| s.clock.ticking)
+        .or_else(|| heard().find(|s| Some(s.name.as_str()) == last))
+        .or_else(|| heard().next())
 }
 
 fn fract(x: f64) -> f64 {
@@ -194,10 +216,12 @@ impl Operator for MidiIn {
         }
         // An input unplugged or back changes the warning, not the store.
         let versions: Vec<(u64, bool)> = inputs.iter().map(|s| (s.store.version, s.connected)).collect();
-        let clock = inputs.iter().find(|s| s.clock.clocks > 0).map(|s| s.clock);
+        let last_device = self.last_clock.as_ref().map(|(name, _, _)| name.as_str());
+        let ticker = clock_of(&inputs, last_device);
+        let clock = ticker.map(|s| s.clock);
         let pulsing = self.notes.values().any(|n| n.pulsed);
         let seen = (versions, pattern.clone(), per_bar);
-        let clock_now = clock.map(|c| (c.playing, c.ticking));
+        let clock_now = ticker.map(|s| (s.name.clone(), s.clock.playing, s.clock.ticking));
         if !cx.params_changed()
             && !cx.first_cook()
             && !pulsing
@@ -208,17 +232,33 @@ impl Operator for MidiIn {
             return Ok(Cooked::Unchanged);
         }
         self.seen = Some(seen);
+        if self.last_clock.as_ref().map(|c| &c.0) != clock_now.as_ref().map(|c| &c.0) {
+            // Another device's beats: no beat began because their count is higher.
+            self.last_beat = None;
+        }
         self.last_clock = clock_now;
         // The clock's channels always fit: the devices' stop short of them.
         let mut devices = Made::new(MAX_CHANNELS - if clock.is_some() { CLOCK_CHANNELS.len() } else { 0 });
-        let mut taken: BTreeMap<String, String> = BTreeMap::new();
+        let mut taken: BTreeMap<String, Maker> = BTreeMap::new();
         let mut clashes = Vec::new();
         let mut rows =
             vec![vec!["device".to_string(), "channel".to_string(), "count".to_string(), "value".to_string()]];
-        let mut push = |name: String, value: f64, device: &str, made: &mut Made| {
-            if let Some(first) = taken.get(&name) {
-                if first != device {
-                    clashes.push(format!("{device} and {first} both make `{name}`"));
+        let mut push = |name: String, value: f64, device: &str, connected, at, made: &mut Made| {
+            let samples = vec![if value.is_finite() { value } else { 0.0 }];
+            let index = made.channels.len();
+            let maker = Maker { device: device.to_string(), connected, at, index };
+            if let Some(first) = taken.get_mut(&name) {
+                if first.connected && connected {
+                    if first.device != device {
+                        clashes.push(format!("{device} and {} both make `{name}`", first.device));
+                    }
+                } else if at > first.at
+                    && let Some(ch) = made.channels.get_mut(first.index)
+                {
+                    // One of the two is unplugged, perhaps the same device under its old name:
+                    // the control that moved last counts, in the place the channel has.
+                    ch.samples = samples;
+                    *first = Maker { index: first.index, ..maker };
                 }
                 return;
             }
@@ -226,9 +266,8 @@ impl Operator for MidiIn {
             if made.full() {
                 return;
             }
-            taken.insert(name, device.to_string());
-            made.channels
-                .push(Channel { name: n, samples: vec![if value.is_finite() { value } else { 0.0 }] });
+            taken.insert(name, maker);
+            made.channels.push(Channel { name: n, samples });
         };
         let mut again = false;
         for input in &inputs {
@@ -252,10 +291,11 @@ impl Operator for MidiIn {
                         seen.pulsed = false;
                     }
                     seen.presses = e.presses;
-                    push(name.clone(), gate, &input.name, &mut devices);
-                    push(format!("{name}_vel"), e.velocity, &input.name, &mut devices);
+                    push(name.clone(), gate, &input.name, input.connected, e.at, &mut devices);
+                    let vel = format!("{name}_vel");
+                    push(vel, e.velocity, &input.name, input.connected, e.at, &mut devices);
                 } else {
-                    push(name, e.value, &input.name, &mut devices);
+                    push(name, e.value, &input.name, input.connected, e.at, &mut devices);
                 }
             }
         }
@@ -279,7 +319,7 @@ impl Operator for MidiIn {
             ];
             let mut beat = Made::new(MAX_CHANNELS);
             for (name, v) in CLOCK_CHANNELS.iter().zip(values) {
-                push((*name).to_string(), v, "the clock", &mut beat);
+                push((*name).to_string(), v, "the clock", true, None, &mut beat);
             }
             devices.channels.extend(beat.channels);
             // The beat glides between clocks, and `tick` falls again at the next frame. While
