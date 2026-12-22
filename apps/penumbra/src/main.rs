@@ -28,7 +28,9 @@
 //! `PENUMBRA_NO_CRASH_DIALOG` set) and exits with code 3; the next start opens the project with
 //! the clock stopped and says why (see `host`). In show mode (`show.lock`, kept in
 //! `show-mode.json` there) it starts itself again instead, with `--after-crash-of PID`: the new
-//! process waits for the old one to end and opens the project with the clock running.
+//! process waits for the old one to end and opens the project with the clock running. When the
+//! window did not open at all (no GPU yet), it does so after a growing delay, counted with
+//! `--failed-starts N`.
 
 mod host;
 
@@ -94,6 +96,8 @@ struct Args {
     no_save: bool,
     /// Started again by show mode after this process crashed (`--after-crash-of PID`).
     after_crash_of: Option<u32>,
+    /// How many starts in a row had failed before this one (`--failed-starts N`, from show mode).
+    failed_starts: u32,
 }
 
 /// The folder to ask about before opening it: `--project` named one without a project, and
@@ -245,7 +249,7 @@ fn run() -> Result<(), String> {
         // The same device serves the cook thread (textures up to 16384 pixels).
         setup.device_descriptor = Arc::new(penumbra_gpu::device_descriptor);
     }
-    let result = run_window(&engine, options, control, requests, bridge);
+    let result = run_window(&engine, options, control, requests, bridge, args.failed_starts);
     // Normally done in `on_exit` already; repeated here for a window that failed to open.
     engine.shutdown();
     result
@@ -315,6 +319,7 @@ fn run_window(
     control: Result<u16, String>,
     requests: std::sync::mpsc::Receiver<penumbra_ui::UiRequest>,
     bridge: Arc<Bridge>,
+    failed_starts: u32,
 ) -> Result<(), String> {
     let event_loop = winit::event_loop::EventLoop::<eframe::UserEvent>::with_user_event()
         .build()
@@ -345,7 +350,7 @@ fn run_window(
     );
     // Show mode starts the app again after a crash with these (see `host::restart_args`).
     let args = std::env::args().skip(1).collect();
-    let mut host = host::Host::new(eframe_app, Arc::clone(engine), instance, args);
+    let mut host = host::Host::new(eframe_app, Arc::clone(engine), instance, args, failed_starts);
     let result = event_loop.run_app(&mut host).map_err(|e| format!("the window failed: {e}"));
     host.outputs.shutdown();
     result
@@ -405,6 +410,7 @@ fn parse_args(mut args: impl Iterator<Item = String>) -> Result<Args, String> {
         save: false,
         no_save: false,
         after_crash_of: None,
+        failed_starts: 0,
     };
     while let Some(arg) = args.next() {
         match arg.as_str() {
@@ -430,6 +436,11 @@ fn parse_args(mut args: impl Iterator<Item = String>) -> Result<Args, String> {
                         .parse()
                         .map_err(|_| format!("--after-crash-of wants a process id, not `{value}`"))?,
                 );
+            }
+            "--failed-starts" => {
+                let value = args.next().ok_or("--failed-starts needs a number")?;
+                parsed.failed_starts =
+                    value.parse().map_err(|_| format!("--failed-starts wants a number, not `{value}`"))?;
             }
             "--size" => parsed.size = Some(parse_size(&args.next().ok_or("--size needs WIDTHxHEIGHT")?)?),
             "--scale" => parsed.scale = Some(parse_scale(&args.next().ok_or("--scale needs a factor")?)?),
@@ -483,6 +494,8 @@ mod tests {
         assert!(parse_args(args(&["--scale", "x"])).is_err());
         assert_eq!(parse_args(args(&["--after-crash-of", "42"])).unwrap().after_crash_of, Some(42));
         assert!(parse_args(args(&["--after-crash-of", "x"])).is_err());
+        assert_eq!(parse_args(args(&["--failed-starts", "3"])).unwrap().failed_starts, 3);
+        assert!(parse_args(args(&["--failed-starts", "-1"])).is_err());
         assert!(parse_args(args(&["--headless", "s", "--save"])).unwrap().save);
         assert!(!parse_args(args(&["--headless", "s"])).unwrap().save);
         let quiet = parse_args(args(&["--headless", "s", "--no-save"])).unwrap();

@@ -316,6 +316,11 @@ It opens the project the show was running and restores its node state, whatever
 After three restarts in ten minutes, penumbra stops trying. Use `show.status` to check
 whether show mode is active and how many restarts remain.
 
+If the editor window doesn't open because the GPU isn't ready, penumbra keeps trying. It
+waits 2 seconds before the second start and doubles the wait each time, up to a minute.
+These attempts don't count toward the three restarts. A message shows the wait. Click **OK**
+there or send `show.unlock` to stop.
+
 - Switches and sliders retain their values. Parameters set by address over OSC or HTTP
   also retain their values, even if the controller sends no further messages.
 - `chan.sequence` resumes at the current cue. `audio.file` resumes within a second of

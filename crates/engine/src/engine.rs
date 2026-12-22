@@ -1919,8 +1919,9 @@ impl Engine {
         }
     }
 
-    /// Whether [`Engine::shutdown`] was called: long work on other threads ends.
-    pub(crate) fn shutting_down(&self) -> bool {
+    /// Whether [`Engine::shutdown`] was called: long work on other threads ends, and the app can
+    /// tell a window that was closed from one that failed.
+    pub fn shutting_down(&self) -> bool {
         self.shut.load(Ordering::Acquire)
     }
 
