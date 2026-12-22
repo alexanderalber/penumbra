@@ -10,12 +10,14 @@
 //! paused (`penumbra_engine::crash`).
 //!
 //! In show mode (`penumbra_engine::show`) the crash ends differently: no message box, and
-//! before it exits the app starts itself again with the same arguments plus
+//! before it exits the app starts itself again on the same project ([`restart_args`]) with
 //! `--after-crash-of <pid>`; the new process waits for this one to end, then opens the project
 //! with the clock running. The show mode file counts these restarts, so a crash that comes
 //! back at once stops after a few.
 
+use std::ffi::OsString;
 use std::panic::{AssertUnwindSafe, catch_unwind};
+use std::path::Path;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
@@ -78,6 +80,27 @@ fn panic_text(payload: &(dyn std::any::Any + Send)) -> String {
         .unwrap_or_else(|| "unknown panic".into())
 }
 
+/// The arguments to start again with after a crash in show mode, from the `args` this run was
+/// started with: on `project`, the one the show runs, which need not be the one the app was
+/// started on, and without `--fresh`, which would throw away the state the show goes on from.
+/// `--after-crash-of` is left out too, since the restart adds its own.
+fn restart_args(args: &[String], project: &Path) -> Vec<OsString> {
+    let mut out: Vec<OsString> = Vec::new();
+    let mut args = args.iter();
+    while let Some(arg) = args.next() {
+        match arg.as_str() {
+            "--project" | "--after-crash-of" => {
+                args.next();
+            }
+            "--fresh" => {}
+            _ => out.push(arg.into()),
+        }
+    }
+    out.push("--project".into());
+    out.push(project.into());
+    out
+}
+
 pub struct Host<'a> {
     pub eframe: eframe::EframeWinitApplication<'a>,
     pub outputs: Outputs,
@@ -88,8 +111,8 @@ pub struct Host<'a> {
     crashed: bool,
     /// Raw device events are listened to everywhere, not only while focused.
     device_events_always: bool,
-    /// The arguments to start again with after a crash in show mode.
-    restart_args: Vec<String>,
+    /// The arguments this run was started with, for [`restart_args`].
+    args: Vec<String>,
     /// The recent stale-monitor panics ([`MONITOR_GONE`]).
     passing: Passing,
 }
@@ -99,7 +122,7 @@ impl<'a> Host<'a> {
         eframe: eframe::EframeWinitApplication<'a>,
         engine: Arc<Engine>,
         instance: InstanceSlot,
-        restart_args: Vec<String>,
+        args: Vec<String>,
     ) -> Self {
         Self {
             eframe,
@@ -109,7 +132,7 @@ impl<'a> Host<'a> {
             attached: false,
             crashed: false,
             device_events_always: false,
-            restart_args,
+            args,
             passing: Passing::default(),
         }
     }
@@ -194,7 +217,8 @@ impl<'a> Host<'a> {
                 .show_file()
                 .is_some_and(|f| penumbra_engine::show::take_restart(&f, penumbra_engine::show::now_ms()));
         let relaunch = Arc::new(Relaunch {
-            args: restart.then(|| self.restart_args.clone()),
+            // The project cannot be switched in show mode, so the open one is the locked one.
+            args: restart.then(|| restart_args(&self.args, self.engine.session().dir())),
             done: AtomicBool::new(false),
         });
         let done = Arc::new(AtomicBool::new(false));
@@ -237,7 +261,7 @@ impl<'a> Host<'a> {
 /// watchdog, whichever gets there first.
 struct Relaunch {
     /// `None`: no restart (show mode off, or its restarts used up).
-    args: Option<Vec<String>>,
+    args: Option<Vec<OsString>>,
     done: AtomicBool,
 }
 
@@ -391,6 +415,16 @@ mod tests {
         assert!(!p.allows(gone, t0 + Duration::from_millis(100)), "one too many within the window");
         // Later, the old ones have aged out.
         assert!(p.allows(gone, t0 + TRANSIENT_WINDOW + Duration::from_secs(1)));
+    }
+
+    #[test]
+    fn a_restart_opens_the_project_of_the_show_with_its_state() {
+        let args = |list: &[&str]| list.iter().map(|s| s.to_string()).collect::<Vec<_>>();
+        let started = args(&["--project", "a", "--fresh", "--after-crash-of", "42", "--port", "1"]);
+        // Started on `a`, then switched to `b` and locked.
+        assert_eq!(restart_args(&started, Path::new("b")), ["--port", "1", "--project", "b"]);
+        // Started without a project: the one open last, which a restart must not look up again.
+        assert_eq!(restart_args(&[], Path::new("shows/b")), ["--project", "shows/b"]);
     }
 
     #[test]

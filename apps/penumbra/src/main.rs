@@ -343,26 +343,12 @@ fn run_window(
         }),
         &event_loop,
     );
-    // Show mode starts the app again after a crash with these.
-    let restart_args = restart_args(std::env::args().skip(1));
-    let mut host = host::Host::new(eframe_app, Arc::clone(engine), instance, restart_args);
+    // Show mode starts the app again after a crash with these (see `host::restart_args`).
+    let args = std::env::args().skip(1).collect();
+    let mut host = host::Host::new(eframe_app, Arc::clone(engine), instance, args);
     let result = event_loop.run_app(&mut host).map_err(|e| format!("the window failed: {e}"));
     host.outputs.shutdown();
     result
-}
-
-/// The arguments this run was started with, without `--after-crash-of` (the restart adds its
-/// own).
-fn restart_args(mut args: impl Iterator<Item = String>) -> Vec<String> {
-    let mut out = Vec::new();
-    while let Some(arg) = args.next() {
-        if arg == "--after-crash-of" {
-            args.next();
-            continue;
-        }
-        out.push(arg);
-    }
-    out
 }
 
 fn headless(engine: &Arc<Engine>, script: &Path, args: &Args) -> Result<(), String> {
@@ -504,10 +490,6 @@ mod tests {
         assert!(parse_args(args(&["--save"])).is_err(), "only for a headless run");
         assert!(parse_args(args(&["--no-save"])).is_err(), "only for a headless run");
         assert!(parse_args(args(&["--headless", "s", "--save", "--no-save"])).is_err());
-        assert_eq!(
-            restart_args(args(&["--project", "d", "--after-crash-of", "42", "--port", "1"])),
-            ["--project", "d", "--port", "1"]
-        );
     }
 
     #[test]

@@ -311,6 +311,8 @@ edit `project.ron` on disk, penumbra loads the changes at the next file check af
 
 **Crash recovery.** If the GPU device is lost or the editor fails (exit code 3), penumbra
 restarts immediately without prompting. The clock advances as if the show had continued.
+It opens the project the show was running and restores its node state, whatever
+`--project` or `--fresh` said at the first launch.
 After three restarts in ten minutes, penumbra stops trying. Use `show.status` to check
 whether show mode is active and how many restarts remain.
 
