@@ -1,22 +1,32 @@
 // tex.noise: fractal noise from integer hashes, so every backend renders the same picture.
 
-fn layer(p: vec3f, seed: u32) -> f32 {
+// The noise at `p`, moved on along z by `speed` cells per second. The way moved is added per octave
+// as whole cells and a fraction: the show time alone has no small steps left after a few hours.
+fn layer(p: vec3f, speed: f32, seed: u32) -> f32 {
     var sum = 0.0;
     var amp = 1.0;
     var norm = 0.0;
     var q = p;
+    var rate = speed;
     for (var o = 0; o < params.octaves; o++) {
         let s = seed + u32(o) * 7919u;
+        let moved = pn_drift(rate);
+        var cell = vec3i(floor(q));
+        var part = q - floor(q);
+        let z = part.z + moved.part;
+        cell.z += moved.cell + i32(floor(z));
+        part.z = z - floor(z);
         var n: f32;
         if (params.basis == basis_value) {
-            n = pn_value_noise(q, s);
+            n = pn_value_noise_at(cell, part, s);
         } else {
-            n = pn_noise(q, s) * 1.6;
+            n = pn_noise_at(cell, part, s) * 1.6;
         }
         sum += n * amp;
         norm += amp;
         amp *= params.roughness;
         q = q * params.lacunarity + vec3f(17.3, -9.1, 5.7);
+        rate *= params.lacunarity;
     }
     return sum / max(norm, 1e-6);
 }
@@ -44,11 +54,11 @@ fn main(v: PnVertex) -> @location(0) vec4f {
     } else {
         let aspect = pn.resolution.x / pn.resolution.y;
         let xy = (v.uv - 0.5) * vec2f(aspect, 1.0) * params.frequency;
-        let p = vec3f(xy, pn_time.seconds * params.speed) + params.translate;
-        let r = layer(p, seed);
+        let p = vec3f(xy, 0.0) + params.translate;
+        let r = layer(p, params.speed, seed);
         c = vec3f(r);
         if (params.color != 0u) {
-            c = vec3f(r, layer(p, seed + 1u), layer(p, seed + 2u));
+            c = vec3f(r, layer(p, params.speed, seed + 1u), layer(p, params.speed, seed + 2u));
         }
     }
     let a = clamp(params.alpha, 0.0, 1.0);

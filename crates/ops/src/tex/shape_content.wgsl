@@ -27,7 +27,8 @@ fn main(v: PnVertex) -> @location(0) vec4f {
     if (id < 0.0) {
         return vec4f(0.0);
     }
-    let phase = pn_time.seconds * params.speed + params.stagger * id + params.scatter * random;
+    // Only its fraction counts, and that stays exact however long the show runs.
+    let phase = pn_cycle(params.speed) + params.stagger * id + params.scatter * random;
     // Inside the shape, antialiased over a pixel.
     var cover = clamp(0.5 - sd, 0.0, 1.0);
     var level = 1.0;

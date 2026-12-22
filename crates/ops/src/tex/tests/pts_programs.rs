@@ -10,7 +10,7 @@ use penumbra_graph::{NodeStatus, Port};
 
 use super::geo::{render, rig};
 use super::pts::{compiled, coverage, drawn, points, read};
-use super::{Rig, connect, create, gpu, scratch, set};
+use super::{Rig, THREE_DAYS, connect, create, evenness, gpu, scratch, set};
 
 fn grid(rows: i64, cols: i64) -> penumbra_graph::Op {
     create(
@@ -119,6 +119,41 @@ fn a_points_shader_reloads_and_keeps_its_last_good_version() {
     let (s, _) = settled(&mut rig, "/fresh", |s| s.error.is_some());
     assert!(s.error.unwrap().contains("broken.wgsl:2"));
     assert_eq!(rig.gpu.errors().count, 0, "{:?}", rig.gpu.errors().last);
+}
+
+/// How far the points of `path` move from frame to frame, over 12 frames from `start` on: the
+/// mean way per point along x, one number per step.
+fn steps(rig: &mut Rig, path: &str, start: i64) -> Vec<f64> {
+    let mut places: Vec<Vec<[f32; 4]>> = Vec::new();
+    for i in 0..=12 {
+        rig.clock.seek(start + i);
+        rig.cook(path);
+        let p = points(rig, path);
+        places.push(read(rig, &p, "position"));
+    }
+    let step = |a: &[[f32; 4]], b: &[[f32; 4]]| {
+        a.iter().zip(b).map(|(a, b)| f64::from((a[0] - b[0]).abs())).sum::<f64>() / a.len() as f64
+    };
+    places.windows(2).map(|w| step(&w[0], &w[1])).collect()
+}
+
+#[test]
+fn noise_moves_points_as_evenly_after_three_days_as_at_the_start() {
+    let Some(gpu) = gpu() else { return };
+    for flavour in ["scalar", "curl"] {
+        let ops = [
+            grid(16, 16),
+            create("/noise", "pts.noise", &[("speed", Value::Float(0.3)), ("flavour", flavour.into())]),
+            connect("/grid", "/noise", 0),
+        ];
+        let mut rig = Rig::new(gpu.clone(), None, &ops);
+        points(&mut rig, "/noise");
+        for start in [0, THREE_DAYS + 1] {
+            let steps = steps(&mut rig, "/noise", start);
+            let (min, max) = evenness(&steps);
+            assert!(min > 0.7 && max < 1.3, "{flavour} from frame {start}: {steps:?}");
+        }
+    }
 }
 
 #[test]

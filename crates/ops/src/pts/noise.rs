@@ -152,9 +152,9 @@ fn pts_corners(n: array<f32, 16>, u: vec4f) -> f32 {
     return mix(x0, x1, u.z);
 }
 
-fn pts_noise4(p: vec4f, seed: u32, value: bool) -> f32 {
-    let i = vec4i(floor(p));
-    let f = p - floor(p);
+fn pts_noise4(p: vec3f, moved: PnDrift, seed: u32, value: bool) -> f32 {
+    let i = vec4i(vec3i(floor(p)), moved.cell);
+    let f = vec4f(p - floor(p), moved.part);
     let u = f * f * f * (f * (f * 6.0 - 15.0) + 10.0);
     var n: array<f32, 16>;
     for (var k = 0u; k < 16u; k++) {
@@ -171,38 +171,42 @@ fn pts_noise4(p: vec4f, seed: u32, value: bool) -> f32 {
     return pts_corners(n, u);
 }
 
-fn pts_fbm(p: vec4f, seed: u32) -> f32 {
+fn pts_fbm(p: vec3f, seed: u32) -> f32 {
     let value = params.basis == basis_value;
     let octaves = clamp(params.octaves, 1, 8);
     var sum = 0.0;
     var total = 0.0;
     var weight = 1.0;
     var q = p;
+    // The way through time as whole cells and a fraction, per octave: the show time as one float
+    // has no small steps left after a few hours.
+    var rate = params.speed;
     for (var o = 0; o < octaves; o++) {
-        sum += weight * pts_noise4(q, seed + u32(o) * 0x9e3779b9u, value);
+        sum += weight * pts_noise4(q, pn_drift(rate), seed + u32(o) * 0x9e3779b9u, value);
         total += weight;
         weight *= params.roughness;
         q *= params.lacunarity;
+        rate *= params.lacunarity;
     }
     return clamp(sum / max(total, 1e-6), -1.0, 1.0);
 }
 
-fn pts_fbm3(p: vec4f, seed: u32) -> vec3f {
+fn pts_fbm3(p: vec3f, seed: u32) -> vec3f {
     return vec3f(pts_fbm(p, seed), pts_fbm(p, seed ^ 0x68bc21ebu), pts_fbm(p, seed ^ 0x02e5be93u));
 }
 
-fn pts_curl(p: vec4f, seed: u32) -> vec3f {
+fn pts_curl(p: vec3f, seed: u32) -> vec3f {
     let e = 0.01;
-    let dx = pts_fbm3(p + vec4f(e, 0.0, 0.0, 0.0), seed) - pts_fbm3(p - vec4f(e, 0.0, 0.0, 0.0), seed);
-    let dy = pts_fbm3(p + vec4f(0.0, e, 0.0, 0.0), seed) - pts_fbm3(p - vec4f(0.0, e, 0.0, 0.0), seed);
-    let dz = pts_fbm3(p + vec4f(0.0, 0.0, e, 0.0), seed) - pts_fbm3(p - vec4f(0.0, 0.0, e, 0.0), seed);
+    let dx = pts_fbm3(p + vec3f(e, 0.0, 0.0), seed) - pts_fbm3(p - vec3f(e, 0.0, 0.0), seed);
+    let dy = pts_fbm3(p + vec3f(0.0, e, 0.0), seed) - pts_fbm3(p - vec3f(0.0, e, 0.0), seed);
+    let dz = pts_fbm3(p + vec3f(0.0, 0.0, e), seed) - pts_fbm3(p - vec3f(0.0, 0.0, e), seed);
     // A quarter: about the size of the other flavours.
     return 0.25 * vec3f(dy.z - dz.y, dz.x - dx.z, dx.y - dy.x) / (2.0 * e);
 }
 
 /// The noise at `at` (in metres): one number in all three for scalar.
 fn pts_field(at: vec3f) -> vec3f {
-    let q = vec4f((at - params.translate) / max(abs(params.period), 1e-6), time * params.speed);
+    let q = (at - params.translate) / max(abs(params.period), 1e-6);
     let seed = u32(max(params.seed, 0));
     var e = vec3f(0.0);
     if params.flavour == flavour_scalar {
