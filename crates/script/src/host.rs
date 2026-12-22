@@ -391,7 +391,7 @@ impl Host {
         let never = || false;
         let key = self.new_key();
         let source = "def cook(cx):\n    cx.out['y'] = cx.chans[0].value() + 1.0\n";
-        self.load(&Load { key, generation: 1, source, label: "bench", folder: None }, &never)?;
+        self.load(&Load { key, generation: 1, running: None, source, label: "bench", folder: None }, &never)?;
         let rx = self.begin_waiting(Request::BenchAttach(runs), limit)?;
         let ns = self.wait_raw(rx, limit)?;
         let attach_ns = String::from_utf8_lossy(&ns).trim().parse::<f64>().unwrap_or(0.0) / f64::from(runs);
@@ -416,9 +416,10 @@ impl Host {
         )
         .map_err(|e| ScriptError::Script(e.0))?;
         let params = Default::default();
-        let call = |chans: &penumbra_core::Chans| {
+        let call = |generation: u64, chans: &penumbra_core::Chans| {
             protocol::call_request(&Call {
                 key,
+                generation,
                 time: None,
                 rate: 60.0,
                 params: &params,
@@ -430,7 +431,7 @@ impl Host {
             })
             .map(|(text, _)| text)
         };
-        let call_trivial_us = timed(&|| call(&one))?;
+        let call_trivial_us = timed(&|| call(1, &one))?;
         let many = (0..200)
             .map(|i| {
                 let name = penumbra_core::Name::new(&format!("c{i}"))?;
@@ -440,8 +441,8 @@ impl Host {
             .and_then(|channels| penumbra_core::Chans::new(60.0, channels))
             .map_err(|e| ScriptError::Script(e.0))?;
         let source = "def cook(cx):\n    for k, v in cx.chans[0].items():\n        cx.out[k] = v[-1] * 2\n";
-        self.load(&Load { key, generation: 2, source, label: "bench", folder: None }, &never)?;
-        let call_200_us = timed(&|| call(&many))?;
+        self.load(&Load { key, generation: 2, running: None, source, label: "bench", folder: None }, &never)?;
+        let call_200_us = timed(&|| call(2, &many))?;
         self.forget(key);
         Ok(Bench { runs, attach_ns, ping_us, call_trivial_us, call_200_us })
     }

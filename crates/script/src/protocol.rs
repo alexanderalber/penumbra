@@ -72,13 +72,17 @@ pub struct OutMesh {
     pub uvs: Option<Vec<[f32; 2]>>,
 }
 
-/// Loading a script into the module slot `key` (replacing what was there only if it loads).
+/// Loading a script into the module slot `key`. What was there goes only if this loads, and
+/// then all but the version `running`.
 #[derive(Clone, Debug)]
 pub struct Load<'a> {
     pub key: u64,
     /// Increases with every load of a slot: a load older than the one in the slot is refused,
     /// so two loads racing each other cannot leave the older script running.
     pub generation: u64,
+    /// The version the node calls until it has taken this load over: held until a call names a
+    /// newer one.
+    pub running: Option<u64>,
     pub source: &'a str,
     /// The name errors and tracebacks use (the file's name, or the node's).
     pub label: &'a str,
@@ -100,6 +104,9 @@ pub struct Loaded {
 #[derive(Clone, Debug)]
 pub struct Call<'a> {
     pub key: u64,
+    /// The [`Load::generation`] to call. What the call sends (the time, the params) follows what
+    /// that version declared, so a newer one that has just loaded must not run in its place.
+    pub generation: u64,
     /// Show time in seconds and frame number; `None` for a script that does not read them.
     pub time: Option<(f64, i64)>,
     /// Show frames per second, also the default rate of the output channels.
@@ -197,6 +204,7 @@ struct LoadJson<'a> {
     op: &'static str,
     key: u64,
     generation: u64,
+    running: Option<u64>,
     source: &'a str,
     file: &'a str,
     folder: Option<String>,
@@ -206,6 +214,7 @@ struct LoadJson<'a> {
 struct CallJson<'a> {
     op: &'static str,
     key: u64,
+    generation: u64,
     time: Option<f64>,
     frame: Option<i64>,
     rate: f64,
@@ -297,6 +306,7 @@ pub(crate) fn load_json(load: &Load<'_>) -> Result<String, String> {
         op: "load",
         key: load.key,
         generation: load.generation,
+        running: load.running,
         source: load.source,
         file: load.label,
         folder: load.folder.map(|f| f.display().to_string()),
@@ -344,6 +354,7 @@ pub(crate) fn call_request(call: &Call<'_>) -> Result<(String, Vec<u8>), String>
     serde_json::to_string(&CallJson {
         op: "call",
         key: call.key,
+        generation: call.generation,
         time: call.time.map(|t| t.0),
         frame: call.time.map(|t| t.1),
         rate: call.rate,
@@ -522,6 +533,7 @@ mod tests {
         let old = InPicture { generation: 4, ..picture.clone() };
         let (text, blob) = call_request(&Call {
             key: 7,
+            generation: 3,
             time: Some((1.5, 90)),
             rate: 60.0,
             params: &params,
@@ -546,6 +558,7 @@ mod tests {
         );
         assert_eq!((v["want_picture"].as_bool(), v["want_mesh"].as_bool()), (Some(true), Some(false)));
         assert_eq!(v["op"], "call");
+        assert_eq!((v["key"].as_u64(), v["generation"].as_u64()), (Some(7), Some(3)));
         assert_eq!(v["chans"][0]["names"][0], "x");
         assert_eq!(v["chans"][0]["samples"][0][1], 2.5);
         assert!(v["chans"][1].is_null());

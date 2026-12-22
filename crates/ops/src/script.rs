@@ -144,9 +144,12 @@ enum Source {
 struct Script {
     /// This node's module slot in the interpreter.
     key: u64,
+    /// The load started last.
     generation: u64,
     slot: AsyncSlot<Loaded>,
+    /// The version the node runs, and its generation.
     current: Option<Loaded>,
+    running: Option<u64>,
     source: Option<Source>,
     watch: Option<FileWatch>,
     /// Stopped by the watchdog: the message, and the timeout it ran into.
@@ -198,6 +201,7 @@ impl Script {
             generation: 0,
             slot: AsyncSlot::new(),
             current: None,
+            running: None,
             source: None,
             watch: None,
             stopped: None,
@@ -349,6 +353,7 @@ impl Script {
                 .collect();
             let call = Call {
                 key: self.key,
+                generation: self.running.unwrap_or(0),
                 time,
                 rate: cx.rate().as_f64(),
                 params,
@@ -463,7 +468,7 @@ impl Script {
 
     fn start_load(&mut self, cx: &CookContext<'_>, source: &Source) {
         self.generation += 1;
-        let (key, generation) = (self.key, self.generation);
+        let (key, generation, running) = (self.key, self.generation, self.running);
         let source = source.clone();
         let (label, folder) = match &source {
             Source::Code(_) => (cx.def().name.to_string(), cx.resolve_path(".").ok()),
@@ -483,9 +488,12 @@ impl Script {
                     std::fs::read_to_string(p).map_err(|e| format!("{}: {e}", p.display()))?
                 }
             };
-            let load = Load { key, generation, source: &text, label: &label, folder: folder.as_deref() };
+            let load =
+                Load { key, generation, running, source: &text, label: &label, folder: folder.as_deref() };
             let loaded =
                 penumbra_script::host().load(&load, &|| job.cancelled()).map_err(|e| e.to_string())?;
+            #[cfg(test)]
+            tests::loaded_in_python(&text);
             if let Some(p) = loaded.params.iter().find(|p| FIXED.contains(&p.name.as_str())) {
                 return Err(format!("PARAMS: `{}` is a param of the node itself; pick another name", p.name));
             }
@@ -542,6 +550,8 @@ impl Operator for Script {
         self.waits_for_python = false;
         if self.slot.poll() {
             self.current = self.slot.latest().cloned();
+            // A slot holds the newest load only.
+            self.running = Some(self.generation);
             self.stopped = None;
         }
         let file = cx.text("file")?.trim();
@@ -835,7 +845,7 @@ fn sub(a: [f32; 3], b: [f32; 3]) -> [f32; 3] {
 #[cfg(test)]
 mod tests {
     use crate::builtin_types;
-    use std::sync::Arc;
+    use std::sync::{Arc, Mutex, mpsc};
     use std::time::{Duration, Instant};
 
     use penumbra_core::{Chans, NodePath, ParamPath, Rate, ShowClock, Table, Value};
@@ -916,6 +926,66 @@ mod tests {
             let id = self.net.resolve(&"/s".parse().unwrap()).unwrap();
             self.cooker.status(id).unwrap().warning
         }
+    }
+
+    /// A load to hold back once Python has it: a text its source contains, the sender told when it
+    /// is there, and the receiver it then waits for.
+    type Held = (&'static str, mpsc::Sender<()>, mpsc::Receiver<()>);
+    static HELD: Mutex<Option<Held>> = Mutex::new(None);
+
+    /// Called by every load between Python's answer and the node getting it.
+    pub(super) fn loaded_in_python(source: &str) {
+        let held = {
+            let mut held = penumbra_core::lock(&HELD);
+            if !held.as_ref().is_some_and(|(marker, _, _)| source.contains(marker)) {
+                return;
+            }
+            held.take()
+        };
+        if let Some((_, there, go)) = held {
+            there.send(()).ok();
+            go.recv_timeout(Duration::from_secs(20)).ok();
+        }
+    }
+
+    #[test]
+    fn a_reload_takes_over_code_and_declaration_together() {
+        if penumbra_script::host().install().is_err() {
+            eprintln!("no Python, skipped");
+            return;
+        }
+        let old = "PARAMS = {'gain': 1.0}\ndef cook(cx):\n    cx.out['v'] = cx.params['gain']\n";
+        let new = "# held back\ndef cook(cx):\n    cx.out['v'] = 100.0 + cx.time * 0.0\n";
+        let mut f = F::new(&[create("/s", "script.python"), set("/s.timeout", 10.0), set("/s.code", old)]);
+        assert_eq!(f.cook().unwrap().0.value(None), Some(1.0));
+
+        let (there_tx, there) = mpsc::channel();
+        let (go, go_rx) = mpsc::channel();
+        *penumbra_core::lock(&HELD) = Some(("# held back", there_tx, go_rx));
+        f.apply(&[set("/s.code", new)]);
+        let id = f.net.resolve(&"/s".parse().unwrap()).unwrap();
+        f.cooker.cook(&f.net, f.clock.now(), &[id], &[]);
+        there.recv_timeout(Duration::from_secs(20)).expect("the new script never loaded");
+
+        // Python has the new script, the node does not know yet: it runs the old one on, with the
+        // params and without the time that one asked for.
+        f.apply(&[set("/s.gain", 3.0)]);
+        let deadline = Instant::now() + Duration::from_secs(20);
+        loop {
+            f.cooker.cook(&f.net, f.clock.now(), &[id], &[]);
+            assert_eq!(f.cooker.status(id).unwrap().error, None);
+            let out = f.cooker.output(Port { node: id, output: 0 });
+            let v = out.and_then(|d| d.get::<Chans>()).and_then(|c| c.value(None));
+            // Another test's script may keep Python busy for a pass or two.
+            if v == Some(3.0) {
+                break;
+            }
+            assert_eq!(v, Some(1.0), "the old script gave this");
+            assert!(Instant::now() < deadline, "the old script never ran again");
+            std::thread::sleep(Duration::from_millis(1));
+        }
+        go.send(()).unwrap();
+        assert_eq!(f.cook().unwrap().0.value(None), Some(100.0));
     }
 
     #[test]
