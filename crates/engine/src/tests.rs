@@ -1391,6 +1391,59 @@ fn a_project_that_did_not_load_keeps_its_saved_state() {
     engine.shutdown();
 }
 
+/// A fresh start asked for a project that does not load is about that project: the next one opened
+/// keeps its state, and the first one starts fresh once it loads.
+#[test]
+fn a_fresh_start_waits_for_its_project_and_leaves_the_next_one_alone() {
+    let Some(gpu) = warp() else { return };
+    let (a, b) = (ScratchDir::unborn("engine-fresh-a"), ScratchDir::unborn("engine-fresh-b"));
+    let types = Arc::new(penumbra_ops::builtin_types().unwrap());
+    let open =
+        |dir: &ScratchDir| Arc::new(Session::open(dir.path(), types.clone(), &Content::default()).unwrap());
+    let latest = |dir: &ScratchDir| crate::state::dir_of(dir.path()).join(crate::state::LATEST);
+    let discarded = |dir: &ScratchDir| crate::state::dir_of(dir.path()).join(crate::state::DISCARDED);
+    for dir in [&a, &b] {
+        let engine = Engine::start(open(dir)).unwrap();
+        let r = crate::engine_registry(&engine);
+        engine.attach_gpu(gpu.clone()).unwrap();
+        eventually("the start restore", || !engine.state().holding());
+        ok(&r, "project.settings", json!({"set": {"persist_state": true}}));
+        let one = json!({"width": 8, "height": 4});
+        ok(&r, "node.create", json!({"path": "/one", "kind": "tex.constant", "params": one}));
+        ok(&r, "node.create", json!({"path": "/fb", "kind": "tex.feedback"}));
+        ok(&r, "node.connect", json!({"from": "/one", "to": "/fb"}));
+        ok(&r, "node.watch", json!({"path": "/fb"}));
+        eventually("the loop in a snapshot", || {
+            ok(&r, "state.save", json!({}))["nodes"].as_array().is_some_and(|n| n.contains(&json!("/fb")))
+        });
+        engine.shutdown();
+        assert!(latest(dir).exists());
+    }
+    let file = a.path().join("project.ron");
+    let good = std::fs::read_to_string(&file).unwrap();
+    std::fs::write(&file, &good[..good.len() / 2]).unwrap();
+
+    let engine = Engine::start(open(&a)).unwrap();
+    engine.state().start_fresh(engine.session().dir());
+    engine.attach_gpu(gpu).unwrap();
+    std::thread::sleep(Duration::from_millis(500));
+    assert!(engine.state().holding(), "the project has not loaded");
+
+    engine.open_project(open(&b)).unwrap();
+    eventually("the state of the second project", || !engine.state().holding());
+    let report = engine.state().status().restore.unwrap();
+    assert!(report.restored.contains(&"/fb".to_string()), "{report:?}");
+    assert!(!discarded(&b).exists());
+
+    // Back to the first, repaired by now.
+    std::fs::write(&file, &good).unwrap();
+    engine.open_project(open(&a)).unwrap();
+    eventually("the fresh start", || discarded(&a).exists());
+    let report = engine.state().status().restore.unwrap();
+    assert!(!report.restored.contains(&"/fb".to_string()), "{report:?}");
+    engine.shutdown();
+}
+
 #[test]
 fn feedback_and_locked_textures_survive_a_restart() {
     let dir = ScratchDir::unborn("engine-state");
@@ -1521,7 +1574,7 @@ fn feedback_and_locked_textures_survive_a_restart() {
     {
         // A fresh start (`--fresh`): the loop's state is left out, the locked node is not.
         let (engine, _r) = open(dir.path());
-        engine.state().start_fresh();
+        engine.state().start_fresh(engine.session().dir());
         engine.attach_gpu(warp().unwrap()).unwrap();
         eventually("the startup restore", || engine.state().status().restore.is_some());
         let report = engine.state().status().restore.unwrap();

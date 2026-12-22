@@ -197,7 +197,7 @@ fn run() -> Result<(), String> {
     engine.set_shipped_library(penumbra_engine::components::shipped_source());
     if args.fresh {
         // Before the GPU arrives, so the start restore leaves the state out.
-        engine.state().start_fresh();
+        engine.state().start_fresh(engine.session().dir());
     }
 
     if let Some(script) = &args.headless {

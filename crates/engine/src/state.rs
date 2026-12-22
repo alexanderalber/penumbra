@@ -39,11 +39,10 @@
 //! state in them; linear, premultiplied, rows top to bottom), so a restored loop continues bit
 //! for bit; channels and tables as JSON; operator bytes as they are.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::fs::File;
 use std::io::{BufReader, BufWriter, Read, Write};
 use std::path::{Path, PathBuf};
-use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::{self, Receiver, Sender};
 use std::sync::{Arc, Condvar, Mutex, PoisonError};
 use std::thread::JoinHandle;
@@ -176,8 +175,10 @@ pub struct StateShared {
     config: Mutex<StateConfig>,
     status: Mutex<StateStatus>,
     changed: Condvar,
-    /// The start restore leaves the operators' state out (`--fresh`).
-    fresh: AtomicBool,
+    /// The projects whose start restore leaves the operators' state out (`--fresh`). By project,
+    /// since one that does not load keeps its request until it does, and another project may be
+    /// opened meanwhile.
+    fresh: Mutex<BTreeSet<PathBuf>>,
 }
 
 impl StateShared {
@@ -193,15 +194,17 @@ impl StateShared {
         lock(&self.status).clone()
     }
 
-    /// Makes the start restore leave the operators' state out, as `--fresh` asks. Call before
-    /// the GPU arrives.
-    pub fn start_fresh(&self) {
-        self.fresh.store(true, Ordering::Release);
+    /// Makes the start restore of the project in directory `project` leave the operators' state
+    /// out, as `--fresh` asks. Call before the GPU arrives. A project whose file does not load
+    /// starts fresh when it does; no other project is affected.
+    pub fn start_fresh(&self, project: &Path) {
+        lock(&self.fresh).insert(project.to_path_buf());
     }
 
-    /// Whether the start restore leaves the operators' state out (once: it clears the flag).
-    pub(crate) fn take_fresh(&self) -> bool {
-        self.fresh.swap(false, Ordering::AcqRel)
+    /// Whether the start restore of `project` leaves the operators' state out (once: it takes the
+    /// request back).
+    pub(crate) fn take_fresh(&self, project: &Path) -> bool {
+        lock(&self.fresh).remove(project)
     }
 
     /// [`StateStatus::finished`], without copying the rest.
