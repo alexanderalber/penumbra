@@ -7,7 +7,9 @@
 //! where the bodies are.
 //!
 //! The bytes are read back from a file, so everything in them is checked: version, counts
-//! against the length before anything is allocated, every number, every rotation.
+//! against the length before anything is allocated, every flag, every number, every rotation.
+//! Bytes with a fault in them are refused as a whole, and the node says so: a body left out on
+//! its own would start over among the others, and nobody would know why.
 
 use penumbra_physics::{BodyState, HookState, MAX_BODIES, MAX_GROUPS, MAX_JOINTS, Mode, Print};
 
@@ -228,6 +230,8 @@ impl Saved {
             room -= count;
             let mut bodies = Vec::with_capacity(count);
             for _ in 0..count {
+                // A body that starts at its row is all zeros.
+                let blank = r.0.get(..BODY).is_some_and(|b| b.iter().all(|v| *v == 0));
                 let flags = r.u32()?;
                 let state = BodyState {
                     translate: r.numbers()?,
@@ -237,6 +241,9 @@ impl Saved {
                     asleep: flags & ASLEEP != 0,
                 };
                 let known = flags & KNOWN != 0;
+                if flags & !(KNOWN | ASLEEP) != 0 || !(known || blank) {
+                    return Err(format!("body {} of a kept group has flags of no kind", bodies.len() + 1));
+                }
                 if known && !state.is_sound() {
                     return Err(format!("body {} of a kept group is nowhere", bodies.len() + 1));
                 }
