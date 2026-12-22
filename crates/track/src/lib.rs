@@ -24,7 +24,7 @@ pub use blobs::{Blob, Detect, Settings, Tracker};
 pub use mask::{Mask, Region, components};
 pub use shape::{Moments, Rect};
 
-/// Straight (not premultiplied) linear RGB, rows top to bottom.
+/// Linear RGB, opaque, rows top to bottom.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Image {
     pub width: usize,

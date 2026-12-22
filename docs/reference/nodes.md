@@ -43,7 +43,7 @@ Keeps state from frame to frame. `node.reset`, the reset button or R starts the 
 
 Inputs:
 
-- `in` (tex): The picture to search, a camera usually
+- `in` (tex): The picture to search, a camera usually. Transparent parts count as black, half transparent ones as half as bright
 - `background` (tex): The empty scene, for detect background; unconnected: learned
 
 Outputs:
