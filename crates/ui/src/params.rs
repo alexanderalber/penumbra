@@ -3537,9 +3537,7 @@ fn sound_record_row(
             ui.label(RichText::new("not recording").color(theme::TEXT_WEAK).small());
             return;
         };
-        let name = Path::new(&s.file)
-            .file_name()
-            .map_or_else(|| s.file.clone(), |n| n.to_string_lossy().into_owned());
+        let name = recorded_name(&s.file, &s.parts);
         let format = if s.rate > 0 {
             let ch = match s.channels {
                 1 => "mono".to_string(),
@@ -3568,6 +3566,13 @@ fn sound_record_row(
     });
 }
 
+/// The name of a recording's file; with files before it, which one of them it is.
+fn recorded_name(file: &str, parts: &[String]) -> String {
+    let name =
+        Path::new(file).file_name().map_or_else(|| file.to_string(), |n| n.to_string_lossy().into_owned());
+    if parts.is_empty() { name } else { format!("{name} (file {})", parts.len() + 1) }
+}
+
 /// An `out.video`'s record or stop button and how its recording stands.
 fn record_row(
     ui: &mut Ui,
@@ -3593,9 +3598,7 @@ fn record_row(
             ui.label(RichText::new("not recording").color(theme::TEXT_WEAK).small());
             return;
         };
-        let name = Path::new(&s.file)
-            .file_name()
-            .map_or_else(|| s.file.clone(), |n| n.to_string_lossy().into_owned());
+        let name = recorded_name(&s.file, &s.parts);
         let (text, colour) = if s.recording {
             let text = format!(
                 "{name}  {:.1} s  {} frames  {} dropped  {}encoder {:.0} fps",

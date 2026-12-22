@@ -221,3 +221,42 @@ fn a_folder_that_cannot_be_made_is_an_error() {
     assert!(rec.status().error.unwrap().contains("cannot create the folder"), "{:?}", rec.status());
     assert!(!rec.is_running());
 }
+
+/// A disk on which a WAV file takes `.0` bytes.
+struct Short(u64);
+
+impl crate::disk::Volume for Short {
+    fn free(&self, _: &std::path::Path) -> Option<u64> {
+        None
+    }
+
+    fn wav_limit(&self) -> u64 {
+        self.0
+    }
+}
+
+#[test]
+fn a_recording_past_the_largest_wav_goes_on_in_the_next_file() {
+    let dir = ScratchDir::new("record-wav-limit").unwrap();
+    // 1000 samples of mono 24-bit and the header, and the byte that evens an odd length.
+    let hub = Hub::with_volume(std::sync::Arc::new(Short(44 + 3000 + 1)));
+    let node = NodeId(1);
+    let settings = WavSettings { path: dir.join("long.wav"), format: WavFormat::Pcm24 };
+    let rec = hub.start_sound(node, settings).unwrap();
+    let mut want = Vec::new();
+    for k in 0..7 {
+        let b = block(k * 333, 1, 333, 48_000);
+        want.extend(b.channels[0].clone());
+        rec.push(b);
+    }
+    drop(rec);
+    let s = wait_done(&hub, node);
+    assert_eq!(s.error, None);
+    assert_eq!(s.parts, ["long.wav", "long_2.wav"].map(|n| dir.join(n).display().to_string()));
+    let mut got = Vec::new();
+    for name in ["long.wav", "long_2.wav", "long_3.wav"] {
+        got.extend(wav::read(&dir.join(name)).unwrap().channels[0].clone());
+    }
+    assert_eq!(got.len(), want.len(), "no sample is lost between the files");
+    assert!(got.iter().zip(&want).all(|(g, w)| (g - w).abs() < 1e-6));
+}

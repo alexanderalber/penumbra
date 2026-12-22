@@ -494,3 +494,58 @@ fn input_with_nothing_wired_records_silence_and_warns() {
     let want = sine(40 * PER_FRAME as i64, 21 * PER_FRAME);
     assert!(worst(&c[from..], &want) < 1e-6, "{}", worst(&c[from..], &want));
 }
+
+/// A disk whose next look at the free space panics when set: a failure nobody expects.
+#[derive(Default)]
+struct Trap(std::sync::atomic::AtomicBool);
+
+impl penumbra_record::disk::Volume for Trap {
+    fn free(&self, _: &Path) -> Option<u64> {
+        assert!(!self.0.swap(false, std::sync::atomic::Ordering::AcqRel), "a fault made by the test");
+        None
+    }
+
+    fn every(&self) -> Duration {
+        Duration::from_millis(5)
+    }
+}
+
+#[test]
+fn a_movie_goes_on_in_the_next_file_after_a_fault() {
+    let Some(gpu) = gpu() else { return };
+    let mut rig = Rig::new(gpu, "fault", "take.mov", &[]);
+    let disk = Arc::new(Trap::default());
+    rig.record = Hub::with_volume(disk.clone());
+    rig.cooker.provide(rig.record.clone());
+    rig.warm_up();
+    rig.start();
+    rig.frames(20);
+    let rec = rig.id("/rec");
+    disk.0.store(true, std::sync::atomic::Ordering::Release);
+    let deadline = Instant::now() + Duration::from_secs(20);
+    while !rig.record.status(rec).unwrap().done {
+        assert!(Instant::now() < deadline);
+        std::thread::sleep(Duration::from_millis(5));
+    }
+    // The params the first file started with count for the ones after it.
+    rig.edit(&[set("/rec.codec", "h264")]);
+    let first = rig.record.status(rec).unwrap();
+    assert!(first.error.is_some(), "{first:?}");
+    while !rig.record.status(rec).is_some_and(|s| s.recording && s.frames > 10) {
+        assert!(Instant::now() < deadline, "no new file");
+        rig.clock.advance(1);
+        rig.cooker.cook(&rig.net, rig.clock.now(), &[rec], &[]);
+        assert_eq!(rig.cooker.status(rec).and_then(|s| s.error), None);
+        rig.gpu.poll();
+        std::thread::sleep(Duration::from_millis(5));
+    }
+    let warning = rig.cooker.status(rec).and_then(|s| s.warning).unwrap();
+    assert!(warning.contains("take.mov, take_2.mov"), "{warning}");
+    let second = rig.stop();
+    assert_eq!(second.parts, std::slice::from_ref(&first.file));
+    assert_eq!(second.codec, "prores_422");
+    for file in [&first.file, &second.file] {
+        let d = penumbra_video::open(Path::new(file), &penumbra_video::Limits::default()).unwrap();
+        assert!(d.info().frames >= 10, "{file}");
+    }
+}

@@ -68,6 +68,12 @@ pub struct Status {
     pub error: Option<String>,
     /// The sound track: `None` when the recording takes no sound.
     pub audio: Option<crate::audio::AudioStatus>,
+    /// The files of this recording before `file`, oldest first: a recording that ended by itself
+    /// goes on in the next numbered file.
+    pub parts: Vec<String>,
+    /// Why the last of `parts` ended, when that was a fault.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub part_error: Option<String>,
     /// Bytes free on the file's disk at the last look; `None` when the disk does not say.
     pub disk_free: Option<u64>,
     /// Seconds until the recording has to stop for a full disk at the present rate, while that

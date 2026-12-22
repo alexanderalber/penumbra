@@ -33,14 +33,25 @@ less than 1 GB is left before the recorder stops. After the stop, free some spac
 so. Some network drives don't report their free space. The recorder can't warn there, and a
 full drive can cost the file.
 
+**When a recording fails.** If an error ends the recording, for example a graphics card that
+takes over 5 seconds to deliver a frame, the recorder finishes the file as far as it got. It
+then starts the next numbered file with the same settings. The node warns, gives the reason
+and names the files that belong together. `video_out.status` lists the earlier files under
+`parts`.
+
+The first new file starts after 1 second. If errors follow within a minute of a start, the
+waits grow to 5, 30, 120 and 300 seconds, and the recorder then gives up. It also gives up
+after 50 errors in one recording. What happens during a wait isn't recorded. A full disk
+starts no new file. With `loop` set, only the last file is looped.
+
 **Automatic recording.** Bind `record` to a channel from an OSC button, timer or beat
 tracker. Switching the channel on starts a new file and switching it off finishes the
 file. While the binding is active, the button is disabled and the commands return an
 error. Otherwise both the button and the commands edit `record` like any other
 parameter. Undoing a start stops the recording.
 
-Projects always open with `record` off, regardless of the saved value. If recording fails,
-the node displays the reason. Switch `record` off and on to retry.
+Projects always open with `record` off, regardless of the saved value. If recording can't start,
+or has given up, the node displays the reason. Switch `record` off and on to retry.
 
 **Between recordings.** While `record` is off, the node doesn't request video frames.
 A branch used only for recording, such as a separate view of the room, stays idle until

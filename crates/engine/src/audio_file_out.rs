@@ -39,7 +39,7 @@ pub fn register(registry: &mut Registry, engine: &Arc<Engine>) {
     );
     add(
         "audio_file_out.status",
-        "Sound recordings: node, recording, finishing, done, file, opened, format, rate, channels, seconds, samples, bytes, gap_samples, cut_samples, refused, dropped, sources (out.audio nodes heard with source all, else null), disk_free, disk_seconds and disk_full (as in video_out.status), error; {path?}",
+        "Sound recordings: node, recording, finishing, done, file, opened, format, rate, channels, seconds, samples, bytes, gap_samples, cut_samples, refused, dropped, sources (out.audio nodes heard with source all, else null), parts (the recording's files before this one, after a fault or at 4 GB), part_error, disk_free, disk_seconds and disk_full (as in video_out.status), error; {path?}",
         status,
     );
 }

@@ -18,7 +18,7 @@
 //!   samples handed to the operating system first. A crash loses at most that much of the end.
 //!   Stopping writes the final sizes and syncs the file.
 //! - **The limit:** a WAV file holds at most 4 GiB of samples (its sizes are 32-bit). A
-//!   recording that reaches it is finished there and ends with an error.
+//!   recording that reaches it goes on in the next numbered file, without losing a sample.
 //! - **A disk that is nearly full** ends the recording early, while there is room to finish the
 //!   file and those of the other recordings ([`crate::disk`]).
 //!
@@ -149,6 +149,12 @@ pub struct SoundStatus {
     pub dropped: u64,
     /// The `out.audio` nodes heard, when the sound comes from all of them; `None` otherwise.
     pub sources: Option<usize>,
+    /// The files of this recording before `file`, oldest first: a recording that ended by itself
+    /// goes on in the next numbered file.
+    pub parts: Vec<String>,
+    /// Why the last of `parts` ended, when that was a fault.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub part_error: Option<String>,
     /// Bytes free on the file's disk at the last look; `None` when the disk does not say.
     pub disk_free: Option<u64>,
     /// Seconds until the recording has to stop for a full disk at the present rate, while that
@@ -228,6 +234,15 @@ impl SoundRecording {
         h.sources = sources;
         h.lost = lost;
         h.refused = refused;
+    }
+
+    /// Says that the recording goes on from the files `parts`, the last of which ended for
+    /// `why`. The status shows them.
+    pub fn follows(&self, parts: Vec<String>, why: Option<String>) {
+        self.shared.update(|s| {
+            s.parts = parts;
+            s.part_error = why;
+        });
     }
 
     pub fn status(&self) -> SoundStatus {
@@ -340,6 +355,12 @@ fn record(s: &WavSettings, rx: &Receiver<AudioBlock>, shared: &Shared, disks: &D
         let skip = p.skip.min(len);
         let result = if joiner.placer.written == 0 { Ok(()) } else { wav.write(&block, p.pad, skip) };
         shared.update(|st| {
+            if !wav.before.is_empty() {
+                st.parts.append(&mut wav.before);
+                st.file = wav.path.display().to_string();
+                // The files before are whole: whatever interrupted one is not why this one began.
+                st.part_error = None;
+            }
             st.cut_samples += u64::try_from(skip).unwrap_or(0);
             if joiner.placer.written > 0 {
                 st.gap_samples += p.pad;
@@ -398,7 +419,7 @@ fn record(s: &WavSettings, rx: &Receiver<AudioBlock>, shared: &Shared, disks: &D
             }
         }
     }
-    let Some(wav) = file else { return outcome };
+    let Some(mut wav) = file else { return outcome };
     let disk_full = wav.full.clone();
     let finished = wav.finish();
     if disk_full.load(Ordering::Acquire) {
@@ -469,6 +490,10 @@ impl Joiner {
 
 /// The WAV file being written.
 struct Wav {
+    settings: WavSettings,
+    volume: Arc<dyn Volume>,
+    /// Files that reached the limit, since the status last took them.
+    before: Vec<String>,
     out: BufWriter<DiskFile>,
     path: PathBuf,
     format: WavFormat,
@@ -482,6 +507,10 @@ struct Wav {
     patched: Instant,
     /// Samples came since the header last got the sizes.
     dirty: bool,
+    /// The byte that evens an odd length is written.
+    evened: bool,
+    /// Most bytes the file takes, header included.
+    limit: u64,
     /// A write failed because the disk is full.
     full: Arc<AtomicBool>,
 }
@@ -500,8 +529,14 @@ impl Wav {
                 .map_err(|e| format!("cannot create the folder {}: {e}", dir.display()))?;
         }
         let (file, path) = penumbra_core::files::create_numbered(path)?;
-        let file = DiskFile::new(file, volume);
+        let limit = volume.wav_limit();
+        let file = DiskFile::new(file, volume.clone());
         let mut wav = Wav {
+            settings: s.clone(),
+            volume,
+            before: Vec::new(),
+            evened: false,
+            limit,
             full: file.full(),
             out: BufWriter::with_capacity(WRITE_BUFFER, file),
             path,
@@ -538,7 +573,7 @@ impl Wav {
 
     /// Frames that still fit under the 4 GiB limit of WAV's sizes.
     fn room(&self) -> u64 {
-        let most = (u64::from(u32::MAX) - self.header as u64 - 1) / self.frame_bytes().max(1);
+        let most = self.limit.saturating_sub(self.header as u64 + 1) / self.frame_bytes().max(1);
         most.saturating_sub(self.frames)
     }
 
@@ -564,18 +599,35 @@ impl Wav {
         if n == 0 {
             return Ok(());
         }
-        let room = usize::try_from(self.room()).unwrap_or(usize::MAX);
-        let fits = n.min(room);
-        let data = match self.format {
-            WavFormat::Pcm24 => audio::pcm24(channels, fits),
-            WavFormat::Float32 => float32(channels, fits),
-        };
-        self.out.write_all(&data).map_err(|e| self.error(&e))?;
-        self.frames += fits as u64;
-        self.dirty = true;
-        if fits < n {
-            return Err("the file reached 4 GB, the most a WAV file holds".into());
+        let mut at = 0;
+        while at < n {
+            if self.room() == 0 {
+                self.next_file()?;
+            }
+            let fits = (n - at).min(usize::try_from(self.room()).unwrap_or(usize::MAX));
+            if fits == 0 {
+                return Err("a WAV file has no room for a single sample".into());
+            }
+            let part: Vec<&[f32]> = channels.iter().map(|c| c.get(at..at + fits).unwrap_or(&[])).collect();
+            let data = match self.format {
+                WavFormat::Pcm24 => audio::pcm24(&part, fits),
+                WavFormat::Float32 => float32(&part, fits),
+            };
+            self.out.write_all(&data).map_err(|e| self.error(&e))?;
+            self.frames += fits as u64;
+            self.dirty = true;
+            at += fits;
         }
+        Ok(())
+    }
+
+    /// Finishes this file and goes on in the next numbered one.
+    fn next_file(&mut self) -> Result<(), String> {
+        self.finish()?;
+        let next = Wav::create(&self.settings, self.rate, self.channels, self.volume.clone())?;
+        let mut last = std::mem::replace(self, next);
+        self.before = std::mem::take(&mut last.before);
+        self.before.push(last.path.display().to_string());
         Ok(())
     }
 
@@ -603,15 +655,14 @@ impl Wav {
     }
 
     /// Writes the final sizes (and the pad byte an odd length needs) and syncs the file; says
-    /// how long the file is.
-    fn finish(mut self) -> Result<u64, String> {
-        if self.data_bytes() % 2 == 1 {
+    /// how long the file is. Doing it again changes nothing.
+    fn finish(&mut self) -> Result<u64, String> {
+        if self.data_bytes() % 2 == 1 && !std::mem::replace(&mut self.evened, true) {
             self.out.write_all(&[0]).map_err(|e| self.error(&e))?;
         }
         self.patch()?;
         let bytes = self.bytes() + self.data_bytes() % 2;
-        let file = self.out.into_inner().map_err(|e| format!("cannot write the file: {}", e.error()))?;
-        file.sync_all().map_err(|e| format!("cannot write the file: {e}"))?;
+        self.out.get_ref().sync_all().map_err(|e| self.error(&e))?;
         Ok(bytes)
     }
 }
