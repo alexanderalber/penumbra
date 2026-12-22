@@ -131,6 +131,8 @@ struct Flaws {
     exposure: Option<Duration>,
     /// The same for its white balance.
     white_balance: Option<Duration>,
+    /// Sends nothing while a projector shows this level.
+    silent_at: Option<f32>,
 }
 
 /// Feeds the camera `key` every few milliseconds with what the projectors showed [`LATENCY`]
@@ -172,6 +174,10 @@ impl Camera {
                         if p.flat.is_some() { None } else { Some(p.stripes.unwrap_or(content)) }
                     })
                     .collect();
+                if flaws.silent_at.is_some_and(|l| shown.iter().flatten().any(|s| s.level == l)) {
+                    std::thread::sleep(Duration::from_millis(4));
+                    continue;
+                }
                 history.push_back((now, shown));
                 let latency = flaws.latency.unwrap_or(LATENCY);
                 let keep = latency + flaws.jitter + Duration::from_millis(50);
@@ -459,9 +465,8 @@ fn scan_capture_with_sines_places_each_camera_pixel_to_a_fraction_of_a_pixel() {
     assert_eq!(d["camera_pixels"]["valid"], p["camera_pixels"]["valid"], "{d}");
 }
 
-/// The camera check of a capture with a camera of these `flaws`: its report and what it warns of.
-/// The scan itself may fail; it must not be refused for the check.
-fn camera_check(name: &str, flaws: Flaws) -> (serde_json::Value, Vec<String>) {
+/// A playing show with `/cam` filming `/proj_a`, by a camera of these `flaws`.
+fn one_projector(name: &str, flaws: Flaws) -> (Fixture, NodeId, Camera) {
     let f = Fixture::new(name);
     let key = Key::new("sim", "");
     f.engine.camera().feed(&key, frame(vec![40; W * H]));
@@ -474,7 +479,14 @@ fn camera_check(name: &str, flaws: Flaws) -> (serde_json::Value, Vec<String>) {
     f.call("cook.play", json!({"playing": true}));
     let net = f.engine.session().doc().snapshot();
     let id = net.resolve(&"/proj_a".parse().unwrap()).unwrap();
-    let _camera = Camera::with(f.engine.clone(), key, vec![id], flaws);
+    let camera = Camera::with(f.engine.clone(), key, vec![id], flaws);
+    (f, id, camera)
+}
+
+/// The camera check of a capture with a camera of these `flaws`: its report and what it warns of.
+/// The scan itself may fail; it must not be refused for the check.
+fn camera_check(name: &str, flaws: Flaws) -> (serde_json::Value, Vec<String>) {
+    let (f, _, _camera) = one_projector(name, flaws);
     let r = f.call("scan.capture", json!({"camera": "/cam", "settle": 0.0}));
     let warnings = r["warnings"].as_array().unwrap().iter();
     let about = warnings.filter_map(|w| w.as_str()).filter(|w| w.starts_with("camera /cam:"));
@@ -497,6 +509,58 @@ fn a_scan_warns_of_a_camera_that_corrects_its_pictures_and_goes_on() {
         assert_eq!(check["ok"], false, "{name}: {check}");
         assert!(warnings.len() == 1 && warnings[0].contains(says), "{name}: {check} {warnings:?}");
         assert!(warnings[0].contains("manual"), "{warnings:?}");
+    }
+}
+
+/// Silent at half the signal, which only the camera check shows.
+fn fails_the_check() -> Flaws {
+    Flaws { silent_at: Some(0.5), ..Flaws::default() }
+}
+
+#[test]
+fn a_scan_goes_on_without_a_camera_check_that_failed() {
+    let (f, _, _camera) = one_projector("scan-check-fails", fails_the_check());
+    let r = f.call("scan.capture", json!({"camera": "/cam", "settle": 0.0, "timeout": 1.0}));
+    assert!(r.get("camera_check").is_none(), "{r}");
+    let warnings = r["warnings"].as_array().unwrap();
+    let about = |w: &serde_json::Value| {
+        w.as_str().is_some_and(|w| w.contains("could not be checked") && w.contains("sent no frame"))
+    };
+    assert_eq!(warnings.iter().filter(|w| about(w)).count(), 1, "{r}");
+    let valid = r["projectors"][0]["camera_pixels"]["valid"].as_u64().unwrap();
+    assert!((3700..=3840).contains(&valid), "{valid}: {r}");
+    assert!(f.engine.board().state().stripes.is_empty());
+}
+
+#[test]
+fn a_scan_ends_when_it_is_cancelled_or_the_app_closes_during_a_failing_check() {
+    use crate::scan_capture::{CANCELLED, CaptureArgs, Watch, capture_watched};
+    for (name, closes, says) in
+        [("scan-check-cancel", false, CANCELLED), ("scan-check-close", true, "the app is closing")]
+    {
+        let (f, id, _camera) = one_projector(name, fails_the_check());
+        let a: CaptureArgs = serde_json::from_value(json!({"camera": "/cam", "timeout": 1.0})).unwrap();
+        let cancel = AtomicBool::new(false);
+        let (e, dark) = std::thread::scope(|s| {
+            let scan = s.spawn(|| {
+                let watch = Watch { cancel: &cancel, progress: &|_, _| {} };
+                capture_watched(&f.engine, &a, Some(&watch))
+            });
+            // Until the camera falls silent.
+            let half = || f.engine.board().state().stripes.get(&id).is_some_and(|s| s.level == 0.5);
+            while !half() && !scan.is_finished() {
+                std::thread::sleep(Duration::from_millis(1));
+            }
+            let dark = half();
+            if closes {
+                f.engine.shutdown();
+            } else {
+                cancel.store(true, Ordering::Relaxed);
+            }
+            (scan.join().unwrap().unwrap_err().0, dark)
+        });
+        assert!(dark, "{name}: the check did not get to half the signal: {e}");
+        assert_eq!(e, says);
     }
 }
 

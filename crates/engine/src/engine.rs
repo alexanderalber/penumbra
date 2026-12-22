@@ -1866,6 +1866,11 @@ impl Engine {
         }
     }
 
+    /// Whether [`Engine::shutdown`] was called: long work on other threads ends.
+    pub(crate) fn shutting_down(&self) -> bool {
+        self.shut.load(Ordering::Acquire)
+    }
+
     /// Stops both threads and writes unsaved changes (unless the file holds an edit that has not
     /// merged, see [`Session::flush`]). Called when the app closes.
     pub fn shutdown(&self) {

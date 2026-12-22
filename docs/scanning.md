@@ -112,6 +112,9 @@ dynamic range, and scan again. The reply has the measurements in `camera_check` 
 `still_change`, `colour_change` and `half_signal`. If the camera clips the white everywhere, the
 last one is empty. `"check": false` skips the check.
 
+The check itself can fail, for example when the camera sends no picture for longer than `timeout`.
+You then get a warning with the reason, the reply has no `camera_check`, and the scan goes on.
+
 **Timing.** During the scan, penumbra measures how long it takes for a change in the output
 window to appear in the first camera frame. The report lists both transitions under
 `latency_ms`, from black to white (`rise`) and white to black (`fall`).
