@@ -46,7 +46,9 @@
 //!   too and then write no state snapshot or layout by themselves.
 //!
 //! - **Locked for a show** ([`Session::set_locked`]): edits, undo and redo are refused with
-//!   [`LOCKED`], the file is neither read nor written, and `project.save` is refused. Param
+//!   [`LOCKED`], the file is neither read nor written, and `project.save` is refused. The one
+//!   exception: a file that did not load when the project opened ([`Session::unloaded`]) is
+//!   still read, and loaded as soon as it can be, since the show has nothing to play until then. Param
 //!   values from OSC ([`Session::edit_live`]) still arrive, and so do the values of the show
 //!   screen's controls ([`Session::edit_locked`]); neither makes a history entry. Locking ends
 //!   Claude's claim, so nothing waits for it during the show. Unlocking picks up whatever
@@ -58,7 +60,7 @@
 use std::io::{Read, Write};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, Mutex, PoisonError};
 use std::time::{Duration, Instant, SystemTime};
 
 use penumbra_core::{Error, GroupId, NodeId, lock};
@@ -201,6 +203,8 @@ pub struct Session {
     state: Mutex<State>,
     /// Show mode ([`Session::set_locked`]).
     locked: AtomicBool,
+    /// [`Session::unloaded`].
+    unloaded: AtomicBool,
     /// [`Session::set_autosave`].
     autosave: AtomicBool,
     derived: Mutex<Option<Derived>>,
@@ -297,6 +301,47 @@ fn without<'a>(content: &Content, ops: impl Iterator<Item = &'a Op>) -> Content 
     out
 }
 
+/// What a project file holds, ready to be the document.
+struct Loaded {
+    net: Network,
+    /// The network as the file holds it, where `net` has more: what an older build kept in its
+    /// layout file is in the document, not yet in the file.
+    written: Option<Arc<Network>>,
+    /// The base of the next merge.
+    base: Content,
+    renamed: Vec<RenamedNode>,
+    left_out: LeftOut,
+}
+
+impl Loaded {
+    /// `net`, which the file holds as `base`, with nothing renamed or left out.
+    fn plain(net: Network, base: Content) -> Self {
+        Self { net, written: None, base, renamed: Vec::new(), left_out: Vec::new() }
+    }
+}
+
+/// Loads the project file's `text`, with what an older build kept beside it in `dir`.
+fn load(dir: &Path, text: &str, types: &NodeTypes) -> Result<Loaded, Error> {
+    let (content, renamed) = load_renaming(text, types)?;
+    let (net, left_out, base) = build(&content, types)?;
+    let migrated = crate::legacy::take_over(dir, &net);
+    let (net, written) = if migrated.is_empty() {
+        (net, None)
+    } else {
+        match net.apply_with(types, &migrated, Params::Keep) {
+            Ok(applied) => {
+                log::info!("took {} positions and settings over from the old layout file", migrated.len());
+                (applied.network, Some(Arc::new(net)))
+            }
+            Err(e) => {
+                log::warn!("positions and settings from the old layout file not taken over: {e}");
+                (net, None)
+            }
+        }
+    };
+    Ok(Loaded { net, written, base, renamed, left_out })
+}
+
 /// The file's modification time and length, `None` when either is unknown.
 fn file_stamp(path: &Path) -> Option<FileStamp> {
     let meta = std::fs::metadata(path).ok()?;
@@ -358,79 +403,74 @@ impl Session {
     /// Opens the project in `dir`, creating the directory and, if there is no project file yet,
     /// writing `template` as its content. A project file that cannot be read or does not load
     /// opens as an empty document with the reason in [`SessionStatus::file_error`]; the file is
-    /// left alone and loaded as soon as it is fixed.
+    /// left alone and loaded as soon as it is fixed ([`Session::unloaded`]).
     pub fn open(dir: &Path, types: Arc<NodeTypes>, template: &Content) -> Result<Session, Error> {
         std::fs::create_dir_all(dir)
             .map_err(|e| Error::new(format!("cannot create the project directory {}: {e}", dir.display())))?;
         let file = dir.join(FILE_NAME);
         let stamp = file_stamp(&file);
-        let loaded = read_text(&file).and_then(|text| match text {
-            None => Ok(None),
-            Some(text) => {
-                let (content, renamed) = load_renaming(&text, &types)?;
-                let (net, left_out, base) = build(&content, &types)?;
-                Ok(Some((text, base, net, renamed, left_out)))
-            }
-        });
-        let mut renamed = Vec::new();
-        let mut left_out = Vec::new();
-        let mut ours = false;
-        let (net, base, file_text, file_error) = match loaded {
-            Ok(Some((text, base, net, r, l))) => {
-                renamed = r;
-                left_out = l;
-                (net, base, Some(text), None)
-            }
+        let opened = match read_text(&file) {
             Ok(None) => {
                 let (net, _, _) = build(template, &types).map_err(|e| e.context("the project template"))?;
                 let content = Content::from_network(&net)?;
                 let text = print(&content, &types)?;
                 write_atomic(&file, &text)?;
-                ours = true;
-                (net, content, Some(text), None)
+                let mut session = Self::with(dir, types, stamp, Ok((text, Loaded::plain(net, content))));
+                session.state.get_mut().unwrap_or_else(PoisonError::into_inner).ours = true;
+                return Ok(session);
             }
+            Ok(Some(text)) => load(dir, &text, &types).map(|loaded| (text, loaded)),
+            Err(e) => Err(e),
+        };
+        Ok(Self::with(dir, types, stamp, opened))
+    }
+
+    /// Opens a project known to exist, as show mode does when it starts the app again: where
+    /// [`Session::open`] would make a new project, this one opens empty with the reason in
+    /// [`SessionStatus::file_error`] and loads the file once it is there (a drive that is not
+    /// ready yet, a file another program is replacing).
+    pub fn open_existing(dir: &Path, types: Arc<NodeTypes>) -> Session {
+        let file = dir.join(FILE_NAME);
+        let stamp = file_stamp(&file);
+        let opened = match read_text(&file) {
+            Ok(None) => Err(Error::new(format!("{} is missing", file.display()))),
+            Ok(Some(text)) => load(dir, &text, &types).map(|loaded| (text, loaded)),
+            Err(e) => Err(e),
+        };
+        Self::with(dir, types, stamp, opened)
+    }
+
+    /// The session of what opening `dir` gave: the file's text and what it holds, or why it
+    /// did not load.
+    fn with(
+        dir: &Path,
+        types: Arc<NodeTypes>,
+        stamp: Option<FileStamp>,
+        opened: Result<(String, Loaded), Error>,
+    ) -> Session {
+        let (loaded, file_text, file_error) = match opened {
+            Ok((text, loaded)) => (loaded, Some(text), None),
             Err(e) => {
                 log::error!("{e}");
                 // The text stays unknown, so the next poll reads the file again and keeps
                 // reporting the error until the file loads.
-                (Network::new(), Content::default(), None, Some(e.0))
+                (Loaded::plain(Network::new(), Content::default()), None, Some(e.0))
             }
         };
-        // What an older build kept in its layout file: in the document, not yet in the file.
-        let migrated = match file_text {
-            Some(_) => crate::legacy::take_over(dir, &net),
-            None => Vec::new(),
-        };
-        let (net, written) = if migrated.is_empty() {
-            (net, None)
-        } else {
-            match net.apply_with(&types, &migrated, Params::Keep) {
-                Ok(applied) => {
-                    log::info!(
-                        "took {} positions and settings over from the old layout file",
-                        migrated.len()
-                    );
-                    (applied.network, Some(Arc::new(net)))
-                }
-                Err(e) => {
-                    log::warn!("positions and settings from the old layout file not taken over: {e}");
-                    (net, None)
-                }
-            }
-        };
-        let doc = Document::new(types, net);
-        let written = written.unwrap_or_else(|| doc.snapshot());
-        Ok(Session {
+        let doc = Document::new(types, loaded.net);
+        let written = loaded.written.unwrap_or_else(|| doc.snapshot());
+        Session {
             dir: dir.to_path_buf(),
-            file,
+            file: dir.join(FILE_NAME),
             doc,
             io: Mutex::new(()),
             locked: AtomicBool::new(false),
+            unloaded: AtomicBool::new(file_error.is_some()),
             autosave: AtomicBool::new(true),
             derived: Mutex::new(None),
             state: Mutex::new(State {
                 gate: Gate::new(),
-                base,
+                base: loaded.base,
                 file_text,
                 written,
                 waiting: None,
@@ -440,13 +480,21 @@ impl Session {
                 unread_polls: 0,
                 write_error: None,
                 dirty_since: None,
-                rewrite: !renamed.is_empty(),
-                renamed,
-                left_out,
+                rewrite: !loaded.renamed.is_empty(),
+                renamed: loaded.renamed,
+                left_out: loaded.left_out,
                 left_out_backup: None,
-                ours,
+                ours: false,
             }),
-        })
+        }
+    }
+
+    /// The project file has not loaded since the project opened (another program held it, it is
+    /// damaged or missing), so the document is not the project's. Ends when the file loads,
+    /// which [`Session::poll`] tries also while locked, or when [`Session::save`] writes the
+    /// document over it.
+    pub fn unloaded(&self) -> bool {
+        self.unloaded.load(Ordering::Acquire)
     }
 
     pub fn dir(&self) -> &Path {
@@ -466,7 +514,8 @@ impl Session {
     }
 
     /// Locks the project for a show, or unlocks it: while locked, every edit, undo and redo is
-    /// refused with [`LOCKED`], and the file is neither read, merged nor written. Locking ends
+    /// refused with [`LOCKED`], and the file is neither read, merged nor written (but a file that
+    /// has not loaded yet still is, once, see [`Session::unloaded`]). Locking ends
     /// Claude's claim: Claude cannot edit during the show anyway, and a claim left over would
     /// otherwise hold up OSC param values until it lapses.
     pub fn set_locked(&self, locked: bool) {
@@ -657,6 +706,10 @@ impl Session {
     pub fn poll(&self, now: Instant) {
         let _io = lock(&self.io);
         if self.locked() {
+            if self.unloaded() {
+                self.look_at_file();
+                self.merge_waiting(now);
+            }
             return;
         }
         self.look_at_file();
@@ -799,6 +852,9 @@ impl Session {
             let Some(text) = state.waiting.take() else { return };
             text
         };
+        if self.unloaded() && self.load_late(&text) {
+            return;
+        }
         // Parsed outside the state lock: a large file must not hold up the UI's edits.
         let types = self.doc.types();
         let loaded = load_renaming(&text, types);
@@ -846,12 +902,43 @@ impl Session {
                     log::info!("{} loads again", self.file.display());
                 }
                 state.base = theirs;
+                self.unloaded.store(false, Ordering::Release);
             }
             Err(e) => {
                 log::warn!("{FILE_NAME} not merged: {e}");
                 state.file_error = Some(e.0);
             }
         }
+    }
+
+    /// Opens the document with the file's `text`, as if the project had opened with it, while
+    /// nobody has edited the empty document yet; false otherwise, and then the file merges like
+    /// any other edit of it. A text that does not load is reported.
+    fn load_late(&self, text: &str) -> bool {
+        // Outside the state lock, as in `merge_waiting`.
+        let loaded = load(&self.dir, text, self.doc.types());
+        let mut state = lock(&self.state);
+        match loaded {
+            Ok(loaded) => {
+                if !self.doc.open_with(loaded.net) {
+                    return false;
+                }
+                state.written = loaded.written.unwrap_or_else(|| self.doc.snapshot());
+                state.base = loaded.base;
+                state.rewrite = !loaded.renamed.is_empty();
+                state.renamed = loaded.renamed;
+                state.left_out = loaded.left_out;
+                state.left_out_backup = None;
+                state.file_error = None;
+                self.unloaded.store(false, Ordering::Release);
+                log::info!("{} loads now", self.file.display());
+            }
+            Err(e) => {
+                log::warn!("{FILE_NAME} does not load: {e}");
+                state.file_error = Some(e.0);
+            }
+        }
+        true
     }
 
     fn autosave(&self, now: Instant) {
@@ -922,6 +1009,7 @@ impl Session {
             // The next poll reads the file in full and takes the new stamp from there.
             state.stamp = None;
         }
+        self.unloaded.store(false, Ordering::Release);
         state.written = current;
         state.base = content;
         state.dirty_since = None;
@@ -1126,6 +1214,89 @@ mod tests {
         std::fs::write(s.file(), "(version: 1, nodes: {\"/a\": (kind: \"test.const\")})").unwrap();
         s.poll(Instant::now());
         assert_eq!(s.doc().snapshot().len(), 1);
+    }
+
+    #[test]
+    fn a_locked_project_that_opened_empty_loads_once_its_file_does() {
+        let dir = ScratchDir::unborn("test-locked-badopen");
+        std::fs::create_dir_all(dir.path()).unwrap();
+        let broken = "(version: 1, nodes: {\"/a\": (kind: \"test.const\",";
+        std::fs::write(dir.path().join(FILE_NAME), broken).unwrap();
+        let s = open(&dir);
+        s.set_locked(true);
+        let t0 = Instant::now();
+        // Reported, and never written over: not by a poll, a save or the save on closing.
+        s.poll(t0);
+        s.poll(t0 + 5 * S);
+        assert!(s.save().is_err());
+        s.flush(t0 + 5 * S);
+        assert!(s.unloaded() && s.status(t0).file_error.is_some());
+        assert_eq!(file(&s), broken);
+
+        let good = "(version: 1, nodes: {\"/a\": (kind: \"test.const\", params: {\"value\": 5.0})})";
+        std::fs::write(s.file(), good).unwrap();
+        s.poll(t0 + 6 * S);
+        assert_eq!(value(&s), Some(Value::Float(5.0)));
+        assert!(!s.unloaded());
+        assert_eq!(s.status(t0).file_error, None);
+        // As if the project had opened so: nothing to undo, nothing to write.
+        s.doc().with_history(|h| assert!(h.entries().is_empty()));
+        s.poll(t0 + 9 * S);
+        assert_eq!(file(&s), good);
+        // Loaded now, so the lock holds as usual: later edits of the file wait for its end.
+        std::fs::write(s.file(), good.replace("5.0", "6.0")).unwrap();
+        s.poll(t0 + 10 * S);
+        assert_eq!(value(&s), Some(Value::Float(5.0)));
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn a_file_held_by_another_program_at_open_loads_once_it_is_let_go() {
+        use std::os::windows::fs::OpenOptionsExt;
+        let dir = ScratchDir::unborn("test-held-open");
+        std::fs::create_dir_all(dir.path()).unwrap();
+        let path = dir.path().join(FILE_NAME);
+        std::fs::write(&path, "(version: 1, nodes: {\"/a\": (kind: \"test.const\")})").unwrap();
+        let held = std::fs::OpenOptions::new().read(true).share_mode(0).open(&path).unwrap();
+        let s = open(&dir);
+        s.set_locked(true);
+        s.poll(Instant::now());
+        assert!(s.doc().snapshot().is_empty());
+        let e = s.status(Instant::now()).file_error.unwrap();
+        assert!(e.contains("cannot read"), "{e}");
+        drop(held);
+        s.poll(Instant::now());
+        assert_eq!(s.doc().snapshot().len(), 1);
+        assert_eq!(s.status(Instant::now()).file_error, None);
+    }
+
+    #[test]
+    fn an_existing_project_that_is_missing_is_waited_for_not_made_anew() {
+        let dir = ScratchDir::unborn("test-missing");
+        let s = Session::open_existing(dir.path(), Arc::new(test_types()));
+        s.set_locked(true);
+        let t0 = Instant::now();
+        s.poll(t0);
+        s.poll(t0 + 5 * S);
+        assert!(!dir.path().exists(), "nothing is made in its place");
+        assert!(s.status(t0).file_error.unwrap().contains("is missing"));
+        std::fs::create_dir_all(dir.path()).unwrap();
+        std::fs::write(s.file(), "(version: 1, nodes: {\"/a\": (kind: \"test.const\")})").unwrap();
+        s.poll(t0 + 6 * S);
+        assert_eq!(s.doc().snapshot().len(), 1);
+        assert_eq!(s.status(t0).file_error, None);
+    }
+
+    #[test]
+    fn a_missing_project_is_not_written_over_when_unlocked() {
+        let dir = ScratchDir::unborn("test-missing-unlocked");
+        let s = Session::open_existing(dir.path(), Arc::new(test_types()));
+        let t0 = Instant::now();
+        s.poll(t0);
+        s.poll(t0 + 5 * S);
+        s.flush(t0 + 5 * S);
+        assert!(!dir.path().exists());
+        assert!(s.status(t0).file_error.is_some());
     }
 
     #[test]

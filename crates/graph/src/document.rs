@@ -46,6 +46,20 @@ impl Document {
         }
     }
 
+    /// Replaces the document with `network` as its initial state, if it is empty and nobody has
+    /// edited it: for a project file that could not be read when the project opened. False, and
+    /// nothing changes, otherwise.
+    pub fn open_with(&self, network: Network) -> bool {
+        let mut history = self.lock();
+        if !history.current().is_empty() || !history.entries().is_empty() {
+            return false;
+        }
+        let initial = Arc::new(network);
+        *history = History::new(initial.clone());
+        self.current.store(initial);
+        true
+    }
+
     pub fn types(&self) -> &Arc<NodeTypes> {
         &self.types
     }

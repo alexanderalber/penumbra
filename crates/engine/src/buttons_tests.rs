@@ -194,6 +194,47 @@ fn param(e: &crate::Engine, path: &str) -> penumbra_core::Value {
     node.param(desc, "value").unwrap().clone()
 }
 
+/// Restarted by show mode while the project file does not load: the show comes back, with its
+/// values, once the file does.
+#[test]
+fn a_show_restarted_on_a_damaged_file_goes_on_once_the_file_loads() {
+    use penumbra_core::Value;
+    let f = Fixture::new("show_late");
+    let data = f._dir.join("data");
+    let show_file = data.join(crate::show::FILE);
+    let kept = data.join(crate::show_values::FILE);
+    f.engine.set_show_file(Some(show_file.clone()));
+    f.call("node.create", json!({"path": "/s", "kind": "chan.slider", "params": {"show": true}}));
+    eventually("autosave", || f.file().contains("\"/s\""));
+    let good = f.file();
+    f.call("show.lock", json!({}));
+    f.call("node.set", json!({"path": "/s", "params": {"value": 0.7}}));
+    eventually("the value kept", || std::fs::read_to_string(&kept).is_ok_and(|t| t.contains("0.7")));
+    let values = std::fs::read_to_string(&kept).unwrap();
+    f.engine.shutdown();
+
+    let file = f.engine.session().file().to_path_buf();
+    let damaged = &good[..good.len() / 2];
+    std::fs::write(&file, damaged).unwrap();
+    let g = restarted(&f);
+    assert!(g.set_show_file(Some(show_file.clone())));
+    let registry = crate::engine_registry(&g);
+    std::thread::sleep(std::time::Duration::from_millis(700));
+    let status = registry.dispatch("show.status", &json!({}));
+    assert!(status["result"]["file_error"].is_string(), "reported: {status}");
+    assert_eq!(std::fs::read_to_string(&file).unwrap(), damaged, "not written over");
+    assert_eq!(std::fs::read_to_string(&kept).unwrap(), values, "the values wait");
+    std::fs::write(&file, &good).unwrap();
+    eventually("the project with the value of before", || {
+        let net = g.session().doc().snapshot();
+        net.resolve(&"/s".parse().unwrap()).is_some() && param(&g, "/s") == Value::Float(0.7)
+    });
+    assert!(g.session().locked());
+    let status = registry.dispatch("show.status", &json!({}));
+    assert!(status["result"]["file_error"].is_null(), "{status}");
+    g.shutdown();
+}
+
 #[test]
 fn show_screen_values_survive_a_restart_in_show_mode() {
     use penumbra_core::Value;

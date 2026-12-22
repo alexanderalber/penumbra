@@ -143,6 +143,9 @@ fn run() -> Result<(), String> {
     let types = Arc::new(penumbra_ops::builtin_types().map_err(|e| e.to_string())?);
     let mut scratch = None;
     let session = match (&args.project, &args.headless) {
+        // The show ran from this project a moment ago: a file that is not there now is waited
+        // for, where a normal start would make a new project.
+        (Some(dir), None) if args.after_crash_of.is_some() => Session::open_existing(dir, types),
         (Some(dir), _) => Session::open(dir, types, &Content::default()).map_err(|e| e.to_string())?,
         (None, Some(_)) => {
             let dir = std::env::temp_dir().join("penumbra").join(format!("headless-{}", std::process::id()));
