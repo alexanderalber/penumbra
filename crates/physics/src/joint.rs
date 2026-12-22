@@ -296,6 +296,8 @@ impl World {
                 Hold::World(_) => None,
                 Hold::Body(anchor) => self.end(anchor),
             };
+            let old = |anchor: &Anchor| self.group(anchor.group).is_some_and(|g| g.expires);
+            let expires = old(&joint.b) || matches!(&joint.a, Hold::Body(a) if old(a));
             let Some(link) = self.links.get_mut(k) else { break };
             let a = match joint.a {
                 Hold::World(point) => {
@@ -322,6 +324,14 @@ impl World {
                 && let Some(tied) = link.made.take()
             {
                 untie(&mut self.world, &tied);
+            }
+            // A joint of a group about to be replaced stays as it is or waits for the bodies to
+            // come: made with the old ones it would fling what they are tied to.
+            if expires {
+                if let Some(tied) = link.made.take_if(|t| t.from != from) {
+                    untie(&mut self.world, &tied);
+                }
+                continue;
             }
             // In a plane a driven end may have left the depth the joint was made at.
             let held = plane != Plane::Off && !(a.moves && b.moves);

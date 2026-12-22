@@ -604,6 +604,9 @@ impl Operator for RigidBodies {
                 restart.push((i, data, bodies, state::print_of(bodies)));
             }
         }
+        for (i, ..) in &restart {
+            world.expire(*i);
+        }
         let counts = groups.iter().map(|(i, _, bodies)| (*i, bodies.starts.len())).collect();
         ties.update(world, &joint_tables, counts, jump);
         let (forms, places, instanced_note) = obstacle_parts(obstacle_geo);
@@ -2546,6 +2549,25 @@ mod tests {
             let (now, _) = new.run(1);
             assert!(moved(&last, &now, "1") < 1e-5, "{}", moved(&last, &now, "1"));
         }
+    }
+
+    #[test]
+    fn a_new_joint_waits_for_the_group_that_starts_over() {
+        // A table that puts the first body elsewhere, and in the same frame a joint that ties the
+        // second one to it: 3 m apart, which is where the two are to be.
+        let mut rig = in_space(&["tx\n6", "tx\n0"]);
+        rig.run(3);
+        rig.apply(&[set("/t0.text", "tx,vx\n3,1")]);
+        rig.apply(&joints("/j", 0, "body_a,group_a,ax,group_b,bx\n1,0,-3,1,0"));
+        let (out, warning) = rig.run(1);
+        assert_eq!(warning, None);
+        assert_eq!(at(&out, 1), [3.0, 0.0, 0.0]);
+        // The body on its way out, 6 m off, did not draw at the second one.
+        assert!(distance(at(&out, 2), [0.0; 3]) < 1e-5, "{:?}", at(&out, 2));
+        // The new one does: it brings 1 m/s along, and the two share it.
+        let (out, _) = rig.run(60);
+        let (a, b) = (at(&out, 1)[0], at(&out, 2)[0]);
+        assert!((a - b - 3.0).abs() < 0.01 && (b - 0.5).abs() < 0.05, "{a} and {b}");
     }
 
     #[test]
