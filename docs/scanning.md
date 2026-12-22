@@ -243,6 +243,10 @@ reports the orientation). The projectors must share an orientation.
 Set `apply: false` or omit `mappers` to inspect the report without changing the network.
 Any existing mesh warp still affects the aligned image. The command warns you about it.
 
+`scan.content_corners` goes the other way. From the same scans and mappers it tells where the
+camera sees the four corners of the content. A camera can then find things on the surface in the
+content's coordinates. See [Tracking](tracking.md#blobs-in-the-coordinates-of-your-content).
+
 ## 3. Objects: `scan.objects`
 
 Run `scan.capture` twice for each projector. First scan the empty wall with `"out": "wall"`

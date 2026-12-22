@@ -117,6 +117,44 @@ times the picture's width divided by its height.
 
 Small blobs give rough angles. Raise `size` until a blob is at least 15 analysis pixels wide.
 
+## Blobs in the coordinates of your content
+
+The tracker's coordinates are those of the picture it gets. To draw something exactly where a
+blob is on a wall, the camera's picture has to match your content first. Do this **before** the
+tracker. The table, the channels, the angles and the mask then all fit the content. The way
+depends on where you draw the content.
+
+| your content | what to connect to the tracker |
+|---|---|
+| drawn in the camera's picture, each projector through its scan's map ([Scanning](scanning.md)) | the camera itself. Both already share their coordinates, on any shape and with any number of projectors |
+| one picture on a flat surface, through one `tex.mapper` per projector | `camera_to_surface` from the library, below |
+| drawn straight in the pixels of one projector, without a mapper | `tex.remap` with the camera as `in`, the `proj_to_cam` output of its `tex.scan` as `map` and `extend` on `zero`. Works on any shape |
+
+If the surface is not flat, draw the content in the camera's picture. `camera_to_surface` cannot
+follow a bend, and things that stick out of the wall appear shifted by their depth.
+
+**`camera_to_surface`** is in the add dialog's `mapping` tab. It takes the part of the camera's
+picture between four corners and shows it square-on. The corners are those of your content as the
+camera sees them.
+
+1. Connect `tex.video_in` to its `camera` input and its `out` to the tracker.
+2. Set `width` and `height` to the aspect of your content. 1280 x 720 is plenty for a tracker.
+3. Set the corners.
+   - **From a scan.** Scan the projectors, then run `scan.content_corners` with the scan folders
+     and the mappers in the same order:
+
+         penumbra-cli ctl scan.content_corners '{"scans": ["scan/proj_a", "scan/proj_b"], "mappers": ["/map_a", "/map_b"], "node": "/camera_to_surface"}'
+
+     Check `error_px` in the reply. A median above 3 camera pixels gives a warning: the surface
+     is not flat, or a mapper changed since the scan. Leave `mappers` out if every projector
+     shows the whole content without one.
+   - **By eye.** Turn on **grid** on the mapper so the projector shows the content's edges. View
+     the component's `guide` output. Change `corner_tl`, `corner_tr`, `corner_br` and `corner_bl`
+     until its outline lies on the edges of the grid. The orange ring marks the top left.
+4. Turn the grid off and view `out`. Your content should look the way you drew it.
+
+Repeat step 3 when the camera, a projector or a mapper moves.
+
 ## Blobs that push things
 
 The library component [`blob_bodies`](../library/README.md#blob_bodies) turns each slot of `chans`
@@ -133,6 +171,5 @@ the data arrives and skips any intervening frame.
 
 ## Not there yet
 
-The tracker can't yet classify spots by colour, mask out the projector's own light or
-map camera positions to surface coordinates through calibration. After a restart,
-you need to capture the background again.
+The tracker can't yet classify spots by colour or mask out the projector's own light. After a
+restart, you need to capture the background again.

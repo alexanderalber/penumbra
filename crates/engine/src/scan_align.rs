@@ -69,7 +69,7 @@ pub struct AlignArgs {
 
 /// The unit square's corners in the order of the mapper's corners: top left, top right, bottom
 /// right, bottom left.
-const UNIT: [[f64; 2]; 4] = [[0.0, 0.0], [1.0, 0.0], [1.0, 1.0], [0.0, 1.0]];
+pub(crate) const UNIT: [[f64; 2]; 4] = [[0.0, 0.0], [1.0, 0.0], [1.0, 1.0], [0.0, 1.0]];
 
 /// The eight turns and mirrors of the camera's axes, as matrices (row by row).
 const TURNS: [([[f64; 2]; 2], &str); 8] = [
@@ -92,13 +92,13 @@ fn unturn(m: &[[f64; 2]; 2], p: [f64; 2]) -> [f64; 2] {
     [m[0][0] * p[0] + m[1][0] * p[1], m[0][1] * p[0] + m[1][1] * p[1]]
 }
 
-fn round(v: f64) -> f64 {
+pub(crate) fn round(v: f64) -> f64 {
     let r = (v * DECIMALS).round() / DECIMALS;
     // No negative zero in the params.
     if r == 0.0 { 0.0 } else { r }
 }
 
-fn percentile(sorted: &[f64], q: f64) -> f64 {
+pub(crate) fn percentile(sorted: &[f64], q: f64) -> f64 {
     let at = ((sorted.len().max(1) as f64 - 1.0) * q).round() as usize;
     sorted.get(at).copied().unwrap_or(f64::NAN)
 }
@@ -166,13 +166,13 @@ fn fit_maps(scan: &Path, folder: &Path, cam: &Map, proj: &Map) -> CmdResult<Fitt
     })
 }
 
-/// `scans` and `mappers` of `a`, checked against each other.
-fn check_lists(a: &AlignArgs) -> CmdResult<()> {
-    if a.scans.is_empty() || a.scans.len() > 16 {
+/// `scans` and `mappers`, checked against each other.
+pub(crate) fn check_lists(scans: &[PathBuf], mappers: Option<&[NodePath]>) -> CmdResult<()> {
+    if scans.is_empty() || scans.len() > 16 {
         return Err("`scans` lists 1 to 16 folders".into());
     }
-    if let Some(m) = &a.mappers
-        && m.len() != a.scans.len()
+    if let Some(m) = mappers
+        && m.len() != scans.len()
     {
         return Err("`mappers` lists one tex.mapper per scan".into());
     }
@@ -180,7 +180,7 @@ fn check_lists(a: &AlignArgs) -> CmdResult<()> {
 }
 
 /// Every mapper of `mappers` is a `tex.mapper` of `net`, each listed once.
-fn check_mappers(net: &Network, mappers: &[NodePath]) -> CmdResult<()> {
+pub(crate) fn check_mappers(net: &Network, mappers: &[NodePath]) -> CmdResult<()> {
     for (k, path) in mappers.iter().enumerate() {
         let id = require(net, path)?;
         if net.node(id).is_none_or(|n| n.kind != MAPPER) {
@@ -433,7 +433,7 @@ pub fn align(e: &Engine, a: &AlignArgs) -> CmdResult<Json> {
 /// project the mappers were read from.
 pub fn align_as(e: &Engine, a: &AlignArgs, actor: Actor) -> CmdResult<Json> {
     let started = Instant::now();
-    check_lists(a)?;
+    check_lists(&a.scans, a.mappers.as_deref())?;
     let session = e.session();
     let net = session.doc().snapshot();
     if let Some(mappers) = &a.mappers {
@@ -650,9 +650,10 @@ mod tests {
     #[test]
     fn the_lists_are_checked() {
         let args = |v: Json| -> AlignArgs { serde_json::from_value(v).unwrap() };
-        assert!(check_lists(&args(json!({"scans": ["a"]}))).is_ok());
-        assert!(check_lists(&args(json!({"scans": []}))).is_err());
-        let err = check_lists(&args(json!({"scans": ["a", "b"], "mappers": ["/m"]}))).unwrap_err();
+        let check = |a: &AlignArgs| check_lists(&a.scans, a.mappers.as_deref());
+        assert!(check(&args(json!({"scans": ["a"]}))).is_ok());
+        assert!(check(&args(json!({"scans": []}))).is_err());
+        let err = check(&args(json!({"scans": ["a", "b"], "mappers": ["/m"]}))).unwrap_err();
         assert!(err.0.contains("one tex.mapper per scan"));
     }
 }
