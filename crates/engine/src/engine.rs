@@ -1457,7 +1457,8 @@ impl Engine {
             if engine.session().unloaded() || !engine.state.holding() {
                 return;
             }
-            let fresh = engine.state.take_fresh();
+            let project = engine.session().dir().to_path_buf();
+            let fresh = engine.state.take_fresh(&project);
             match engine.restore(None, fresh) {
                 Ok(r) if !r.restored.is_empty() => {
                     log::info!(
@@ -1470,7 +1471,9 @@ impl Engine {
                 Err(e) => log::warn!("state: {e}"),
             }
             engine.state.update(|s| s.holding = false);
-            if fresh {
+            // Asked for while the state was read back: it is discarded now.
+            let asked_meanwhile = engine.state.take_fresh(&project);
+            if fresh || asked_meanwhile {
                 match engine.discard_state() {
                     Ok(note) => log::info!("state: {note}"),
                     Err(e) => log::warn!("state: fresh start: {e}"),
@@ -1701,7 +1704,7 @@ impl Engine {
     pub fn discard_state(&self) -> Result<String, Error> {
         if self.state.holding() {
             // The start restore has not run yet: let it leave the state out instead.
-            self.state.start_fresh();
+            self.state.start_fresh(self.session().dir());
             return Ok("the saved state will not be read back".into());
         }
         if self.session().unloaded() {
