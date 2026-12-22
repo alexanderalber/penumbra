@@ -6,6 +6,7 @@
 //! [`Outputs`]. Nothing here is used by headless runs.
 
 mod aside;
+mod fit;
 pub mod manager;
 pub mod place;
 mod surface;

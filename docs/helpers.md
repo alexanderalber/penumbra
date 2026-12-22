@@ -37,6 +37,9 @@ identify a unique display, you can use that shorter ID.
 the editor to another display to open it. In show mode an open output stays, and
 [the editor moves away](getting-started.md#show-mode).
 
+**Another resolution.** On Windows, when a projector changes its resolution while it is
+connected, penumbra fits the output window to it after about a second.
+
 **Missing or ambiguous displays.** If the display disconnects briefly, penumbra keeps
 the window open for one second. If penumbra can't identify the intended display, it
 suspends projection to avoid showing content on the wrong wall. The node displays an
