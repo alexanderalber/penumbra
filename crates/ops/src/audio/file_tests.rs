@@ -473,7 +473,7 @@ fn start_position_and_seeks_jump_at_once() {
     assert_eq!(info(&f, "restarts"), 0.0);
 }
 
-/// In show mode the playhead is kept in whole seconds; after a crash restart (a new cooker and
+/// In show mode the playhead of the last whole second of the show is kept; after a crash restart (a new cooker and
 /// clock, the place given back before the first cook) the file plays on from there instead of
 /// from `start`. Another file's place, a bound `position` and hostile places are not taken.
 #[test]
@@ -493,7 +493,7 @@ fn the_playhead_comes_back_after_a_crash_restart() {
     let places = f.cooker.show_places();
     let (_, place) = places.iter().find(|(n, _)| *n == id).cloned().unwrap();
     let kept: serde_json::Value = serde_json::from_str(&place).unwrap();
-    assert_eq!(kept["seconds"], 3.0, "whole seconds: {place}");
+    assert_eq!(kept["seconds"], 3.0, "at show time 3 s: {place}");
 
     let restarted = |place: &str, ops: &[Op]| {
         let mut g = F::new(ops);

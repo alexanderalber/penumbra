@@ -23,6 +23,10 @@
 //! out of it (a switch or sequence picked it again; thumbnails do not count). The player keeps
 //! the frames at `start` decoded where it can, so the restart shows at once.
 //!
+//! **Crash restarts:** in show mode the playhead is kept, as `audio.file` keeps its own
+//! ([`FilePlace`]). After a crash restart the clip goes on from there instead of from `start`,
+//! together with its sound. Not while `position` is bound: the channel says where the clip is.
+//!
 //! The `info` output carries channels about playback, updated with every new frame: `frame`,
 //! `progress` (0 to 1 through the clip), `loops` (passes completed since the last restart),
 //! `late` (frames that were due before they were decoded), `seeks` and `restarts`.
@@ -42,6 +46,7 @@ use penumbra_video::{
     Frame, HapColor, HapFrame, Limits, Matrix, PixelData, Player, Range, Shown, VideoFrame,
 };
 
+use crate::file_place::FilePlace;
 use crate::on_gpu;
 use crate::seek::{Seeks, in_pass};
 
@@ -112,8 +117,8 @@ struct Video {
     ring: TexRing,
     /// Seconds into the clip (not wrapped).
     playhead: f64,
-    /// The first cook found no GPU, and the playhead has moved since then: the file opened
-    /// next keeps it.
+    /// The playhead was set before the file is open (the first cook found no GPU, or took a
+    /// place from before a crash restart): the file opened next keeps it.
     early: bool,
     /// Show time of the last cook.
     last_time: Option<f64>,
@@ -129,6 +134,13 @@ struct Video {
     /// `start` at the last cook, and `position` while unbound, so a change jumps there.
     start_was: Option<f64>,
     position_was: Option<f64>,
+    /// The file as resolved at the last cook, how fast the playhead moved then, and whether a
+    /// channel moved it.
+    path: String,
+    speed: f64,
+    scrubbing: bool,
+    /// A place from before a crash restart, taken at the next cook if the file is the same.
+    resume: Option<FilePlace>,
 }
 
 /// Restart requests from outside the cook (`video_file.restart`, the panel's button), by node.
@@ -184,6 +196,22 @@ impl Video {
     }
 }
 
+impl Video {
+    /// The place kept from before a crash restart, taken once; `None` when it is another file's
+    /// or a channel says where the clip is.
+    fn resumed(&mut self) -> Option<f64> {
+        let place = self.resume.take()?;
+        if self.scrubbing || self.path.is_empty() || place.file != self.path {
+            log::info!(
+                "{}: its place from before the restart is not taken (another file is set, or a channel moves the clip)",
+                place.file
+            );
+            return None;
+        }
+        Some(place.seconds)
+    }
+}
+
 impl Operator for Video {
     fn gpu_bytes(&self) -> u64 {
         self.ring.bytes() + self.converter.bytes() + self.bc.bytes()
@@ -211,18 +239,25 @@ impl Operator for Video {
             Some(_) => f64::from(cx.rate().den()) / f64::from(cx.rate().num().max(1)),
             None => 0.0,
         };
+        self.path = cx.resolve_path(cx.text("file")?).map(|p| p.display().to_string()).unwrap_or_default();
+        self.scrubbing = scrubbing;
+        self.speed = if cx.bool("play")? { finite(cx.float("speed")?).min(16.0) } else { 0.0 };
+        let resumed = self.resumed();
         let first = self.last_time.is_none();
         self.last_time = Some(now);
         let jump = seek.or(position_moved.then_some(position)).or(start_moved.then_some(start));
         if scrubbing {
             self.playhead = position;
+        } else if let Some(to) = resumed {
+            self.playhead = to;
+            self.early |= self.player.is_none();
         } else if first || restart {
             self.playhead = start;
         } else if let Some(to) = jump {
             let duration = self.player.as_mut().and_then(|p| p.info().ok().flatten().map(|i| i.duration()));
             self.playhead = in_pass(self.playhead, to, duration.unwrap_or(0.0), looping);
-        } else if cx.bool("play")? {
-            self.playhead += dt * cx.float("speed")?.clamp(0.0, 16.0);
+        } else {
+            self.playhead += dt * self.speed;
         }
         let gpu = match super::gpu(cx) {
             Ok(gpu) => gpu,
@@ -245,8 +280,7 @@ impl Operator for Video {
             let waker = cx.waker();
             let on_frame: penumbra_video::OnFrame = std::sync::Arc::new(move || waker.wake());
             let player = Player::new(&path, limits, Some(on_frame)).map_err(CookError::failed);
-            // A file opened while the GPU was missing keeps the playhead it has had since the
-            // first cook; any other opening starts at `start`.
+            // A playhead set before the file was open stays; any other opening starts at `start`.
             if !std::mem::take(&mut self.early) && !scrubbing {
                 self.playhead = start;
             }
@@ -296,6 +330,23 @@ impl Operator for Video {
             Ok(Shown::Waiting) if self.has_output => Ok(Cooked::Unchanged),
             Ok(Shown::Waiting) => Err(CookError::Pending),
         }
+    }
+
+    fn show_place(&self) -> Option<String> {
+        if let Some(waiting) = &self.resume {
+            // Not taken yet: keep it for the next restart.
+            return waiting.to_text();
+        }
+        let now = self.last_time?;
+        if self.scrubbing || self.path.is_empty() {
+            return None;
+        }
+        FilePlace::of(&self.path, self.playhead, self.speed, now).to_text()
+    }
+
+    fn restore_show_place(&mut self, place: &str) -> Result<(), String> {
+        self.resume = Some(FilePlace::parse(place)?);
+        Ok(())
     }
 
     /// Running while the file opens and the first frame decodes (so `node.snapshot` waits for
