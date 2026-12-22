@@ -144,6 +144,14 @@ struct Stats {
     timeouts: u64,
 }
 
+/// Something to run once the thread is free.
+struct Waker {
+    /// The module slot of the node whose call left it. One per slot is kept: a node that cooks
+    /// every frame calls again and again while Python is stuck, for hours if need be.
+    key: Option<u64>,
+    wake: Box<dyn FnOnce() + Send>,
+}
+
 struct State {
     /// The Python to run, or why there is none. Changes only while nothing has started.
     install: Result<Install, String>,
@@ -156,7 +164,7 @@ struct State {
     drops: Vec<u64>,
     /// Run when the thread is free again (calls that met [`ScriptError::Busy`]), or when
     /// another Python is taken ([`Host::set_install`]).
-    wakers: Vec<Box<dyn FnOnce() + Send>>,
+    wakers: Vec<Waker>,
     work: Option<Sender<Work>>,
     stats: Stats,
 }
@@ -260,7 +268,7 @@ impl Host {
             std::mem::take(&mut st.wakers)
         };
         for w in wakers {
-            w();
+            (w.wake)();
         }
         true
     }
@@ -268,7 +276,7 @@ impl Host {
     /// Runs `wake` once another Python is taken, for a node that failed for lack of one.
     /// Without a Python nothing else runs the wakers.
     pub fn wake_on_install(&self, wake: Box<dyn FnOnce() + Send>) {
-        lock(&self.shared.state).wakers.push(wake);
+        lock(&self.shared.state).wakers.push(Waker { key: None, wake });
     }
 
     /// Whether scripts can run as far as is known: a Python was found and has not failed.
@@ -356,7 +364,8 @@ impl Host {
     }
 
     /// Calls a loaded script's `cook(cx)`, for at most `limit`. Never waits for other work: when
-    /// the thread is busy this returns [`ScriptError::Busy`] and `wake` runs once it is free.
+    /// the thread is busy this returns [`ScriptError::Busy`] and `wake` runs once it is free. Of
+    /// several refused calls of one script only the first one's `wake` is kept.
     pub fn call(
         &self,
         label: &str,
@@ -366,7 +375,12 @@ impl Host {
     ) -> Result<CallOutput, ScriptError> {
         let (request, blob) = protocol::call_request(call).map_err(ScriptError::Script)?;
         let start = Instant::now();
-        let rx = self.begin(label, Request::Json(request, blob), limit, Some(wake))?;
+        let rx = self.begin(
+            label,
+            Request::Json(request, blob),
+            limit,
+            Some(Waker { key: Some(call.key), wake }),
+        )?;
         let reply = self.wait(rx, limit);
         let us = start.elapsed().as_secs_f64() * 1e6;
         {
@@ -388,7 +402,7 @@ impl Host {
     pub fn wake_when_unstuck(&self, wake: Box<dyn FnOnce() + Send>) {
         let mut st = lock(&self.shared.state);
         if st.stuck {
-            st.wakers.push(wake);
+            st.wakers.push(Waker { key: None, wake });
             return;
         }
         drop(st);
@@ -486,7 +500,7 @@ impl Host {
         label: &str,
         request: Request,
         limit: Duration,
-        wake: Option<Box<dyn FnOnce() + Send>>,
+        wake: Option<Waker>,
     ) -> Result<Receiver<Result<Vec<u8>, String>>, ScriptError> {
         let mut st = lock(&self.shared.state);
         if let Err(e) = &st.install {
@@ -501,7 +515,9 @@ impl Host {
             Phase::Failed(e) => return Err(ScriptError::Unavailable(e.clone())),
             Phase::Idle => {}
             Phase::NotStarted | Phase::Starting | Phase::Busy => {
-                if let Some(w) = wake {
+                if let Some(w) = wake
+                    && !st.wakers.iter().any(|known| known.key == w.key)
+                {
                     st.wakers.push(w);
                 }
                 if st.stuck
@@ -674,7 +690,7 @@ fn finish(shared: &Shared, phase: Phase) {
     };
     shared.changed.notify_all();
     for w in wakers {
-        w();
+        (w.wake)();
     }
 }
 
