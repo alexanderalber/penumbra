@@ -16,7 +16,8 @@
 //!   addresses busy when learn was armed passed over, as for OSC.
 //! - **Hostile input:** a device is trusted no more than the network: the reader checks every
 //!   byte, and each device may send at most [`MAX_RATE`] messages a second; more are dropped
-//!   and counted.
+//!   and counted, except the few that end something: start, stop, continue, song position and
+//!   the release of a note that is held.
 //! - **Out:** [`Hub::send`] queues bytes for an output (at most [`MAX_QUEUED`]); the thread
 //!   sends them, with no lock held while the driver has them. An output is opened while a want
 //!   names it. One that fails to send is closed and opened again by the next poll, with a new
@@ -561,6 +562,19 @@ fn input_of(inner: &Inner, name: &str) -> Arc<Input> {
     input
 }
 
+/// Whether a message over [`MAX_RATE`] is taken in all the same: lost, it would leave the clock
+/// playing or a note held for good. Bounded, since a release counts only for a note that is held
+/// and presses over the rate are dropped.
+fn ends_something(e: &Event, store: &Store) -> bool {
+    match *e {
+        Event::Start | Event::Continue | Event::Stop | Event::SongPosition(_) => true,
+        Event::NoteOff { channel, note } => {
+            store.get(&Control::Note { channel, note }).is_some_and(|held| held.value > 0.0)
+        }
+        _ => false,
+    }
+}
+
 /// Takes in what an input sent: into its store and clock, and to learn.
 fn take(inner: &Inner, input: &Input, stamp: u64, bytes: &[u8]) {
     let now = Instant::now();
@@ -589,17 +603,17 @@ fn take(inner: &Inner, input: &Input, stamp: u64, bytes: &[u8]) {
         if !in_window {
             st.window = (Some(now), 0);
         }
-        let room = MAX_RATE.saturating_sub(st.window.1);
-        // `as`: a count of events from one call, far below 2^64.
-        let n = events.len() as u64;
-        if n > room {
-            st.status.dropped += n - room;
-            events.truncate(usize::try_from(room).unwrap_or(0));
-        }
-        st.window.1 += events.len() as u64;
-        st.status.messages += events.len() as u64;
+        let mut room = MAX_RATE.saturating_sub(st.window.1);
         st.status.skipped = st.reader.skipped;
-        for e in &events {
+        events.retain(|e| {
+            if room > 0 {
+                room -= 1;
+                st.window.1 += 1;
+            } else if !ends_something(e, &st.store) {
+                st.status.dropped += 1;
+                return false;
+            }
+            st.status.messages += 1;
             match *e {
                 Event::Clock => st.clock.clock(stamp, now),
                 Event::Start => st.clock.start(),
@@ -608,7 +622,7 @@ fn take(inner: &Inner, input: &Input, stamp: u64, bytes: &[u8]) {
                 Event::SongPosition(p) => st.clock.song_position(p),
                 _ => {
                     let InputState { pairs, store, .. } = &mut *st;
-                    let Some((control, value, note)) = control_of(e, pairs.as_mut()) else { continue };
+                    let Some((control, value, note)) = control_of(e, pairs.as_mut()) else { return true };
                     match note {
                         Some(velocity) => store.note(control, velocity, now),
                         None => store.set(control, value, now),
@@ -623,7 +637,8 @@ fn take(inner: &Inner, input: &Input, stamp: u64, bytes: &[u8]) {
                     }
                 }
             }
-        }
+            true
+        });
         busy = st.busy.clone();
     }
     if events.is_empty() {
@@ -996,6 +1011,24 @@ mod tests {
         let st = hub.status();
         let i = st.inputs.first().cloned().unwrap_or_default();
         assert_eq!((i.messages, i.dropped), (MAX_RATE, 30_000 - MAX_RATE));
+    }
+
+    #[test]
+    fn a_flood_does_not_swallow_a_stop_or_a_release() {
+        let hub = Hub::new(OscHub::new());
+        hub.inject("Flood", &[0xFA, 0xF8, 0x90, 36, 100], Some(0));
+        let mut bytes: Vec<u8> = (0..30_000).flat_map(|i| [0xB0, 1, (i % 128) as u8]).collect();
+        // Over the rate: the stop, the held note's release, a release of a note nobody holds
+        // and a press.
+        bytes.extend([0xFC, 0x80, 36, 0, 0x80, 40, 0, 0x90, 41, 100]);
+        hub.inject("Flood", &bytes, Some(1000));
+        let snap = hub.inputs("flood").pop().unwrap();
+        assert!(!snap.clock.playing, "the stop is lost");
+        let note = |note: u8| snap.store.get(&Control::Note { channel: 1, note }).map(|e| e.value);
+        assert_eq!((note(36), note(40), note(41)), (Some(0.0), None, None));
+        let i = hub.status().inputs.pop().unwrap();
+        assert_eq!(i.messages + i.dropped, 30_007);
+        assert_eq!(i.messages, MAX_RATE + 2);
     }
 
     /// An output for the tests: hands every message to `f`.
