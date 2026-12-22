@@ -38,8 +38,8 @@
 //! [`BeatFiles`] has an analysis of this file running, so a show on a `chan.beat_grid` starts in
 //! step on a file it has not seen yet.
 //!
-//! **Crash restarts:** in show mode the playhead is kept, in whole seconds
-//! ([`Operator::show_place`]). After a crash restart the file plays on from there instead of
+//! **Crash restarts:** in show mode the playhead is kept, as of the last whole second
+//! of the show clock ([`Operator::show_place`]). After a crash restart the file plays on from there instead of
 //! from `start`, so the music comes back where it was and a show that follows it with it. Not
 //! while `position` is bound: the channel says where the file is.
 //!
@@ -50,8 +50,6 @@
 
 use std::collections::BTreeMap;
 use std::sync::{Arc, Mutex};
-
-use serde::{Deserialize, Serialize};
 
 use penumbra_audio::file::{EXTENSIONS, Frame, SoundFile, Status};
 use penumbra_audio::resample::{Kernel, dot};
@@ -65,6 +63,7 @@ use super::beat_grid::BeatFiles;
 use super::block::{BlockClock, Span, Step};
 use super::instrument::Presses;
 use super::oscillator::{MAX_RATE, MIN_RATE};
+use crate::file_place::FilePlace;
 use crate::seek::{Seeks, in_pass};
 
 /// Kind of the file player.
@@ -85,8 +84,6 @@ const KERNEL_STEPS_PER_OCTAVE: f64 = 8.0;
 const KERNELS_KEPT: usize = 8;
 /// A scrubbed position moving faster than this many times real time is silent.
 pub const MAX_SCRUB_SPEED: f64 = 4.0;
-/// Largest kept place read.
-const MAX_PLACE_BYTES: usize = 8192;
 
 pub fn register(types: &mut NodeTypes) -> Result<(), Error> {
     types.register(FnNodeType::new(
@@ -242,6 +239,8 @@ struct FilePlayer {
     /// The playhead at the end of the last block (file seconds, unwrapped), as `tex.video_file`
     /// keeps it.
     playhead: f64,
+    /// Show time of the last block's end, seconds.
+    now: f64,
     /// The fade-in gain.
     gain: f64,
     /// Kernels by the cutoff scale they were made for, the one used last at the end.
@@ -272,16 +271,6 @@ struct FilePlayer {
     scrubbing: bool,
     /// A place from before a crash restart, taken at the next cook if the file is the same.
     resume: Option<FilePlace>,
-}
-
-/// Where a file player stood, as kept across a crash restart.
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
-struct FilePlace {
-    /// The file as resolved.
-    file: String,
-    /// The playhead, seconds, counted on through the passes of a looping file.
-    seconds: f64,
 }
 
 impl Operator for FilePlayer {
@@ -451,6 +440,7 @@ impl Operator for FilePlayer {
         }
         self.mapping = Some(mapping);
         self.playhead = mapping.at(span.end);
+        self.now = now;
 
         let Some(file) = self.file.as_mut() else {
             cx.warn("no file set: silent");
@@ -547,26 +537,17 @@ impl Operator for FilePlayer {
     fn show_place(&self) -> Option<String> {
         if let Some(waiting) = &self.resume {
             // Not taken yet: keep it for the next restart.
-            return serde_json::to_string(waiting).ok();
+            return waiting.to_text();
         }
         if self.scrubbing || self.path.is_empty() || self.mapping.is_none() {
             return None;
         }
-        // Whole seconds, so the place changes about once a second.
-        let seconds = if self.playhead.is_finite() { self.playhead.max(0.0).floor() } else { 0.0 };
-        serde_json::to_string(&FilePlace { file: self.path.clone(), seconds }).ok()
+        let speed = self.mapping.map_or(0.0, |m| m.speed);
+        FilePlace::of(&self.path, self.playhead, speed, self.now).to_text()
     }
 
     fn restore_show_place(&mut self, place: &str) -> Result<(), String> {
-        if place.len() > MAX_PLACE_BYTES {
-            return Err(format!("a place of {} bytes is not a file player's", place.len()));
-        }
-        let p: FilePlace =
-            serde_json::from_str(place).map_err(|e| format!("not a file player's place: {e}"))?;
-        if !(p.seconds.is_finite() && (0.0..=1e9).contains(&p.seconds)) {
-            return Err(format!("{} seconds is no place in a file", p.seconds));
-        }
-        self.resume = Some(p);
+        self.resume = Some(FilePlace::parse(place)?);
         Ok(())
     }
 

@@ -2361,6 +2361,100 @@ fn video_file_moves_on_while_the_gpu_is_not_there_yet() {
     assert_eq!(frame(&cooker), Some(12.0));
 }
 
+/// After a crash restart in show mode the clip goes on where it was, and as far from the
+/// `audio.file` of the same show as before: both go back to the same moment of the show, also
+/// when one of them began later. Another file's place and a bound `position` are not taken.
+#[test]
+fn video_file_and_its_sound_come_back_together_after_a_crash_restart() {
+    let Some(gpu) = gpu() else { return };
+    let dir = scratch("video_place");
+    std::fs::copy(manifest().join("../video/tests/fixtures/ramp30.mp4"), dir.join("ramp30.mp4")).unwrap();
+    let samples = vec![0.0; 80_000];
+    let wav = penumbra_audio::file::wav_bytes(8_000, 1, penumbra_audio::file::WavFormat::Pcm16, &samples);
+    std::fs::write(dir.join("ten.wav"), wav).unwrap();
+    let ops = [
+        create("/v", "tex.video_file", &[("file", "ramp30.mp4".into()), ("start", Value::Float(0.2))]),
+        create("/a", "audio.file", &[("file", "ten.wav".into())]),
+    ];
+    let place = |rig: &Rig, path: &str| {
+        let id = rig.id(path);
+        rig.cooker.show_places().into_iter().find(|(n, _)| *n == id).map(|(_, p)| p)
+    };
+    let seconds = |place: &Option<String>| {
+        let json: serde_json::Value = serde_json::from_str(place.as_ref().unwrap()).unwrap();
+        json["seconds"].as_f64().unwrap()
+    };
+    let info = |rig: &Rig, name: &str| {
+        let port = Port { node: rig.id("/v"), output: 1 };
+        rig.cooker.output(port).and_then(|d| d.get::<penumbra_core::Chans>()?.value(Some(name)))
+    };
+    let frame = |rig: &Rig| info(rig, "frame");
+    // Cooks with the clock standing until the clip shows its first frame.
+    let settle = |rig: &mut Rig| {
+        let deadline = Instant::now() + Duration::from_secs(20);
+        while frame(rig).is_none() {
+            rig.cook("/v");
+            assert!(Instant::now() < deadline, "no frame");
+            std::thread::sleep(Duration::from_millis(5));
+        }
+    };
+    let mut rig = Rig::new(gpu.clone(), Some(&dir), &ops);
+    settle(&mut rig);
+    // The sound begins 21 frames after the picture.
+    for _ in 0..21 {
+        rig.clock.advance(1);
+        rig.cook("/v");
+    }
+    let sound = Port { node: rig.id("/a"), output: 0 };
+    let deadline = Instant::now() + Duration::from_secs(20);
+    while rig.cooker.output(sound).is_none() {
+        rig.cook("/a");
+        assert!(Instant::now() < deadline, "no sound");
+        std::thread::sleep(Duration::from_millis(5));
+    }
+    // The clip is 0.2 + 0.35 s ahead of the sound at every moment of the show.
+    let mut kept = std::collections::BTreeSet::new();
+    for i in 0..200 {
+        rig.clock.advance(1);
+        rig.cook("/v");
+        rig.cook("/a");
+        let (v, a) = (place(&rig, "/v"), place(&rig, "/a"));
+        if i > 60 {
+            let ahead = seconds(&v) - seconds(&a);
+            assert!((ahead - 0.55).abs() < 1e-6, "frame {i}: {v:?} and {a:?}");
+        }
+        kept.insert(v.unwrap());
+    }
+    assert!(kept.len() <= 5, "the place changes about once a second: {kept:?}");
+
+    // The restart: a new cooker and clock, the place given back before the first cook.
+    let kept = place(&rig, "/v");
+    let back = |ops: &[Op], place: &str| {
+        let mut rig = Rig::new(gpu.clone(), Some(&dir), ops);
+        rig.cooker.restore_show_place(rig.id("/v"), place.to_string()).unwrap();
+        settle(&mut rig);
+        rig
+    };
+    let rig = back(&ops, kept.as_ref().unwrap());
+    let expected = (seconds(&kept).rem_euclid(1.0) * 30.0 + 1e-6).floor();
+    assert_eq!(frame(&rig), Some(expected), "{kept:?}");
+    assert_eq!(info(&rig, "loops"), Some(seconds(&kept).floor()), "in the same pass");
+    assert!((seconds(&place(&rig, "/v")) - seconds(&kept)).abs() < 1e-6, "taken, it is the playhead again");
+
+    // Another file, and a clip a channel moves.
+    let other = kept.as_ref().unwrap().replace("ramp30", "other");
+    let rig = back(&ops, &other);
+    assert_eq!((frame(&rig), info(&rig, "loops")), (Some(6.0), Some(0.0)), "from `start`");
+    let bound = [
+        ops[0].clone(),
+        create("/k", "chan.constant", &[("name0", "pos".into()), ("value0", Value::Float(0.51))]),
+        bind("/v.position", "/k", "pos"),
+    ];
+    let rig = back(&bound, kept.as_ref().unwrap());
+    assert_eq!(frame(&rig), Some(15.0), "the channel decides");
+    assert_eq!(place(&rig, "/v"), None);
+}
+
 #[test]
 fn a_switch_that_skips_cooks_only_what_it_shows() {
     let Some(gpu) = gpu() else { return };

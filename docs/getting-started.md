@@ -334,8 +334,9 @@ there or send `show.unlock` to stop.
 
 - Switches and sliders retain their values. Parameters set by address over OSC or HTTP
   also retain their values, even if the controller sends no further messages.
-- `chan.sequence` resumes at the current cue. `audio.file` resumes within a second of
-  its previous position. A cue list linked to the music (`beats.cues`) follows the
+- `chan.sequence` resumes at the current cue. `audio.file` and
+  `tex.video_file` resume within a second of their previous position, and a video stays in
+  step with its sound. A cue list linked to the music (`beats.cues`) follows the
   corresponding section of the track.
 
 If `project.ron` is damaged, missing or held by another program (a backup, a virus scanner)
