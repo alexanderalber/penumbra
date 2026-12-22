@@ -124,6 +124,23 @@ fn obj_round_trip_keeps_parts_and_numbers() {
 }
 
 #[test]
+fn an_obj_without_texture_coordinates_warns_only_when_it_has_a_texture() {
+    let side = files(HashMap::from([
+        ("wood.mtl", b"newmtl wood\nmap_Kd wood.png\n".to_vec()),
+        ("plain.mtl", b"newmtl wood\nKd 1 0 0\n".to_vec()),
+        ("wood.png", b"PNG".to_vec()),
+    ]));
+    let triangle = "v 0 0 0\nv 1 0 0\nv 1 1 0\nusemtl wood\nf 1 2 3\n";
+    let warnings = |library: &str| {
+        let obj = format!("mtllib {library}\n{triangle}");
+        parse("x.obj", obj.as_bytes(), &side, &Limits::default()).unwrap().warnings
+    };
+    assert_eq!(warnings("plain.mtl"), Vec::<String>::new());
+    let textured = warnings("wood.mtl");
+    assert!(textured.iter().any(|w| w.contains("no texture coordinates")), "{textured:?}");
+}
+
+#[test]
 fn obj_details() {
     let mtl =
         b"newmtl wood\nKd 1 0.5 0\nmap_Kd -s 1 1 1 tex/wood.png\nnewmtl glass\nKd 0 0 1\nd 0.25\n".to_vec();
