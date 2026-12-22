@@ -323,8 +323,8 @@ whether show mode is active and how many restarts remain.
 If `project.ron` is damaged, missing or held by another program (a backup, a virus scanner)
 when penumbra starts, the show stays empty. penumbra keeps trying to read the file, also in
 show mode. The project appears with its kept values as soon as the file loads. Until then,
-the editor and `file_error` in `show.status` say what is wrong, and penumbra leaves the file
-as it is.
+the editor and `file_error` in `show.status` say what is wrong. penumbra leaves the file and
+the node state in `state/` as they are.
 
 **Between runs.** To preserve a particular version for a performance, copy the project
 folder or tag it in version control before enabling show mode. Show mode persists across

@@ -9,6 +9,10 @@
 //! fresh start (`--fresh`, [`StateShared::start_fresh`]) and the Helpers button
 //! ([`crate::Engine::discard_state`]) discard the operators' state.
 //!
+//! While the project file has not loaded ([`penumbra_project::Session::unloaded`]), the document
+//! is empty: nothing is read back or saved, so the files keep the project's state until it is
+//! there.
+//!
 //! Nothing here may stall the show:
 //! - **On the cook thread** a snapshot only collects handles ([`Cooker::kept`]) and records one
 //!   GPU copy per texture into buffers that map later ([`Gpu::read_async`]); the cook thread's
