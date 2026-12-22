@@ -32,8 +32,10 @@ use penumbra_graph::{
 use penumbra_mesh::{Material, Mesh, Range, Vertex};
 use penumbra_script::{Call, InPicture, Load, Loaded, OutMesh, OutPicture, PictureArg, Samples, ScriptError};
 
+mod prints;
 mod retry;
 
+use prints::Prints;
 use retry::Timeouts;
 
 /// The node's own params; a script's `PARAMS` may not reuse these names.
@@ -167,6 +169,7 @@ struct Script {
     /// Stopped by the watchdog.
     stopped: Option<Stopped>,
     timeouts: Timeouts,
+    prints: Prints,
     /// The `cook` param as last seen: `Some(true)` every frame, `Some(false)` on change, `None`
     /// as the code says.
     every_frame: Option<bool>,
@@ -241,6 +244,7 @@ impl Script {
             watch: None,
             stopped: None,
             timeouts: Timeouts::default(),
+            prints: Prints::default(),
             every_frame: None,
             pictures: [None, None],
             next_generation: 1,
@@ -427,9 +431,7 @@ impl Script {
         match result {
             Ok(out) => {
                 warnings.extend(out.warnings);
-                if !out.printed.is_empty() {
-                    log::info!("{name}: {}", out.printed.trim_end());
-                }
+                self.prints.log(&name, &out.printed, out.left_out);
                 let picture = self.picture_output(cx, out.picture, data, warnings)?;
                 let mesh = self.mesh_output(cx, out.mesh, warnings)?;
                 Ok(Cooked::Outputs(vec![
@@ -628,9 +630,7 @@ impl Script {
             if let Some(p) = loaded.params.iter().find(|p| FIXED.contains(&p.name.as_str())) {
                 return Err(format!("PARAMS: `{}` is a param of the node itself; pick another name", p.name));
             }
-            if !loaded.printed.is_empty() {
-                log::info!("{label}: {}", loaded.printed.trim_end());
-            }
+            Prints::default().log(&label, &loaded.printed, loaded.left_out);
             Ok(loaded)
         }));
     }
@@ -663,6 +663,7 @@ impl Script {
 
 impl Drop for Script {
     fn drop(&mut self) {
+        self.prints.start_over();
         penumbra_script::host().forget(self.key);
     }
 }
@@ -686,6 +687,7 @@ impl Operator for Script {
             self.running = Some(self.generation);
             self.stopped = None;
             self.timeouts = Timeouts::default();
+            self.prints.start_over();
         }
         let file = cx.text("file")?.trim();
         let source = if file.is_empty() {

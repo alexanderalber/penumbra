@@ -32,7 +32,7 @@ _modules = {}
 # key -> generation of the newest load seen
 _generations = {}
 
-# Longest printed text returned per call; the rest is cut from the front.
+# Longest printed text returned per call; the lines after it are only counted.
 _MAX_PRINTED = 4000
 
 
@@ -463,9 +463,15 @@ class _Capture:
         sys.stdout, sys.stderr = self.saved
         return False
 
-    def text(self):
-        t = self.buf.getvalue()
-        return t[-_MAX_PRINTED:]
+    def printed(self):
+        """What the script printed first, and how many lines after it are left out."""
+        t = self.buf.getvalue().rstrip("\n")
+        if len(t) <= _MAX_PRINTED:
+            return {"printed": t, "left_out": 0}
+        kept = t[:_MAX_PRINTED]
+        if "\n" in kept:
+            kept = kept[: kept.rindex("\n") + 1]
+        return {"printed": kept, "left_out": t.count("\n", len(kept)) + 1}
 
 
 def _load(req):
@@ -497,15 +503,15 @@ def _load(req):
             if _uses_arrays(names):
                 _import_numpy()
         except Timeout:
-            return {"ok": False, "timeout": True, "error": "loading took too long", "printed": cap.text()}
+            return {"ok": False, "timeout": True, "error": "loading took too long", **cap.printed()}
         except BaseException as e:
-            return {"ok": False, "error": _describe(e, label), "printed": cap.text()}
+            return {"ok": False, "error": _describe(e, label), **cap.printed()}
     versions = _modules.setdefault(key, {})
     running = req.get("running")
     for old in [g for g in versions if g != running]:
         del versions[old]
     versions[generation] = (module, cook, label)
-    return {"ok": True, "params": params, "uses_time": _uses_time(names), "printed": cap.text()}
+    return {"ok": True, "params": params, "uses_time": _uses_time(names), **cap.printed()}
 
 
 def _call(req, blob, parts):
@@ -528,16 +534,16 @@ def _call(req, blob, parts):
             mesh = _out_mesh(cx, parts) if req.get("want_mesh") else None
         except Timeout:
             del parts[:]
-            return {"ok": False, "timeout": True, "error": "stopped", "printed": cap.text()}
+            return {"ok": False, "timeout": True, "error": "stopped", **cap.printed()}
         except _Resend:
             del parts[:]
-            return {"ok": False, "resend": True, "error": "an input picture is missing", "printed": cap.text()}
+            return {"ok": False, "resend": True, "error": "an input picture is missing", **cap.printed()}
         except _NumpyNeeded:
             del parts[:]
-            return {"ok": False, "numpy": True, "error": "numpy is not imported yet", "printed": cap.text()}
+            return {"ok": False, "numpy": True, "error": "numpy is not imported yet", **cap.printed()}
         except BaseException as e:
             del parts[:]
-            return {"ok": False, "error": _describe(e, label), "printed": cap.text()}
+            return {"ok": False, "error": _describe(e, label), **cap.printed()}
     return {
         "ok": True,
         "names": names,
@@ -547,7 +553,7 @@ def _call(req, blob, parts):
         "picture": picture,
         "mesh": mesh,
         "warnings": cx._warnings,
-        "printed": cap.text(),
+        **cap.printed(),
     }
 
 

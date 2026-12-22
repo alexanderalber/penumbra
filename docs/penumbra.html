@@ -3198,7 +3198,8 @@ def cook(cx):
 <tr><td><code>cx.warn(text)</code></td><td>a warning on the node</td></tr>
 </tbody>
 </table>
-<p>Module globals retain their values between calls until the script reloads. For example, you can store a counter in a global variable. penumbra adds the script's folder to <code>sys.path</code> so you can import neighbouring modules. For inline <code>code</code> it uses the project folder. Output from <code>print</code> goes to the application log.</p>
+<p>Module globals retain their values between calls until the script reloads. For example, you can store a counter in a global variable. penumbra adds the script's folder to <code>sys.path</code> so you can import neighbouring modules. For inline <code>code</code> it uses the project folder.</p>
+<p>Output from <code>print</code> goes to the application log. The first 100 lines of a script all appear. After that the log takes one line per second from each node, so a script that prints every frame doesn't fill it. The log also says how many lines were left out. Reloading the script starts again with 100 lines.</p>
 <h3 id="scripts-params">Params</h3>
 <p>Declare parameters in <code>PARAMS</code> to show them under &quot;from the script&quot; in the panel. You can set, bind, save and undo changes to them like any other parameter.</p>
 <pre><code class="lang-python">PARAMS = {

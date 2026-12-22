@@ -65,7 +65,12 @@ What `cx` holds:
 Module globals retain their values between calls until the script reloads. For example,
 you can store a counter in a global variable. penumbra adds the script's folder to
 `sys.path` so you can import neighbouring modules. For inline `code` it uses the project
-folder. Output from `print` goes to the application log.
+folder.
+
+Output from `print` goes to the application log. The first 100 lines of a script all
+appear. After that the log takes one line per second from each node, so a script that
+prints every frame doesn't fill it. The log also says how many lines were left out.
+Reloading the script starts again with 100 lines.
 
 ## Params
 
