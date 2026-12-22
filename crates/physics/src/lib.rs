@@ -525,6 +525,8 @@ struct Group {
     /// What a body of a hull group collides as, per scale, since a body's scale is part of
     /// its collision shape.
     hulls: Vec<([f32; 3], Made)>,
+    /// Whether another group is about to take its place ([`World::expire`]).
+    expires: bool,
 }
 
 /// What the bodies of a hull group collide as at one scale.
@@ -645,9 +647,19 @@ impl World {
                 targets: Vec::new(),
                 spring: Spring::default().checked(),
                 hulls: Vec::new(),
+                expires: false,
             });
         }
         Ok(())
+    }
+
+    /// Says that `group` is to be replaced after the next [`World::step`]. Its bodies hold and
+    /// push for that step as ever, and so do the joints they have. A joint that is new or
+    /// changed waits: it means the bodies to come.
+    pub fn expire(&mut self, group: usize) {
+        if let Some(g) = self.groups.get_mut(group).and_then(Option::as_mut) {
+            g.expires = true;
+        }
     }
 
     /// Takes `group` and its bodies out of the world. Bodies that rested on them fall on.
