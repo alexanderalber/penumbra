@@ -5,8 +5,9 @@
 
 use std::io::{BufRead, BufReader, Read, Write};
 use std::net::{SocketAddr, TcpListener, TcpStream, UdpSocket};
-use std::sync::Arc;
-use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
+use std::sync::mpsc::{Sender, channel};
+use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
 use penumbra_net::{Decode, Endpoint, Format, Hub, Reader};
@@ -133,33 +134,52 @@ fn a_flood_of_garbage_over_udp_stays_bounded() {
     hub.shutdown();
 }
 
+/// A wake that holds the link's thread the first time it is called, until the sender is dropped
+/// (or 20 s are over), and whether it let go of it again.
+fn holding_wake() -> (Sender<()>, Arc<AtomicBool>, Arc<dyn Fn() + Send + Sync>) {
+    let (release, held) = channel::<()>();
+    let held = Mutex::new(Some(held));
+    let let_go = Arc::new(AtomicBool::new(false));
+    let flag = let_go.clone();
+    let wake = move || {
+        let first = held.lock().unwrap().take();
+        if let Some(held) = first {
+            held.recv_timeout(Duration::from_secs(20)).ok();
+            flag.store(true, Ordering::Release);
+        }
+    };
+    (release, let_go, Arc::new(wake))
+}
+
 #[test]
 fn dropping_a_link_and_opening_it_again_does_not_wait_for_its_thread() {
+    // The old link's thread is held in its wake, so it cannot end: were the drop or the opening
+    // to wait for it, they would come back only after the thread was let go. No clock decides.
     let hub = Hub::new();
-    let server = TcpListener::bind("127.0.0.1:0").unwrap();
-    let to = server.local_addr().unwrap();
     let (_, wake) = wakes();
-    let r = hub.reader("/in", Endpoint::TcpConnect(to), Decode::default(), wake.clone()).unwrap();
-    let (conn, _) = server.accept().unwrap();
-    eventually("connected", || r.status().open);
-    // A UDP link waits up to 100 ms in a receive: dropping it and opening the same port again
-    // must not wait for that, and the new link binds once the old one let go.
     let port = UdpSocket::bind("127.0.0.1:0").unwrap().local_addr().unwrap().port();
     let udp = Endpoint::Udp { lan: false, port };
-    let mut u = hub.reader("/u", udp.clone(), Decode::default(), wake.clone()).unwrap();
-    for _ in 0..10 {
-        eventually("bound", || u.status().open);
-        let start = Instant::now();
-        drop(u);
-        u = hub.reader("/u", udp.clone(), Decode::default(), wake.clone()).unwrap();
-        assert!(start.elapsed() < Duration::from_millis(50), "{:?}", start.elapsed());
-    }
-    eventually("bound at last", || u.status().open);
+    let (release, let_go, holding) = holding_wake();
+    let u = hub.reader("/u", udp.clone(), Decode::default(), holding).unwrap();
+    eventually("bound", || u.status().open);
     drop(u);
-    let start = Instant::now();
+    let u = hub.reader("/u", udp, Decode::default(), wake.clone()).unwrap();
+    assert!(!let_go.load(Ordering::Acquire), "opening the port again waited for the old thread");
+    assert!(!u.status().open, "the old link still holds the port");
+    drop(release);
+    eventually("bound again", || u.status().open);
+    drop(u);
+
+    let server = TcpListener::bind("127.0.0.1:0").unwrap();
+    let to = server.local_addr().unwrap();
+    let (release, let_go, holding) = holding_wake();
+    let r = hub.reader("/in", Endpoint::TcpConnect(to), Decode::default(), holding).unwrap();
+    let (conn, _) = server.accept().unwrap();
+    eventually("connected", || r.status().open);
     drop(r);
     let again = hub.reader("/in", Endpoint::TcpConnect(to), Decode::default(), wake).unwrap();
-    assert!(start.elapsed() < Duration::from_millis(50), "{:?}", start.elapsed());
+    assert!(!let_go.load(Ordering::Acquire), "connecting again waited for the old thread");
+    drop(release);
     drop(conn);
     let (mut conn, _) = server.accept().unwrap();
     conn.write_all(b"v=2\n").unwrap();
