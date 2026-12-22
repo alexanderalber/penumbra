@@ -40,6 +40,7 @@ use winit::monitor::MonitorHandle;
 use winit::window::{Fullscreen, WindowId, WindowLevel};
 
 use crate::aside::{Aside, EditorMove};
+use crate::fit::{Ask, Fit, Rect};
 use crate::place::{Action, Keeper, Place};
 use crate::window::OutputWindow;
 
@@ -155,6 +156,8 @@ pub struct Outputs {
     /// The open desktop windows (`window` on), by key.
     desks: HashMap<String, Desk>,
     aside: Aside,
+    /// Whether each display's window covers it, by display id.
+    fits: BTreeMap<String, Fit>,
     /// Where the editor window is to go, until the app takes it.
     editor_move: Option<EditorMove>,
 }
@@ -175,6 +178,7 @@ impl Outputs {
             modifiers: ModifiersState::empty(),
             desks: HashMap::new(),
             aside: Aside::default(),
+            fits: BTreeMap::new(),
             editor_move: None,
         }
     }
@@ -369,14 +373,18 @@ impl Outputs {
         }
         self.shown.retain(|node, _| states.contains_key(node));
 
-        // Close windows nobody wants, whose display went away or moved, or whose thread died.
+        self.fits.retain(|display, _| wanted.contains_key(display));
+
+        // Close windows nobody wants, whose display went away or moved, that do not fit their
+        // display any more, or whose thread died.
         let mut i = 0;
         while let Some(w) = self.windows.get(i) {
             let on_its_display =
                 w.window.current_monitor().and_then(|m| m.name()).is_none_or(|n| n == w.os_name);
             let keep = wanted.contains_key(&w.display)
                 && (is_window(&w.display) || on_its_display)
-                && w.failed().is_none();
+                && w.failed().is_none()
+                && fits(&mut self.fits, w, &infos, now);
             if keep {
                 i += 1;
                 continue;
@@ -691,6 +699,35 @@ impl Outputs {
             s.keeps_display_awake = false;
             s.managed = false;
         });
+    }
+}
+
+/// Whether an output's window covers its display, or may still: `false` when it has to be
+/// replaced. Fits it if it has the wrong place or size. Only on Windows; elsewhere the window
+/// manager sizes fullscreen windows, and their size need not be the display's.
+fn fits(fits: &mut BTreeMap<String, Fit>, w: &OutputWindow, infos: &[DisplayInfo], now: Instant) -> bool {
+    if !cfg!(windows) || is_window(&w.display) {
+        return true;
+    }
+    let Some(info) = infos.iter().find(|d| d.id == w.display && d.os_name == w.os_name) else { return true };
+    let Some(at) = seen(&w.window) else { return true };
+    let window = Rect { position: [at.x, at.y], size: [at.width, at.height] };
+    let display = Rect { position: info.position, size: info.size };
+    match fits.entry(w.display.clone()).or_default().tick(window, display, now) {
+        None => true,
+        Some(Ask::Refit) => {
+            log::warn!(
+                "output {}: the window is at {window:?}, its display at {display:?}: fitting it",
+                w.display
+            );
+            let ([x, y], [width, height]) = (info.position, info.size);
+            place_window(&w.window, Place { x, y, width, height });
+            true
+        }
+        Some(Ask::Reopen) => {
+            log::warn!("output {}: the window still does not fit, opening a new one", w.display);
+            false
+        }
     }
 }
 
