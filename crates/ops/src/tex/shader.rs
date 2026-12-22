@@ -226,7 +226,17 @@ impl Operator for Shader {
         // starts, so the shader is ready when bypass goes off. Each output is the very result
         // its input holds, so readers recook only when that input changes.
         let texture = |k: usize| cx.input(k).filter(|d| d.get::<Tex>().is_some());
-        if cx.bool("bypass")?
+        let wired = |i: usize| cx.def().inputs.get(i).is_some_and(Option::is_some);
+        let bypass = cx.bool("bypass")?;
+        // A wired input that has no picture yet but will have one: wait, rather than show the
+        // shader's own picture for in0 or transparent black for another. Of the others only one
+        // whose output is read counts. An in0 that is not wired, or whose node failed, has
+        // nothing to hand on, and the shader runs.
+        let coming = |k: usize| cx.input(k).is_none() && wired(k) && !cx.input_stuck(k);
+        if bypass && (coming(0) || (1..OUTPUTS).any(|k| cx.output_wanted(k) && coming(k))) {
+            return Err(CookError::Pending);
+        }
+        if bypass
             && let Some(first) = texture(0)
             && let Some(t) = first.get::<Tex>()
         {
@@ -269,7 +279,6 @@ impl Operator for Shader {
 
         let inputs = super::inputs(cx);
         let from_input = cx.text("resolution")? == "input";
-        let wired = |i: usize| cx.def().inputs.get(i).is_some_and(Option::is_some);
         // A wired input whose node has no picture yet but will have one (a shader still
         // compiling, a file still loading): wait, rather than show a frame drawn from the empty
         // stand-in. An input whose node failed reads as the stand-in, so the shader keeps
