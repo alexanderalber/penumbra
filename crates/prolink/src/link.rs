@@ -174,6 +174,9 @@ struct State {
     devices: BTreeMap<u8, Entry>,
     ports: BTreeMap<u16, PortStatus>,
     join: JoinStatus,
+    /// When a device with this machine's number was last heard. Kept apart from `devices`, which
+    /// may have no room for it.
+    conflict: Option<Instant>,
     /// The interface the keep-alive goes out on, found towards this device address.
     local: Option<(Ipv4Addr, Local)>,
     packets: u64,
@@ -438,6 +441,7 @@ impl Inner {
         if st.join.number != number {
             st.join = JoinStatus { number, ..JoinStatus::default() };
             st.local = None;
+            st.conflict = None;
         }
     }
 
@@ -471,23 +475,21 @@ impl Inner {
         }
     }
 
-    /// Forgets devices silent for [`GONE`]; a number conflict ends with its device.
+    /// Forgets devices silent for [`GONE`], and a number conflict when its device is.
     fn expire(&self, now: Instant) {
-        let gone = {
+        let changed = {
             let mut st = lock(&self.state);
             let before = st.devices.len();
             st.devices.retain(|_, d| now.saturating_duration_since(d.last) <= GONE);
-            let gone = st.devices.len() != before;
-            if gone
-                && let Some(n) = st.join.number
-                && !st.devices.values().any(|d| d.number == n && !d.simulated)
-                && st.join.problem.as_deref().is_some_and(|p| p.contains("taken"))
-            {
+            let mut changed = st.devices.len() != before;
+            if st.conflict.is_some_and(|at| now.saturating_duration_since(at) > GONE) {
+                st.conflict = None;
                 st.join.problem = None;
+                changed = true;
             }
-            gone
+            changed
         };
-        if gone {
+        if changed {
             self.wake_all();
         }
     }
@@ -509,14 +511,16 @@ fn take_packet(st: &mut State, p: Packet, from: Ipv4Addr, now: Instant, simulate
         // This machine's own keep-alive, heard back.
         return false;
     }
-    if let Packet::KeepAlive(k) = &p
-        && st.join.number == Some(k.number)
-        && !simulated
-    {
-        st.join.problem = Some(format!(
-            "device number {} is taken by {} ({}); choose another `number`",
-            k.number, k.name, k.ip
-        ));
+    if st.join.number == Some(number) && !simulated {
+        if let Packet::KeepAlive(k) = &p {
+            st.conflict = Some(now);
+            st.join.problem = Some(format!(
+                "device number {} is taken by {} ({}); choose another `number`",
+                k.number, k.name, k.ip
+            ));
+        } else if st.conflict.is_some() {
+            st.conflict = Some(now);
+        }
     }
     let fresh = !st.devices.contains_key(&number);
     if fresh && st.devices.len() >= MAX_DEVICES {
@@ -685,7 +689,7 @@ fn keep_alive(inner: &Inner, s: &UdpSocket) {
     let (number, targets, local) = {
         let mut st = lock(&inner.state);
         let Some(number) = st.join.number else { return };
-        if st.join.problem.as_deref().is_some_and(|p| p.contains("taken")) {
+        if st.conflict.is_some() {
             return;
         }
         let targets: Vec<Ipv4Addr> = st
@@ -722,7 +726,7 @@ fn keep_alive(inner: &Inner, s: &UdpSocket) {
     }
     let mut st = lock(&inner.state);
     st.join.sent += u64::from(sent > 0);
-    if !st.join.problem.as_deref().is_some_and(|p| p.contains("taken")) {
+    if st.conflict.is_none() {
         st.join.problem = error;
     }
 }
@@ -815,6 +819,32 @@ mod tests {
         link.simulate(0, 0.0, 0.0).unwrap();
         assert!(link.status().devices.is_empty());
         assert!(link.simulate(1, 1000.0, 0.0).is_err());
+    }
+
+    #[test]
+    fn a_number_conflict_ends_with_its_device_also_with_no_room_for_it() {
+        let link = Link::offline();
+        let _reader = link.reader("test", Some(200), quiet()).unwrap();
+        let ip = |n: u8| Ipv4Addr::new(169, 254, 0, n);
+        let start = Instant::now();
+        let announce = |n: u8, secs: u64| {
+            let now = start + Duration::from_secs(secs);
+            link.inner.take(ANNOUNCE_PORT, &make::announce(n, "CDJ-3000", ip(n)), ip(n), now, false);
+            link.inner.expire(now);
+        };
+        let all = |secs: u64| (1..=u8::try_from(MAX_DEVICES).unwrap()).for_each(|n| announce(n, secs));
+        all(0);
+        announce(200, 0);
+        assert_eq!(link.status().devices.len(), MAX_DEVICES);
+        assert!(link.status().join.problem.is_some_and(|p| p.contains("taken")));
+        // It stays while the device is heard, and goes when it has fallen silent; the others stay.
+        all(4);
+        announce(200, 4);
+        all(8);
+        assert!(link.status().join.problem.is_some());
+        all(10);
+        assert_eq!(link.status().join.problem, None);
+        assert_eq!(link.status().devices.len(), MAX_DEVICES);
     }
 
     #[test]
