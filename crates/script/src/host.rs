@@ -383,6 +383,18 @@ impl Host {
         }
     }
 
+    /// Runs `wake` once no script holds the Python thread past its limit any more, at once when
+    /// none does. For a load refused with [`ScriptError::Stuck`], to try it again then.
+    pub fn wake_when_unstuck(&self, wake: Box<dyn FnOnce() + Send>) {
+        let mut st = lock(&self.shared.state);
+        if st.stuck {
+            st.wakers.push(wake);
+            return;
+        }
+        drop(st);
+        wake();
+    }
+
     /// Measures what a script call costs (`runs` of each); see [`Bench`].
     pub fn bench(&self, runs: u32) -> Result<Bench, ScriptError> {
         let runs = runs.clamp(1, 100_000);
