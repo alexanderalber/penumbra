@@ -160,7 +160,8 @@ pub fn parse(
     if skipped > 0 {
         warnings.push(format!("{skipped} faces with fewer than three corners skipped"));
     }
-    if uvs.is_empty() {
+    // Only a texture needs them; most scans and printed parts have neither.
+    if uvs.is_empty() && images.values().any(Option::is_some) {
         warnings.push("no texture coordinates: a texture shows as one colour".into());
     }
     Ok(Loaded { mesh: b.finish(), warnings, motion: None })
