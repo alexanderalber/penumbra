@@ -20,8 +20,11 @@
 //! `audio_file_out.start` / `.stop` set it (as edits), a binding drives it. A recording starts
 //! when it is on and stops when it turns off, the node is deleted, its project closed or the app
 //! quit; stopping finishes the file. `record` opens off whatever the project file says. A
-//! recording that could not start or ended by itself (an error) is not tried again until
-//! `record` turns off and on.
+//! recording that could not start is not tried again until `record` turns off and on. One that
+//! ended by itself (a fault) goes on in the next numbered file, as an `out.video`'s does
+//! ([`super::series`]).
+
+use std::time::Instant;
 
 use penumbra_audio::playback::{MAX_RATE, MIN_RATE};
 use penumbra_audio::{Outputs, Tap};
@@ -32,6 +35,7 @@ use penumbra_graph::{
 use penumbra_record::wav::MAX_CHANNELS;
 use penumbra_record::{AudioBlock, Hub, SoundRecording, WavFormat, WavSettings};
 
+use super::series::{self, Ended, Series};
 use super::video::FOLDER;
 use crate::audio::block::{BlockClock, Step, sample_at};
 
@@ -77,6 +81,14 @@ pub fn register(types: &mut NodeTypes) -> Result<(), Error> {
             .time_dependent(),
         || Box::new(AudioFileOut::default()) as Box<dyn Operator>,
     ))
+}
+
+/// What a recording was started with.
+#[derive(Clone)]
+struct Setup {
+    settings: WavSettings,
+    /// From every `out.audio`, not from the input.
+    all: bool,
 }
 
 /// A recording under way.
@@ -125,6 +137,12 @@ struct AudioFileOut {
     closing: Option<Take>,
     /// A recording was started (or tried) since `record` last turned on.
     tried: bool,
+    /// The files since `record` last turned on.
+    series: Series,
+    /// What the first of them was started with: the ones after it are made the same.
+    setup: Option<Setup>,
+    /// A recording ended by itself and its file is being finished.
+    ending: bool,
     /// Why the last start failed, shown while `record` stays on.
     failed: Option<String>,
     clock: BlockClock,
@@ -199,8 +217,8 @@ impl AudioFileOut {
         Ok(Some(Block { first, rate, channels, beyond: all.len().saturating_sub(MAX_CHANNELS) }))
     }
 
-    fn start(&mut self, cx: &CookContext<'_>, hub: &Hub, node: NodeId, now: Tick) -> Result<(), CookError> {
-        self.take = None;
+    /// What the params ask to record.
+    fn setup(cx: &CookContext<'_>) -> Result<Setup, CookError> {
         let all = match cx.text("source")? {
             "all" => true,
             "input" => false,
@@ -221,7 +239,19 @@ impl AudioFileOut {
         if path.extension().is_none() {
             path.set_extension("wav");
         }
-        let recording = hub.start_sound(node, WavSettings { path, format }).map_err(CookError::failed)?;
+        Ok(Setup { settings: WavSettings { path, format }, all })
+    }
+
+    /// Starts a file: as the params say, or as the files before it.
+    fn start(&mut self, cx: &CookContext<'_>, hub: &Hub, node: NodeId, now: Tick) -> Result<(), CookError> {
+        self.take = None;
+        let setup = match self.setup.take() {
+            Some(s) => s,
+            None => Self::setup(cx)?,
+        };
+        let Setup { settings, all } = self.setup.insert(setup).clone();
+        let recording = hub.start_sound(node, settings).map_err(CookError::failed)?;
+        recording.follows(self.series.parts().to_vec(), self.series.why().map(String::from));
         let tap = match (all, cx.resource::<Outputs>()) {
             (true, Some(outputs)) => {
                 recording.sound(Some(outputs.lanes()), 0, 0);
@@ -247,9 +277,20 @@ impl Operator for AudioFileOut {
         hub.attach_sound(node, cx.def().name.as_str());
         let record = cx.bool("record")?;
         let now = cx.time().tick;
+        let clock = Instant::now();
         if self.take.as_ref().is_some_and(|t| !t.recording.is_running()) {
-            // Ended by itself (an error): its status says why.
+            // Ended by itself (an error).
             self.take = None;
+            self.ending = true;
+        }
+        if self.ending
+            && let Some(s) = hub.sound_status(node).filter(|s| s.done)
+        {
+            self.ending = false;
+            if let Some(why) = s.error {
+                let files = series::files(&s.parts, &s.file, s.opened);
+                self.series.ended(clock, Ended { files, why, ready: s.opened, disk_full: s.disk_full });
+            }
         }
         let outputs = cx.resource::<Outputs>();
         if let Some(take) = self.closing.take() {
@@ -262,8 +303,12 @@ impl Operator for AudioFileOut {
         // The input's block of this tick belongs to the recording also when this cook stops it:
         // it holds the sound up to now.
         let input_take = self.take.as_ref().is_some_and(|t| t.tap.is_none());
-        let starting = record && self.take.is_none() && !self.tried;
-        let block = if input_take || (starting && cx.text("source")? == "input") {
+        let starting = record && self.take.is_none() && (!self.tried || self.series.due(clock));
+        let all = match &self.setup {
+            Some(s) => s.all,
+            None => cx.text("source")? == "all",
+        };
+        let block = if input_take || (starting && !all) {
             self.input_block(cx)?
         } else {
             self.last = None;
@@ -281,11 +326,18 @@ impl Operator for AudioFileOut {
             }
             self.tried = false;
             self.failed = None;
+            self.series = Series::default();
+            self.setup = None;
+            self.ending = false;
         } else {
-            if !self.tried {
+            if !self.tried || self.series.due(clock) {
                 self.tried = true;
                 match self.start(cx, hub, node, now) {
-                    Ok(()) => {}
+                    Ok(()) => self.series.started(clock),
+                    Err(CookError::Failed(why)) if self.series.why().is_some() => {
+                        let files = self.series.parts().to_vec();
+                        self.series.ended(clock, Ended { files, why, ready: false, disk_full: false });
+                    }
                     Err(CookError::Failed(e)) => self.failed = Some(e),
                     Err(CookError::Pending) => self.tried = false,
                 }
@@ -306,8 +358,14 @@ impl Operator for AudioFileOut {
         let Some(s) = hub.sound_status(node).filter(|_| record) else {
             return Ok(Cooked::Outputs(Vec::new()));
         };
-        if let Some(e) = s.error {
-            return Err(CookError::failed(format!("{e}; turn record off and on to try again")));
+        if let Some(e) = &s.error
+            && self.series.waits(clock).is_none()
+        {
+            let files = series::files(&s.parts, &s.file, s.opened);
+            return Err(CookError::failed(series::over(e, &files)));
+        }
+        if let Some(w) = self.series.warning(clock, &series::files(&s.parts, &s.file, s.opened)) {
+            cx.warn(w);
         }
         if let Some((free, seconds)) = s.disk_free.zip(s.disk_seconds) {
             cx.warn(penumbra_record::disk::warning(free, seconds));

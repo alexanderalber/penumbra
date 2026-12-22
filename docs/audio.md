@@ -142,8 +142,13 @@ the node warns. Turn `record` off and on for a file in the new format.
 
 The file stays readable while it records: its header is brought up to date every second. A
 crash loses at most the last second. A WAV file holds at most 4 GB, about 4 hours of stereo at
-48 kHz in `pcm24`. A recording that reaches it is finished there. `audio_file_out.status` shows
-the file, its length and what was dropped or left out.
+48 kHz in `pcm24`. A recording that reaches it goes on in the next numbered file, and no sample
+is lost in between. `audio_file_out.status` shows the file, its length and what was dropped or
+left out. The earlier files are listed under `parts`.
+
+After an error, such as a network drive that fails for a moment, the recording also goes on in
+a new file. The waits and limits are those of `out.video` (see
+[Recording](recording.md#recording)).
 
 When the disk fills up, the recording stops by itself at about 270 MB free, and its file stays
 whole. The node warns before that, as `out.video` does (see [Recording](recording.md#recording)).

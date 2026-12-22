@@ -249,6 +249,15 @@ impl Recording {
         self.shared.status()
     }
 
+    /// Says that the recording goes on from the files `parts`, the last of which ended for
+    /// `why`. The status shows them.
+    pub fn follows(&self, parts: Vec<String>, why: Option<String>) {
+        self.shared.update(|s| {
+            s.parts = parts;
+            s.part_error = why;
+        });
+    }
+
     /// Makes a loop of the file once it is finished, or none. The last call before the
     /// recording ends counts; a recording that fails makes no loop.
     pub fn then_loop(&self, spec: Option<Spec>) {
@@ -494,6 +503,9 @@ impl Taker<'_> {
     ) -> End {
         loop {
             drain_audio(sink, audio, self.shared);
+            if let Some(e) = sink.sound_broke() {
+                return End::Failed(e);
+            }
             if let Some(e) = self.look(sink, watch) {
                 return End::DiskFull(e);
             }
@@ -687,6 +699,13 @@ impl Sink {
     /// The sound track as far as it got; `None` while no sound came.
     pub fn audio_status(&self) -> Option<AudioStatus> {
         self.audio_failed.clone().or_else(|| self.audio.as_ref().map(|t| t.status.clone()))
+    }
+
+    /// Why a sound track that took sound does no more. Such a file ends: the next one has
+    /// sound again. One whose sound never began (a rate AAC does not take) goes on without.
+    fn sound_broke(&self) -> Option<String> {
+        self.audio.as_ref()?;
+        self.audio_failed.as_ref()?.error.clone()
     }
 
     /// The file written.

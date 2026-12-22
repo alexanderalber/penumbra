@@ -15,8 +15,9 @@
 //! (as edits), a binding drives it. A recording starts when it is on and stops when it turns
 //! off, the node is deleted, its project closed or the app quit; stopping finishes the file.
 //! `record` opens off whatever the project file says, so opening a project never starts a
-//! recording by itself. A recording that could not start or ended by itself (an error) is not
-//! tried again until `record` turns off and on.
+//! recording by itself. A recording that could not start is not tried again until `record` turns
+//! off and on. One that ended by itself (a fault) goes on in the next numbered file, made as the
+//! first was, unless the disk is full or the faults do not end ([`super::series`]).
 //!
 //! Sound comes by `audio`, fixed when a recording starts. With `all` the file gets what every
 //! `out.audio` of the project plays, summed as their devices get it (after reverb, level and
@@ -42,6 +43,8 @@
 //! ([`penumbra_record::looping`]), on a thread of the record hub's; the node warns while it runs.
 //! The params count as they are when the recording stops.
 
+use std::time::Instant;
+
 use penumbra_audio::playback::{MAX_RATE, MIN_RATE};
 use penumbra_audio::{Outputs, Tap};
 use penumbra_core::{Chans, Error, NodeId, ParamSpec, Rate, Resolves, Tick, Unit, Value};
@@ -57,6 +60,7 @@ use penumbra_record::{
 
 use penumbra_record::audio::AUDIO_CHANNELS;
 
+use super::series::{self, Ended, Series};
 use crate::audio::block::{BlockClock, Step, sample_at};
 use crate::on_gpu;
 
@@ -334,6 +338,13 @@ fn loop_spec(cx: &CookContext<'_>, codec: Codec) -> Result<Option<Spec>, CookErr
     Ok(Some(spec))
 }
 
+/// What a recording was started with.
+#[derive(Clone)]
+struct Setup {
+    settings: Settings,
+    sound: Sound,
+}
+
 /// A recording under way and where it stands.
 struct Take {
     recording: Recording,
@@ -370,6 +381,12 @@ struct VideoOut {
     /// A recording was started (or tried) since `record` last turned on: not again until it
     /// turns off.
     tried: bool,
+    /// The files since `record` last turned on.
+    series: Series,
+    /// What the first of them was started with: the ones after it are made the same.
+    setup: Option<Setup>,
+    /// A recording ended by itself and its file is being finished.
+    ending: bool,
     /// Why the last start failed, shown while `record` stays on.
     failed: Option<String>,
     /// Tells a new block of the sound input from the same one again.
@@ -412,8 +429,8 @@ fn fps_of(rate: f64, show: Rate) -> Result<Fps, CookError> {
 }
 
 impl VideoOut {
-    fn start(&mut self, cx: &CookContext<'_>, hub: &Hub, node: NodeId, now: Tick) -> Result<(), CookError> {
-        self.take = None;
+    /// What the params ask to record.
+    fn setup(cx: &CookContext<'_>) -> Result<Setup, CookError> {
         let codec_name = cx.text("codec")?;
         let codec = Codec::parse(codec_name)
             .ok_or_else(|| CookError::failed(format!("unknown codec `{codec_name}`")))?;
@@ -446,13 +463,26 @@ impl VideoOut {
         };
         let layout = codec.layout(w, h);
         layout.check().map_err(CookError::failed)?;
-        let ring = ring_frames(&layout);
-        let queue = ring.saturating_sub(1).max(1);
-        let settings = Settings { path, codec, width: w, height: h, fps, threads, queue, h264, encoder };
-        let recording = hub.start(node, settings).map_err(CookError::failed)?;
-        recording.then_loop(loop_spec(cx, codec)?);
+        let queue = ring_frames(&layout).saturating_sub(1).max(1);
         let sound =
             sound_of(cx.text("audio")?, cx.def().inputs.get(AUDIO_INPUT).is_some_and(Option::is_some));
+        let settings = Settings { path, codec, width: w, height: h, fps, threads, queue, h264, encoder };
+        Ok(Setup { settings, sound })
+    }
+
+    /// Starts a file: as the params say, or as the files before it.
+    fn start(&mut self, cx: &CookContext<'_>, hub: &Hub, node: NodeId, now: Tick) -> Result<(), CookError> {
+        self.take = None;
+        let setup = match self.setup.take() {
+            Some(s) => s,
+            None => Self::setup(cx)?,
+        };
+        let Setup { settings, sound } = self.setup.insert(setup).clone();
+        let (codec, queue) = (settings.codec, settings.queue);
+        let ring = ring_frames(&settings.layout());
+        let recording = hub.start(node, settings).map_err(CookError::failed)?;
+        recording.then_loop(loop_spec(cx, codec)?);
+        recording.follows(self.series.parts().to_vec(), self.series.why().map(String::from));
         let tap = match (sound, cx.resource::<Outputs>()) {
             (Sound::All, Some(outputs)) => {
                 recording.sound(outputs.lanes(), 0, 0);
@@ -624,9 +654,21 @@ impl Operator for VideoOut {
         hub.attach(node, cx.def().name.as_str());
         let record = cx.bool("record")?;
         let now = cx.time().tick;
+        let clock = Instant::now();
         if self.take.as_ref().is_some_and(|t| !t.recording.is_running()) {
-            // Ended by itself (an error): its status says why.
+            // Ended by itself (an error).
             self.take = None;
+            self.ending = true;
+        }
+        if self.ending
+            && let Some(s) = hub.status(node).filter(|s| s.done)
+        {
+            self.ending = false;
+            if let Some(why) = s.error {
+                let files = series::files(&s.parts, &s.file, s.opened);
+                self.series
+                    .ended(clock, Ended { files, why, ready: !s.encoder.is_empty(), disk_full: s.disk_full });
+            }
         }
         let outputs = cx.resource::<Outputs>();
         if let Some(take) = self.closing.take() {
@@ -639,11 +681,15 @@ impl Operator for VideoOut {
         // The sound input's block of this tick belongs to the recording also when this cook
         // stops it: it holds the sound of the last frame.
         let input_take = self.take.as_ref().is_some_and(|t| t.input);
-        let starting = record && self.take.is_none() && !self.tried;
+        let starting = record && self.take.is_none() && (!self.tried || self.series.due(clock));
         let wired = cx.def().inputs.get(AUDIO_INPUT).is_some_and(Option::is_some);
+        let sound = match &self.setup {
+            Some(s) => s.sound,
+            None => sound_of(cx.text("audio")?, wired),
+        };
         let mut sound_error = None;
         let mut block = None;
-        if input_take || (starting && sound_of(cx.text("audio")?, wired) == Sound::Input) {
+        if input_take || (starting && sound == Sound::Input) {
             match self.input_block(cx) {
                 Ok(b) => block = b,
                 Err(CookError::Pending) => {}
@@ -666,10 +712,17 @@ impl Operator for VideoOut {
             }
             self.tried = false;
             self.failed = None;
-        } else if !self.tried {
+            self.series = Series::default();
+            self.setup = None;
+            self.ending = false;
+        } else if !self.tried || self.series.due(clock) {
             self.tried = true;
             match self.start(cx, hub, node, now) {
-                Ok(()) => {}
+                Ok(()) => self.series.started(clock),
+                Err(CookError::Failed(why)) if self.series.why().is_some() => {
+                    let files = self.series.parts().to_vec();
+                    self.series.ended(clock, Ended { files, why, ready: false, disk_full: false });
+                }
                 Err(CookError::Failed(e)) => self.failed = Some(e),
                 Err(CookError::Pending) => self.tried = false,
             }
@@ -693,8 +746,14 @@ impl Operator for VideoOut {
         // The last recording's error and drops count while `record` is on; once off, the status
         // line of the panel and video_out.status still tell.
         if let Some(s) = hub.status(node).filter(|_| record) {
-            if let Some(e) = s.error {
-                return Err(CookError::failed(format!("{e}; turn record off and on to try again")));
+            if let Some(e) = &s.error
+                && self.series.waits(clock).is_none()
+            {
+                let files = series::files(&s.parts, &s.file, s.opened);
+                return Err(CookError::failed(series::over(e, &files)));
+            }
+            if let Some(w) = self.series.warning(clock, &series::files(&s.parts, &s.file, s.opened)) {
+                cx.warn(w);
             }
             if let Some((free, seconds)) = s.disk_free.zip(s.disk_seconds) {
                 cx.warn(penumbra_record::disk::warning(free, seconds));

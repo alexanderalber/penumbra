@@ -428,3 +428,92 @@ fn problems_say_what_to_do() {
     assert!(!s.opened && s.error.is_none(), "{s:?}");
     assert!(!rig.dir.join("silent.wav").exists());
 }
+
+/// A disk whose writes fail with `.0` while it is set.
+struct Faulty(std::sync::Mutex<Option<std::io::ErrorKind>>);
+
+impl penumbra_record::disk::Volume for Faulty {
+    fn free(&self, _: &Path) -> Option<u64> {
+        None
+    }
+
+    fn write(&self, _: u64) -> std::io::Result<()> {
+        self.0.lock().unwrap().map_or(Ok(()), |k| Err(k.into()))
+    }
+}
+
+/// Records onto a disk whose writes fail from the start's first sound on, until the recording
+/// has ended by itself.
+fn broken(name: &str, kind: std::io::ErrorKind) -> (Rig, Arc<Faulty>) {
+    let mut rig = Rig::new(name, "take", &[]);
+    let disk = Arc::new(Faulty(std::sync::Mutex::new(None)));
+    rig.record = Hub::with_volume(disk.clone());
+    rig.cooker.provide(rig.record.clone());
+    rig.pass();
+    rig.start();
+    let rec = rig.id("/rec");
+    let deadline = Instant::now() + Duration::from_secs(20);
+    while !rig.record.sound_status(rec).unwrap().opened {
+        assert!(Instant::now() < deadline);
+        rig.frames(1);
+        std::thread::sleep(Duration::from_millis(5));
+    }
+    *disk.0.lock().unwrap() = Some(kind);
+    while !rig.record.sound_status(rec).unwrap().done {
+        assert!(Instant::now() < deadline);
+        rig.clock.advance(1);
+        rig.pass();
+        std::thread::sleep(Duration::from_millis(5));
+    }
+    *disk.0.lock().unwrap() = None;
+    (rig, disk)
+}
+
+#[test]
+fn a_recording_goes_on_in_the_next_file_after_a_fault() {
+    let (mut rig, _) = broken("fault", std::io::ErrorKind::TimedOut);
+    let deadline = Instant::now() + Duration::from_secs(10);
+    let warning = loop {
+        assert!(Instant::now() < deadline, "no new file");
+        rig.clock.advance(1);
+        let (error, warning) = rig.pass();
+        let s = rig.record.sound_status(rig.id("/rec")).unwrap();
+        if s.recording && s.samples > 4800 {
+            assert_eq!(error, None);
+            break warning.unwrap();
+        }
+        std::thread::sleep(Duration::from_millis(5));
+    };
+    assert!(warning.contains("take.wav, take_2.wav"), "{warning}");
+    let s = rig.stop();
+    assert!(s.file.ends_with("take_2.wav"), "{s:?}");
+    assert!(worst(&read(&s).channels[0][..4800], &[0.0; 4800]) > 0.2, "sound in the new file");
+    // A stop by the user stays one.
+    std::thread::sleep(Duration::from_millis(1200));
+    rig.frames(5);
+    assert!(!rig.dir.join("take_3.wav").exists());
+}
+
+#[test]
+fn a_stop_while_the_next_file_is_waited_for_stays_a_stop() {
+    let (mut rig, _) = broken("fault-stop", std::io::ErrorKind::TimedOut);
+    rig.edit(&[set("/rec.record", false)]);
+    let deadline = Instant::now() + Duration::from_millis(1500);
+    while Instant::now() < deadline {
+        rig.frames(1);
+        std::thread::sleep(Duration::from_millis(5));
+    }
+    assert!(!rig.dir.join("take_2.wav").exists());
+}
+
+#[test]
+fn a_full_disk_starts_no_new_file() {
+    let (mut rig, _) = broken("fault-full", std::io::ErrorKind::StorageFull);
+    let deadline = Instant::now() + Duration::from_millis(1500);
+    while Instant::now() < deadline {
+        rig.clock.advance(1);
+        assert!(rig.pass().0.unwrap().contains("turn record off and on"));
+        std::thread::sleep(Duration::from_millis(5));
+    }
+    assert!(!rig.dir.join("take_2.wav").exists());
+}

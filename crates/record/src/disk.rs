@@ -53,6 +53,11 @@ pub trait Volume: Send + Sync {
         Ok(())
     }
 
+    /// Most bytes a WAV file takes, header included: its sizes are 32-bit.
+    fn wav_limit(&self) -> u64 {
+        u64::from(u32::MAX)
+    }
+
     /// How often a recording asks for the free space.
     fn every(&self) -> Duration {
         CHECK_EVERY

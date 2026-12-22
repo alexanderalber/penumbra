@@ -43,6 +43,7 @@ pub mod file;
 pub mod mesh;
 pub mod ndi;
 pub mod place;
+mod series;
 pub mod spout;
 pub mod table;
 pub mod video;
