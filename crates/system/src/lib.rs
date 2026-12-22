@@ -4,7 +4,7 @@
 //! Win+P's display arrangement ([`arrangement`]). Also whether the
 //! taskbar is light, for the app icon ([`appearance`]). How busy CPU and GPU are ([`load`]),
 //! with NVIDIA GPUs' power, temperature and clock ([`nvml`]). Keeping the displays on while
-//! output windows are open ([`awake`]). Closing the console window ([`console`]). Where the mouse pointer is ([`pointer`]).
+//! output windows are open ([`awake`]). The console window's closing and Ctrl+C ([`console`]). Where the mouse pointer is ([`pointer`]).
 //!
 //! OS-specific code lives here and in the output crate only; the Windows calls are in one module
 //! (the console's handler in [`console`]) and NVIDIA's library in another, with macOS process counters and thread priorities in

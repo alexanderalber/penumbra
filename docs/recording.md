@@ -20,8 +20,8 @@ extension, the codec determines it.
 **Stopping safely.** Deleting the node, closing the project or quitting the app also
 finishes the recording. The app waits up to 5 seconds on shutdown. Closing the console window
 on Windows also quits the app and finishes the recording, but Windows allows about 5 seconds
-for everything. Ctrl+C in the console, a crash or a power failure can leave the file
-unplayable.
+for everything. Ctrl+C in the console on Windows finishes the recording too. A second Ctrl+C
+while the app closes, a crash or a power failure can leave the file unplayable.
 
 **When the disk fills up.** A movie file plays only once its index is written, and the index
 comes last. The recorder checks the free space every 2 seconds. It stops by itself and
