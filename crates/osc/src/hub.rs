@@ -354,6 +354,11 @@ impl Bucket {
         Self { tokens, last: now }
     }
 
+    /// A bucket that is full at its first [`Bucket::take`], whatever burst that allows.
+    fn full(now: Instant) -> Self {
+        Self::new(f64::INFINITY, now)
+    }
+
     fn take(&mut self, now: Instant, rate: f64, burst: f64) -> bool {
         let dt = now.saturating_duration_since(self.last).as_secs_f64();
         self.last = now;
@@ -467,7 +472,7 @@ impl Hub {
                 senders: Mutex::new(BTreeMap::new()),
                 next_id: AtomicU64::new(1),
                 global: Mutex::new(BTreeMap::new()),
-                pattern_bucket: Mutex::new(Bucket::new(0.0, now)),
+                pattern_bucket: Mutex::new(Bucket::full(now)),
             }),
         }
     }
@@ -994,7 +999,10 @@ fn receive(inner: &Inner, l: &Listener, want: Want, data: &[u8], from: SocketAdd
         }
         let pattern = is_pattern(&msg.address);
         if pattern {
-            let ok = lock(&inner.pattern_bucket).take(now, config.pattern_rate, config.pattern_rate.max(1.0));
+            // A second's worth at once; a rate of 0 lets none through.
+            let rate = config.pattern_rate;
+            let burst = if rate > 0.0 { rate.max(1.0) } else { 0.0 };
+            let ok = lock(&inner.pattern_bucket).take(now, rate, burst);
             let compiled = Pattern::compile(&msg.address);
             match (ok, compiled) {
                 (true, Ok(p)) => {
@@ -1244,6 +1252,39 @@ mod tests {
         let st = hub.listener(0).unwrap();
         assert_eq!((st.packets, st.messages, st.bundles), (4, 5, 1));
         hub.shutdown();
+    }
+
+    /// What a new hub makes of one packet of `count` pattern messages that is its first: the
+    /// value `/fader1` has afterwards (0 before) and how many patterns were dropped. All messages
+    /// of a packet arrive at the same instant.
+    fn first_patterns(rate: f64, count: usize) -> (f64, u64) {
+        let hub = Hub::new();
+        hub.set_config(Config { pattern_rate: rate, ..Config::default() });
+        let want = Want { port: 0, lan: false, params: false };
+        let l = Listener {
+            want: Mutex::new(want),
+            stop: AtomicBool::new(false),
+            store: Mutex::new(Store::default()),
+            status: Mutex::new(ListenerStatus::default()),
+            sources: Mutex::new(BTreeMap::new()),
+        };
+        let from = SocketAddr::from(([127, 0, 0, 1], 5000));
+        assert!(lock(&l.store).set("/fader1", &[Arg::Float(0.0)], 8, from));
+        let ms = vec![Message::new("/fader?", vec![Arg::Int(1)]); count];
+        receive(&hub.inner, &l, want, &packets(&ms, 16_000, true)[0], from);
+        let st = lock(&l.status);
+        assert_eq!(st.messages, count as u64, "{st:?}");
+        (lock(&l.store).entries[0].values[0], st.pattern_dropped)
+    }
+
+    #[test]
+    fn the_first_pattern_counts_and_a_flood_of_them_does_not() {
+        assert_eq!(first_patterns(100.0, 1), (1.0, 0));
+        assert_eq!(first_patterns(0.5, 1), (1.0, 0));
+        // One second's worth, however early.
+        assert_eq!(first_patterns(100.0, 150), (1.0, 50));
+        assert_eq!(first_patterns(0.5, 150), (1.0, 149));
+        assert_eq!(first_patterns(0.0, 150), (0.0, 150), "a rate of 0 lets none through");
     }
 
     #[test]
