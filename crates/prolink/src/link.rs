@@ -809,7 +809,7 @@ mod tests {
         };
         let now = Instant::now();
         assert_eq!(choose(&devices, 0, now), Some((1, Why::Master)));
-        let f = follow(&devices, 1, now);
+        let f = follow(&devices, 1, now, 0.0);
         assert!(f.beating && f.playing && (f.bpm - 120.0).abs() < 1e-9, "{f:?}");
         assert!(f.beats >= 1.0, "{f:?}");
         link.simulate(0, 0.0, 0.0).unwrap();

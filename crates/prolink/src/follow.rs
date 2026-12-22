@@ -5,7 +5,8 @@
 //! the last one gave. It stops just short of the next beat until that packet comes, so a packet
 //! a little late does not make the beat jump back. A packet lost for good (more than a quarter
 //! of a beat late) lets it run on freely, and after [`STALE_BEATS`] beats without a packet the
-//! device counts as stopped.
+//! device counts as stopped. An offset moves the beat ahead or back after that, so how fresh a
+//! packet is does not depend on it.
 
 use std::time::{Duration, Instant};
 
@@ -54,24 +55,25 @@ impl Beats {
         now.saturating_duration_since(self.at).as_secs_f64() <= i * STALE_BEATS
     }
 
-    /// Beats since this device's first packet, with the fraction, at `now`.
-    pub fn position(&self, now: Instant) -> f64 {
+    /// Beats since this device's first packet, with the fraction, at `now` moved ahead by
+    /// `offset` seconds. Below 0 while a negative offset still reaches before the first packet.
+    pub fn position(&self, now: Instant, offset: f64) -> f64 {
         // `as`: a packet count far below 2^53.
         let base = self.count.saturating_sub(1) as f64;
         let Some(i) = self.interval() else { return base };
         let since = now.saturating_duration_since(self.at).as_secs_f64() / i;
         let since = if since < 1.0 + LATE { since.min(0.999) } else { since.min(STALE_BEATS) };
-        base + since
+        base + since + offset / i
     }
 
-    /// Beat within the bar, 0 to 3, at `now`.
-    pub fn bar_beat(&self, now: Instant) -> u8 {
-        let first = f64::from(self.beat_in_bar.clamp(1, 4) - 1);
-        let base = self.count.saturating_sub(1);
-        // `as`: whole beats past the last packet, at most STALE_BEATS.
-        let ahead = (self.position(now) - base as f64).floor().max(0.0) as u8;
-        // `as`: 0 to 3 plus at most 2.
-        ((first as u8).saturating_add(ahead)) % 4
+    /// Beat within the bar, 0 to 3, at `now` moved ahead by `offset` seconds.
+    pub fn bar_beat(&self, now: Instant, offset: f64) -> u8 {
+        let first = i64::from(self.beat_in_bar.clamp(1, 4)) - 1;
+        // `as`: a packet count far below 2^53.
+        let base = self.count.saturating_sub(1) as f64;
+        // `as`: whole beats from the last packet, a few, and more only for a wide offset.
+        let ahead = (self.position(now, offset) - base).floor() as i64;
+        u8::try_from(first.saturating_add(ahead).rem_euclid(4)).unwrap_or(0)
     }
 }
 
@@ -197,8 +199,8 @@ pub struct Follow {
     pub on_air: bool,
 }
 
-/// Device `number` among `devices` at `now`.
-pub fn follow(devices: &[Seen], number: u8, now: Instant) -> Follow {
+/// Device `number` among `devices` at `now`, its beat and bar moved ahead by `offset` seconds.
+pub fn follow(devices: &[Seen], number: u8, now: Instant, offset: f64) -> Follow {
     let Some(d) = devices.iter().find(|d| d.number == number) else { return Follow::default() };
     let status = d.status(now);
     let beats = d.beats;
@@ -211,8 +213,8 @@ pub fn follow(devices: &[Seen], number: u8, now: Instant) -> Follow {
             .or_else(|| status.and_then(|s| s.track_bpm))
             .unwrap_or(0.0),
         pitch: beats.filter(|b| b.live(now)).map(|b| b.pitch).or(status.map(|s| s.pitch)).unwrap_or(0.0),
-        beats: beats.map_or(0.0, |b| b.position(now)),
-        bar_beat: beats.map_or(0, |b| b.bar_beat(now)),
+        beats: beats.map_or(0.0, |b| b.position(now, offset)),
+        bar_beat: beats.map_or(0, |b| b.bar_beat(now, offset)),
         beating: beats.is_some_and(|b| b.live(now)),
         playing: d.playing(now),
         on_air: status.is_some_and(|s| s.on_air),
@@ -232,17 +234,43 @@ mod tests {
         let t = Instant::now();
         let b = beats(t, 120.0, 4, 10);
         let at = |s: f64| t + Duration::from_secs_f64(s);
-        assert!((b.position(at(0.25)) - 9.5).abs() < 1e-9);
+        assert!((b.position(at(0.25), 0.0) - 9.5).abs() < 1e-9);
         // Just past where the next beat should be: held short of it.
-        assert!((b.position(at(0.55)) - 9.999).abs() < 1e-9);
-        assert_eq!(b.bar_beat(at(0.25)), 3);
+        assert!((b.position(at(0.55), 0.0) - 9.999).abs() < 1e-9);
+        assert_eq!(b.bar_beat(at(0.25), 0.0), 3);
         // A packet lost for good: it runs on, into the next bar.
-        assert!((b.position(at(0.75)) - 10.5).abs() < 1e-9);
-        assert_eq!(b.bar_beat(at(0.75)), 0);
+        assert!((b.position(at(0.75), 0.0) - 10.5).abs() < 1e-9);
+        assert_eq!(b.bar_beat(at(0.75), 0.0), 0);
         assert!(b.live(at(1.2)) && !b.live(at(1.3)));
         let mut pitched = b;
         pitched.pitch = 10.0;
         assert!((pitched.bpm() - 132.0).abs() < 1e-9);
+    }
+
+    #[test]
+    fn an_offset_moves_the_beat_and_nothing_else() {
+        let t = Instant::now();
+        let devices = |beat: u64| {
+            // `as`: 0 to 3.
+            let at = t + Duration::from_millis(500 * beat);
+            let b = beats(at, 120.0, (beat % 4) as u8 + 1, beat + 1);
+            [Seen { number: 1, kind: Kind::Player, beats: Some(b), status: None }]
+        };
+        // 120 BPM: beat 40, looked at right as its packet arrives and half a beat later.
+        for offset in [0.0, 0.2, 1.5, 5.0, -0.2, -1.5, -5.0] {
+            for late in [0.0, 0.25] {
+                let now = t + Duration::from_secs_f64(20.0 + late);
+                let f = follow(&devices(40), 1, now, offset);
+                assert!(f.beating && f.playing, "{offset} s: {f:?}");
+                assert_eq!(f.bpm, 120.0);
+                let expected = 40.0 + (late + offset) * 2.0;
+                assert!((f.beats - expected).abs() < 1e-6, "{offset} s: {} for {expected}", f.beats);
+                assert_eq!(i64::from(f.bar_beat), ((expected + 1e-6).floor() as i64).rem_euclid(4));
+            }
+        }
+        // Stopped is stopped, whatever the offset.
+        let later = t + Duration::from_secs(22);
+        assert!(!follow(&devices(40), 1, later, -5.0).beating);
     }
 
     #[test]
@@ -275,7 +303,7 @@ mod tests {
         assert_eq!(choose(&devices, 0, t), Some((1, Why::Master)));
         assert_eq!(choose(&devices, 2, t), Some((2, Why::Chosen)));
         assert_eq!(choose(&devices, 4, t), None);
-        let f = follow(&devices, 1, t + Duration::from_millis(100));
+        let f = follow(&devices, 1, t + Duration::from_millis(100), 0.0);
         assert!(f.beating && f.playing && f.on_air && (f.bpm - 124.0).abs() < 1e-9);
         // Long silent: nothing beats, nobody is followed.
         assert_eq!(choose(&devices, 0, t + Duration::from_secs(10)), None);
