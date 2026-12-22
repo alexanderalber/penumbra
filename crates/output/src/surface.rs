@@ -4,12 +4,12 @@
 //! the working swap chain with it, and from then on every request for a texture is an error
 //! until a configure works. So the presentation thread asks for textures only while the last
 //! configure worked ([`Upkeep::next`]) and otherwise configures again, waiting longer each time.
-//! If that does not help for [`GIVE_UP`], the thread ends with an error, and the manager opens a
+//! If that brings no picture for [`GIVE_UP`], the thread ends with an error, and the manager opens a
 //! new window with a new surface.
 
 use std::time::{Duration, Instant};
 
-/// How long configuring may go on failing before the window is given up for a new one.
+/// How long a surface may go on failing without a picture before the window is given up for a new one.
 pub const GIVE_UP: Duration = Duration::from_secs(5);
 
 /// The longest wait between two configures while a surface has no picture.
@@ -33,7 +33,7 @@ pub enum Next {
     Configure { size: (u32, u32), wait: Duration },
     /// Minimised and without a working surface: look again after [`MAX_BACKOFF`].
     Sleep,
-    /// Configuring keeps failing: end, for a new window.
+    /// The surface keeps failing: end, for a new window.
     GiveUp,
 }
 
@@ -43,7 +43,8 @@ pub struct Upkeep {
     configured: Option<(u32, u32)>,
     /// Configures in a row without a frame in between.
     retries: u32,
-    /// Since when configures fail, or work without giving a usable surface.
+    /// Since when configures fail, or work without giving a usable surface, without a picture
+    /// in between.
     failing: Option<Instant>,
 }
 
@@ -56,14 +57,14 @@ impl Upkeep {
     /// What to do for a window of `size` (zero while it is minimised).
     pub fn next(&mut self, size: (u32, u32), now: Instant) -> Next {
         let minimised = size.0 == 0 || size.1 == 0;
+        if minimised {
+            // A window nobody sees is no reason to open another one.
+            self.failing = None;
+        }
         match self.configured {
             Some(at) if at == size || minimised => return Next::Acquire,
-            // Each configure waits for the GPU to idle: not for a window nobody sees, and it is
-            // no reason to open another window either.
-            None if minimised => {
-                self.failing = None;
-                return Next::Sleep;
-            }
+            // Each configure waits for the GPU to idle: not for a window nobody sees.
+            None if minimised => return Next::Sleep,
             _ => {}
         }
         if self.failing.is_some_and(|since| now.saturating_duration_since(since) >= GIVE_UP) {
@@ -84,7 +85,7 @@ impl Upkeep {
         first
     }
 
-    /// A texture came. How many configures it took if more than one, the normal number after a
+    /// A picture was presented, the only thing that ends a streak of failures. How many configures it took if more than one, the normal number after a
     /// resize or a change of the display's mode.
     pub fn frame(&mut self) -> Option<u32> {
         let retries = std::mem::take(&mut self.retries);
@@ -92,18 +93,24 @@ impl Upkeep {
         (retries > 1).then_some(retries)
     }
 
-    /// The surface is outdated or lost: it needs a configure. If the cause persists (a display
-    /// renegotiating its signal), that goes on with the longest wait in between for as long as
-    /// the configures work: a new window would fare no better. `true` when it is worth a line in
-    /// the log: once, when the first configure did not help.
+    /// The surface is outdated: it needs a configure, as after every resize. If the cause
+    /// persists (a display renegotiating its signal), that goes on with the longest wait in
+    /// between for as long as the configures work: a new window would fare no better. It is no
+    /// picture either, so a streak of failures goes on. `true` when it is worth a line in the
+    /// log: once, when the first configure did not help.
     pub fn outdated(&mut self) -> bool {
         self.configured = None;
-        self.failing = None;
         self.retries == 1
     }
 
+    /// The surface is lost: a configure may bring it back, else only a new window does. `true`
+    /// for the first failure of a streak.
+    pub fn lost(&mut self, now: Instant) -> bool {
+        self.invalid(now)
+    }
+
     /// The surface counts as not configured although the last configure worked. `true` for the
-    /// first time in a streak.
+    /// first failure of a streak.
     pub fn invalid(&mut self, now: Instant) -> bool {
         self.configured = None;
         let first = self.failing.is_none();
@@ -201,6 +208,61 @@ mod tests {
     }
 
     #[test]
+    fn a_surface_that_stays_lost_is_given_up() {
+        // Every configure works, and the next request for a texture finds it lost again.
+        let (mut s, now) = working();
+        assert!(s.lost(now), "logged once per streak");
+        let (took, tries) = until_given_up(&mut s, now, |s, now| {
+            s.configured(HD, true, now);
+            assert_eq!(s.next(HD, now), Next::Acquire);
+            assert!(!s.lost(now));
+        });
+        assert!(took >= GIVE_UP && took < GIVE_UP * 2, "{took:?}");
+        assert!(tries < 100, "{tries}");
+    }
+
+    #[test]
+    fn only_a_picture_ends_a_streak_of_failures() {
+        // Not usable, lost and outdated in turn: no picture either way.
+        for second in [|s: &mut Upkeep, now| _ = s.lost(now), |s: &mut Upkeep, _| _ = s.outdated()] {
+            let (mut s, now) = working();
+            s.invalid(now);
+            let turn = std::cell::Cell::new(0);
+            until_given_up(&mut s, now, |s, now| {
+                s.configured(HD, true, now);
+                turn.set(turn.get() + 1);
+                if turn.get() % 2 == 0 { _ = s.invalid(now) } else { second(s, now) }
+            });
+        }
+        let (mut s, now) = working();
+        s.lost(now);
+        s.configured(HD, true, now);
+        s.frame();
+        let later = now + GIVE_UP * 2;
+        s.lost(later);
+        assert!(matches!(s.next(HD, later), Next::Configure { .. }), "a new streak");
+    }
+
+    #[test]
+    fn a_window_that_is_resized_is_never_given_up() {
+        let (mut s, start) = working();
+        let mut now = start;
+        for i in 0..2000 {
+            now += Duration::from_millis(16);
+            let size = (1000 + i, 800);
+            // Every other size comes with an outdated surface first.
+            if i % 2 == 0 {
+                s.outdated();
+            }
+            assert_eq!(s.next(size, now), Next::Configure { size, wait: Duration::ZERO });
+            s.configured(size, true, now);
+            assert_eq!(s.next(size, now), Next::Acquire);
+            s.frame();
+        }
+        assert!(now - start > GIVE_UP * 5);
+    }
+
+    #[test]
     fn an_outdated_surface_is_never_given_up_while_configures_work() {
         let (mut s, start) = working();
         let mut now = start;
@@ -227,5 +289,13 @@ mod tests {
         let later = now + GIVE_UP * 100;
         assert_eq!(s.next((0, 0), later), Next::Sleep);
         assert!(matches!(s.next(HD, later), Next::Configure { size: HD, .. }), "no reason to give up");
+        // Nor if it is minimised with a surface that was just configured after it was lost.
+        s.configured(HD, true, later);
+        s.lost(later);
+        s.configured(HD, true, later);
+        assert_eq!(s.next((0, 0), later), Next::Acquire);
+        s.outdated();
+        let back = later + GIVE_UP * 100;
+        assert!(matches!(s.next(HD, back), Next::Configure { size: HD, .. }), "no reason to give up");
     }
 }
