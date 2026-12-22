@@ -1126,6 +1126,8 @@ impl Cooker {
         let evaluated = Instant::now();
         self.for_thumbnails = true;
         self.cook_thumbnails(thumbnails, time, start, &mut report);
+        // A picture that cooks only for its thumbnail has loops as well.
+        self.evaluate_fed_back(time, &mut report);
         self.for_thumbnails = false;
         self.end_runs();
         let thumbs = Instant::now();
@@ -1709,7 +1711,8 @@ impl Cooker {
     /// Cooks what the nodes cooked in this pass read through a previous-result input (the end
     /// of a feedback loop), when nothing else made it cook: such an input is no dependency, so
     /// a source read only there would never cook, and the loop would stand still. The source
-    /// cooks after its reader, and the reader takes its result in the next pass.
+    /// cooks after its reader, and the reader takes its result in the next pass. Runs after the
+    /// outputs and again after the thumbnails, for the readers that cooked only for those.
     fn evaluate_fed_back(&mut self, time: FrameTime, report: &mut CookReport) {
         // Each round cooks at least one node that had not cooked in this pass.
         for _ in 0..=self.feedback.len() {
@@ -3970,6 +3973,22 @@ mod tests {
             f.clock.advance(1);
             f.cook(&["/late"]);
             assert_eq!(f.value("/late"), Some(f64::from(want)), "the count of the pass before");
+        }
+    }
+
+    /// A picture on screen only as a thumbnail (no output, no viewer) keeps its loops going.
+    #[test]
+    fn a_loop_read_only_by_a_thumbnail_cooks_too() {
+        let mut f = Fixture::new(&[
+            create("/count", "test.counter"),
+            create("/late", "test.previous"),
+            connect("/count", "/late", 0),
+        ]);
+        f.cooker.set_thumbnail_policy(ThumbnailPolicy { min_interval: 1, ..Default::default() });
+        for want in 0..4 {
+            assert_eq!(f.cook_with(&[], &["/late"]).0, ["/late", "/count"]);
+            assert_eq!(f.value("/late"), Some(f64::from(want)), "the count of the pass before");
+            f.clock.advance(1);
         }
     }
 
