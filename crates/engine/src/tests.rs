@@ -2847,6 +2847,73 @@ fn regions_group_faces_by_pixel_and_switch_the_floor_off() {
     assert!(f.fail("scan.regions", json!({"scene": "nowhere"})).contains("scan.scene"));
 }
 
+/// A node whose job always finishes inside the cook that starts it, after that cook has looked for
+/// a result: the cook shows the value before.
+struct FinishesLate {
+    pool: penumbra_graph::JobPool,
+    slot: penumbra_graph::AsyncSlot<f64>,
+}
+
+impl penumbra_graph::Operator for FinishesLate {
+    fn cook(
+        &mut self,
+        cx: &penumbra_graph::CookContext<'_>,
+    ) -> std::result::Result<penumbra_graph::Cooked, penumbra_graph::CookError> {
+        self.slot.poll();
+        if cx.first_cook() || cx.params_changed() {
+            let value = cx.float("value")?;
+            let (tx, rx) = std::sync::mpsc::channel();
+            let waker = cx.waker();
+            let notify = move || {
+                tx.send(()).ok();
+                waker.wake();
+            };
+            self.slot.start(self.pool.spawn(move |_| Ok(value), Some(Box::new(notify))));
+            rx.recv_timeout(Duration::from_secs(10)).unwrap();
+        }
+        let v = *self.slot.latest().ok_or(penumbra_graph::CookError::Pending)?;
+        let chans = penumbra_core::Chans::single(penumbra_core::Name::new("v").unwrap(), v, 60.0).unwrap();
+        Ok(penumbra_graph::Cooked::Outputs(vec![penumbra_graph::Data::new(
+            penumbra_graph::DataKind::Chan,
+            chans,
+        )]))
+    }
+
+    fn job_status(&self) -> Option<penumbra_graph::JobStatus> {
+        Some(self.slot.status())
+    }
+}
+
+#[test]
+fn a_snapshot_waits_for_a_job_that_finished_after_the_cook_looked() {
+    use penumbra_graph::{AsyncSlot, DataKind, FnNodeType, JobPool, NodeDesc, Operator};
+    let dir = ScratchDir::unborn("engine-snapshot-late");
+    let mut types = penumbra_ops::builtin_types().unwrap();
+    let desc = NodeDesc::new("test.late", "Shows a value one cook late")
+        .param(penumbra_core::ParamSpec::float("value", 1.0))
+        .output("out", DataKind::Chan);
+    types
+        .register(FnNodeType::new(desc, || {
+            Box::new(FinishesLate { pool: JobPool::new(1).unwrap(), slot: AsyncSlot::new() })
+                as Box<dyn Operator>
+        }))
+        .unwrap();
+    let session = Arc::new(Session::open(dir.path(), Arc::new(types), &Content::default()).unwrap());
+    let engine = Engine::start(session).unwrap();
+    let registry = crate::engine_registry(&engine);
+    let f = Fixture { engine, registry, _dir: dir };
+    f.call("node.create", json!({"path": "/late", "kind": "test.late"}));
+    let id = f.engine.session().doc().snapshot().resolve(&"/late".parse().unwrap()).unwrap();
+    let value = || {
+        let (data, status) = crate::commands::cook_now(&f.engine, id, 0).unwrap();
+        let v = data.and_then(|d| d.get::<penumbra_core::Chans>().and_then(|c| c.value(None)));
+        v.unwrap_or_else(|| panic!("no value: {status:?}"))
+    };
+    assert_eq!(value(), 1.0);
+    f.call("node.set", json!({"path": "/late", "params": {"value": 2.0}}));
+    assert_eq!(value(), 2.0, "the result of the job before");
+}
+
 #[test]
 fn a_face_gets_a_template_and_content_delivered_for_it_lands_on_it() {
     use penumbra_calib::synthetic::Room;
