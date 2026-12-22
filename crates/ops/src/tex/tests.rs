@@ -967,6 +967,142 @@ fn noise_is_deterministic_and_only_animated_when_moving() {
     assert_ne!(rig.version("/n"), v, "a moving noise recooks with time");
 }
 
+/// How far the picture of `path` changes from frame to frame, over `frames` frames from `start`
+/// on: the mean difference per pixel, one number per step.
+fn motion(rig: &mut Rig, path: &str, start: i64, frames: usize) -> Vec<f64> {
+    let mut pictures: Vec<Pixels> = Vec::new();
+    for i in 0..=frames as i64 {
+        rig.clock.seek(start + i);
+        rig.cook(path);
+        let tex = rig.tex(path).unwrap();
+        pictures.push(rig.gpu.read(&tex).unwrap());
+    }
+    let step = |a: &Pixels, b: &Pixels| {
+        let sum: f64 = a.data.iter().zip(&b.data).map(|(a, b)| f64::from((a[0] - b[0]).abs())).sum();
+        sum / a.data.len() as f64
+    };
+    pictures.windows(2).map(|w| step(&w[0], &w[1])).collect()
+}
+
+/// 3 days of show at 60 frames per second.
+const THREE_DAYS: i64 = 3 * 24 * 3600 * 60;
+
+/// The smallest and the largest step of [`motion`], as shares of their mean.
+fn evenness(steps: &[f64]) -> (f64, f64) {
+    let mean = steps.iter().sum::<f64>() / steps.len() as f64;
+    let (min, max) = steps.iter().fold((f64::MAX, 0.0f64), |(a, b), &s| (a.min(s), b.max(s)));
+    (min / mean, max / mean)
+}
+
+/// Show time as a 32-bit float has steps of 16 ms after 3 days, as long as a frame: motion then
+/// alternates between none and too much.
+#[test]
+fn noise_moves_as_evenly_after_three_days_as_at_the_start() {
+    let Some(gpu) = gpu() else { return };
+    for speed in [0.3, -0.5] {
+        let ops = [create(
+            "/n",
+            "tex.noise",
+            &[
+                size()[0].clone(),
+                size()[1].clone(),
+                ("speed", Value::Float(speed)),
+                ("octaves", Value::Int(4)),
+                ("format", "32f".into()),
+            ],
+        )];
+        let mut rig = Rig::new(gpu.clone(), None, &ops);
+        for start in [0, THREE_DAYS + 1] {
+            let steps = motion(&mut rig, "/n", start, 12);
+            let (min, max) = evenness(&steps);
+            assert!(min > 0.7 && max < 1.3, "speed {speed} from frame {start}: {steps:?}");
+        }
+    }
+}
+
+/// The noise after an hour of show is the one at `speed` times the time along z, to less than
+/// half a step of 8 bits.
+#[test]
+fn moving_noise_is_the_still_noise_further_along_z() {
+    let Some(gpu) = gpu() else { return };
+    let frame = 3600 * 60 + 7;
+    let speed = 0.3;
+    let noise = |speed: f64, z: f64| {
+        [
+            size()[0].clone(),
+            size()[1].clone(),
+            ("speed", Value::Float(speed)),
+            ("translate", Value::Vec3([0.2, -3.0, z])),
+            ("lacunarity", Value::Float(2.1)),
+            ("octaves", Value::Int(4)),
+            ("format", "32f".into()),
+        ]
+    };
+    let still = noise(0.0, frame as f64 / 60.0 * speed);
+    let ops = [create("/moving", "tex.noise", &noise(speed, 0.0)), create("/still", "tex.noise", &still)];
+    let mut rig = Rig::new(gpu, None, &ops);
+    rig.clock.seek(frame);
+    let (a, b) = (rig.pixels("/moving"), rig.pixels("/still"));
+    let off = a.data.iter().zip(&b.data).map(|(a, b)| (a[0] - b[0]).abs()).fold(0.0, f32::max);
+    assert!(off < 0.5 / 255.0, "{off}");
+}
+
+#[test]
+fn shape_content_moves_as_evenly_after_three_days_as_at_the_start() {
+    let Some(gpu) = gpu() else { return };
+    let mut rig = Rig::new(
+        gpu,
+        None,
+        &[
+            create(
+                "/s",
+                "tex.shapes",
+                &[size()[0].clone(), size()[1].clone(), ("shapes", "a rect 0.1,0.1 0.8,0.8".into())],
+            ),
+            create(
+                "/c",
+                "tex.shape_content",
+                &[
+                    ("mode", "ripple".into()),
+                    ("speed", Value::Float(0.5)),
+                    ("softness", Value::Float(1.0)),
+                    ("duty", Value::Float(0.5)),
+                    ("format", "32f".into()),
+                ],
+            ),
+            Op::Connect { from: "/s".parse().unwrap(), output: 4, to: "/c".parse().unwrap(), input: 0 },
+        ],
+    );
+    rig.pixels("/c");
+    for start in [0, THREE_DAYS + 1] {
+        let steps = motion(&mut rig, "/c", start, 12);
+        let (min, max) = evenness(&steps);
+        assert!(min > 0.7 && max < 1.3, "from frame {start}: {steps:?}");
+    }
+}
+
+/// A 32-bit float counts whole frames up to 2^24, 77.7 hours at 60 frames per second. Beyond that
+/// every other frame drew the picture of the one before.
+#[test]
+fn random_noise_renews_on_every_frame_beyond_a_floats_whole_numbers() {
+    let Some(gpu) = gpu() else { return };
+    let ops = [create(
+        "/n",
+        "tex.noise",
+        &[
+            size()[0].clone(),
+            size()[1].clone(),
+            ("basis", "random".into()),
+            ("every_frame", Value::Bool(true)),
+        ],
+    )];
+    let mut rig = Rig::new(gpu, None, &ops);
+    for start in [0, (1 << 24) - 4, (1 << 24) + 4, 1 << 25] {
+        let steps = motion(&mut rig, "/n", start, 8);
+        assert!(steps.iter().all(|s| *s > 0.1), "from frame {start}: {steps:?}");
+    }
+}
+
 /// Correlation of one channel of two equally long pixel lists, around the mean of 0.5.
 fn correlation(a: impl Iterator<Item = f32>, b: impl Iterator<Item = f32>) -> f64 {
     let (mut product, mut square) = (0.0, 0.0);
