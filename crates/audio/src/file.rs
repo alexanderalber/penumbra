@@ -107,6 +107,11 @@ impl Info {
     pub fn seconds(&self) -> Option<f64> {
         self.frames.map(|f| f as f64 / f64::from(self.rate.max(1)))
     }
+
+    /// Whether the samples of a file opened again as `other` go on where this one's stopped.
+    fn fits(&self, other: &Info) -> bool {
+        self.rate == other.rate && self.channels == other.channels
+    }
 }
 
 /// How a [`SoundFile`] stands.
@@ -342,6 +347,7 @@ pub(crate) fn decode_each_on(
                     }
                     std::thread::sleep(pause_before(tries));
                     match Source::open_at(path, opener, frames) {
+                        Ok((_, i)) if !info.fits(&i) => return Err(ANOTHER_FILE.into()),
                         Ok((again, _)) => {
                             source = again;
                             break;
@@ -495,6 +501,9 @@ fn pause(shared: &Pair, time: Duration) -> bool {
     }
 }
 
+/// Why reading does not go on in a file that [`Info::fits`] does not take.
+const ANOTHER_FILE: &str = "another file is in its place now";
+
 /// The read errors of a playing file.
 #[derive(Default)]
 struct Faults {
@@ -561,9 +570,7 @@ impl Faults {
             }
             waits = waits.saturating_add(1);
             match Source::open_at(path, opener, at) {
-                Ok((_, i)) if i.rate != info.rate || i.channels != info.channels => {
-                    return Err("another file is in its place now".into());
-                }
+                Ok((_, i)) if !info.fits(&i) => return Err(ANOTHER_FILE.into()),
                 Ok((source, _)) => return Ok(Some(source)),
                 Err(Fail::File(e)) => {
                     damaged += 1;

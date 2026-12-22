@@ -672,3 +672,29 @@ fn decoding_once_does_not_take_a_part_for_the_whole() {
     assert_eq!(info.frames, Some(576_000));
     assert!(got.iter().zip(&samples).all(|(a, b)| *a == *b as f32));
 }
+
+/// A file that has another format when it is opened again after a read error is another file: its
+/// samples would pass for sound of the first one's rate and channels.
+#[test]
+fn decoding_once_does_not_go_on_in_another_file() {
+    let dir = temp_dir("once-other");
+    let (path, samples) = long_ramp(&dir);
+    for (rate, channels) in [(44_100, 1), (48_000, 2)] {
+        let other = dir.join("other.wav");
+        std::fs::write(&other, wav_bytes(rate, channels, WavFormat::Float32, &samples)).unwrap();
+        let disk = Arc::new(Flaky::default());
+        disk.broken.store(true, Ordering::Relaxed);
+        let (first, then) = (disk.opener(6 * 48_000 * 4), Arc::new(Flaky::default()).opener(0));
+        let opener = move |p: &Path| {
+            if disk.opens.load(Ordering::Relaxed) == 0 { first(p) } else { then(&other) }
+        };
+        let mut frames = 0;
+        let e = decode_each_on(&path, &opener, &mut |_, block| {
+            frames += block.len();
+            true
+        })
+        .unwrap_err();
+        assert!(e.contains("another file"), "{e}");
+        assert!(frames <= 6 * 48_000, "{frames}");
+    }
+}
