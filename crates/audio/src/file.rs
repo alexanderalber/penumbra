@@ -17,6 +17,12 @@
 //! file in pass `n`. A read reports every frame as data, outside the file (before 0, past the
 //! end without loop: silence by nature) or missing (not decoded yet: an underrun).
 //!
+//! **Read errors** (a USB stick with a loose contact, a network drive away for a moment) are not
+//! the end of the file: the thread opens the file again after a pause, for as long as it takes,
+//! goes on where it was, and [`Status::trouble`] says so meanwhile. What is decoded plays on. Only
+//! a place that cannot be read after [`MAX_READ_TRIES`] tries, though the file opens, counts as
+//! the end. A file that is cut short gives no read error; it ends where its data does.
+//!
 //! Hostile files end in an error or a shorter sound, never in a crash: rates outside
 //! [`MIN_RATE`]..[`MAX_RATE`] and more than [`MAX_CHANNELS`] channels are refused, a bad packet is
 //! skipped (after [`MAX_BAD_PACKETS`] in a row the rest counts as the end), the window is capped
@@ -29,17 +35,18 @@
 
 use std::collections::VecDeque;
 use std::fs::File;
+use std::io::{Read, Seek, SeekFrom};
 use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::path::Path;
 use std::sync::{Arc, Condvar, Mutex};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use penumbra_core::lock;
 use symphonia::core::audio::SampleBuffer;
 use symphonia::core::codecs::{CODEC_TYPE_NULL, Decoder, DecoderOptions};
 use symphonia::core::errors::Error as SymError;
 use symphonia::core::formats::{FormatOptions, FormatReader, SeekMode, SeekTo};
-use symphonia::core::io::MediaSourceStream;
+use symphonia::core::io::{MediaSource, MediaSourceStream};
 use symphonia::core::meta::{Limit, MetadataOptions};
 use symphonia::core::probe::Hint;
 use symphonia::core::units::TimeBase;
@@ -63,6 +70,13 @@ pub const MAX_RATE: u32 = 768_000;
 pub const MAX_CHANNELS: usize = 64;
 /// Bad packets in a row after which the rest of the file counts as its end.
 pub const MAX_BAD_PACKETS: u32 = 64;
+/// How often one place of a file is tried again after a read error before it counts as the end.
+pub const MAX_READ_TRIES: u32 = 8;
+/// [`MAX_READ_TRIES`] for a file decoded once ([`decode_each`]), at all its places together.
+const MAX_READ_TRIES_ONCE: u32 = 3;
+/// The pause before the first further try, doubled each time up to the longest.
+const RETRY_FIRST: Duration = Duration::from_millis(100);
+const RETRY_LONGEST: Duration = Duration::from_secs(5);
 /// Most bytes of a tag or embedded picture read along.
 pub const TAG_BYTES: usize = 1 << 20;
 /// Most samples one decoded packet may hold (all channels).
@@ -101,6 +115,8 @@ pub struct Status {
     pub info: Option<Info>,
     /// Why the file cannot be played; a sound that was read so far stays readable.
     pub error: Option<String>,
+    /// Why the file cannot be read at the moment (it is tried again), or not beyond some place.
+    pub trouble: Option<String>,
     /// Samples can be read: decoded whole, or streaming has begun.
     pub ready: bool,
     /// Seeks the thread made (a streamed file only).
@@ -169,12 +185,23 @@ impl SoundFile {
 
     /// [`Self::open`] with another limit for decoding whole (0 streams every file).
     pub fn open_with(path: &Path, memory_bytes: usize, ready: Option<Box<dyn Fn() + Send>>) -> Self {
+        Self::open_on(path, memory_bytes, ready, Box::new(open_file))
+    }
+
+    /// [`Self::open_with`] on a disk of the caller's.
+    pub(crate) fn open_on(
+        path: &Path,
+        memory_bytes: usize,
+        ready: Option<Box<dyn Fn() + Send>>,
+        opener: Box<Opener>,
+    ) -> Self {
         let shared: Arc<Pair> = Arc::new((Mutex::new(Shared::default()), Condvar::new()));
         let theirs = shared.clone();
         let path = path.to_path_buf();
         let spawned = std::thread::Builder::new().name("audio file".into()).spawn(move || {
-            let result =
-                catch_unwind(AssertUnwindSafe(|| run(&path, &theirs, memory_bytes, ready.as_deref())));
+            let result = catch_unwind(AssertUnwindSafe(|| {
+                run(&path, &*opener, &theirs, memory_bytes, ready.as_deref())
+            }));
             let error = match result {
                 Ok(Ok(())) => None,
                 Ok(Err(e)) => Some(e),
@@ -277,9 +304,20 @@ impl SoundFile {
 /// interleaved samples as it is decoded (non-numbers already 0), and returns `false` to stop.
 /// The returned info has the length decoded, `exact` when the end was reached. The checks of
 /// [`SoundFile`] apply, and a panic inside the decoder is an error.
+/// So is a read error that stays: a sound cut short must not pass for the whole.
 pub fn decode_each(path: &Path, sink: &mut dyn FnMut(&Info, &[f32]) -> bool) -> Result<Info, String> {
+    decode_each_on(path, &open_file, sink)
+}
+
+/// [`decode_each`] on a disk of the caller's.
+pub(crate) fn decode_each_on(
+    path: &Path,
+    opener: &Opener,
+    sink: &mut dyn FnMut(&Info, &[f32]) -> bool,
+) -> Result<Info, String> {
     let run = || -> Result<Info, String> {
-        let (mut source, mut info) = Source::open(path)?;
+        let (mut source, mut info) = Source::open(path, opener).map_err(Fail::text)?;
+        let mut tries = 0;
         let mut block = Vec::new();
         let mut frames = 0u64;
         let mut ended = false;
@@ -297,6 +335,20 @@ pub fn decode_each(path: &Path, sink: &mut dyn FnMut(&Info, &[f32]) -> bool) -> 
                     ended = true;
                     break;
                 }
+                Next::Fault(mut why) => loop {
+                    tries += 1;
+                    if tries > MAX_READ_TRIES_ONCE {
+                        return Err(format!("cannot read the file: {why}"));
+                    }
+                    std::thread::sleep(pause_before(tries));
+                    match Source::open_at(path, opener, frames) {
+                        Ok((again, _)) => {
+                            source = again;
+                            break;
+                        }
+                        Err(e) => why = e.text(),
+                    }
+                },
             }
         }
         info.frames = Some(frames);
@@ -348,8 +400,211 @@ fn read_window(s: &Shared, from: i64, looping: bool, channels: usize, out: &mut 
     }
 }
 
+/// Opens a file for reading; tests give one whose reads fail.
+pub(crate) type Opener = dyn Fn(&Path) -> std::io::Result<Box<dyn MediaSource>> + Send + Sync;
+
+fn open_file(path: &Path) -> std::io::Result<Box<dyn MediaSource>> {
+    Ok(Box::new(File::open(path)?))
+}
+
+/// The first read error of an open file.
+type FaultCell = Arc<Mutex<Option<String>>>;
+
+/// The file under the decoder. It notes a read error, since the container readers pass one on as
+/// the end of the file, as a bad packet or not at all.
+struct Disk {
+    file: Box<dyn MediaSource>,
+    fault: FaultCell,
+}
+
+impl Disk {
+    fn note<T>(&self, result: std::io::Result<T>) -> std::io::Result<T> {
+        if let Err(e) = &result
+            && e.kind() != std::io::ErrorKind::Interrupted
+        {
+            lock(&self.fault).get_or_insert_with(|| e.to_string());
+        }
+        result
+    }
+}
+
+impl Read for Disk {
+    fn read(&mut self, buf: &mut [u8]) -> std::io::Result<usize> {
+        let result = self.file.read(buf);
+        self.note(result)
+    }
+}
+
+impl Seek for Disk {
+    // Not noted: a damaged file may ask for a place before its start.
+    fn seek(&mut self, pos: SeekFrom) -> std::io::Result<u64> {
+        self.file.seek(pos)
+    }
+}
+
+impl MediaSource for Disk {
+    fn is_seekable(&self) -> bool {
+        self.file.is_seekable()
+    }
+
+    fn byte_len(&self) -> Option<u64> {
+        self.file.byte_len()
+    }
+}
+
+/// Why a file did not open.
+enum Fail {
+    /// The system does not open it: it, its folder or its disk is not there.
+    Gone(String),
+    /// Reading it failed.
+    Disk(String),
+    /// What it holds cannot be played.
+    File(String),
+}
+
+impl Fail {
+    fn text(self) -> String {
+        match self {
+            Fail::Gone(e) | Fail::File(e) => e,
+            Fail::Disk(e) => format!("cannot read the file: {e}"),
+        }
+    }
+}
+
+/// The pause before try `n` (from 1).
+fn pause_before(n: u32) -> Duration {
+    RETRY_FIRST.saturating_mul(1 << n.saturating_sub(1).min(10)).min(RETRY_LONGEST)
+}
+
+/// Waits `time`; false when the thread is told to stop.
+fn pause(shared: &Pair, time: Duration) -> bool {
+    let end = Instant::now() + time;
+    let mut s = lock(&shared.0);
+    loop {
+        if s.stop {
+            return false;
+        }
+        let left = end.saturating_duration_since(Instant::now());
+        if left.is_zero() {
+            return true;
+        }
+        s = match shared.1.wait_timeout(s, left) {
+            Ok((guard, _)) => guard,
+            Err(poisoned) => poisoned.into_inner().0,
+        };
+    }
+}
+
+/// The read errors of a playing file.
+#[derive(Default)]
+struct Faults {
+    /// The file frame of the last one, and how often in a row that place failed.
+    at: u64,
+    tries: u32,
+    /// The file frame that could not be read after [`MAX_READ_TRIES`]: the end from now on.
+    cut: Option<u64>,
+}
+
+impl Faults {
+    fn ends_at(&self, frame: u64) -> bool {
+        self.cut.is_some_and(|c| frame >= c)
+    }
+
+    /// Reading has got to file frame `frame`: past the place that failed, all is well again.
+    fn reached(&mut self, frame: u64, rate: u32, shared: &Pair) {
+        if self.tries == 0 || self.cut.is_some() {
+            return;
+        }
+        if frame > self.at.saturating_add(u64::from(rate)) {
+            self.tries = 0;
+        }
+        lock(&shared.0).status.trouble = None;
+    }
+
+    /// Reading failed (`why`) at file frame `place`: opens the file again, at file frame `at`,
+    /// after a pause and as often as it takes. `None` when the thread is told to stop.
+    #[expect(clippy::too_many_arguments, reason = "the thread's own values, used once each")]
+    fn reopen(
+        &mut self,
+        mut why: String,
+        place: u64,
+        at: u64,
+        path: &Path,
+        opener: &Opener,
+        info: &Info,
+        shared: &Pair,
+    ) -> Result<Option<Source>, String> {
+        let second = u64::from(info.rate);
+        if self.tries == 0 || place.abs_diff(self.at) > second {
+            (self.at, self.tries) = (place, 0);
+        }
+        self.tries += 1;
+        if self.tries == 1 {
+            log::warn!("sound file {}: reading failed: {why}; trying again", path.display());
+        }
+        if self.tries > MAX_READ_TRIES && self.cut.is_none() {
+            self.cut = Some(place);
+            let at = place as f64 / f64::from(info.rate.max(1));
+            log::warn!("sound file {}: not readable from {at:.1} s on: {why}", path.display());
+            lock(&shared.0).status.trouble =
+                Some(format!("not readable from {at:.1} s on, which counts as the end ({why})"));
+        }
+        let mut waits = self.tries;
+        let mut damaged = 0;
+        loop {
+            if self.cut.is_none() {
+                lock(&shared.0).status.trouble =
+                    Some(format!("reading the file failed: {why}; trying again"));
+            }
+            if !pause(shared, pause_before(waits)) {
+                return Ok(None);
+            }
+            waits = waits.saturating_add(1);
+            match Source::open_at(path, opener, at) {
+                Ok((_, i)) if i.rate != info.rate || i.channels != info.channels => {
+                    return Err("another file is in its place now".into());
+                }
+                Ok((source, _)) => return Ok(Some(source)),
+                Err(Fail::File(e)) => {
+                    damaged += 1;
+                    if damaged > MAX_READ_TRIES {
+                        return Err(e);
+                    }
+                    why = e;
+                }
+                Err(Fail::Gone(e) | Fail::Disk(e)) => why = e,
+            }
+        }
+    }
+}
+
+/// Opens the file for the first time. A read error is tried again a few times; `None` when the
+/// thread is told to stop meanwhile.
+fn open_first(path: &Path, opener: &Opener, shared: &Pair) -> Result<Option<(Source, Info)>, String> {
+    let mut tries = 0;
+    loop {
+        match Source::open(path, opener) {
+            Ok(opened) => {
+                lock(&shared.0).status.trouble = None;
+                return Ok(Some(opened));
+            }
+            Err(Fail::Disk(why)) if tries < MAX_READ_TRIES => {
+                tries += 1;
+                lock(&shared.0).status.trouble =
+                    Some(format!("reading the file failed: {why}; trying again"));
+                if !pause(shared, pause_before(tries)) {
+                    return Ok(None);
+                }
+            }
+            Err(e) => return Err(e.text()),
+        }
+    }
+}
+
 /// An open file and its decoder.
 struct Source {
+    /// Set by the first read error; nothing more is read then.
+    fault: FaultCell,
     format: Box<dyn FormatReader>,
     decoder: Box<dyn Decoder>,
     track: u32,
@@ -373,11 +628,41 @@ enum Next {
     /// Frames appended.
     Frames(usize),
     End,
+    /// Reading the file failed; it has to be opened again.
+    Fault(String),
 }
 
 impl Source {
-    fn open(path: &Path) -> Result<(Self, Info), String> {
-        let file = File::open(path).map_err(|e| format!("cannot open {}: {e}", path.display()))?;
+    fn open(path: &Path, opener: &Opener) -> Result<(Self, Info), Fail> {
+        let file = opener(path).map_err(|e| Fail::Gone(format!("cannot open {}: {e}", path.display())))?;
+        let fault = FaultCell::default();
+        let opened = Self::open_disk(path, Disk { file, fault: fault.clone() }, fault.clone());
+        opened.map_err(|e| match lock(&fault).take() {
+            Some(why) => Fail::Disk(why),
+            None => Fail::File(e),
+        })
+    }
+
+    /// Opens the file so that the next frames decoded start at file frame `frame`.
+    fn open_at(path: &Path, opener: &Opener, frame: u64) -> Result<(Self, Info), Fail> {
+        let (mut source, info) = Self::open(path, opener)?;
+        if source.seek(frame).is_err() {
+            // A file that cannot seek is read again from its start, dropping what lies before.
+            (source, _) = Self::open(path, opener)?;
+            source.carry.clear();
+            source.seek_to = Some(frame.saturating_add(source.lead));
+        }
+        match source.fault() {
+            Some(why) => Err(Fail::Disk(why)),
+            None => Ok((source, info)),
+        }
+    }
+
+    fn fault(&self) -> Option<String> {
+        lock(&self.fault).clone()
+    }
+
+    fn open_disk(path: &Path, disk: Disk, fault: FaultCell) -> Result<(Self, Info), String> {
         if mp4_magic(path) {
             mp4_sane(path)?;
         }
@@ -385,7 +670,7 @@ impl Source {
         flac_sane(path, tag_end)?;
         riff_sane(path)?;
         ogg_sane(path)?;
-        let mss = MediaSourceStream::new(Box::new(file), Default::default());
+        let mss = MediaSourceStream::new(Box::new(disk), Default::default());
         let mut hint = Hint::new();
         if let Some(ext) = path.extension().and_then(|e| e.to_str()) {
             hint.with_extension(ext);
@@ -420,6 +705,7 @@ impl Source {
             .make(&params, &DecoderOptions::default())
             .map_err(|e| format!("cannot decode the {codec} sound ({e})"))?;
         let mut source = Source {
+            fault,
             format,
             decoder,
             track: track_id,
@@ -483,7 +769,7 @@ impl Source {
                     return Ok(());
                 }
                 Next::Frames(_) => {}
-                Next::End => break,
+                Next::End | Next::Fault(_) => break,
             }
         }
         Err("the file holds no sound".into())
@@ -517,7 +803,14 @@ impl Source {
             out.append(&mut self.carry);
             return Ok(Next::Frames(n));
         }
-        self.packet(out, false)
+        if let Some(why) = self.fault() {
+            return Ok(Next::Fault(why));
+        }
+        // Whatever the reader made of a read error, it is one.
+        match self.packet(out, false)? {
+            Next::Frames(n) if n > 0 => Ok(Next::Frames(n)),
+            other => Ok(self.fault().map_or(other, Next::Fault)),
+        }
     }
 
     /// Decodes one packet into `out`. With `learning`, takes the rate and channels from it.
@@ -530,7 +823,9 @@ impl Source {
             Err(SymError::ResetRequired) => return Ok(Next::End),
             Err(SymError::DecodeError(_)) => return self.bad_packet(),
             Err(e) => {
-                log::warn!("sound file: reading stopped early: {e}");
+                if self.fault().is_none() {
+                    log::warn!("sound file: reading stopped early: {e}");
+                }
                 return Ok(Next::End);
             }
         };
@@ -618,7 +913,8 @@ impl Source {
         Ok(Next::Frames(0))
     }
 
-    /// Seeks to file frame `frame`: the next frames decoded start there (or at the end).
+    /// Seeks to file frame `frame`: the next frames decoded start there (or at the end). A read
+    /// error is no failed seek: [`Self::next`] tells it, and the file is opened again there.
     fn seek(&mut self, frame: u64) -> Result<(), String> {
         self.carry.clear();
         let frame = frame.saturating_add(self.lead);
@@ -629,6 +925,7 @@ impl Source {
                 self.seek_to = Some(frame);
                 Ok(())
             }
+            Err(_) if self.fault().is_some() => Ok(()),
             Err(e) => Err(format!("cannot seek in the file ({e})")),
         }
     }
@@ -637,17 +934,20 @@ impl Source {
 /// The decoding thread.
 fn run(
     path: &Path,
+    opener: &Opener,
     shared: &Arc<Pair>,
     memory_bytes: usize,
     ready: Option<&(dyn Fn() + Send)>,
 ) -> Result<(), String> {
-    let (mut source, mut info) = Source::open(path)?;
+    let Some((mut source, mut info)) = open_first(path, opener, shared)? else { return Ok(()) };
+    let mut faults = Faults::default();
     let bytes_per_frame = 4 * info.channels;
     let fits = info
         .frames
         .is_some_and(|f| usize::try_from(f).is_ok_and(|f| f.saturating_mul(bytes_per_frame) <= memory_bytes));
     if fits {
-        if let Some(all) = decode_whole(&mut source, shared, info.frames.unwrap_or(0), memory_bytes)? {
+        if let Some(all) = decode_whole(&mut source, &info, path, opener, shared, memory_bytes, &mut faults)?
+        {
             let frames = (all.len() / info.channels) as u64;
             info.frames = Some(frames);
             info.exact = true;
@@ -658,6 +958,9 @@ fn run(
             s.status.info = Some(info);
             s.status.ready = true;
             s.status.bad_packets = source.bad;
+            if faults.cut.is_none() {
+                s.status.trouble = None;
+            }
             drop(s);
             if let Some(f) = ready {
                 f();
@@ -665,22 +968,25 @@ fn run(
             return Ok(());
         }
         // Longer than the header said: streamed after all, from the start.
-        let (again, again_info) = Source::open(path)?;
-        source = again;
-        info = again_info;
+        let Some(again) = open_first(path, opener, shared)? else { return Ok(()) };
+        (source, info) = again;
         info.frames = None;
     }
     lock(&shared.0).status.info = Some(info.clone());
-    stream(&mut source, &info, path, shared, ready)
+    stream(&mut source, &info, path, opener, shared, ready, faults)
 }
 
 /// Decodes the whole file. `None` when it turns out longer than `memory_bytes`.
 fn decode_whole(
     source: &mut Source,
+    info: &Info,
+    path: &Path,
+    opener: &Opener,
     shared: &Arc<Pair>,
-    frames: u64,
     memory_bytes: usize,
+    faults: &mut Faults,
 ) -> Result<Option<Vec<f32>>, String> {
+    let frames = info.frames.unwrap_or(0);
     let budget = memory_bytes / 4 / source.channels.max(1) * source.channels.max(1);
     let mut all: Vec<f32> =
         Vec::with_capacity(usize::try_from(frames).unwrap_or(0).saturating_mul(source.channels).min(budget));
@@ -690,9 +996,22 @@ fn decode_whole(
             return Ok(Some(all));
         }
         packet.clear();
+        let decoded = (all.len() / info.channels.max(1)) as u64;
+        if faults.ends_at(decoded) {
+            break;
+        }
         match source.next(&mut packet)? {
             Next::Frames(_) => {}
             Next::End => break,
+            Next::Fault(why) => {
+                // From the start again, so the samples are the same as without the error.
+                let Some(again) = faults.reopen(why, decoded, 0, path, opener, info, shared)? else {
+                    return Ok(Some(all));
+                };
+                *source = again;
+                all.clear();
+                continue;
+            }
         }
         let need = all.len() + packet.len();
         if need > budget {
@@ -715,8 +1034,10 @@ fn stream(
     source: &mut Source,
     info: &Info,
     path: &Path,
+    opener: &Opener,
     shared: &Arc<Pair>,
     mut ready: Option<&(dyn Fn() + Send)>,
+    mut faults: Faults,
 ) -> Result<(), String> {
     let ch = info.channels;
     let rate = f64::from(info.rate);
@@ -800,7 +1121,7 @@ fn stream(
                 // A file that cannot seek is read again from its start, dropping what
                 // lies before the target.
                 log::warn!("sound file {}: {e}", path.display());
-                let (again, _) = Source::open(path)?;
+                let Some((again, _)) = open_first(path, opener, shared)? else { return Ok(()) };
                 *source = again;
                 source.carry.clear();
                 source.seek_to = Some(file_pos + source.lead);
@@ -839,9 +1160,21 @@ fn stream(
         }
 
         buf.clear();
-        match source.next(&mut buf)? {
+        let next = if faults.ends_at(file_pos) { Next::End } else { source.next(&mut buf)? };
+        match next {
+            Next::Fault(why) => {
+                let bad = source.bad;
+                match faults.reopen(why, file_pos, file_pos, path, opener, info, shared)? {
+                    Some(again) => *source = again,
+                    None => return Ok(()),
+                }
+                source.bad = bad;
+            }
             Next::Frames(n) => {
                 file_pos += n as u64;
+                if n > 0 {
+                    faults.reached(file_pos, info.rate, shared);
+                }
                 let mut s = lock(&shared.0);
                 s.window.samples.extend(buf.iter().copied());
                 // Over the cap (a reader stuck far behind): the oldest go.
@@ -855,11 +1188,12 @@ fn stream(
                 s.status.bad_packets = source.bad;
             }
             Next::End => {
+                let end = faults.cut.map_or(file_pos, |c| c.min(file_pos));
                 let mut s = lock(&shared.0);
-                if file_pos > 0 && s.length.is_none_or(|l| l != file_pos) {
-                    s.length = Some(file_pos);
+                if end > 0 && s.length.is_none_or(|l| l != end) {
+                    s.length = Some(end);
                     if let Some(i) = s.status.info.as_mut() {
-                        i.frames = Some(file_pos);
+                        i.frames = Some(end);
                         i.exact = true;
                     }
                 }
@@ -895,7 +1229,8 @@ fn decode_cue(source: &mut Source, at: i64, frames: i64, ch: usize) -> Result<Op
         }
         match source.next(&mut out)? {
             Next::Frames(_) => {}
-            Next::End => break,
+            // After a read error the caller goes on from what there is.
+            Next::End | Next::Fault(_) => break,
         }
     }
     Ok(Some(out))
