@@ -3809,6 +3809,7 @@ dependencies = [
 name = "penumbra"
 version = "0.12.0"
 dependencies = [
+ "anstream",
  "eframe",
  "egui",
  "env_logger",

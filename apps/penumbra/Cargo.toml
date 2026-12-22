@@ -20,6 +20,7 @@ penumbra-ui.workspace = true
 serde_json.workspace = true
 log.workspace = true
 env_logger.workspace = true
+anstream.workspace = true
 egui.workspace = true
 eframe = { workspace = true, features = ["wgpu", "wayland", "x11", "accesskit", "default_fonts"] }
 wgpu.workspace = true
