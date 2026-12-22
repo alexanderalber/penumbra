@@ -10,15 +10,19 @@
 //! 3. removes specks and fills holes ([`Mask::open`], [`Mask::close`]);
 //! 4. finds the connected regions ([`components`]) and keeps those of a sensible size;
 //! 5. matches them to the blobs of the frames before, so a blob keeps its id while it moves
-//!    and through a short gap ([`Settings::reach`], [`Settings::hold`]).
+//!    and through a short gap ([`Settings::reach`], [`Settings::hold`]);
+//! 6. gives each the turned rectangle that stands for it ([`Moments`]), its angle followed from
+//!    frame to frame.
 //!
 //! Coordinates are fractions of the picture, origin top left, as surface coordinates are.
 
 mod blobs;
 mod mask;
+mod shape;
 
 pub use blobs::{Blob, Detect, Settings, Tracker};
 pub use mask::{Mask, Region, components};
+pub use shape::{Moments, Rect};
 
 /// Straight (not premultiplied) linear RGB, rows top to bottom.
 #[derive(Clone, Debug, PartialEq)]

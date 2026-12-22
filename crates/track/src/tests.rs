@@ -249,3 +249,31 @@ fn hostile_frames_do_not_panic() {
     t.update(&room(), 0.016, &Settings { threshold: f32::NAN, reach: f32::INFINITY, ..s.clone() });
     assert!(Image::new(3, 3, vec![[0.0; 3]; 8]).is_none());
 }
+
+#[test]
+fn a_turning_note_keeps_its_sides_and_its_angle_runs_on() {
+    let mut t = Tracker::new();
+    let s = settings();
+    t.update(&room(), 0.016, &s);
+    // 40 x 15 pixels in a picture of 160 x 90, turned by 7 degrees per frame.
+    for step in 0..60 {
+        let turned = f64::from(step) * 7.0;
+        let (sin, cos) = turned.to_radians().sin_cos();
+        let mut img = room();
+        for y in 0..90u32 {
+            for x in 0..160u32 {
+                let (dx, dy) = (f64::from(x) - 79.6, 44.8 - f64::from(y));
+                if (cos * dx + sin * dy).abs() <= 20.0 && (cos * dy - sin * dx).abs() <= 7.5 {
+                    img.set(x as usize, y as usize, RED);
+                }
+            }
+        }
+        let blobs = t.update(&img, 0.016, &s);
+        assert_eq!(blobs.len(), 1);
+        let b = &blobs[0];
+        let off = (f64::from(b.angle) - turned + 180.0).rem_euclid(360.0) - 180.0;
+        assert!(off.abs() < 2.0, "{} is not {turned}", b.angle);
+        assert!((b.rect_width * 160.0 - 40.0).abs() < 1.5, "{} wide", b.rect_width * 160.0);
+        assert!((b.rect_height * 90.0 - 15.0).abs() < 1.5, "{} high", b.rect_height * 90.0);
+    }
+}

@@ -1476,7 +1476,7 @@ water      15
 <table>
 <thead><tr><th><code>show</code></th><th>what</th></tr></thead>
 <tbody>
-<tr><td><code>overlay</code></td><td>Detected blobs have a bounding box and centre marker in a colour assigned to their ID. The rest of the image is darker.</td></tr>
+<tr><td><code>overlay</code></td><td>Detected blobs have a bounding box and centre marker in a colour assigned to their ID. A dimmer outline shows the turned rectangle (see <a href="#tracking-angle-and-sides">Angle and sides</a>). The rest of the image is darker.</td></tr>
 <tr><td><code>mask</code></td><td>White pixels show the detected regions after <code>open</code> and <code>close</code>.</td></tr>
 <tr><td><code>difference</code></td><td>Brightness indicates how much each pixel differs from the background. Mid-grey corresponds to the threshold.</td></tr>
 <tr><td><code>background</code></td><td>The learned background.</td></tr>
@@ -1513,11 +1513,21 @@ water      15
 <tr><td><code>age</code></td><td>seconds since it appeared</td></tr>
 <tr><td><code>vx</code>, <code>vy</code></td><td>speed in picture widths and heights per second, smoothed</td></tr>
 <tr><td><code>r</code>, <code>g</code>, <code>b</code></td><td>its mean colour in the picture (linear)</td></tr>
+<tr><td><code>angle</code></td><td>how far it is turned, in degrees counter-clockwise</td></tr>
+<tr><td><code>rect_width</code>, <code>rect_height</code></td><td>the sides of its turned rectangle, as shares of the picture's width and height</td></tr>
 </tbody>
 </table>
-<p><strong><code>chans</code></strong> provides the current blob count (<code>count</code>) and a set of channels for each tracking slot. The first slot has <code>id1</code>, <code>x1</code>, <code>y1</code> and <code>area1</code>. For example, bind a shape's position to <code>x1</code> and <code>y1</code> to follow the person in the first slot even as other people enter and leave. A blob keeps its slot as long as it is tracked. New blobs take the lowest available slot. All channels in an empty slot read 0. The <code>slots</code> parameter under &quot;more&quot; defaults to 4.</p>
+<p><strong><code>chans</code></strong> provides the current blob count (<code>count</code>) and a set of channels for each tracking slot. The first slot has <code>id1</code>, <code>x1</code>, <code>y1</code>, <code>area1</code>, <code>angle1</code>, <code>rect_width1</code> and <code>rect_height1</code>. For example, bind a shape's position to <code>x1</code> and <code>y1</code> to follow the person in the first slot even as other people enter and leave. A blob keeps its slot as long as it is tracked. New blobs take the lowest available slot. All channels in an empty slot read 0. The <code>slots</code> parameter under &quot;more&quot; defaults to 4.</p>
+<h4 id="tracking-angle-and-sides">Angle and sides</h4>
+<p><code>left</code>, <code>top</code>, <code>width</code> and <code>height</code> describe an upright box around the blob. The turned rectangle fits a crooked blob better. It has the centre, the area, the proportions and the direction of the blob. <code>angle</code>, <code>rect_width</code> and <code>rect_height</code> describe it.</p>
+<p><strong>Angle.</strong> 0 is upright. Positive angles turn counter-clockwise on the picture, like <code>rotate</code> on <a class="ref" href="#tex.primitive"><code>tex.primitive</code></a> and <code>rz</code> in a table of bodies. A new blob starts between -45 and 45, so <code>rect_width</code> is the side closer to horizontal. From then on the angle follows the blob and keeps the names of its sides. A note turned by 100 degrees reads 100. The angle stays between -180 and 180 and jumps from 180 to -180 when a blob turns on past that point.</p>
+<p><strong>Oblong blobs.</strong> If one side is at least 1.3 times the other, the angle follows the long side.</p>
+<p><strong>Square blobs.</strong> The angle follows the sides. A square turned by a quarter looks the same, so a square note put back a quarter turn further keeps its old angle.</p>
+<p><strong>Round and irregular blobs</strong> without a long side have no direction. A new one gets the angle 0. A blob that loses its direction keeps the angle it had. A disc gets a square of the same area.</p>
+<p><strong>Units.</strong> <code>rect_width</code> is a share of the picture's width at any angle, and <code>rect_height</code> a share of its height. To draw the rectangle with <a class="ref" href="#tex.primitive"><code>tex.primitive</code></a>, bind <code>rotate</code> to <code>angle1</code> and <code>center</code> to <code>x1</code> and <code>y1</code>. <code>size</code> counts in picture heights: use <code>rect_height1</code> as it is, and <code>rect_width1</code> times the picture's width divided by its height.</p>
+<p>Small blobs give rough angles. Raise <code>size</code> until a blob is at least 15 analysis pixels wide.</p>
 <h3 id="tracking-blobs-that-push-things">Blobs that push things</h3>
-<p>The library component <a href="../library/README.md"><code>blob_bodies</code></a> turns each slot of <code>chans</code> into a rigid body. People under a camera can then shove a heap of boxes, and projected balls bounce off notes on a wall. Connect <code>chans</code> to the component and its <code>bodies</code> to a <a class="ref" href="#physics.rigid_bodies"><code>physics.rigid_bodies</code></a>. The <a href="nodes/physics.bodies.md">physics.bodies page</a> shows the steps and how to enter the size of the room.</p>
+<p>The library component <a href="../library/README.md"><code>blob_bodies</code></a> turns each slot of <code>chans</code> into a rigid body. People under a camera can then shove a heap of boxes, and projected balls bounce off notes on a wall. With <code>body_width</code> at 0 a crooked note is a crooked box. Connect <code>chans</code> to the component and its <code>bodies</code> to a <a class="ref" href="#physics.rigid_bodies"><code>physics.rigid_bodies</code></a>. The <a href="nodes/physics.bodies.md">physics.bodies page</a> shows the steps and how to enter the size of the room.</p>
 <h3 id="tracking-timing">Timing</h3>
 <p>The GPU scales down the image for analysis on the CPU. The node waits up to 4 ms for the GPU to return the image. If the transfer takes longer, the node updates as soon as the data arrives and skips any intervening frame.</p>
 <h3 id="tracking-not-there-yet">Not there yet</h3>
@@ -3352,8 +3362,8 @@ claude mcp add penumbra -- C:\penumbra\penumbra-cli.exe --port 9881 mcp
 <h4>Outputs</h4>
 <ul>
 <li><code>out</code> <span class="kind">tex</span>: What the tracker sees, at the analysed size (<code>show</code>)</li>
-<li><code>blobs</code> <span class="kind">table</span>: One row per blob: id, x, y, left, top, width, height, area, age, vx, vy, r, g, b</li>
-<li><code>chans</code> <span class="kind">chan</span>: count, and id, x, y, area per slot (x1, y1, ...); a blob keeps its slot</li>
+<li><code>blobs</code> <span class="kind">table</span>: One row per blob: id, x, y, left, top, width, height, area, age, vx, vy, r, g, b, angle, rect_width, rect_height. angle is in degrees, counter-clockwise, of the turned rectangle rect_width by rect_height that stands for the blob</li>
+<li><code>chans</code> <span class="kind">chan</span>: count, and id, x, y, area, angle, rect_width, rect_height per slot (x1, y1, ...); a blob keeps its slot</li>
 </ul>
 <h4>Params</h4>
 <table class="params">
@@ -3365,14 +3375,14 @@ claude mcp add penumbra -- C:\penumbra\penumbra-cli.exe --port 9881 mcp
 <tr><td><code>min_area</code></td><td>float</td><td><code>0.1</code></td><td>0 to 5 % (soft, held within 0 to 100 %)</td><td>Smaller blobs are ignored (of the picture's area)</td></tr>
 <tr><td><code>max_area</code></td><td>float</td><td><code>50</code></td><td>1 to 100 % (soft, held within 0 to 100 %)</td><td>Larger blobs are ignored (the whole room changing is not a blob)</td></tr>
 <tr><td><code>max_blobs</code></td><td>int</td><td><code>16</code></td><td>1 to 32 (soft, held within 1 to 256)</td><td>Most blobs reported; with more found, the largest are kept</td></tr>
-<tr><td><code>show</code></td><td>overlay | mask | difference | background</td><td><code>&quot;overlay&quot;</code></td><td></td><td>What <code>out</code> shows<ul><li><code>overlay</code>: the picture with the blobs marked</li><li><code>mask</code>: the pixels counted, white on black</li><li><code>difference</code>: the difference to the background (the threshold is mid grey)</li><li><code>background</code>: the learned background</li></ul></td></tr>
+<tr><td><code>show</code></td><td>overlay | mask | difference | background</td><td><code>&quot;overlay&quot;</code></td><td></td><td>What <code>out</code> shows<ul><li><code>overlay</code>: the picture with the blobs marked: each one's box, and dimmer its turned rectangle</li><li><code>mask</code>: the pixels counted, white on black</li><li><code>difference</code>: the difference to the background (the threshold is mid grey)</li><li><code>background</code>: the learned background</li></ul></td></tr>
 <tr class="section"><th colspan="5">more</th></tr>
 <tr><td><code>size</code></td><td>int</td><td><code>320</code></td><td>64 to 960 px (soft, held within 16 to 1920 px)</td><td>Width the input is analysed at; more finds smaller things and costs more</td></tr>
 <tr><td><code>open</code></td><td>int</td><td><code>1</code></td><td>0 to 6 px (soft, held within 0 to 16 px)</td><td>Removes specks and lines thinner than twice this (at the analysed size)</td></tr>
 <tr><td><code>close</code></td><td>int</td><td><code>2</code></td><td>0 to 6 px (soft, held within 0 to 16 px)</td><td>Fills holes and joins parts closer than twice this</td></tr>
 <tr><td><code>reach</code></td><td>float</td><td><code>0.15</code></td><td>0 to 0.5 (soft, held within 0 to 2)</td><td>How far a blob may jump between frames and keep its id, as a share of the width. Measured from where the blob's speed puts it</td></tr>
 <tr><td><code>hold</code></td><td>float</td><td><code>0.5</code></td><td>0 to 5 s (soft, held within 0 to 60 s)</td><td>A blob gone for less keeps its id when it comes back</td></tr>
-<tr><td><code>slots</code></td><td>int</td><td><code>4</code></td><td>0 to 8 (soft, held within 0 to 32)</td><td>Blobs in <code>chans</code>, each as id, x, y, area with the slot's number (id 0: empty)</td></tr>
+<tr><td><code>slots</code></td><td>int</td><td><code>4</code></td><td>0 to 8 (soft, held within 0 to 32)</td><td>Blobs in <code>chans</code>, each as id, x, y, area, angle, rect_width, rect_height with the slot's number (id 0: empty)</td></tr>
 </tbody>
 </table>
 <p class="mentions">Mentioned in: <a href="#tracking">Tracking</a>, <a href="#tracking-setting-up">Tracking › Setting up</a>, <a href="#simulations-sand">Simulations › sand</a>, <a href="#simulations-growth">Simulations › growth</a>, <a href="#simulations-waves">Simulations › waves</a>, <a href="#simulations-reaction-diffusion">Simulations › reaction-diffusion</a>, <a href="#simulations-physarum">Simulations › physarum</a>, <a href="#simulations-lenia">Simulations › lenia</a>, <a href="#control-recording-a-headless-run">Control › Recording a headless run</a></p>
@@ -4558,6 +4568,7 @@ claude mcp add penumbra -- C:\penumbra\penumbra-cli.exe --port 9881 mcp
 <tr><td><code>format</code></td><td>8 | 16f | 32f</td><td><code>&quot;16f&quot;</code></td><td></td><td>Number format of the output, TouchDesigner's Pixel Format. 16f suits most pictures. 8 takes half the memory and clips values to 0 to 1. 32f takes twice the memory<ul><li><code>8</code>: 8 bits per channel, sRGB-encoded so dark tones keep fine steps. Values below 0 and above 1 are clipped: brighter than white, negative values and data such as positions or displacement maps get lost</li><li><code>16f</code>: half floats, about 3 decimal digits, like every other picture</li><li><code>32f</code>: 32-bit floats, about 7 decimal digits. A GPU that cannot filter 32-bit floats gets 16f and a warning</li></ul></td></tr>
 </tbody>
 </table>
+<p class="mentions">Mentioned in: <a href="#tracking-angle-and-sides">Tracking › Angle and sides</a></p>
 </div></details>
 <details class="entry node" id="tex.quantize"><summary><code class="name">tex.quantize</code><span class="sum">Fewer colours and bigger pixels: posterised, banded or retro pixel looks</span></summary>
 <div class="body">
@@ -8215,7 +8226,9 @@ def cook(cx):
 </li>
 </ol>
 <p><strong>Place.</strong> The middle of the picture lies at <code>center_x</code>, <code>center_y</code>. The top of the picture points along +y. <code>height</code> is where the middle of each body is above z = 0. A negative <code>room_width</code> mirrors the picture, a negative <code>room_depth</code> turns it upside down.</p>
-<p><strong>Size.</strong> <code>body_width</code> is how wide and deep each body is. At 0 each body is as wide as its blob, worked out from the blob's area and rounded to a centimetre. <code>body_height</code> at 0 makes a body as tall as it is wide. A body stands on the floor if <code>height</code> is half of its height.</p>
+<p><strong>Size.</strong> <code>body_width</code> is how wide and deep each body is. At 0 each body is as large as its blob, rounded to a centimetre. <code>body_height</code> at 0 makes a body as tall as it is wide. A body stands on the floor if <code>height</code> is half of its height.</p>
+<p><strong>Notes and other flat things: <code>body_width</code> 0.</strong> A box takes the two sides and the angle of its blob (<a href="#tracking-angle-and-sides">Angle and sides</a>). An oblong, crooked note makes an oblong, crooked box. Set <code>body_height</code> too: at 0 the box is as tall as a square of its area is wide.</p>
+<p><strong>People on a floor: a set <code>body_width</code>, 0.5 for example.</strong> Every person has an upright square box of that width. A person's outline changes with every step, and so would its angle. For upright squares as large as each blob, set <code>body_width</code> to 0 and turn <code>turned</code> off. Spheres never turn.</p>
 <p><strong>Look.</strong> <code>shape</code> and <code>color</code> set how the bodies are drawn. With the alpha of <code>color</code> at 0 they are invisible and still push. For a model of your own, connect the output <code>table</code> to a <a class="ref" href="#physics.bodies"><code>physics.bodies</code></a> with <code>mode</code> <code>driven</code>, in place of <code>bodies</code>.</p>
 <p><strong>Blobs that come and go.</strong> Each slot of the tracker has its own row, so a blob keeps its body when another one leaves. A body that appears grows to its size within about half a second and pushes its neighbours aside gently. A slot without a blob has a body too: 1 mm wide, 6 m above <code>height</code>, where it touches nothing. Keep <code>jump</code> on the solver below 6, or bodies sweep down from there. A body that hangs by a joint from a blob's body goes up with it and comes back with it.</p>
 <p><strong>How many.</strong> The tracker's <code>slots</code> decides, 4 at first. Two blobs that touch count as one for the tracker, and their body stands between them.</p>
@@ -8226,7 +8239,9 @@ def cook(cx):
 </li>
 <li>The rows below work out <code>tz</code> from <code>id</code>: <code>height</code> for a slot with a blob, 6 m more for an empty one.
 </li>
-<li>The lower rows work out the width from <code>area</code> and <code>body_width</code>. A <a class="ref" href="#chan.filter"><code>chan.filter</code></a> makes it grow smoothly.
+<li>The rows in the middle work out the width from <code>area</code> and <code>body_width</code>. A <a class="ref" href="#chan.filter"><code>chan.filter</code></a> makes it grow smoothly.
+</li>
+<li>The lowest rows stretch that width to the blob's two sides and work out <code>rz</code> from <code>angle</code>.
 </li>
 <li><a class="ref" href="#chan.rename"><code>chan.rename</code></a> gives the channels their column names, such as <code>tx1</code> and <code>sx1</code>. <a class="ref" href="#table.from_chan"><code>table.from_chan</code></a> with <code>layout</code> <code>numbered</code> turns them into one row per slot. The table goes into a <a class="ref" href="#physics.bodies"><code>physics.bodies</code></a> with <code>mode</code> <code>driven</code>.
 </li>

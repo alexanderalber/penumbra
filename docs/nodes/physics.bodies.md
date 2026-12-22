@@ -108,9 +108,18 @@ The library component [`blob_bodies`](../../library/README.md#blob_bodies) gives
 along +y. `height` is where the middle of each body is above z = 0. A negative `room_width`
 mirrors the picture, a negative `room_depth` turns it upside down.
 
-**Size.** `body_width` is how wide and deep each body is. At 0 each body is as wide as its blob,
-worked out from the blob's area and rounded to a centimetre. `body_height` at 0 makes a body as
-tall as it is wide. A body stands on the floor if `height` is half of its height.
+**Size.** `body_width` is how wide and deep each body is. At 0 each body is as large as its blob,
+rounded to a centimetre. `body_height` at 0 makes a body as tall as it is wide. A body stands on
+the floor if `height` is half of its height.
+
+**Notes and other flat things: `body_width` 0.** A box takes the two sides and the angle of its
+blob ([Angle and sides](../tracking.md#angle-and-sides)). An oblong, crooked note makes an oblong,
+crooked box. Set `body_height` too: at 0 the box is as tall as a square of its area is wide.
+
+**People on a floor: a set `body_width`, 0.5 for example.** Every person has an upright square
+box of that width. A person's outline changes with every step, and so would its angle. For
+upright squares as large as each blob, set `body_width` to 0 and turn `turned` off. Spheres
+never turn.
 
 **Look.** `shape` and `color` set how the bodies are drawn. With the alpha of `color` at 0 they are
 invisible and still push. For a model of your own, connect the output `table` to a `physics.bodies`
@@ -132,8 +141,9 @@ gives way, and a squeezed body can shoot off.
 
 - The upper rows take `x` and `y` of every slot from 0..1 to metres.
 - The rows below work out `tz` from `id`: `height` for a slot with a blob, 6 m more for an empty one.
-- The lower rows work out the width from `area` and `body_width`. A `chan.filter` makes it grow
-  smoothly.
+- The rows in the middle work out the width from `area` and `body_width`. A `chan.filter` makes it
+  grow smoothly.
+- The lowest rows stretch that width to the blob's two sides and work out `rz` from `angle`.
 - `chan.rename` gives the channels their column names, such as `tx1` and `sx1`. `table.from_chan`
   with `layout` `numbered` turns them into one row per slot. The table goes into a `physics.bodies`
   with `mode` `driven`.
