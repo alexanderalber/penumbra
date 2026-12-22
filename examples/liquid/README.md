@@ -17,8 +17,9 @@ out what the taps pour in.
   looks as it does after 20 seconds.
 - `/wind` goes into `force`. It is a `tex.channel_mix` of `/turbulence`, a morphing
   `tex.noise`, with green set to 0, so the wind blows sideways only. `/gust`, a slow
-  `chan.lfo`, is bound to the red `bias` of `/wind`: every 12.5 seconds the wind blows to the
-  right and then to the left.
+  `chan.lfo`, makes the wind blow to the right and then to the left every 12.5 seconds.
+  `/gust_scale` multiplies it by 0.002, since `force` takes small numbers, and is bound to the
+  red `bias` of `/wind`.
 - `/paddle` goes into `splats`. It is a `table.from_chan` of three channels: `x` from `/sweep`,
   `vx` from `/sweep_speed` (the speed of `/sweep`, in widths per second) and `y` from `/depth`.
   `splat_motion` on `/liquid` is `set`, so the water within the paddle's radius moves with it.
@@ -29,7 +30,8 @@ out what the taps pour in.
 
 Try on `/liquid`: `force` (0 stops the wind, more blows harder), `splat_motion` `push` (the
 paddle only nudges the water), `viscosity` (0.001 pours like honey), `reset` (empties the
-picture). Try `material` `snow` on `/sand_tap`, and `amplitude` on `/gust`. A
+picture). Try `material` `snow` on `/sand_tap`, and `amplitude` on `/gust` (0 to 2, how
+hard the wind blows). A
 `tex.optical_flow` of a camera goes into `force` as it is, and a `tex.blob_track` table into
 `splats`, as in the [fluid](../fluid/README.md) example.
 
