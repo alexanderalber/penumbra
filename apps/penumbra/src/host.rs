@@ -32,15 +32,15 @@ use std::time::{Duration, Instant};
 
 use penumbra_core::lock;
 use penumbra_engine::Engine;
-use penumbra_output::Outputs;
+use penumbra_output::{EditorMove, Outputs};
 use winit::application::ApplicationHandler;
 use winit::event::{DeviceEvent, DeviceId, MouseScrollDelta, StartCause, WindowEvent};
 use winit::event_loop::{ActiveEventLoop, ControlFlow, DeviceEvents};
 use winit::window::WindowId;
 
 /// Filled by the app creator once eframe has its device: the instance that created it, which
-/// the output windows need for their surfaces.
-pub type InstanceSlot = Arc<Mutex<Option<wgpu::Instance>>>;
+/// the output windows need for their surfaces, and the context to move the editor window with.
+pub type InstanceSlot = Arc<Mutex<Option<(wgpu::Instance, egui::Context)>>>;
 
 /// The exit code after a lost GPU device or a failed editor window.
 pub const EXIT_CRASHED: i32 = 3;
@@ -182,6 +182,27 @@ enum Next {
     Stopped,
 }
 
+/// Moves the editor window out of the way of an output. The commands also wake the editor.
+fn move_editor(ctx: &egui::Context, to: EditorMove) {
+    let send = |command| ctx.send_viewport_cmd_to(egui::ViewportId::ROOT, command);
+    match to {
+        EditorMove::Minimise => send(egui::ViewportCommand::Minimized(true)),
+        EditorMove::To { position: [x, y], restore } => {
+            if restore {
+                send(egui::ViewportCommand::Minimized(false));
+            }
+            let (maximised, ppp) = ctx.input_for(egui::ViewportId::ROOT, |i| {
+                (i.viewport().maximized == Some(true), i.pixels_per_point().max(0.1))
+            });
+            // Moving a maximised window makes it a normal one, on Windows.
+            send(egui::ViewportCommand::OuterPosition(egui::pos2(x as f32 / ppp, y as f32 / ppp)));
+            if maximised {
+                send(egui::ViewportCommand::Maximized(true));
+            }
+        }
+    }
+}
+
 pub struct Host<'a> {
     pub eframe: eframe::EframeWinitApplication<'a>,
     pub outputs: Outputs,
@@ -251,7 +272,7 @@ impl<'a> Host<'a> {
             return;
         }
         let instance = lock(&self.instance).clone();
-        if let (Some(instance), Some(gpu)) = (instance, self.engine.gpu()) {
+        if let (Some((instance, _)), Some(gpu)) = (instance, self.engine.gpu()) {
             self.outputs.attach_gpu(instance, gpu.clone());
             self.attached = true;
         }
@@ -490,6 +511,12 @@ impl ApplicationHandler<eframe::UserEvent> for Host<'_> {
             self.guard_outputs(|o| o.tick(event_loop));
             if self.crashed {
                 return;
+            }
+            if let Some(to) = self.outputs.take_editor_move() {
+                let ctx = lock(&self.instance).as_ref().map(|(_, ctx)| ctx.clone());
+                if let Some(ctx) = ctx {
+                    move_editor(&ctx, to);
+                }
             }
         }
         // Wake for the next tick even while the editor is idle or minimised.

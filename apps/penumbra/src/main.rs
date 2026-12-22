@@ -332,7 +332,7 @@ fn run_window(
         options,
         Box::new(move |cc| {
             if let Some(rs) = &cc.wgpu_render_state {
-                *lock(&slot) = Some(rs.instance.clone());
+                *lock(&slot) = Some((rs.instance.clone(), cc.egui_ctx.clone()));
             }
             let window = penumbra_ui::window_place::default_file()
                 .map_err(|e| log::warn!("the editor window's place is not kept: {e}"))

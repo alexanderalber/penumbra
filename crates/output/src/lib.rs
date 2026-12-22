@@ -5,9 +5,11 @@
 //! The app owns the event loop and hands this crate the events of its windows; see
 //! [`Outputs`]. Nothing here is used by headless runs.
 
+mod aside;
 pub mod manager;
 pub mod place;
 mod surface;
 pub mod window;
 
+pub use aside::EditorMove;
 pub use manager::Outputs;

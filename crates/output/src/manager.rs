@@ -17,6 +17,9 @@
 //! on another wall. Its node gets the error, and every change of what a projector is shown on
 //! (or why not) is logged once. A display that drops out for a moment (a glitch in the
 //! enumeration) keeps its window for [`GRACE_TICKS`] while the window is still on it.
+//!
+//! No projector opens on the display that shows the editor. In show mode it is the other way
+//! round: the output stays and the editor moves ([`crate::aside`]).
 
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::sync::Arc;
@@ -34,8 +37,9 @@ use winit::event::{ElementState, KeyEvent, MouseButton, WindowEvent};
 use winit::event_loop::ActiveEventLoop;
 use winit::keyboard::{Key as LogicalKey, ModifiersState, PhysicalKey};
 use winit::monitor::MonitorHandle;
-use winit::window::{Fullscreen, WindowId};
+use winit::window::{Fullscreen, WindowId, WindowLevel};
 
+use crate::aside::{Aside, EditorMove};
 use crate::place::{Action, Keeper, Place};
 use crate::window::OutputWindow;
 
@@ -150,6 +154,9 @@ pub struct Outputs {
     modifiers: ModifiersState,
     /// The open desktop windows (`window` on), by key.
     desks: HashMap<String, Desk>,
+    aside: Aside,
+    /// Where the editor window is to go, until the app takes it.
+    editor_move: Option<EditorMove>,
 }
 
 impl Outputs {
@@ -167,6 +174,8 @@ impl Outputs {
             awake: KeepAwake::new(),
             modifiers: ModifiersState::empty(),
             desks: HashMap::new(),
+            aside: Aside::default(),
+            editor_move: None,
         }
     }
 
@@ -243,6 +252,12 @@ impl Outputs {
         true
     }
 
+    /// Where the editor window has to go, off a display with an output, if anywhere. The app owns
+    /// that window, so it asks after every [`Outputs::tick`].
+    pub fn take_editor_move(&mut self) -> Option<EditorMove> {
+        self.editor_move.take()
+    }
+
     /// When the event loop should wake next for [`Outputs::tick`].
     pub fn next_tick(&self) -> Instant {
         self.last_tick.map_or_else(Instant::now, |t| t + TICK)
@@ -264,6 +279,8 @@ impl Outputs {
             self.failed.clear();
             self.last_displays = ids;
         }
+        let show = self.engine.show_on();
+        let displays_changed = self.aside.look(&infos, show, now);
 
         // Which display each projector goes to.
         let frame = self.engine.output();
@@ -305,7 +322,9 @@ impl Outputs {
                 None => {}
             }
             match resolved.display() {
-                Some(d) if infos.iter().any(|i| i.id == d.id && i.editor) => {
+                Some(d)
+                    if infos.iter().any(|i| i.id == d.id && i.editor) && self.aside.refuses(&d.id, show) =>
+                {
                     state.error = Some(format!(
                         "`{}` shows the editor; move the editor to another display, or give this projector another display",
                         d.id
@@ -419,6 +438,19 @@ impl Outputs {
             w.set_nodes(wanted.get(&w.display).cloned().unwrap_or_default());
         }
         self.keep_places(&desks, &rects, now);
+        let covered: BTreeSet<String> = wanted.keys().filter(|d| !is_window(d)).cloned().collect();
+        let ask = self.aside.tick(&infos, &covered, editor, show, now);
+        if let Some(ask) = ask {
+            log::warn!("the editor window is on the display of an output in show mode: {ask:?}");
+            self.editor_move = Some(ask);
+        }
+        // Whatever the system moved onto the outputs' displays goes behind them, also if the
+        // editor does not answer.
+        if show && (displays_changed || ask.is_some()) {
+            for w in self.windows.iter().filter(|w| !is_window(&w.display)) {
+                raise(&w.window);
+            }
+        }
         for state in states.values_mut() {
             // While a window is open again for the display, its last failure is not shown.
             let failure = state
@@ -659,6 +691,17 @@ impl Outputs {
             s.keeps_display_awake = false;
             s.managed = false;
         });
+    }
+}
+
+/// Puts an output in front of the other windows, the taskbar included. It takes the focus with
+/// it, so only when the displays changed or the editor is in the way. Only on Windows, where a
+/// window made topmost for a moment stays in front; elsewhere the window manager keeps
+/// fullscreen windows in front.
+fn raise(window: &winit::window::Window) {
+    if cfg!(windows) {
+        window.set_window_level(WindowLevel::AlwaysOnTop);
+        window.set_window_level(WindowLevel::Normal);
     }
 }
 
