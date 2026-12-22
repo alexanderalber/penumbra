@@ -2291,9 +2291,13 @@ mod tests {
         format!("tx,ty,tz,rx,ry,sx,sy,sz\n{}", (0..24).map(row).collect::<Vec<_>>().join("\n"))
     }
 
-    /// A heap on `/b0`, settled, and a chain of five links on `/b1` that swings.
+    /// A heap on `/b0`, settled, and a chain of five links on `/b1` that swings from 30 degrees
+    /// aside. It never folds, so no link touches another.
     fn heap_and_chain() -> Rig {
-        let links: Vec<String> = (0..5).map(|k| format!("{},9,-90,0.1,0.1,1", 5.5 + k as f64)).collect();
+        let (aside, down) = 30.0f64.to_radians().sin_cos();
+        let place = |k: usize| (5.0 + aside * (k as f64 + 0.5), 9.0 - down * (k as f64 + 0.5));
+        let row = |(x, z): (f64, f64)| format!("{x},{z},-30,0.1,0.1,1");
+        let links: Vec<String> = (0..5).map(|k| row(place(k))).collect();
         let chain = format!("tx,tz,ry,sx,sy,sz\n{}", links.join("\n"));
         let mut rig = Rig::new(&[&heap(), &chain]);
         rig.apply(&joints("/j", 0, "connect,group_b,px,pz,bz,lz\nchain,1,5,9,0.5,-0.5"));
@@ -2311,13 +2315,20 @@ mod tests {
         for group in ["0", "1"] {
             assert!(moved(&last, &first, group) < 1e-5, "group {group}: {}", moved(&last, &first, group));
         }
-        // The heap does not stir, and the chain goes the way it would have gone.
+        // The heap does not stir. The chain goes on exactly as it would have: no link touched
+        // another, so its places and speeds are all the solver knows of it, and a hundredth of a
+        // millimetre is far above rounding. A speed, a spin or the hook lost in the snapshot,
+        // or a frame of time too many, shows within the first frames. (Links that have struck
+        // each other are solved in another order after a restart and part slowly: the solver's
+        // own tests cover that.)
+        let mut way = 0.0f64;
         for frame in 1..=60 {
             let ((a, _), (b, _)) = (old.run(1), new.run(1));
             assert!(moved(&last, &b, "0") < 1e-5, "frame {frame}: {}", moved(&last, &b, "0"));
-            assert!(moved(&a, &b, "1") < 0.01, "frame {frame}: {}", moved(&a, &b, "1"));
-            assert!(frame < 30 || moved(&last, &b, "1") > 0.05, "the chain swings");
+            assert!(moved(&a, &b, "1") < 1e-5, "frame {frame}: {}", moved(&a, &b, "1"));
+            way = way.max(moved(&last, &b, "1"));
         }
+        assert!(way > 0.2, "the chain swings: {way} m");
         // The next restart finds them as well.
         let (last, _) = new.run(1);
         let (first, _) = new.reopened(&[]).run(1);

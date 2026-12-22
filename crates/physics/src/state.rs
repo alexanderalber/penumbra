@@ -1,7 +1,11 @@
 //! What carries bodies over into another world, such as the one after a restart of the program:
 //! where each body is and how it moves ([`World::states`]), and where the points stand that
 //! joints hang from ([`World::hooks`]). Contacts and joints are not part of it. The solver works
-//! them out anew from where the bodies are.
+//! them out anew from where the bodies are. One thing is lost with them that nobody can name from
+//! outside: the order in which the solver takes the joints. A contact between tied bodies changes
+//! that order for good, and each order leaves other remainders in the joints' gaps. So a chain
+//! whose links have struck each other swings on a little differently from the first step, by less
+//! than those gaps.
 
 use std::collections::{HashMap, VecDeque};
 
@@ -548,13 +552,51 @@ mod tests {
             let mut new = chain(0.0, driven, Some(&old));
             new.follow(&[(1, &old.states(1))], &old.hooks());
             assert_eq!(new.placements(0), old.placements(0));
+            // The links have not struck each other yet, so where they are and how they move is
+            // all there is to know: both take the same steps. A speed, a turn or a hold that
+            // came over even slightly wrong shows here.
             for frame in 1..=60 {
                 old.step(DT, 1);
                 new.step(DT, 1);
                 let apart = farthest(&old, &new, 0);
-                // A chain is chaotic: the two part in the end, slowly.
-                assert!(apart < 0.005 * f64::from(frame), "frame {frame}: {apart}");
+                assert!(apart < 1e-5, "frame {frame}: {apart}");
                 assert!(widest(&new) < 0.02, "frame {frame}: {}", widest(&new));
+            }
+        }
+    }
+
+    /// How much the links of a chain hold per kilogram of one of them, in joules, the spin left
+    /// out.
+    fn energy(world: &World) -> f64 {
+        let speeds = world.motions(0).into_iter().map(|m| f64::from(vector(m.velocity).length_squared()));
+        let links = world.placements(0).into_iter().zip(speeds);
+        links.map(|(p, squared)| 9.81 * p.translate[2] + 0.5 * squared).sum()
+    }
+
+    #[test]
+    fn a_chain_whose_links_struck_each_other_swings_on() {
+        let mut old = chain(0.0, false, None);
+        for _ in 0..30 {
+            run(&mut old, 40);
+            let mut new = chain(0.0, false, Some(&old));
+            new.follow(&[], &old.hooks());
+            assert_eq!(new.states(0), old.states(0), "places, turns and speeds to the last bit");
+            let before = energy(&old);
+            old.step(DT, 1);
+            new.step(DT, 1);
+            // The two may take the joints in another order now. Either puts a link where its
+            // joints want it but for the gap it leaves in each, so the two are apart by the gaps
+            // of both at most, added up along the chain: some millimetres, and a tenth of that
+            // as a rule. A link that hung elsewhere or flew off shows as more.
+            let gaps = f64::from(widest(&old) + widest(&new)) * new.len() as f64;
+            let apart = farthest(&old, &new, 0);
+            assert!(apart <= gaps, "{apart} m apart with gaps of {gaps} m");
+            // Later the two are different swings, and what holds for every swing is left to
+            // ask: the chain stays in one piece and nothing drives it.
+            for frame in 1..=60 {
+                new.step(DT, 1);
+                assert!(widest(&new) < 0.02, "frame {frame}: {}", widest(&new));
+                assert!(energy(&new) < before * 1.01, "frame {frame}: {before} grew to {}", energy(&new));
             }
         }
     }
