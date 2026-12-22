@@ -54,7 +54,8 @@ Every command of the running app, as `penumbra-cli ctl <command>` or a control-c
 
 | command | |
 |---|---|
-| `blob_track.learn` | A tex.blob_track takes a frame as the background (the empty scene): {path, delay?} (seconds before it does, default 0) |
+| `blob_track.capture` | A tex.blob_track in `mode` capture looks at the surface now: its channel `light` turns 1, it waits for the light to reach the camera (`wait`), takes one picture and holds its blobs until the next capture; {path, wait?} (true: return when done, with the number of blobs; default false) |
+| `blob_track.learn` | A tex.blob_track takes a frame as the background (the empty scene): {path, delay?} (seconds before it does, default 0). With `mode` capture it asks for the even light first, as a capture does |
 
 ## calib
 

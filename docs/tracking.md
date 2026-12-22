@@ -155,6 +155,58 @@ camera sees them.
 
 Repeat step 3 when the camera, a projector or a mapper moves.
 
+## Looking under an even light: `mode` `capture`
+
+On a surface you project on, a tracker that looks all the time takes your own picture for blobs.
+With `mode` set to `capture` it looks only when asked. Your content shows an even light for a
+moment, the tracker takes one camera picture, and the content comes back. The blobs, the channels
+and the mask stand still until the next capture. Use it for things that stay where they are, such
+as notes on a wall or crates. A hand that moves needs a capture for every new position.
+
+1. Bring the camera's picture into the coordinates of your content, as described above.
+2. Add a `tex.constant` in a light grey and a `tex.switch`. Connect your content to `in0`, the
+   grey to `in1` and the switch to the mappers or projectors.
+3. Set `mode` on the tracker to `capture`. Bind `index` of the switch to the tracker's channel
+   `light`:
+
+       penumbra-cli ctl node.bind '{"param": "/switch.index", "from": "/tracker", "channel": "light"}'
+
+   `light` is 1 while a capture needs the even light, else 0.
+4. Set `wait` to more than the time the light takes to come back through the camera. `scan.capture`
+   reports that time as `latency_ms`. Add 0.1 seconds to the larger value. The default of 0.25
+   suits a camera that takes up to 0.15 seconds.
+5. Clear the surface and press **learn background**. The tracker asks for the even light for this
+   too. It has to be the light of the later captures: learn again after you change the grey, the
+   room's light or the camera.
+6. Put things on the surface and press **capture**.
+
+**What starts a capture.** The **capture** button in the parameter panel, the command
+`blob_track.capture {path, wait?}`, a channel bound to `trigger` that rises past 0.5, or the clock:
+`every` sets the seconds from one capture to the next. A capture that is still going on ignores
+the button, `trigger` and `every`.
+
+**How long the light is on.** For `wait` and two more camera pictures, about 0.3 seconds in all.
+The tracker ignores every picture that arrives during `wait`. It also skips the first one after
+it, which may have been exposed too early.
+
+**If the content is taken for blobs,** `wait` is too short. If blobs appear at bright or dark
+spots of the wall, learn the background again. If the camera stands still, the tracker keeps the
+old blobs and shows a warning.
+
+**Tuning.** A change to `threshold`, `min_area` or another param looks at the captured picture
+again. `size` counts from the next capture.
+
+**Ids.** A blob keeps its ID from one capture to the next if it moved less than `reach`. For it to
+survive a capture that misses it, set `hold` to more seconds than lie between two captures.
+Blobs have no speed in this mode.
+
+**`adapt`** follows the room's light from capture to capture, and things on the surface never
+become background. A fixed exposure and white balance on the camera matter more here than in
+`live`. Automatic ones react to the even light.
+
+**The first capture becomes the background** if none was learned, and finds nothing. This also
+happens after a change of `mode` and after a restart of penumbra.
+
 ## Blobs that push things
 
 The library component [`blob_bodies`](../library/README.md#blob_bodies) turns each slot of `chans`
@@ -171,5 +223,5 @@ the data arrives and skips any intervening frame.
 
 ## Not there yet
 
-The tracker can't yet classify spots by colour or mask out the projector's own light. After a
-restart, you need to capture the background again.
+The tracker can't yet classify spots by colour. It can't follow things that move under projected
+content: it finds them only at each capture. After a restart, you need to learn the background again.

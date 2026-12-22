@@ -514,6 +514,15 @@ impl PenumbraApp {
                         None => Err(penumbra_core::Error::new("the node is gone")),
                     }
                 }
+                Action::CaptureBlobs(node) => {
+                    let net = self.engine.session().doc().snapshot();
+                    match net.path_of(node) {
+                        Some(path) => penumbra_engine::blob_track::capture(&self.engine, &path)
+                            .map(|_| ())
+                            .map_err(|e| penumbra_core::Error::new(e.0)),
+                        None => Err(penumbra_core::Error::new("the node is gone")),
+                    }
+                }
                 Action::LearnBackground { node, delay } => {
                     let net = self.engine.session().doc().snapshot();
                     match net.path_of(node) {

@@ -113,6 +113,8 @@ pub struct CookContext<'a> {
     first_cook: bool,
     params_changed: bool,
     inputs_changed: bool,
+    /// Per input: whether it has another result, or another source, than at the last cook.
+    changed: &'a [bool],
     /// Per output: whether it is to be made ([`CookContext::output_wanted`]).
     wanted: &'a [bool],
     wanted_changed: bool,
@@ -211,6 +213,12 @@ impl<'a> CookContext<'a> {
 
     pub fn inputs_changed(&self) -> bool {
         self.inputs_changed
+    }
+
+    /// Whether input `index` has another result, or another source, than at the last cook. For a
+    /// node that must tell a new picture on one input from a change on another.
+    pub fn input_changed(&self, index: usize) -> bool {
+        self.changed.get(index).copied().unwrap_or(false)
     }
 
     /// Show seconds since the node was last in use before this pass, when this pass uses it:
@@ -2085,6 +2093,8 @@ impl Cooker {
             }
         }
 
+        let changed: Vec<bool> =
+            signature.iter().enumerate().map(|(i, s)| rt.fresh || rt.seen_inputs.get(i) != Some(s)).collect();
         let first_cook = rt.op.is_none();
         let op = rt.op.get_or_insert_with(|| ty.create());
         let restore_warning = rt.restored.take().and_then(|items| {
@@ -2118,6 +2128,7 @@ impl Cooker {
             first_cook,
             params_changed,
             inputs_changed,
+            changed: &changed,
             wanted: &wanted,
             wanted_changed,
             since_last_use,

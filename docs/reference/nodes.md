@@ -50,10 +50,14 @@ Outputs:
 
 - `out` (tex): What the tracker sees, at the analysed size (`show`)
 - `blobs` (table): One row per blob: id, x, y, left, top, width, height, area, age, vx, vy, r, g, b, angle, rect_width, rect_height. angle is in degrees, counter-clockwise, of the turned rectangle rect_width by rect_height that stands for the blob
-- `chans` (chan): count, and id, x, y, area, angle, rect_width, rect_height per slot (x1, y1, ...); a blob keeps its slot
+- `chans` (chan): count, and id, x, y, area, angle, rect_width, rect_height per slot (x1, y1, ...); a blob keeps its slot. light: 1 while a capture needs the even light, else 0
 
 | param | type | default | range | meaning |
 |---|---|---|---|---|
+| `mode` | live \| capture | `"live"` |  | When the tracker looks at the picture; live: at every new picture; capture: at one picture per capture, under an even light, and the blobs stand still until the next: for things on a surface you project on. The channel `light` is 1 while your content has to show that light |
+| `trigger` | float | `0` | 0 to 1 (soft) | Each time it rises past 0.5 a capture starts: bind a button, a key or a channel. blob_track.capture does the same. Does something only with mode capture. |
+| `every` | float | `0` (off) | 0 to 60 s (soft, held within 0 to 86400 s) | A capture starts by itself this long after the start of the last one; 0: off. Does something only with mode capture. |
+| `wait` | float | `0.25` | 0 to 1 s (soft, held within 0 to 10 s) | From `light` turning 1 until a camera picture may be used. It must be longer than the light takes to come back through the camera: scan.capture reports that time as latency_ms. Too short, and the projected content is taken for blobs. Does something only with mode capture. |
 | `detect` | background \| bright | `"background"` |  | What counts as part of a blob; background: what differs from the empty scene (the `background` input where connected, else learned: `blob_track.learn`); bright: whatever is brighter than `threshold` |
 | `threshold` | float | `0.1` | 0 to 0.5 (soft, held within 0 to 1) | Difference to the background (in any channel), or brightness, from which a pixel counts |
 | `adapt` | float | `30` | 0 to 300 s (soft, held within 0 to 3600 s) | How soon a lasting change (light, a moved chair) becomes background; someone standing still fades ten times slower; 0: never |

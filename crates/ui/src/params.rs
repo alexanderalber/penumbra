@@ -302,6 +302,16 @@ impl ParamPanel {
                 if r.clicked() {
                     actions.push(Action::LearnBackground { node: input.node, delay: 5.0 });
                 }
+                let mode = input.types.desc(&node.kind).and_then(|d| node.param(d, "mode"));
+                if mode.and_then(Value::as_str) == Some("capture") {
+                    let r = ui.button("capture").on_hover_text(
+                        "Shows the even light, looks at one picture and holds the blobs (blob_track.capture)",
+                    );
+                    auto.add("param.capture", r.rect, "capture");
+                    if r.clicked() {
+                        actions.push(Action::CaptureBlobs(input.node));
+                    }
+                }
             });
         }
         if node.kind == penumbra_ops::tex::VIDEO_FILE {

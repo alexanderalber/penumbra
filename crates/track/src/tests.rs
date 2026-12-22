@@ -277,3 +277,42 @@ fn a_turning_note_keeps_its_sides_and_its_angle_runs_on() {
         assert!((b.rect_height * 90.0 - 15.0).abs() < 1.5, "{} high", b.rect_height * 90.0);
     }
 }
+
+#[test]
+fn looks_apart_keep_ids_and_never_fade_into_the_background() {
+    let mut t = Tracker::new();
+    let s = Settings { looks: true, adapt: 30.0, hold: 100.0, ..settings() };
+    let note = |x: f32| {
+        let mut img = room();
+        disc(&mut img, x, 45.0, 6.0, RED);
+        img
+    };
+    t.update(&room(), 0.0, &s);
+    let first = t.update(&note(80.0), 60.0, &s);
+    assert_eq!(first.len(), 1);
+    // An hour of a look per minute: still there, with its id and without a speed.
+    let mut last = first.clone();
+    for _ in 0..60 {
+        last = t.update(&note(80.0), 60.0, &s);
+        assert_eq!(last.len(), 1);
+    }
+    assert_eq!((last[0].id, last[0].vx), (first[0].id, 0.0));
+    assert!((last[0].age - 3600.0).abs() < 1.0, "{}", last[0].age);
+    // Moved a little: the same one, and it is expected where it is.
+    let moved = t.update(&note(95.0), 60.0, &s);
+    assert_eq!((moved[0].id, moved[0].vx), (first[0].id, 0.0));
+    // The same look once more, with a threshold nothing reaches, then as it was.
+    assert!(t.update(&note(95.0), 0.0, &Settings { threshold: 2.0, ..s.clone() }).is_empty());
+    assert_eq!(t.update(&note(95.0), 0.0, &s)[0].id, first[0].id);
+    t.forget();
+    assert!(t.update(&note(95.0), 1.0, &s).is_empty(), "the next frame is the background");
+}
+
+#[test]
+fn a_resized_picture_keeps_its_means() {
+    let img = Image::new(4, 2, (0..8).map(|i| [i as f32; 3]).collect()).unwrap();
+    assert_eq!(img.resized(2, 1).data, [[2.5; 3], [4.5; 3]]);
+    assert_eq!(img.resized(4, 2), img);
+    assert_eq!(img.resized(8, 4).get(7, 3), Some([7.0; 3]));
+    assert_eq!(img.resized(0, 3).data.len(), 0);
+}
