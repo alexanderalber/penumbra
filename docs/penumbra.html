@@ -289,7 +289,7 @@ details.target { outline: 2px solid var(--accent); }
 <p>Use these controls as you would on the node. You can also send <a class="ref" href="#chan.press"><code>chan.press</code></a>, <a class="ref" href="#chan.pick"><code>chan.pick</code></a> or <a class="ref" href="#node.set"><code>node.set</code></a> on <code>value</code>. <a class="ref" href="#show.status"><code>show.status</code></a> lists the controls and their values. Changes don't create undo steps. When you unlock the project, penumbra keeps and saves the values.</p>
 <p><strong>What the lock prevents.</strong> Both the editor and control channel reject edits, node moves, undo, redo, saves, project switches, scans, palette and component edits and OSC learn. The error message tells you how to unlock the project. During the show, penumbra still saves node state in <code>state/</code> but leaves <code>project.ron</code> and <code>layout.ron</code> unchanged. If you edit <code>project.ron</code> on disk, penumbra loads the changes at the next file check after unlocking.</p>
 <p><strong>If the operator's monitor goes away.</strong> Windows can move the editor onto a projector. In show mode the projector keeps its picture, in front of the editor. penumbra moves the editor to a display that shows no output. Without such a display it minimises the editor, and brings it back about two seconds after the monitor returns. To get to the editor before that, press Alt+Tab. It then stays in front of that projector until you minimise it or the connected displays change. If the editor was on a projector's display when you turned show mode on, that projector stays closed.</p>
-<p><strong>The console window.</strong> On Windows, closing the console window that penumbra was started with quits penumbra, also in show mode. Minimise it instead.</p>
+<p><strong>The console window.</strong> On Windows, closing the console window that penumbra was started with quits penumbra, also in show mode. Minimise it instead. Ctrl+C or Ctrl+Break in that window quits it too, and recordings finish first. In show mode the first Ctrl+C only writes a line to the console, so copying text there does not end the show. Press Ctrl+C again after one second and within ten to end it. One more Ctrl+C while penumbra closes ends it at once and can leave a recording unplayable. On Linux and macOS, and in a <code>--headless</code> run, Ctrl+C ends penumbra at once.</p>
 <p><strong>Crash recovery.</strong> If the GPU device is lost or the editor fails (exit code 3), penumbra restarts immediately without prompting. The clock advances as if the show had continued. It opens the project the show was running and restores its node state, whatever <code>--project</code> or <code>--fresh</code> said at the first launch. After three restarts in ten minutes, penumbra stops trying. Use <a class="ref" href="#show.status"><code>show.status</code></a> to check whether show mode is active and how many restarts remain.</p>
 <p>If the editor window doesn't open because the GPU isn't ready, penumbra keeps trying. It waits 2 seconds before the second start and doubles the wait each time, up to a minute. These attempts don't count toward the three restarts. A message shows the wait. Click <strong>OK</strong> there or send <a class="ref" href="#show.unlock"><code>show.unlock</code></a> to stop.</p>
 <ul>
@@ -2177,7 +2177,7 @@ socket.socket(socket.AF_INET, socket.SOCK_DGRAM).sendto(b&quot;x=0.5 y=0.25\n&qu
 </li>
 </ol>
 <p><strong>File location.</strong> Leave <code>file</code> empty to save to <code>recordings/&lt;node name&gt;.mp4</code> (or <code>.mov</code>) in the project folder. If the file exists, the next recording gets a suffix such as <code>&lt;name&gt;_2</code> or <code>&lt;name&gt;_3</code>. Check the status row for the actual filename. If you omit the extension, the codec determines it.</p>
-<p><strong>Stopping safely.</strong> Deleting the node, closing the project or quitting the app also finishes the recording. The app waits up to 5 seconds on shutdown. Closing the console window on Windows also quits the app and finishes the recording, but Windows allows about 5 seconds for everything. Ctrl+C in the console, a crash or a power failure can leave the file unplayable.</p>
+<p><strong>Stopping safely.</strong> Deleting the node, closing the project or quitting the app also finishes the recording. The app waits up to 5 seconds on shutdown. Closing the console window on Windows also quits the app and finishes the recording, but Windows allows about 5 seconds for everything. Ctrl+C in the console on Windows finishes the recording too. A second Ctrl+C while the app closes, a crash or a power failure can leave the file unplayable.</p>
 <p><strong>When the disk fills up.</strong> A movie file plays only once its index is written, and the index comes last. The recorder checks the free space every 2 seconds. It stops by itself and finishes the file while there is still room for the index: at about 300 MB free with H.264, at about 800 MB with ProRes 422 HQ at 1080p60. Long recordings, high data rates and several recordings at once raise that figure.</p>
 <p>The node warns when the space lasts for less than 30 minutes at the present rate, or when less than 1 GB is left before the recorder stops. After the stop, free some space and switch <code>record</code> off and on. With too little space at the start, no file is created and the node says so. Some network drives don't report their free space. The recorder can't warn there, and a full drive can cost the file.</p>
 <p><strong>When a recording fails.</strong> If an error ends the recording, for example a graphics card that takes over 5 seconds to deliver a frame, the recorder finishes the file as far as it got. It then starts the next numbered file with the same settings. The node warns, gives the reason and names the files that belong together. <a class="ref" href="#video_out.status"><code>video_out.status</code></a> lists the earlier files under <code>parts</code>.</p>
@@ -2843,6 +2843,10 @@ var in0, in1, ..., in7: texture_2d&lt;f32&gt;;      // inputs, transparent black
 var pn_clamp, pn_repeat, pn_mirror: sampler;  // linear filtering, three edge modes
 fn pn_noise(p: vec3f, seed: u32) -&gt; f32       // gradient noise, about -1..1, the same on every GPU
 fn pn_value_noise(p: vec3f, seed: u32) -&gt; f32
+fn pn_cycle(rate: f32) -&gt; f32                 // 0..1, `rate` times per second (see Motion in a long show)
+fn pn_drift(rate: f32) -&gt; PnDrift             // .cell (i32) + .part (f32): show time * rate
+fn pn_noise_at(cell: vec3i, part: vec3f, seed: u32) -&gt; f32        // pn_noise(cell + part, seed)
+fn pn_value_noise_at(cell: vec3i, part: vec3f, seed: u32) -&gt; f32
 fn pn_hash(p: vec3u) -&gt; vec3u                 // PCG3D
 fn pn_unpremultiply(c: vec4f) -&gt; vec4f
 fn pn_luma(rgb: vec3f) -&gt; f32                 // Rec. 709 weights, linear light
@@ -2856,7 +2860,34 @@ fn pn_band(p: PnPalette, t: f32) -&gt; vec4f     // 0..1 in equal bands, one per
 </code></pre>
 <p>A shader that reads <code>pn_time</code> cooks every frame; one that does not cooks only when its inputs or params change.</p>
 <p><strong>Inputs.</strong> The node has up to 8 inputs, <code>in0</code> to <code>in7</code>. It shows every input up to the highest one that is wired or that the shader reads, and one free input after them. Wire the free input, and the next one appears. An input the shader reads stays visible while nothing is wired there, once the shader has compiled. An unwired input reads as transparent black.</p>
+<p>A shader that reads the time through <code>pn_cycle</code> or <code>pn_drift</code> cooks every frame as well.</p>
 <p><code>pn_hash</code> returns three numbers, a <code>vec3u</code>: <code>.w</code> does not compile. For more random numbers, hash its result again: <code>pn_hash(h ^ vec3u(7u))</code>.</p>
+<h3 id="shaders-motion-in-a-long-show">Motion in a long show</h3>
+<p><code>pn_time.seconds</code> is a 32-bit float, and the longer the show runs, the coarser it gets. It moves in steps of 8 ms after 18 hours, 16 ms after 36 hours and 31 ms after 73 hours. A frame at 60 fps lasts 17 ms, so motion computed from <code>pn_time.seconds</code> stutters from the second day on. For an evening it is fine. A shader that runs for days takes its motion from one of these functions, which stay exact:</p>
+<table>
+<thead><tr><th>Motion</th><th>Up to a day</th><th>For days</th></tr></thead>
+<tbody>
+<tr><td>a wave</td><td><code>sin(6.2831853 * pn_time.seconds * rate)</code></td><td><code>sin(6.2831853 * pn_cycle(rate))</code></td></tr>
+<tr><td>a wave whose speed is an angle</td><td><code>cos(pn_time.seconds * w)</code></td><td><code>cos(6.2831853 * pn_cycle(w / 6.2831853))</code></td></tr>
+<tr><td>a position that repeats</td><td><code>fract(pn_time.seconds * rate)</code></td><td><code>pn_cycle(rate)</code></td></tr>
+<tr><td>a loop of <code>n</code> seconds</td><td><code>pn_time.seconds % n</code></td><td><code>n * pn_cycle(1.0 / n)</code></td></tr>
+</tbody>
+</table>
+<p><code>pn_cycle(rate)</code> runs from 0 to 1 <code>rate</code> times per second, and backwards for a rate below 0. Do not multiply its result by a speed: the product jumps each time the cycle starts again. Put the speed into the rate, and give each wave a <code>pn_cycle</code> of its own.</p>
+<p>Noise never repeats, so a cycle would jump there. <code>pn_drift(rate)</code> gives the way moved in two numbers, whole cells and the part of a cell, and <code>pn_noise_at</code> takes both. This noise changes <code>speed</code> cells per second:</p>
+<pre><code class="lang-wgsl">let way = pn_drift(params.speed);
+let p = v.uv * params.scale;
+let n = pn_noise_at(vec3i(vec2i(floor(p)), way.cell), vec3f(fract(p), way.part), 1u);
+</code></pre>
+<p>For several octaves, call <code>pn_drift</code> once per octave, with the octave's own rate.</p>
+<ul>
+<li><code>pn_time.frame</code> is a whole number on every frame. Beyond 16777216 (77.7 hours at 60 fps) it goes back to 8388608, again every 38.8 hours. Random numbers and odd and even frames go on as before; a motion computed from the frame jumps there.
+</li>
+<li>Material shaders and <a class="ref" href="#pts.shader"><code>pts.shader</code></a> have the same functions. <code>time</code> in <a class="ref" href="#pts.shader"><code>pts.shader</code></a> is <code>pn_time.seconds</code> and gets as coarse.
+</li>
+<li>A param is a 32-bit float too. A channel that counts up for days, such as <code>seconds</code> of a <a class="ref" href="#chan.clock"><code>chan.clock</code></a>, stutters when it is bound to one. Channels themselves count in 64 bits, so wrap the value first, with a <a class="ref" href="#chan.math"><code>chan.math</code></a> set to <code>modulo</code>. The shader must not jump at the wrap.
+</li>
+</ul>
 <h3 id="shaders-a-program-over-points-ptsshader">A program over points (<a class="ref" href="#pts.shader"><code>pts.shader</code></a>)</h3>
 <p>Use <a class="ref" href="#pts.shader"><code>pts.shader</code></a> to run WGSL code once per point in a <code>pts</code> input. This corresponds to TouchDesigner's GLSL POP. Like <a class="ref" href="#tex.shader"><code>tex.shader</code></a>, the node reloads the file when you save it and keeps the last working version if compilation fails. The following shader, <code>wave.wgsl</code>, displaces the points of a grid to form a wave.</p>
 <pre><code class="lang-wgsl">// @write position
@@ -3102,6 +3133,7 @@ fn main(v: PnVertex) -&gt; @location(0) vec4f {
 <thead><tr><th>Shadertoy</th><th>penumbra</th></tr></thead>
 <tbody>
 <tr><td><code>iTime</code></td><td><code>pn_time.seconds</code>: show time, stands still while the clock is paused</td></tr>
+<tr><td><code>sin(iTime * w)</code> in a show that runs for days</td><td><code>sin(6.2831853 * pn_cycle(w / 6.2831853))</code>, see <a href="#shaders-motion-in-a-long-show">Motion in a long show</a></td></tr>
 <tr><td><code>iFrame</code></td><td><code>pn_time.frame</code> (an <code>f32</code>)</td></tr>
 <tr><td><code>iResolution.xy</code></td><td><code>pn.resolution</code> (a <code>vec2f</code>)</td></tr>
 <tr><td><code>fragCoord</code></td><td><code>vec2f(v.pos.x, pn.resolution.y - v.pos.y)</code></td></tr>
@@ -5627,7 +5659,7 @@ claude mcp add penumbra -- C:\penumbra\penumbra-cli.exe --port 9881 mcp
 <tr><td><code>mode</code></td><td>once | loop | free</td><td><code>&quot;once&quot;</code></td><td></td><td>What the clock does once <code>length</code> has passed<ul><li><code>once</code>: it stops at the end and holds there</li><li><code>loop</code>: it starts over from 0, round after round</li><li><code>free</code>: it runs on: seconds grow without end, fraction past 1</li></ul></td></tr>
 </tbody>
 </table>
-<p class="mentions">Mentioned in: <a href="#concepts-inputs-and-nodes-that-cook-differently">Concepts › Inputs and nodes that cook differently</a>, <a href="#concepts-time">Concepts › Time</a>, <a href="#concepts-a-clock-per-piece">Concepts › A clock per piece</a>, <a href="#shaders-a-step-of-several-nodes">Shaders › A step of several nodes</a></p>
+<p class="mentions">Mentioned in: <a href="#concepts-inputs-and-nodes-that-cook-differently">Concepts › Inputs and nodes that cook differently</a>, <a href="#concepts-time">Concepts › Time</a>, <a href="#concepts-a-clock-per-piece">Concepts › A clock per piece</a>, <a href="#shaders-motion-in-a-long-show">Shaders › Motion in a long show</a>, <a href="#shaders-a-step-of-several-nodes">Shaders › A step of several nodes</a></p>
 </div></details>
 <details class="entry node" id="chan.constant"><summary><code class="name">chan.constant</code><span class="sum">Numbers set by hand, each a named channel: values to bind params to, one setting that drives several things</span></summary>
 <div class="body">
@@ -6189,7 +6221,7 @@ claude mcp add penumbra -- C:\penumbra\penumbra-cli.exe --port 9881 mcp
 <h5 id="chan.math-example">Example</h5>
 <p>To rotate an image by up to 90 degrees as the music gets louder, connect <a class="ref" href="#chan.beat_analysis"><code>chan.beat_analysis</code></a> to <a class="ref" href="#chan.math"><code>chan.math</code></a>. Set <code>op</code> to <code>multiply</code> and <code>b</code> to 90. Bind <code>rotate</code> on <a class="ref" href="#tex.transform"><code>tex.transform</code></a> to the resulting <code>level</code> channel.</p>
 </div>
-<p class="mentions">Mentioned in: <a href="#concepts-a-clock-per-piece">Concepts › A clock per piece</a>, <a href="#audio-loudness">Audio › Loudness</a>, <a href="#audio-pitch">Audio › Pitch</a>, <a href="#audio-tips">Audio › Tips</a></p>
+<p class="mentions">Mentioned in: <a href="#concepts-a-clock-per-piece">Concepts › A clock per piece</a>, <a href="#audio-loudness">Audio › Loudness</a>, <a href="#audio-pitch">Audio › Pitch</a>, <a href="#audio-tips">Audio › Tips</a>, <a href="#shaders-motion-in-a-long-show">Shaders › Motion in a long show</a></p>
 </div></details>
 <details class="entry node" id="chan.merge"><summary><code class="name">chan.merge</code><span class="sum">Puts the channels of its inputs together into one</span></summary>
 <div class="body">
@@ -7340,7 +7372,7 @@ claude mcp add penumbra -- C:\penumbra\penumbra-cli.exe --port 9881 mcp
 <tr><td><code>file</code></td><td>file (wgsl)</td><td></td><td></td><td>The WGSL file, relative to the project directory; saving it reloads the node. <code>// @write position</code> lines name the attributes, <code>fn main()</code> runs once per point. <code>// @neighbors 0.2</code> lets it walk the points within 0.2 m of each point</td></tr>
 </tbody>
 </table>
-<p class="mentions">Mentioned in: <a href="#points-if-you-know-touchdesigner">Points › If you know TouchDesigner</a>, <a href="#shaders-a-program-over-points-ptsshader">Shaders › A program over points (pts.shader)</a>, <a href="#shaders-on-windows-direct3d-12">Shaders › On Windows (Direct3D 12)</a></p>
+<p class="mentions">Mentioned in: <a href="#points-if-you-know-touchdesigner">Points › If you know TouchDesigner</a>, <a href="#shaders-motion-in-a-long-show">Shaders › Motion in a long show</a>, <a href="#shaders-a-program-over-points-ptsshader">Shaders › A program over points (pts.shader)</a>, <a href="#shaders-on-windows-direct3d-12">Shaders › On Windows (Direct3D 12)</a></p>
 </div></details>
 <details class="entry node" id="pts.smooth"><summary><code class="name">pts.smooth</code><span class="sum">Smooths each line: every point moves towards its neighbours on its line, so corners round off and jitter calms down</span></summary>
 <div class="body">
