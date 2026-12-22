@@ -741,6 +741,8 @@ fn pn_surface(s: PnSurfaceIn) -> PnSurface {
             crate::pts::proximity::KIND => params.push(("distance", Value::Float(0.3))),
             "out.spout" => params.push(("name", spout.as_str().into())),
             "tex.spout_in" => params.push(("sender", spout.as_str().into())),
+            // A loaded machine may keep the default script waiting past its default timeout.
+            "script.python" => params.push(("timeout", Value::Float(10.0))),
             _ => {}
         }
         ops.push(create(&path, kind, &params));
@@ -825,6 +827,7 @@ fn pn_surface(s: PnSurfaceIn) -> PnSurface {
         if !penumbra_spout::SUPPORTED && (kind == "out.spout" || kind == crate::tex::SPOUT_IN) {
             continue;
         }
+        let _python = (kind == "script.python").then(|| penumbra_core::lock(&crate::script::tests::PYTHON));
         rig.clock.advance(1);
         let deadline = Instant::now() + Duration::from_secs(20);
         loop {

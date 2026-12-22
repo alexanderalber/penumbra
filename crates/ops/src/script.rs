@@ -15,6 +15,7 @@
 use std::collections::BTreeMap;
 use std::path::PathBuf;
 use std::sync::Arc;
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::{Duration, Instant};
 
 use half::f16;
@@ -146,6 +147,9 @@ struct Script {
     key: u64,
     /// The load started last.
     generation: u64,
+    /// The load to start again, by its generation (0: none): it was refused because another
+    /// script held Python past its limit, which has ended since.
+    load_again: Arc<AtomicU64>,
     slot: AsyncSlot<Loaded>,
     /// The version the node runs, and its generation.
     current: Option<Loaded>,
@@ -199,6 +203,7 @@ impl Script {
         Self {
             key: penumbra_script::host().new_key(),
             generation: 0,
+            load_again: Arc::default(),
             slot: AsyncSlot::new(),
             current: None,
             running: None,
@@ -477,6 +482,7 @@ impl Script {
                 p.parent().map(PathBuf::from),
             ),
         };
+        let (again, waker) = (self.load_again.clone(), cx.waker());
         self.slot.start(cx.spawn(move |job| {
             let text = match &source {
                 Source::Code(code) => code.clone(),
@@ -490,8 +496,16 @@ impl Script {
             };
             let load =
                 Load { key, generation, running, source: &text, label: &label, folder: folder.as_deref() };
-            let loaded =
-                penumbra_script::host().load(&load, &|| job.cancelled()).map_err(|e| e.to_string())?;
+            let host = penumbra_script::host();
+            let loaded = host.load(&load, &|| job.cancelled()).map_err(|e| {
+                if matches!(e, ScriptError::Stuck(_)) {
+                    host.wake_when_unstuck(Box::new(move || {
+                        again.fetch_max(generation, Ordering::AcqRel);
+                        waker.wake();
+                    }));
+                }
+                e.to_string()
+            })?;
             #[cfg(test)]
             tests::loaded_in_python(&text);
             if let Some(p) = loaded.params.iter().find(|p| FIXED.contains(&p.name.as_str())) {
@@ -561,7 +575,8 @@ impl Operator for Script {
             Source::File(cx.resolve_path(file)?)
         };
         let changed_on_disk = self.watch.as_ref().is_some_and(FileWatch::take_changed);
-        if self.source.as_ref() != Some(&source) || changed_on_disk {
+        let again = self.load_again.swap(0, Ordering::AcqRel) == self.generation;
+        if self.source.as_ref() != Some(&source) || changed_on_disk || again {
             self.watch = match &source {
                 Source::File(p) if self.watch.as_ref().is_some_and(|w| w.path() == p) => self.watch.take(),
                 Source::File(p) => Some(cx.watch_file(p)),
@@ -843,7 +858,7 @@ fn sub(a: [f32; 3], b: [f32; 3]) -> [f32; 3] {
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use crate::builtin_types;
     use std::sync::{Arc, Mutex, mpsc};
     use std::time::{Duration, Instant};
@@ -948,15 +963,52 @@ mod tests {
         }
     }
 
+    /// Held by every test that runs scripts: they share the process's one Python thread, and a
+    /// runaway script of one test makes the calls of the others fail while it lasts.
+    pub(crate) static PYTHON: Mutex<()> = Mutex::new(());
+
+    /// A `script.python` whose timeout a loaded machine does not reach.
+    fn script(code: &str) -> [Op; 3] {
+        [create("/s", "script.python"), set("/s.timeout", 10.0), set("/s.code", code)]
+    }
+
+    #[test]
+    fn a_load_refused_while_python_is_stuck_is_made_once_it_is_free() {
+        if penumbra_script::host().install().is_err() {
+            eprintln!("no Python, skipped");
+            return;
+        }
+        let _python = penumbra_core::lock(&PYTHON);
+        // A sleep is C code: the watchdog cannot end it, so Python stays held for its length.
+        let sleeper = "import time\ndef cook(cx):\n    time.sleep(3)\n";
+        let mut f = F::new(&[create("/s", "script.python"), set("/s.timeout", 1.0), set("/s.code", sleeper)]);
+        let e = f.cook().unwrap_err();
+        assert!(e.contains("ignored the watchdog"), "{e}");
+        f.apply(&[set("/s.code", "def cook(cx):\n    cx.out['ok'] = 1\n")]);
+        let deadline = Instant::now() + Duration::from_secs(20);
+        // Errors on the way are right: Python is stuck. They must not be the last word.
+        loop {
+            match f.cook() {
+                Ok((c, _)) => {
+                    assert_eq!(c.value(None), Some(1.0));
+                    break;
+                }
+                Err(e) => assert!(Instant::now() < deadline, "the new code never loaded: {e}"),
+            }
+            std::thread::sleep(Duration::from_millis(5));
+        }
+    }
+
     #[test]
     fn a_reload_takes_over_code_and_declaration_together() {
         if penumbra_script::host().install().is_err() {
             eprintln!("no Python, skipped");
             return;
         }
+        let _python = penumbra_core::lock(&PYTHON);
         let old = "PARAMS = {'gain': 1.0}\ndef cook(cx):\n    cx.out['v'] = cx.params['gain']\n";
         let new = "# held back\ndef cook(cx):\n    cx.out['v'] = 100.0 + cx.time * 0.0\n";
-        let mut f = F::new(&[create("/s", "script.python"), set("/s.timeout", 10.0), set("/s.code", old)]);
+        let mut f = F::new(&script(old));
         assert_eq!(f.cook().unwrap().0.value(None), Some(1.0));
 
         let (there_tx, there) = mpsc::channel();
@@ -994,11 +1046,13 @@ mod tests {
             eprintln!("no Python, skipped");
             return;
         }
+        let _python = penumbra_core::lock(&PYTHON);
         // The default code: input times gain.
         let mut f = F::new(&[
             create("/c", "chan.constant"),
             set("/c.value0", 0.5),
             create("/s", "script.python"),
+            set("/s.timeout", 10.0),
             connect("/c", "/s", 0),
         ]);
         let (c, _) = f.cook().unwrap();
@@ -1017,7 +1071,8 @@ mod tests {
         std::fs::write(&file, "def cook(cx):\n    cx.out['f'] = cx.frame\n    cx.table.append(['a', 1])\n")
             .unwrap();
         let file_s = file.to_string_lossy().to_string();
-        let mut f = F::new(&[create("/s", "script.python"), set("/s.file", file_s.as_str())]);
+        let mut f = F::new(&script(""));
+        f.apply(&[set("/s.file", file_s.as_str())]);
         f.clock.advance(10);
         let (c, t) = f.cook().unwrap();
         assert_eq!(c.value(Some("f")), Some(10.0));
@@ -1027,7 +1082,7 @@ mod tests {
 
         // `cook`: a script that counts its calls runs every frame only when told to.
         let counter = "n = 0\ndef cook(cx):\n    global n\n    n += 1\n    cx.out['n'] = n\n";
-        let mut f = F::new(&[create("/s", "script.python"), set("/s.code", counter)]);
+        let mut f = F::new(&script(counter));
         assert_eq!(f.cook().unwrap().0.value(None), Some(1.0));
         f.clock.advance(1);
         assert_eq!(f.cook().unwrap().0.value(None), Some(1.0), "auto: no time in the code, no recook");
@@ -1041,17 +1096,35 @@ mod tests {
         f.clock.advance(3);
         assert_eq!(f.cook().unwrap().0.value(None), at, "on change: the time alone does not recook");
 
-        // A runaway: stopped, and stays stopped (no 100 ms per frame) until the code changes.
-        let mut f =
-            F::new(&[create("/s", "script.python"), set("/s.code", "def cook(cx):\n    while True: pass\n")]);
+        // A runaway: stopped, and stays stopped until the code changes. It leaves a mark in a file
+        // each time it runs, so a second run shows.
+        let runs = dir.join("runs.txt").to_string_lossy().replace('\\', "/");
+        let runaway =
+            format!("def cook(cx):\n    with open('{runs}', 'a') as f: f.write('x')\n    while True: pass\n");
+        let mut f = F::new(&[
+            create("/s", "script.python"),
+            set("/s.timeout", 1.0),
+            set("/s.code", runaway.as_str()),
+        ]);
         let e = f.cook().unwrap_err();
-        assert!(e.contains("stopped after 100 ms"), "{e}");
-        let start = Instant::now();
-        f.clock.advance(1);
-        assert!(f.cook().unwrap_err().contains("stays stopped"));
-        assert!(start.elapsed() < Duration::from_millis(50));
+        // On a loaded machine the script may be stopped only after the node has given up on it. That
+        // it was stopped shows below either way: the next code runs in the same thread.
+        assert!(e.contains("stopped after 1000 ms") || e.contains("ran past its timeout of 1000 ms"), "{e}");
+        for _ in 0..3 {
+            f.clock.advance(1);
+            assert!(f.cook().unwrap_err().contains("stays stopped"));
+        }
         f.apply(&[set("/s.code", "def cook(cx):\n    cx.out['ok'] = 1\n")]);
-        assert_eq!(f.cook().unwrap().0.value(None), Some(1.0));
+        let deadline = Instant::now() + Duration::from_secs(20);
+        loop {
+            match f.cook() {
+                Ok((c, _)) => break assert_eq!(c.value(None), Some(1.0)),
+                Err(e) => assert!(Instant::now() < deadline, "the next code never ran: {e}"),
+            }
+            std::thread::sleep(Duration::from_millis(5));
+        }
+        let marks = std::fs::read_to_string(&runs).unwrap_or_default();
+        assert!(marks.len() <= 1, "the stopped script ran {} times", marks.len());
 
         // A syntax error keeps the last good version running, with a warning.
         f.apply(&[set("/s.code", "def cook(cx)\n")]);
@@ -1136,6 +1209,7 @@ mod tests {
             eprintln!("no Python, skipped");
             return;
         }
+        let _python = penumbra_core::lock(&PYTHON);
         let gpu = match Gpu::headless(AdapterChoice::Software) {
             Ok(g) => g,
             Err(e) if cfg!(windows) => panic!("WARP must exist on Windows: {e}"),
@@ -1159,6 +1233,7 @@ def cook(cx):
             set("/c.height", 3i64),
             set("/c.color", Value::Vec4([0.0, 1.0, 0.0, 1.0])),
             create("/s", "script.python"),
+            set("/s.timeout", 10.0),
             set("/s.code", code),
             set("/s.values", "data"),
             Op::Connect { from: "/c".parse().unwrap(), output: 0, to: "/s".parse().unwrap(), input: 4 },

@@ -101,7 +101,10 @@ fn a_script_drives_a_text_and_a_choice_live() {
     let f = Fixture::new("bind_script");
     let code = "PARAMS = {'n': (1.0, 0.0, 9.0)}
 def cook(cx):\n    n = int(cx.params['n'])\n    cx.out['v'] = n\n    cx.table.append(['label' + str(n), 'divide' if n else 'add'])\n";
-    f.call("node.create", json!({"path": "/s", "kind": "script.python", "params": {"code": code, "n": 1}}));
+    f.call(
+        "node.create",
+        json!({"path": "/s", "kind": "script.python", "params": {"code": code, "n": 1, "timeout": 10.0}}),
+    );
     f.call("node.create", json!({"path": "/c", "kind": "chan.constant"}));
     f.call("node.create", json!({"path": "/m", "kind": "chan.math"}));
     f.call("node.connect", json!({"from": "/c", "to": "/m"}));
