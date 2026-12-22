@@ -43,6 +43,7 @@ pub mod prolink;
 pub mod scan;
 pub mod scan_align;
 pub mod scan_capture;
+mod scan_content_corners;
 pub mod scan_faces;
 pub mod scan_regions;
 pub mod scan_relief;
@@ -116,6 +117,7 @@ pub fn engine_registry(engine: &Arc<Engine>) -> Registry {
     scan::register(&mut registry, engine);
     scan_capture::register(&mut registry, engine);
     scan_align::register(&mut registry, engine);
+    scan_content_corners::register(&mut registry, engine);
     scan_relief::register(&mut registry, engine);
     scan_scene::register(&mut registry, engine);
     scan_regions::register(&mut registry, engine);

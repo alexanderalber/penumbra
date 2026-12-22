@@ -16,7 +16,7 @@ stage at 20 s into `examples/beat-grid/music.wav`, with `warmth` at 1.
 ## Using one
 
 - **Add it:** the add dialog's `library` tab shows them shelf by shelf. Typing searches all shelves.
-  `mapped_camera` is in the `mapping` tab instead.
+  `mapped_camera` and `camera_to_surface` are in the `mapping` tab instead.
   Over the control channel: `comp.load {"file": "<name>"}`. Adding copies the component's own files (shaders, textures)
   into the project's `library/<name>/`, where its nodes look for them, so the project keeps
   working without penumbra's folder and can change its copies. A file the project already has is
@@ -103,6 +103,20 @@ before it comes in.
 - In: `geo`. Out: `out` (the camera, for a `tex.render`), `guide` (crosshair, lines or coloured
   parts, for the projector while you map). Params: those of `view.camera`, grey once there is a
   fit; `width`, `height` of the guide.
+
+### camera_to_surface
+
+![camera_to_surface](camera_to_surface/preview.png)
+
+The part of a camera's picture between four corners, seen square-on. A `tex.blob_track` behind it
+finds things on a flat wall or floor in the coordinates of the content projected there. Left in the
+preview: the camera's picture with the outline (`guide`). Right: the surface (`out`).
+
+- In: `camera`. Out: `out`, `guide` (the camera's picture with the outline, to set the corners by).
+- Params: `corner_tl`, `corner_tr`, `corner_br`, `corner_bl` (where the camera sees the content's
+  corners, 0 to 1; `scan.content_corners` writes them), `width`, `height` (1280 x 720).
+- Steps: [Blobs in the coordinates of your
+  content](../docs/tracking.md#blobs-in-the-coordinates-of-your-content).
 
 ## Faces and regions
 

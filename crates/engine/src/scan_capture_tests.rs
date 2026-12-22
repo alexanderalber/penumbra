@@ -328,6 +328,36 @@ fn scan_capture_and_align_with_a_simulated_camera() {
     assert_eq!(a["fit"], "stretch");
     assert_eq!(r["projectors"][0]["place"], 0);
     assert!(r["projectors"][0]["error_px"]["median"].as_f64().unwrap() < 1.0, "{r}");
+
+    // Both projectors show parts of one content: where the camera sees its corners follows from
+    // the scans and the mappers, and makes the camera's picture the content's.
+    let library = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../library");
+    f.engine.set_shipped_library(Some(library));
+    f.call("comp.load", json!({"file": "camera_to_surface", "path": "/flat"}));
+    let mappers = json!(["/map_a", "/map_b"]);
+    let r = f.call("scan.content_corners", json!({"scans": scans, "mappers": mappers, "node": "/flat"}));
+    assert_eq!(r["warnings"], json!([]), "{r}");
+    assert!(r["error_px"]["median"].as_f64().unwrap() < 1.0, "{r}");
+    let (left, right, top, bottom) = (6.0 / 96.0, 94.0 / 96.0, 8.0 / 64.0, 52.0 / 64.0);
+    assert!(close(&r["corners"]["corner_br"], &[right, bottom]), "{r}");
+    let flat = f.call("node.info", json!({"path": "/flat"}));
+    let corner = |name: &str| {
+        let all = flat["instance_params"].as_array().unwrap();
+        all.iter().find(|p| p["name"] == name).unwrap()["value"].clone()
+    };
+    assert!(close(&corner("corner_tl"), &[left, top]) && close(&corner("corner_tr"), &[right, top]));
+    assert!(close(&corner("corner_br"), &[right, bottom]) && close(&corner("corner_bl"), &[left, bottom]));
+    // One projector's scan is enough, though less exact away from it.
+    let r = f.call("scan.content_corners", json!({"scans": ["scan/proj_a"], "mappers": ["/map_a"]}));
+    assert!(close(&r["corners"]["corner_bl"], &[left, bottom]), "{r}");
+    // Without mappers the content is the projector's own picture.
+    let r = f.call("scan.content_corners", json!({"scans": ["scan/proj_b"]}));
+    assert!(close(&r["corners"]["corner_tl"], &[14.0 / 96.0, 8.0 / 64.0]), "{r}");
+    let e = f.fail("scan.content_corners", json!({"scans": scans, "mappers": mappers, "node": "/cam"}));
+    assert!(e.contains("corner_tl"), "{e}");
+    f.call("history.undo", json!({}));
+    f.call("history.undo", json!({}));
+
     // One undo step takes it all back.
     f.call("history.undo", json!({}));
     let a = params("/map_a");

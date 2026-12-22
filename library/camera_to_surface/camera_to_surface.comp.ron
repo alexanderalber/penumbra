@@ -1,0 +1,13 @@
+// penumbra component. One component at the top level with everything inside it; add it
+// to a project with comp.load or the add dialog.
+(
+    version: 2,
+    nodes: {
+        "/camera_to_surface": (kind: "comp.base", params: {"about": "The part of a camera's picture between four corners, seen square-on: a wall or a floor you project on, in the coordinates of your content. A tex.blob_track behind it finds things where your content has to go. Does the job of Corner Pin TOP's Extract page in TouchDesigner.", "params": "@param corner_tl vec2 = [0, 0] 0..1 -- where the camera sees the top left corner of your content, in the camera's picture: 0, 0 is its top left, 1, 1 its bottom right. scan.content_corners writes all four from a scan\n@param corner_tr vec2 = [1, 0] 0..1 -- the same for the top right corner\n@param corner_br vec2 = [1, 1] 0..1 -- the same for the bottom right corner\n@param corner_bl vec2 = [0, 1] 0..1 -- the same for the bottom left corner\n@expose width = flat.width\n@expose height = flat.height", "shelf": "mapping"}, pos: [0.0, 0.0]),
+        "/camera_to_surface/camera": (kind: "tex.in", pos: [0.0, 0.0]),
+        "/camera_to_surface/flat": (kind: "tex.shader", params: {"file": "library/camera_to_surface/camera_to_surface.wgsl", "height": 720, "keep_size": true, "resolution": "custom", "width": 1280}, inputs: {"in0": "camera"}, binds: {"corner_bl": "parent.corner_bl", "corner_br": "parent.corner_br", "corner_tl": "parent.corner_tl", "corner_tr": "parent.corner_tr"}, pos: [200.0, 0.0]),
+        "/camera_to_surface/guide": (kind: "tex.out", inputs: {"in": "lines"}, pos: [400.0, 200.0]),
+        "/camera_to_surface/lines": (kind: "tex.shader", params: {"file": "library/camera_to_surface/guide.wgsl"}, inputs: {"in0": "camera"}, binds: {"corner_bl": "parent.corner_bl", "corner_br": "parent.corner_br", "corner_tl": "parent.corner_tl", "corner_tr": "parent.corner_tr"}, pos: [200.0, 200.0]),
+        "/camera_to_surface/out": (kind: "tex.out", inputs: {"in": "flat"}, pos: [400.0, 0.0]),
+    },
+)
