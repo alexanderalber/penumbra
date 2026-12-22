@@ -157,6 +157,8 @@ struct Script {
     /// script held Python past its limit, which has ended since.
     load_again: Arc<AtomicU64>,
     slot: AsyncSlot<Loaded>,
+    /// The import of numpy for a call that needs it.
+    numpy: AsyncSlot<()>,
     /// The version the node runs, and its generation.
     current: Option<Loaded>,
     running: Option<u64>,
@@ -232,6 +234,7 @@ impl Script {
             generation: 0,
             load_again: Arc::default(),
             slot: AsyncSlot::new(),
+            numpy: AsyncSlot::new(),
             current: None,
             running: None,
             source: None,
@@ -438,6 +441,16 @@ impl Script {
             }
             // Something else runs in Python right now; the waker brings this node back.
             Err(ScriptError::Busy) => Err(CookError::Pending),
+            // The end of the job brings this node back.
+            Err(ScriptError::NeedsNumpy) => {
+                if !self.numpy.busy() {
+                    self.numpy.start(cx.spawn(move |job| {
+                        let host = penumbra_script::host();
+                        host.load_numpy(&name, &|| job.cancelled()).map_err(|e| e.to_string())
+                    }));
+                }
+                Err(CookError::Pending)
+            }
             Err(e @ ScriptError::Timeout(_)) => {
                 let now = Instant::now();
                 Err(CookError::failed(self.pause(cx, &e.to_string(), timeout, now - started, now)))
@@ -666,6 +679,7 @@ impl Operator for Script {
             return Err(CookError::failed(format!("{NO_PYTHON}: {e}")));
         }
         self.waits_for_python = false;
+        self.numpy.poll();
         if self.slot.poll() {
             self.current = self.slot.latest().cloned();
             // A slot holds the newest load only.
@@ -750,7 +764,7 @@ impl Operator for Script {
     }
 
     fn job_status(&self) -> Option<JobStatus> {
-        Some(self.slot.status())
+        Some(if self.numpy.busy() { self.numpy.status() } else { self.slot.status() })
     }
 
     fn gpu_bytes(&self) -> u64 {

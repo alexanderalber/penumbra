@@ -65,6 +65,9 @@ pub enum ScriptError {
     /// The call named an input picture the Python side no longer holds (only by generation,
     /// without its bytes); call again with every picture's bytes.
     Resend,
+    /// The call needs numpy, whose import takes longer than a call may: [`Host::load_numpy`],
+    /// then call again.
+    NeedsNumpy,
 }
 
 impl std::fmt::Display for ScriptError {
@@ -78,6 +81,7 @@ impl std::fmt::Display for ScriptError {
             }
             ScriptError::Script(e) => write!(f, "{e}"),
             ScriptError::Resend => write!(f, "Python lost an input picture; it is sent again"),
+            ScriptError::NeedsNumpy => write!(f, "numpy is not imported yet"),
         }
     }
 }
@@ -345,18 +349,34 @@ impl Host {
     /// says so), then for at most [`LOAD_LIMIT`].
     pub fn load(&self, load: &Load<'_>, cancelled: &dyn Fn() -> bool) -> Result<Loaded, ScriptError> {
         let request = protocol::load_json(load).map_err(ScriptError::Script)?;
+        self.request(load.label, request, cancelled)?.loaded().map_err(ScriptError::Script)
+    }
+
+    /// Imports numpy for a script whose call met [`ScriptError::NeedsNumpy`]; waits as
+    /// [`Host::load`] does. If the import fails, the next call that needs numpy says why.
+    pub fn load_numpy(&self, label: &str, cancelled: &dyn Fn() -> bool) -> Result<(), ScriptError> {
+        self.request(label, r#"{"op": "numpy"}"#.into(), cancelled).map(|_| ())
+    }
+
+    /// Runs `request` under the limit of a load, once the thread is free.
+    fn request(
+        &self,
+        label: &str,
+        request: String,
+        cancelled: &dyn Fn() -> bool,
+    ) -> Result<protocol::Reply, ScriptError> {
         let deadline = Instant::now() + LOAD_WAIT;
         loop {
             if cancelled() {
                 return Err(ScriptError::Script("cancelled".into()));
             }
-            match self.begin(load.label, Request::Json(request.clone(), Vec::new()), LOAD_LIMIT, None) {
+            match self.begin(label, Request::Json(request.clone(), Vec::new()), LOAD_LIMIT, None) {
                 Err(ScriptError::Busy) => {}
                 Err(e) => return Err(e),
                 Ok(rx) => {
                     let (reply, _) = self.wait(rx, LOAD_LIMIT)?;
                     if reply.ok {
-                        return reply.loaded().map_err(ScriptError::Script);
+                        return Ok(reply);
                     }
                     return Err(failure(reply, LOAD_LIMIT));
                 }
@@ -635,6 +655,8 @@ fn failure(reply: protocol::Reply, limit: Duration) -> ScriptError {
         ScriptError::Timeout(limit)
     } else if reply.resend {
         ScriptError::Resend
+    } else if reply.numpy {
+        ScriptError::NeedsNumpy
     } else {
         ScriptError::Script(reply.error)
     }
