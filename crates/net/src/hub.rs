@@ -39,6 +39,7 @@ use std::thread::JoinHandle;
 use std::time::{Duration, Instant};
 
 use penumbra_core::lock;
+use penumbra_core::tcp::Stream;
 use penumbra_core::udp::Inbox;
 use serde::Serialize;
 
@@ -950,9 +951,8 @@ fn tcp_listen(link: &Arc<Link>, lan: bool, port: u16) {
                     let l = link.clone();
                     let spawned =
                         std::thread::Builder::new().name(format!("net client {peer}")).spawn(move || {
-                            let mut stream = stream;
                             let outcome = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
-                                if setup(&stream).is_ok() {
+                                if let Ok(mut stream) = setup(stream) {
                                     pump(&l, conn, &mut stream).ok();
                                 }
                             }));
@@ -982,12 +982,9 @@ fn tcp_listen(link: &Arc<Link>, lan: bool, port: u16) {
     }
 }
 
-fn setup(s: &TcpStream) -> std::io::Result<()> {
-    s.set_nonblocking(false)?;
+fn setup(s: TcpStream) -> std::io::Result<Stream> {
     s.set_nodelay(true)?;
-    s.set_read_timeout(Some(POLL))?;
-    s.set_write_timeout(Some(WRITE_TIMEOUT))?;
-    Ok(())
+    Stream::new(s, POLL, WRITE_TIMEOUT)
 }
 
 /// Keeps one connection open: `open` makes it, [`pump`] runs it, and after it ends or fails to
@@ -1042,7 +1039,7 @@ fn tcp_connect(link: &Link, to: SocketAddr) {
     reconnecting(link, || {
         let s = TcpStream::connect_timeout(&to, CONNECT_TIMEOUT)
             .map_err(|e| format!("cannot connect to {to}: {e}"))?;
-        setup(&s).map_err(|e| format!("cannot set up the connection to {to}: {e}"))?;
+        let s = setup(s).map_err(|e| format!("cannot set up the connection to {to}: {e}"))?;
         Ok((s, to.to_string(), None))
     });
 }
