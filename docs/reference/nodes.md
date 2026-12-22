@@ -3579,7 +3579,7 @@ Outputs:
 |---|---|---|---|---|
 | `file` | file (py) |  |  | A .py file used instead of `code`, relative to the project; reloads when saved |
 | `cook` | auto \| every frame \| on change | `"auto"` |  | When cook(cx) runs; auto: every frame if the code mentions `time` or `frame`, else as on change; every frame: every frame, for scripts that keep changing on their own; on change: only when an input or a param changes |
-| `timeout` | float | `0.1` | 0.01 to 1 s (soft, held within 0.001 to 10 s) | A call running longer than this is stopped. The node then stays stopped until the script or `timeout` changes |
+| `timeout` | float | `0.1` | 0.01 to 1 s (soft, held within 0.001 to 10 s) | A call running longer than this is stopped. The node tries again after 1 s, then after longer and longer pauses. After 5 timeouts in a row it stays stopped until the script or `timeout` changes |
 | `code` | text | an example script |  | The script while `file` is empty |
 | `values` | color \| data | `"color"` |  | How the numbers in `cx.picture` and `cx.pictures` relate to the colours; color: a picture: uint8 is sRGB (0 to 255), float is linear (0 to 1), alpha straight; inputs come as linear floats with straight alpha; data: every channel as stored, for maps, positions and masks: no sRGB, no alpha applied |
 
