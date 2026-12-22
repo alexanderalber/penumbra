@@ -154,7 +154,8 @@ def _numpy_hint():
 class _NumpyNeeded(Exception):
     """numpy is installed and not imported yet. A call does not import it: that takes longer than
     a call may run, and an import the watchdog interrupts can leave numpy unusable for as long as
-    the process lives. The node has it imported, then calls again."""
+    the process lives. The node has it imported, then calls again. If `cook` has run already, that
+    call only takes what it made (`_waiting`)."""
 
 
 # Why importing numpy failed, for the calls that need it. The next load tries again.
@@ -514,7 +515,21 @@ def _load(req):
     return {"ok": True, "params": params, "uses_time": _uses_time(names), **cap.printed()}
 
 
-def _call(req, blob, parts):
+# Node key -> (request, cx, printed) of a call whose `cook` ran and whose picture or mesh waits for
+# numpy. Calling `cook` again for the same input would repeat what it did besides: a cue sent, a
+# file written.
+_waiting = {}
+
+
+def _same_input(a, b):
+    """Whether two calls give `cook` the same input, the time aside: it goes on by itself, and a
+    script that uses it is called again in the next frame anyway."""
+    aside = ("time", "frame", "drops", "want_picture", "want_mesh")
+    return {k: v for k, v in a.items() if k not in aside} == {k: v for k, v in b.items() if k not in aside}
+
+
+def _call(req, blob, parts, text):
+    waiting = _waiting.pop(req["key"], None)
     versions = _modules.get(req["key"], {})
     generation = req["generation"]
     entry = versions.get(generation)
@@ -524,10 +539,18 @@ def _call(req, blob, parts):
     for old in [g for g in versions if g < generation]:
         del versions[old]
     _module, cook, label = entry
+    if waiting is not None and not _same_input(waiting[0], req):
+        waiting = None
+    cooked = False
     with _Capture() as cap:
         try:
-            cx = Cx(req, blob)
-            cook(cx)
+            if waiting is None:
+                cx = Cx(req, blob)
+                cook(cx)
+            else:
+                _request, cx, printed = waiting
+                cap.buf.write(printed)
+            cooked = True
             names, samples, rate = _out_chans(cx)
             table = _out_table(cx)
             picture = _out_picture(cx, parts) if req.get("want_picture") else None
@@ -540,6 +563,9 @@ def _call(req, blob, parts):
             return {"ok": False, "resend": True, "error": "an input picture is missing", **cap.printed()}
         except _NumpyNeeded:
             del parts[:]
+            if cooked:
+                # Read again: the script may have changed the lists it was given.
+                _waiting[req["key"]] = (json.loads(text), cx, cap.buf.getvalue())
             return {"ok": False, "numpy": True, "error": "numpy is not imported yet", **cap.printed()}
         except BaseException as e:
             del parts[:]
@@ -566,12 +592,13 @@ def handle(text, blob=None):
         for key in req.get("drops", ()):
             _modules.pop(key, None)
             _generations.pop(key, None)
+            _waiting.pop(key, None)
             for k in [k for k in _pictures if k[0] == key]:
                 del _pictures[k]
         op = req.get("op")
         parts = []
         if op == "call":
-            reply = _call(req, blob, parts)
+            reply = _call(req, blob, parts, text)
         elif op == "load":
             reply = _load(req)
         elif op == "numpy":
