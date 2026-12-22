@@ -12,6 +12,8 @@
 #[cfg(test)]
 mod python {
     use std::collections::BTreeMap;
+    use std::sync::Arc;
+    use std::sync::atomic::{AtomicUsize, Ordering};
     use std::time::{Duration, Instant};
 
     use penumbra_core::{Channel, Chans, Name, Table, Value};
@@ -247,8 +249,27 @@ def cook(cx):
         assert!(matches!(e, ScriptError::Hung(_)), "{e:?}");
         let e = host().call("test", &Call { key: 9, ..base.clone() }, limit, Box::new(|| {})).unwrap_err();
         assert!(matches!(&e, ScriptError::Stuck(m) if m.contains("stuck")), "{e:?}");
+        // Nodes that cook every frame ask again and again meanwhile. Each is woken once afterwards.
+        let woken: [Arc<AtomicUsize>; 2] = Default::default();
+        for _ in 0..100 {
+            for (key, woken) in [10, 11].into_iter().zip(&woken) {
+                let woken = woken.clone();
+                let wake = Box::new(move || {
+                    woken.fetch_add(1, Ordering::SeqCst);
+                });
+                host().call("test", &Call { key, ..base.clone() }, limit, wake).unwrap_err();
+            }
+        }
         assert_eq!(host().status().state, "stuck");
         recovered();
+        // The host is free a moment before it runs the wakers.
+        let deadline = Instant::now() + Duration::from_secs(20);
+        while woken.iter().any(|w| w.load(Ordering::SeqCst) == 0) {
+            assert!(Instant::now() < deadline, "not woken");
+            std::thread::sleep(Duration::from_millis(20));
+        }
+        std::thread::sleep(Duration::from_millis(100));
+        assert_eq!(woken.map(|w| w.load(Ordering::SeqCst)), [1, 1], "wakes per node");
         assert_eq!(call(9, &base, limit).unwrap().chans.value(None), Some(1.0));
         let s = host().status();
         eprintln!("{s:?}");
