@@ -16,6 +16,7 @@ mod components;
 pub mod control;
 mod cook_meter;
 pub mod editor;
+mod egui_buffers;
 pub mod headless;
 pub mod help;
 pub mod helpers;

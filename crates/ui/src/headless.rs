@@ -129,11 +129,34 @@ impl egui_kittest::TestRenderer for NoTestCursor {
     }
 }
 
+/// Keeps other software runs out while it lives.
+#[cfg(test)]
+pub(crate) fn software_run() -> std::sync::MutexGuard<'static, ()> {
+    penumbra_core::lock(&SOFTWARE_RUN)
+}
+
+/// egui's renderer on the software adapter, on a device whose limits `change` may lower. For use
+/// under [`software_run`].
+#[cfg(test)]
+pub(crate) fn software_render_state(
+    change: impl Fn(&mut wgpu::Limits) + Send + Sync + 'static,
+) -> egui_wgpu::RenderState {
+    let mut setup = setup(true);
+    if let egui_wgpu::WgpuSetup::CreateNew(setup) = &mut setup {
+        setup.device_descriptor = Arc::new(move |adapter: &wgpu::Adapter| {
+            let mut descriptor = penumbra_gpu::device_descriptor(adapter);
+            change(&mut descriptor.required_limits);
+            descriptor
+        });
+    }
+    egui_kittest::wgpu::create_render_state(setup, egui_wgpu::RendererOptions::PREDICTABLE)
+}
+
 /// A headless app on the software adapter without a script or control channel, for tests that
 /// feed it input of their own. The guard keeps other software runs out while it lives.
 #[cfg(test)]
 pub(crate) fn software_app(engine: Arc<Engine>) -> (std::sync::MutexGuard<'static, ()>, Harness<'static>) {
-    let guard = penumbra_core::lock(&SOFTWARE_RUN);
+    let guard = software_run();
     let mut harness = egui_kittest::Harness::builder()
         .with_size(egui::vec2(1200.0, 800.0))
         .with_max_steps(4)
