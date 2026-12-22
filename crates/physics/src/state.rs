@@ -227,8 +227,10 @@ impl World {
 
     /// Puts the bodies that slept when their states were taken back to sleep, without moving a
     /// body: `states` has those of each dynamic group, by group. Without it a heap that was
-    /// resumed settles once more, by a centimetre or so, since the solver no longer knows what
-    /// pressed on what. Only for a world whose [`World::surroundings`] are what they were: a
+    /// resumed settles once more. With it the heap lies on exactly as it lay until something
+    /// wakes it; then bodies in it may slip, some by tens of centimetres. The solver builds on
+    /// contact points, lever arms and impulses of earlier steps, and the saved poses cannot
+    /// bring those back. Only for a world whose [`World::surroundings`] are what they were: a
     /// body whose support is gone would sleep on in the air.
     ///
     /// The solver wakes bodies that touch for the first time, and bodies that touch sleep
@@ -420,24 +422,30 @@ mod tests {
         for g in 0..2 {
             assert!(unmoved(&old, &new, g), "{}", farthest(&old, &new, g));
         }
-        // Woken it settles without a jolt: the contacts are there.
-        let mut woken = build(&starts, Some(&old));
-        lull(&mut woken, &old);
-        woken.world.wake_up_all(true);
-        run(&mut woken, 300);
-        let moved = farthest(&old, &woken, 0).max(farthest(&old, &woken, 1));
-        println!("woken: {moved}");
-        assert!(moved < 0.01, "{moved}");
-        // So it does when nothing let it sleep, by a little more.
-        let mut awake = build(&starts, Some(&old));
-        let mut fastest = 0.0f32;
-        for _ in 0..300 {
-            awake.step(DT, 1);
-            fastest = awake.motions(0).iter().map(|m| vector(m.velocity).length()).fold(fastest, f32::max);
+        // Woken, or never put to sleep, it may slip: the solver builds on contact points, lever arms
+        // and impulses of earlier steps, which the poses do not bring back. How far depends on the
+        // heap down to rounding, so on the machine as well: of 60 heaps shifted a little, 11 moved
+        // by more than 0.1 m, the worst by about 0.3 m, at up to 1.4 m/s. The limits leave room above
+        // that. They say that the heap does not burst apart, and not that it lies still.
+        for asleep in [true, false] {
+            let mut stirred = build(&starts, Some(&old));
+            if asleep {
+                lull(&mut stirred, &old);
+                stirred.world.wake_up_all(true);
+            }
+            let mut most = 0.0f32;
+            for _ in 0..300 {
+                stirred.step(DT, 1);
+                let speeds = (0..2).flat_map(|g| stirred.motions(g));
+                most = speeds.map(|m| vector(m.velocity).length()).fold(most, f32::max);
+            }
+            let moved = farthest(&old, &stirred, 0).max(farthest(&old, &stirred, 1));
+            println!("asleep before {asleep}: {moved} m, {most} m/s");
+            assert!(moved < 0.5 && most < 2.0, "asleep before {asleep}: {moved} m, {most} m/s");
+            // It comes to rest again.
+            run(&mut stirred, 600);
+            assert_eq!(lie(&stirred), 120, "asleep before {asleep}");
         }
-        let moved = farthest(&old, &awake, 0).max(farthest(&old, &awake, 1));
-        println!("awake: {moved}, {fastest} m/s");
-        assert!(moved < 0.03 && fastest < 0.5, "{moved} m, {fastest} m/s");
         // Something heavy falls into it: the bodies wake and make room.
         new.set_group(2, shape(1), Material { density: 30.0, ..Material::default() }, Mode::Dynamic).unwrap();
         new.add(2, &Start { translate: [0.5, 0.5, 4.0], ..Start::default() }).unwrap();
