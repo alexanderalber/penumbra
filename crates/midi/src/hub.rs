@@ -18,7 +18,9 @@
 //!   byte, and each device may send at most [`MAX_RATE`] messages a second; more are dropped
 //!   and counted.
 //! - **Out:** [`Hub::send`] queues bytes for an output (at most [`MAX_QUEUED`]); the thread
-//!   sends them. An output is opened while a want names it.
+//!   sends them, with no lock held while the driver has them. An output is opened while a want
+//!   names it. One that fails to send is closed and opened again by the next poll, with a new
+//!   [`OutputStatus::generation`], so the sender sends again what was lost.
 
 use std::collections::{BTreeMap, BTreeSet, VecDeque};
 use std::net::{Ipv4Addr, SocketAddr};
@@ -44,6 +46,8 @@ pub const POLL: Duration = Duration::from_secs(1);
 pub const MAX_RATE: u64 = 20_000;
 /// Messages waiting to be sent, all outputs together.
 pub const MAX_QUEUED: usize = 4096;
+/// An output that fails to send again within this time is not logged again.
+const QUIET: Duration = Duration::from_secs(60);
 /// Messages kept for [`Status::recent`].
 pub const RECENT: usize = 32;
 /// The client name the driver sees.
@@ -136,7 +140,8 @@ pub struct OutputStatus {
     /// Messages that failed or found the queue full.
     pub dropped: u64,
     pub last_error: Option<String>,
-    /// Changes every time the output is opened, so a sender can send everything again.
+    /// Changes every time the output is opened, also after a send that failed, so a sender can
+    /// send everything again.
     pub generation: u64,
 }
 
@@ -650,11 +655,32 @@ pub fn list() -> Ports {
     ports
 }
 
+/// Where an output's bytes go: the driver, or a stand-in in the tests.
+trait Sink {
+    /// May block while the driver does.
+    fn send(&mut self, bytes: &[u8]) -> Result<(), String>;
+}
+
+impl Sink for MidiOutputConnection {
+    fn send(&mut self, bytes: &[u8]) -> Result<(), String> {
+        MidiOutputConnection::send(self, bytes).map_err(|e| e.to_string())
+    }
+}
+
 /// What the thread holds open.
 #[derive(Default)]
 struct Open {
     inputs: BTreeMap<String, MidiInputConnection<()>>,
-    outputs: BTreeMap<String, MidiOutputConnection>,
+    outputs: BTreeMap<String, Box<dyn Sink>>,
+    /// When an output last failed to send. One that fails for days is opened again every second,
+    /// which the log says once.
+    failed: BTreeMap<String, Instant>,
+}
+
+impl Open {
+    fn failed_lately(&self, name: &str) -> bool {
+        self.failed.get(name).is_some_and(|at| at.elapsed() < QUIET)
+    }
 }
 
 fn run(weak: &Weak<Inner>, rx: &Receiver<Outgoing>) {
@@ -696,20 +722,32 @@ fn run(weak: &Weak<Inner>, rx: &Receiver<Outgoing>) {
     drop(open);
 }
 
-fn send_one(inner: &Inner, open: &mut Open, (name, bytes): (String, Vec<u8>)) {
+fn send_one(inner: &Inner, open: &mut Open, (name, bytes): Outgoing) {
+    // No lock while the driver has the bytes: it may take its time, and the cook reads the
+    // status of the outputs.
+    let result = open.outputs.get_mut(&name).map(|c| c.send(&bytes));
+    if let Some(Err(_)) = &result {
+        // What was lost may be a note's release, and the sender thinks it sent. Closed here, the
+        // output is opened again by the next poll, and the sender then sends everything.
+        open.outputs.remove(&name);
+    }
     let mut outputs = lock(&inner.outputs);
     let Some(status) = outputs.get_mut(&name) else {
         inner.queued_dropped.fetch_add(1, Ordering::Relaxed);
         return;
     };
-    match open.outputs.get_mut(&name) {
-        Some(c) => match c.send(&bytes) {
-            Ok(()) => status.sent += 1,
-            Err(e) => {
-                status.dropped += 1;
-                status.last_error = Some(e.to_string());
+    match result {
+        Some(Ok(())) => status.sent += 1,
+        Some(Err(e)) => {
+            if !open.failed_lately(&name) {
+                log::warn!("MIDI output {name}: {e}; it is opened again");
             }
-        },
+            open.failed.insert(name, Instant::now());
+            status.dropped += 1;
+            status.connected = false;
+            status.error = Some(format!("sending failed ({e}); opening it again"));
+            status.last_error = Some(e);
+        }
         None => status.dropped += 1,
     }
 }
@@ -776,6 +814,29 @@ fn poll(inner: &Arc<Inner>, weak: &Weak<Inner>, open: &mut Open) {
     } else {
         BTreeSet::new()
     };
+    changed |= open_outputs(inner, open, &wanted, connect_output);
+    if changed {
+        wake(inner);
+    }
+}
+
+/// Closes the outputs that are not in `wanted` and opens with `connect` those that are not open;
+/// whether anything changed.
+fn open_outputs(
+    inner: &Inner,
+    open: &mut Open,
+    wanted: &BTreeSet<String>,
+    connect: impl Fn(&str) -> Result<Box<dyn Sink>, String>,
+) -> bool {
+    let mut changed = false;
+    open.failed.retain(|n, _| {
+        let kept = wanted.contains(n);
+        if !kept && let Some(s) = lock(&inner.outputs).get_mut(n) {
+            // Gone, or not wanted any more: nobody opens it again.
+            s.error = None;
+        }
+        kept
+    });
     let gone: Vec<String> = open.outputs.keys().filter(|n| !wanted.contains(*n)).cloned().collect();
     for name in gone {
         open.outputs.remove(&name);
@@ -786,10 +847,10 @@ fn poll(inner: &Arc<Inner>, weak: &Weak<Inner>, open: &mut Open) {
         changed = true;
     }
     for name in wanted {
-        if open.outputs.contains_key(&name) {
+        if open.outputs.contains_key(name) {
             continue;
         }
-        let result = connect_output(&name);
+        let result = connect(name);
         let mut outputs = lock(&inner.outputs);
         let status = outputs
             .entry(name.clone())
@@ -800,7 +861,9 @@ fn poll(inner: &Arc<Inner>, weak: &Weak<Inner>, open: &mut Open) {
                 status.connected = true;
                 status.error = None;
                 status.generation += 1;
-                log::info!("MIDI output {name} opened");
+                if !open.failed_lately(name) {
+                    log::info!("MIDI output {name} opened");
+                }
                 changed = true;
             }
             Err(e) => {
@@ -812,9 +875,7 @@ fn poll(inner: &Arc<Inner>, weak: &Weak<Inner>, open: &mut Open) {
             }
         }
     }
-    if changed {
-        wake(inner);
-    }
+    changed
 }
 
 fn connect_input(weak: &Weak<Inner>, input: &Arc<Input>) -> Result<MidiInputConnection<()>, String> {
@@ -839,16 +900,17 @@ fn connect_input(weak: &Weak<Inner>, input: &Arc<Input>) -> Result<MidiInputConn
     })
 }
 
-fn connect_output(name: &str) -> Result<MidiOutputConnection, String> {
+fn connect_output(name: &str) -> Result<Box<dyn Sink>, String> {
     let mo = MidiOutput::new(CLIENT).map_err(|e| e.to_string())?;
     let port = mo
         .ports()
         .into_iter()
         .find(|p| mo.port_name(p).is_ok_and(|n| n == name))
         .ok_or("the device is gone")?;
-    mo.connect(&port, "penumbra-out").map_err(|e| {
+    let connection = mo.connect(&port, "penumbra-out").map_err(|e| {
         format!("{e} (another program may hold it: under Windows a device is open in one program at a time)")
-    })
+    })?;
+    Ok(Box::new(connection))
 }
 
 #[cfg(test)]
@@ -925,5 +987,93 @@ mod tests {
         let st = hub.status();
         let i = st.inputs.first().cloned().unwrap_or_default();
         assert_eq!((i.messages, i.dropped), (MAX_RATE, 30_000 - MAX_RATE));
+    }
+
+    /// An output for the tests: hands every message to `f`.
+    struct Fake<F>(F);
+
+    impl<F: FnMut(&[u8]) -> Result<(), String>> Sink for Fake<F> {
+        fn send(&mut self, bytes: &[u8]) -> Result<(), String> {
+            (self.0)(bytes)
+        }
+    }
+
+    #[test]
+    fn a_driver_that_blocks_holds_up_nobody_else() {
+        let hub = Hub::new(OscHub::new());
+        let (entered_tx, entered) = std::sync::mpsc::channel();
+        let (release, released) = std::sync::mpsc::channel::<()>();
+        let sender = {
+            let hub = hub.clone();
+            std::thread::spawn(move || {
+                let mut open = Open::default();
+                let mut slot = Some((entered_tx, released));
+                let sink = Fake(move |_: &[u8]| {
+                    if let Some((entered, released)) = slot.take() {
+                        entered.send(()).ok();
+                        released.recv().ok();
+                    }
+                    Ok(())
+                });
+                let sink = std::cell::RefCell::new(Some(Box::new(sink) as Box<dyn Sink>));
+                open_outputs(&hub.inner, &mut open, &BTreeSet::from(["Slow".to_string()]), |_| {
+                    sink.take().ok_or_else(|| "opened twice".to_string())
+                });
+                send_one(&hub.inner, &mut open, ("Slow".to_string(), vec![0x90, 1, 1]));
+            })
+        };
+        entered.recv_timeout(Duration::from_secs(5)).unwrap();
+        let (tx, rx) = std::sync::mpsc::channel();
+        let reader = {
+            let hub = hub.clone();
+            std::thread::spawn(move || tx.send(hub.output("Slow")).ok())
+        };
+        let read = rx.recv_timeout(Duration::from_secs(5));
+        release.send(()).unwrap();
+        sender.join().unwrap();
+        reader.join().unwrap();
+        assert!(read.expect("the status waits for the driver").is_some_and(|s| s.connected));
+        assert_eq!(hub.output("Slow").map(|s| s.sent), Some(1));
+    }
+
+    #[test]
+    fn a_failed_send_opens_the_output_anew() {
+        let hub = Hub::new(OscHub::new());
+        let mut open = Open::default();
+        let wanted = BTreeSet::from(["Pads".to_string()]);
+        // The first connection takes one message and fails at the next, the second one works.
+        let got = Arc::new(Mutex::new(Vec::new()));
+        let opened = AtomicU64::new(0);
+        let connect = |_: &str| -> Result<Box<dyn Sink>, String> {
+            let first = opened.fetch_add(1, Ordering::Relaxed) == 0;
+            let got = got.clone();
+            Ok(Box::new(Fake(move |b: &[u8]| {
+                let mut got = lock(&got);
+                if first && got.len() == 1 {
+                    return Err("busy".to_string());
+                }
+                got.push(b.to_vec());
+                Ok(())
+            })))
+        };
+        let on = ("Pads".to_string(), vec![0x90, 36, 100]);
+        let off = ("Pads".to_string(), vec![0x90, 36, 0]);
+        assert!(open_outputs(&hub.inner, &mut open, &wanted, connect));
+        send_one(&hub.inner, &mut open, on.clone());
+        assert_eq!(hub.output("Pads").map(|s| (s.connected, s.generation)), Some((true, 1)));
+        send_one(&hub.inner, &mut open, off.clone());
+        let st = hub.output("Pads").unwrap();
+        assert!(!st.connected, "a sender goes on as if the release had been sent");
+        assert_eq!((st.sent, st.dropped, st.last_error.as_deref()), (1, 1, Some("busy")));
+        assert!(st.error.is_some_and(|e| e.contains("busy")));
+        // The next poll: a new generation, for which a sender sends everything again.
+        assert!(open_outputs(&hub.inner, &mut open, &wanted, connect));
+        let st = hub.output("Pads").unwrap();
+        assert_eq!((st.connected, st.generation, st.error), (true, 2, None));
+        send_one(&hub.inner, &mut open, off.clone());
+        assert_eq!(*lock(&got), vec![on.1, off.1]);
+        // Unplugged: closed, with no error that says it is opened again.
+        open_outputs(&hub.inner, &mut open, &BTreeSet::new(), connect);
+        assert!(hub.output("Pads").is_some_and(|s| !s.connected && s.error.is_none()));
     }
 }
