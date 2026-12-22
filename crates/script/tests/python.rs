@@ -53,18 +53,25 @@ mod python {
         .unwrap()
     }
 
+    /// The version each key loaded last, which [`call`] calls.
+    static LOADED: std::sync::Mutex<BTreeMap<u64, u64>> = std::sync::Mutex::new(BTreeMap::new());
+
     fn load(key: u64, source: &str) -> Result<penumbra_script::Loaded, ScriptError> {
         static GENERATION: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(1);
         let generation = GENERATION.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
-        host().load(&Load { key, generation, source, label: "test.py", folder: None }, &|| false)
+        let load = Load { key, generation, running: None, source, label: "test.py", folder: None };
+        let loaded = host().load(&load, &|| false)?;
+        LOADED.lock().unwrap().insert(key, generation);
+        Ok(loaded)
     }
 
     /// Calls, retrying while the thread is busy with something else (nothing else runs here, but a
     /// drop request may be in front).
     fn call(key: u64, call: &Call<'_>, limit: Duration) -> Result<penumbra_script::CallOutput, ScriptError> {
         let deadline = Instant::now() + Duration::from_secs(10);
+        let generation = LOADED.lock().unwrap().get(&key).copied().unwrap_or(0);
         loop {
-            match host().call("test", &Call { key, ..call.clone() }, limit, Box::new(|| {})) {
+            match host().call("test", &Call { key, generation, ..call.clone() }, limit, Box::new(|| {})) {
                 Err(ScriptError::Busy) if Instant::now() < deadline => {
                     std::thread::sleep(Duration::from_millis(2))
                 }
@@ -83,6 +90,7 @@ mod python {
         let none = BTreeMap::new();
         let base = Call {
             key: 0,
+            generation: 0,
             time: None,
             rate: 60.0,
             params: &none,
@@ -352,6 +360,7 @@ def cook(cx):
         let none = BTreeMap::new();
         let c = Call {
             key: 1,
+            generation: 1,
             time: None,
             rate: 60.0,
             params: &none,
@@ -396,7 +405,7 @@ def cook(cx):
         assert_eq!(h.missing(), None);
         assert_eq!(h.status().source.as_deref(), Some("chosen in penumbra"));
         let source = "def cook(cx):\n    pass\n";
-        let load = Load { key: 1, generation: 1, source, label: "x", folder: None };
+        let load = Load { key: 1, generation: 1, running: None, source, label: "x", folder: None };
         let e = h.load(&load, &|| false).unwrap_err();
         assert!(matches!(e, ScriptError::Unavailable(_)), "{e}");
         assert_eq!(h.status().state, "failed");

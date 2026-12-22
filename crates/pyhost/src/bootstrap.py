@@ -25,7 +25,8 @@ class Timeout(BaseException):
     A BaseException, so `except Exception` in a script does not swallow it."""
 
 
-# key -> (module, cook function, file label)
+# key -> {generation: (module, cook function, file label)}. A load does not take effect in the
+# node before its next cook, and until then the node calls the version it has: both are held.
 _modules = {}
 # key -> generation of the newest load seen
 _generations = {}
@@ -444,14 +445,23 @@ def _load(req):
             return {"ok": False, "timeout": True, "error": "loading took too long", "printed": cap.text()}
         except BaseException as e:
             return {"ok": False, "error": _describe(e, label), "printed": cap.text()}
-    _modules[key] = (module, cook, label)
+    versions = _modules.setdefault(key, {})
+    running = req.get("running")
+    for old in [g for g in versions if g != running]:
+        del versions[old]
+    versions[generation] = (module, cook, label)
     return {"ok": True, "params": params, "uses_time": _uses_time(code), "printed": cap.text()}
 
 
 def _call(req, blob, parts):
-    entry = _modules.get(req["key"])
+    versions = _modules.get(req["key"], {})
+    generation = req["generation"]
+    entry = versions.get(generation)
     if entry is None:
         return {"ok": False, "missing": True, "error": "the script is not loaded"}
+    # A node never goes back to an older version.
+    for old in [g for g in versions if g < generation]:
+        del versions[old]
     _module, cook, label = entry
     with _Capture() as cap:
         try:

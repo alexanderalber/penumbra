@@ -9,7 +9,10 @@ mod no_numpy {
     use penumbra_script::{Call, CallOutput, InPicture, Load, PictureArg, ScriptError, host};
 
     fn load(key: u64, source: &str) -> Result<penumbra_script::Loaded, ScriptError> {
-        host().load(&Load { key, generation: key, source, label: "test.py", folder: None }, &|| false)
+        host().load(
+            &Load { key, generation: key, running: None, source, label: "test.py", folder: None },
+            &|| false,
+        )
     }
 
     fn call(call: &Call<'_>) -> Result<CallOutput, ScriptError> {
@@ -35,6 +38,7 @@ mod no_numpy {
         let none = BTreeMap::new();
         let base = Call {
             key: 1,
+            generation: 1,
             time: None,
             rate: 60.0,
             params: &none,
@@ -53,12 +57,16 @@ mod no_numpy {
         let pic = InPicture { width: 1, height: 1, generation: 1, bytes: vec![0; 16] };
         let e = call(&Call {
             key: 3,
+            generation: 3,
             pictures: vec![Some(PictureArg { picture: &pic, send: true }), None],
             ..base.clone()
         })
         .unwrap_err()
         .to_string();
         assert!(e.contains("numpy is not installed"), "{e}");
-        assert_eq!(call(&Call { key: 3, ..base.clone() }).unwrap().chans.value(None), Some(1.0));
+        assert_eq!(
+            call(&Call { key: 3, generation: 3, ..base.clone() }).unwrap().chans.value(None),
+            Some(1.0)
+        );
     }
 }
