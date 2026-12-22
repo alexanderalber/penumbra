@@ -199,7 +199,10 @@ Short files (up to about 87 s of 48 kHz stereo) are decoded into memory, so loop
 jumps and scrubbing are instant. Longer files are decoded a few seconds ahead while they play.
 Scrubbed backwards, a longer file is decoded a few seconds behind instead. A jump far into a
 long file can leave a moment of silence; the node counts these gaps and warns. A file that is
-missing or cannot be read plays silence and warns. Ogg files with FLAC or Opus sound, and ALAC,
+missing or cannot be read plays silence and warns. If a USB stick or network drive drops out while
+a file plays, the node warns and keeps trying to read on. The sound goes on once the drive is
+back. A place that stays unreadable for about 20 seconds although the file opens counts as the end
+of the file. Ogg files with FLAC or Opus sound, and ALAC,
 MP1 or MP2 sound, are not played: convert them to FLAC or MP3.
 
 The sound comes out at `rate` (48000 by default), with as many channels as the file has.

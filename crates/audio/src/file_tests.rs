@@ -2,9 +2,13 @@
 //! the same as whole ones, wrap at the loop, seek and keep their cue.
 
 use std::path::{Path, PathBuf};
+use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
 use std::time::{Duration, Instant};
 
-use super::file::{Frame, SoundFile, Status, WavFormat, wav_bytes};
+use symphonia::core::io::MediaSource;
+
+use super::file::{Frame, MEMORY_BYTES, Opener, SoundFile, Status, WavFormat, decode_each_on, wav_bytes};
 
 pub(crate) fn fixture(name: &str) -> PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures").join(name)
@@ -491,4 +495,180 @@ fn a_stream_read_backwards_reaches_back() {
     // 10 s back with a window reaching 4 s back: about three seeks, not one per half second.
     assert!(seeks <= 5, "{seeks} seeks");
     assert!(missed <= 3 * seeks as i32 + 3, "{missed} of {reads} reads missed, {seeks} seeks");
+}
+
+/// A disk whose reads fail from byte `bad` on while `broken` is set, and that does not open the
+/// file while `gone` is, as on a stick pulled out.
+#[derive(Default)]
+struct Flaky {
+    broken: AtomicBool,
+    gone: AtomicBool,
+    /// Opens so far.
+    opens: AtomicU32,
+}
+
+struct FlakyFile {
+    file: std::fs::File,
+    at: u64,
+    bad: u64,
+    disk: Arc<Flaky>,
+}
+
+impl std::io::Read for FlakyFile {
+    fn read(&mut self, buf: &mut [u8]) -> std::io::Result<usize> {
+        let mut most = buf.len();
+        if self.disk.broken.load(Ordering::Relaxed) {
+            if self.at >= self.bad {
+                return Err(std::io::Error::other("the device is not connected"));
+            }
+            most = most.min((self.bad - self.at) as usize);
+        }
+        let n = self.file.read(&mut buf[..most])?;
+        self.at += n as u64;
+        Ok(n)
+    }
+}
+
+impl std::io::Seek for FlakyFile {
+    fn seek(&mut self, pos: std::io::SeekFrom) -> std::io::Result<u64> {
+        self.at = self.file.seek(pos)?;
+        Ok(self.at)
+    }
+}
+
+impl MediaSource for FlakyFile {
+    fn is_seekable(&self) -> bool {
+        true
+    }
+
+    fn byte_len(&self) -> Option<u64> {
+        self.file.byte_len()
+    }
+}
+
+impl Flaky {
+    fn opener(self: &Arc<Self>, bad: u64) -> Box<Opener> {
+        let disk = self.clone();
+        Box::new(move |path: &Path| {
+            disk.opens.fetch_add(1, Ordering::Relaxed);
+            if disk.gone.load(Ordering::Relaxed) {
+                return Err(std::io::ErrorKind::NotFound.into());
+            }
+            Ok(Box::new(FlakyFile { file: std::fs::File::open(path)?, at: 0, bad, disk: disk.clone() }))
+        })
+    }
+}
+
+fn eventually(what: &str, mut done: impl FnMut() -> bool) {
+    let t = Instant::now();
+    while !done() {
+        assert!(t.elapsed() < Duration::from_secs(60), "timed out waiting for {what}");
+        std::thread::sleep(Duration::from_millis(5));
+    }
+}
+
+/// 12 s of a ramp, different at every sample, as a WAV of floats.
+fn long_ramp(dir: &Path) -> (PathBuf, Vec<f64>) {
+    let samples: Vec<f64> = (0..12 * 48_000).map(|i| f64::from(i) / 1_000_000.0).collect();
+    let path = dir.join("ramp.wav");
+    std::fs::write(&path, wav_bytes(48_000, 1, WavFormat::Float32, &samples)).unwrap();
+    (path, samples)
+}
+
+/// A disk that is away for a moment does not shorten the sound: streamed or whole, the file goes
+/// on where it was once the disk is back, at its full length.
+#[test]
+fn a_brief_read_error_is_not_the_end() {
+    let dir = temp_dir("flaky");
+    let (path, samples) = long_ramp(&dir);
+    for memory in [0, MEMORY_BYTES] {
+        let disk = Arc::new(Flaky::default());
+        disk.broken.store(true, Ordering::Relaxed);
+        // The file fails 6 s in: 4 bytes a sample.
+        let mut f = SoundFile::open_on(&path, memory, None, disk.opener(6 * 48_000 * 4));
+        if memory == 0 {
+            wait(&f);
+            // Up to there it plays.
+            assert_eq!(read_all(&mut f, 48_000 * 5, 4_800, true).1, vec![Frame::Data; 4_800]);
+        }
+        eventually("the read error", || f.status().trouble.is_some());
+        disk.gone.store(true, Ordering::Relaxed);
+        let opens = disk.opens.load(Ordering::Relaxed);
+        eventually("tries without the disk", || disk.opens.load(Ordering::Relaxed) > opens + 1);
+        assert_eq!(f.status().error, None);
+        assert_eq!(f.length().unwrap_or(576_000), 576_000, "the length stays");
+        disk.gone.store(false, Ordering::Relaxed);
+        disk.broken.store(false, Ordering::Relaxed);
+        let from = 48_000 * 5;
+        let (out, found) = read_all(&mut f, from, 48_000 * 2, true);
+        assert!(found.iter().all(|x| *x == Frame::Data), "memory {memory}: {:?}", f.status());
+        for (i, v) in out.iter().enumerate() {
+            assert_eq!(*v, samples[from as usize + i] as f32, "memory {memory}, frame {i}");
+        }
+        assert_eq!(f.length(), Some(576_000), "memory {memory}");
+        assert_eq!(f.status().trouble, None);
+    }
+}
+
+/// A place that stays unreadable though the file opens counts as the end after a few tries, and
+/// the node says so; there are no tries without end.
+#[test]
+fn a_place_that_stays_unreadable_ends_the_sound() {
+    let dir = temp_dir("badplace");
+    let (path, _) = long_ramp(&dir);
+    let disk = Arc::new(Flaky::default());
+    disk.broken.store(true, Ordering::Relaxed);
+    let mut f = SoundFile::open_on(&path, 0, None, disk.opener(6 * 48_000 * 4));
+    read_all(&mut f, 48_000 * 5, 4_800, false);
+    eventually("the end", || f.length().is_some_and(|l| l < 576_000));
+    let length = f.length().unwrap();
+    assert!((280_000..=288_000).contains(&length), "{length}");
+    assert!(f.status().trouble.unwrap().contains("counts as the end"));
+    let opens = disk.opens.load(Ordering::Relaxed);
+    let found = read_all(&mut f, length as i64 - 100, 200, false).1;
+    assert_eq!((found[99], found[100]), (Frame::Data, Frame::Outside));
+    std::thread::sleep(Duration::from_millis(300));
+    assert_eq!(disk.opens.load(Ordering::Relaxed), opens, "no further tries");
+}
+
+/// A file cut short in the middle of its data ends there at once: no read error, no tries.
+#[test]
+fn a_truncated_file_ends_cleanly() {
+    let dir = temp_dir("truncated");
+    let (path, _) = long_ramp(&dir);
+    let whole = std::fs::read(&path).unwrap();
+    std::fs::write(&path, &whole[..whole.len() / 2]).unwrap();
+    for memory in [0, MEMORY_BYTES] {
+        let disk = Arc::new(Flaky::default());
+        let mut f = SoundFile::open_on(&path, memory, None, disk.opener(0));
+        wait(&f);
+        read_all(&mut f, 48_000 * 5, 4_800, false);
+        eventually("the end", || f.length().is_some_and(|l| l < 576_000));
+        assert_eq!((f.status().trouble, f.status().error), (None, None));
+        assert!(disk.opens.load(Ordering::Relaxed) <= 2);
+    }
+}
+
+/// An analysis reads on after a brief error, and fails on one that stays instead of taking the
+/// first part for the whole.
+#[test]
+fn decoding_once_does_not_take_a_part_for_the_whole() {
+    let dir = temp_dir("once");
+    let (path, samples) = long_ramp(&dir);
+    let disk = Arc::new(Flaky::default());
+    disk.broken.store(true, Ordering::Relaxed);
+    let opener = disk.opener(6 * 48_000 * 4);
+    assert!(decode_each_on(&path, &*opener, &mut |_, _| true).is_err());
+    let mut got = Vec::new();
+    let info = decode_each_on(&path, &*opener, &mut |_, block| {
+        got.extend_from_slice(block);
+        // Mended while the last good second is decoded.
+        if got.len() > 5 * 48_000 {
+            disk.broken.store(false, Ordering::Relaxed);
+        }
+        true
+    })
+    .unwrap();
+    assert_eq!(info.frames, Some(576_000));
+    assert!(got.iter().zip(&samples).all(|(a, b)| *a == *b as f32));
 }

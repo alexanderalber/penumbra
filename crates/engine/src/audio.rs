@@ -285,7 +285,7 @@ pub fn file_info_json(path: &NodePath, s: &FileStatus) -> Json {
         "duration": info.and_then(|i| i.seconds()),
         "in_memory": info.map(|i| i.in_memory),
         "ready": s.decoder.ready,
-        "error": s.decoder.error,
+        "error": s.decoder.error.as_ref().or(s.decoder.trouble.as_ref()),
         "position": s.position,
         "playing": s.playing,
         "gaps": s.gaps,

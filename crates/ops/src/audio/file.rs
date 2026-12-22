@@ -353,7 +353,10 @@ impl Operator for FilePlayer {
         self.scrubbing = scrubbing;
         // Loading time must not consume a one-shot before its first sample is ready.
         if self.file.is_some() && !self.status.ready && self.status.error.is_none() {
-            return Err(CookError::Pending);
+            return Err(match &self.status.trouble {
+                Some(e) => CookError::failed(e),
+                None => CookError::Pending,
+            });
         }
         // A place kept before a crash restart: the file goes on from there.
         let resumed = match self.resume.take() {
@@ -451,6 +454,9 @@ impl Operator for FilePlayer {
             if !self.status.ready {
                 return self.silence(span, rate, cx);
             }
+        }
+        if let Some(e) = &self.status.trouble {
+            cx.warn(e.clone());
         }
         let Some(info) = self.status.info.clone().filter(|_| self.status.ready) else {
             return Err(CookError::Pending);
