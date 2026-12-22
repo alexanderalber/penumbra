@@ -801,6 +801,22 @@ mod tests {
     }
 
     #[test]
+    fn a_truncated_sacn_packet_takes_no_universe() {
+        let listener = Listener::new(listen(Protocol::Sacn));
+        let (_, wake) = counter();
+        lock(&listener.wants)
+            .insert(1, Want { label: "/in".into(), universes: BTreeSet::from([1]), wake, order: 1 });
+        let from = SocketAddr::from((Ipv4Addr::LOCALHOST, 1234));
+        let bright = sacn::data_packet(&[1; 16], "desk", 100, 1, 1, &[255; SLOTS]);
+        assert_eq!(take(&listener, &bright, from), Some(1));
+        let cut = sacn::data_packet(&[2; 16], "broken", 200, 1, 1, &[9; SLOTS]);
+        assert_eq!(take(&listener, &cut[..sacn::HEADER], from), None);
+        let slots = lock(&listener.universes).get(&1).and_then(|u| u.merged.clone());
+        assert_eq!(slots, Some(vec![255; SLOTS]));
+        assert_eq!(lock(&listener.status).dropped, 1);
+    }
+
+    #[test]
     fn art_net_sources_merge_highest_and_wake_only_on_change() {
         let hub = Inputs::new();
         let at = listen(Protocol::ArtNet);

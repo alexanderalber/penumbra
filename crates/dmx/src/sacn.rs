@@ -92,7 +92,8 @@ pub struct Data<'a> {
 }
 
 /// Reads a data packet with start code 0; `None` for anything else (synchronization and
-/// discovery packets, other start codes such as per-slot priorities, malformed packets).
+/// discovery packets, other start codes such as per-slot priorities, malformed packets, a packet
+/// that ends before the slots it announces).
 pub fn parse_data(p: &[u8]) -> Option<Data<'_>> {
     let u16_at = |at: usize| Some(u16::from_be_bytes([*p.get(at)?, *p.get(at + 1)?]));
     let u32_at = |at: usize| Some(u32::from_be_bytes(p.get(at..at + 4)?.try_into().ok()?));
@@ -114,7 +115,9 @@ pub fn parse_data(p: &[u8]) -> Option<Data<'_>> {
         sequence: *p.get(111)?,
         options: *p.get(112)?,
         universe: u16_at(113)?,
-        data: rest.get(..count.min(rest.len()))?,
+        // Not what is there of it: the missing slots would count as zero, and at a high priority
+        // take the universe from a source that works.
+        data: rest.get(..count)?,
     })
 }
 
@@ -130,6 +133,11 @@ mod tests {
         assert_eq!((d.cid, d.priority, d.sequence, d.options, d.universe), (cid, 120, 9, 0, 7));
         assert_eq!(d.data, &[1, 2, 3]);
         assert!(parse_data(&p[..HEADER - 1]).is_none());
+        // Cut short, down to no slot at all.
+        assert!(parse_data(&p[..HEADER + 2]).is_none());
+        assert!(parse_data(&p[..HEADER]).is_none());
+        // Announcing no slots is allowed.
+        assert!(parse_data(&data_packet(&cid, "x", 100, 1, 1, &[])).unwrap().data.is_empty());
         let mut other = p.clone();
         other[HEADER - 1] = 0xdd;
         assert!(parse_data(&other).is_none());
