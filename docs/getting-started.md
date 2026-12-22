@@ -309,6 +309,14 @@ The error message tells you how to unlock the project. During the show, penumbra
 saves node state in `state/` but leaves `project.ron` and `layout.ron` unchanged. If you
 edit `project.ron` on disk, penumbra loads the changes at the next file check after unlocking.
 
+**If the operator's monitor goes away.** Windows can move the editor onto a projector. In show
+mode the projector keeps its picture, in front of the editor. penumbra moves the editor to a
+display that shows no output. Without such a display it minimises the editor, and brings it
+back about two seconds after the monitor returns. To get to the editor before that, press
+Alt+Tab. It then stays in front of that projector until you minimise it or the connected
+displays change. If the editor was on a projector's display when you turned show mode on,
+that projector stays closed.
+
 **Crash recovery.** If the GPU device is lost or the editor fails (exit code 3), penumbra
 restarts immediately without prompting. The clock advances as if the show had continued.
 It opens the project the show was running and restores its node state, whatever
