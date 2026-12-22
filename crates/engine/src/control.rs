@@ -18,7 +18,7 @@ use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
-use penumbra_core::lock;
+use penumbra_core::{lock, tcp};
 
 use serde_json::{Value, json};
 
@@ -96,13 +96,12 @@ impl Conns {
             return false;
         };
         let mut conn = self.list.remove(oldest);
-        // A client that reads nothing must not hold up the accept thread.
-        let _ = conn.stream.set_write_timeout(Some(Duration::from_millis(200)));
-        let _ = writeln!(
-            conn.stream,
-            "{}",
-            json!({"ok": false, "error": "closed for a new connection: all control connections were taken, this one was idle longest"})
-        );
+        // A client that reads nothing must not hold up the accept thread, so write only when
+        // there is room.
+        if tcp::writable(&conn.stream, Duration::from_millis(200)).unwrap_or(false) {
+            let why = json!({"ok": false, "error": "closed for a new connection: all control connections were taken, this one was idle longest"});
+            let _ = conn.stream.write_all(format!("{why}\n").as_bytes());
+        }
         let _ = conn.stream.shutdown(Shutdown::Both);
         true
     }
@@ -314,10 +313,9 @@ pub const UNREACHABLE: &str = "cannot reach the control channel";
 /// Send one request to the control channel on `127.0.0.1:port` and return the reply envelope.
 pub fn call(port: u16, method: &str, params: Value, timeout: Duration) -> Result<Value, String> {
     let addr = SocketAddr::from((Ipv4Addr::LOCALHOST, port));
-    let mut stream = TcpStream::connect_timeout(&addr, timeout)
+    let stream = TcpStream::connect_timeout(&addr, timeout)
         .map_err(|e| format!("{UNREACHABLE} on {addr} (is penumbra running?): {e}"))?;
-    stream.set_read_timeout(Some(timeout)).map_err(|e| e.to_string())?;
-    stream.set_write_timeout(Some(timeout)).map_err(|e| e.to_string())?;
+    let mut stream = tcp::Stream::new(stream, timeout, timeout).map_err(|e| e.to_string())?;
     let request = json!({"id": 1, "method": method, "params": params});
     // A server that refuses the connection (too many open) writes its error and closes before
     // reading, so a failed send may still leave a reply to read.
