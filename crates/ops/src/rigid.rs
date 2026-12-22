@@ -349,6 +349,11 @@ impl Ties {
                     continue;
                 }
             };
+            let there = table.num_rows().saturating_sub(1);
+            if there > MAX_JOINTS {
+                self.notes
+                    .push(format!("`joint{i}` has {there} rows: those after {MAX_JOINTS} are left out"));
+            }
             if let Some(first) = left_out.first() {
                 self.notes.push(format!(
                     "`joint{i}`, row {first}: it is left out, it holds a cell that is not a number or a word that is no choice{}",
@@ -2568,6 +2573,23 @@ mod tests {
         let (out, _) = rig.run(60);
         let (a, b) = (at(&out, 1)[0], at(&out, 2)[0]);
         assert!((a - b - 3.0).abs() < 0.01 && (b - 0.5).abs() < 0.05, "{a} and {b}");
+    }
+
+    #[test]
+    fn rows_beyond_the_joints_there_can_be_are_named() {
+        // Fewer joints than there may be: most rows name a body that does not exist.
+        let mut rows = vec!["9"; MAX_JOINTS];
+        rows.push("1");
+        let mut rig = Rig::new(&["tz\n3"]);
+        rig.apply(&joints("/j", 0, &format!("body_b\n{}", rows.join("\n"))));
+        let warning = rig.run(2).1.unwrap();
+        assert!(warning.contains("`joint0` has 4001 rows"), "{warning}");
+        // Each a joint of its own.
+        rig.apply(&[set("/j.text", format!("body_b\n{}", ["1"; MAX_JOINTS + 1].join("\n")))]);
+        let warning = rig.run(1).1.unwrap();
+        assert!(warning.contains("`joint0` has 4001 rows"), "{warning}");
+        rig.apply(&[set("/j.text", format!("body_b\n{}", ["1"; MAX_JOINTS].join("\n")))]);
+        assert_eq!(rig.run(1).1, None);
     }
 
     #[test]
