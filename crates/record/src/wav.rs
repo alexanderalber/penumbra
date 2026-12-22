@@ -19,8 +19,8 @@
 //!   Stopping writes the final sizes and syncs the file.
 //! - **The limit:** a WAV file holds at most 4 GiB of samples (its sizes are 32-bit). A
 //!   recording that reaches it goes on in the next numbered file, without losing a sample.
-//! - **A disk that is nearly full** ends the recording early, while there is room to finish the
-//!   file and those of the other recordings ([`crate::disk`]).
+//! - **A disk that is nearly full** ends the recording early, while there is room for the queued
+//!   blocks and to finish the file and those of the other recordings ([`crate::disk`]).
 //!
 //! [`SoundRecording::push`] never waits for the disk: blocks queue for the thread, at most
 //! [`QUEUE_SECONDS`] of them; more are dropped and counted.
@@ -326,6 +326,8 @@ fn record(s: &WavSettings, rx: &Receiver<AudioBlock>, shared: &Shared, disks: &D
         .inspect_err(|_| shared.update(|st| st.disk_full = true))?;
     let mut joiner = Joiner::default();
     let mut outcome = Ok(());
+    // Values still to be written after the recording ended for the disk.
+    let mut kept = 0;
     let mut take = |block: AudioBlock, file: &mut Option<Wav>| -> Result<(), String> {
         let values = block.len() * block.channels.len().max(1);
         shared.queued.fetch_sub(values.min(shared.queued.load(Ordering::Acquire)), Ordering::AcqRel);
@@ -375,6 +377,7 @@ fn record(s: &WavSettings, rx: &Receiver<AudioBlock>, shared: &Shared, disks: &D
     loop {
         if let Some(e) = look(shared, file.as_ref(), &mut watch) {
             outcome = Err(e);
+            kept = shared.queued.load(Ordering::Acquire);
             break;
         }
         let block = match rx.recv_timeout(NAP) {
@@ -401,6 +404,16 @@ fn record(s: &WavSettings, rx: &Receiver<AudioBlock>, shared: &Shared, disks: &D
             st.finishing = true;
         }
     });
+    // Room was kept on the disk for what is queued now, not for what comes from here on.
+    while kept > 0
+        && let Ok(block) = rx.try_recv()
+    {
+        kept = kept.saturating_sub(block.len() * block.channels.len().max(1));
+        if let Err(e) = take(block, &mut file) {
+            outcome = Err(e);
+            break;
+        }
+    }
     if outcome.is_ok() {
         // What is queued still: its sender went with the handle, or goes with it soon (the app
         // closing stops the thread while the handle may still live).

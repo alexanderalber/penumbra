@@ -2,7 +2,7 @@
 
 use std::path::Path;
 use std::sync::Arc;
-use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::time::{Duration, Instant};
 
 use penumbra_core::NodeId;
@@ -193,6 +193,53 @@ fn a_sound_recording_ends_before_the_disk_is_full() {
     let s = rec.status();
     assert!(s.disk_full && s.error.is_some());
     assert_eq!(crate::wav::read(Path::new(&s.file)).unwrap().channels[0].len(), 4800);
+}
+
+/// A disk whose next answer, once `asked` is set, comes only when `answer` allows it, and is that
+/// it is nearly full.
+#[derive(Default)]
+struct Stalling {
+    asked: AtomicBool,
+    waiting: AtomicBool,
+    answer: AtomicBool,
+}
+
+impl Volume for Stalling {
+    fn free(&self, _: &Path) -> Option<u64> {
+        if !self.asked.load(Ordering::Acquire) {
+            return Some(MARGIN * 100);
+        }
+        self.waiting.store(true, Ordering::Release);
+        until("the disk may answer", || self.answer.load(Ordering::Acquire));
+        Some(MARGIN / 2)
+    }
+
+    fn every(&self) -> Duration {
+        Duration::from_millis(5)
+    }
+}
+
+/// The room for the queued sound was kept, so it belongs into the file.
+#[test]
+fn a_sound_recording_that_ends_for_the_disk_keeps_what_is_queued() {
+    let dir = ScratchDir::new("record-disk-wav-queue").unwrap();
+    let disk = Arc::new(Stalling::default());
+    let hub = Hub::with_volume(disk.clone());
+    let wav = WavSettings { path: dir.join("take.wav"), format: WavFormat::Pcm24 };
+    let rec = hub.start_sound(NodeId(1), wav).unwrap();
+    let block = |k: i64| AudioBlock { rate: 48_000, at: k * 4800, channels: vec![vec![0.5; 4800]] };
+    rec.push(block(0));
+    assert!(until("the first block is in the file", || rec.status().samples == 4800));
+    disk.asked.store(true, Ordering::Release);
+    assert!(until("the recording asks the disk", || disk.waiting.load(Ordering::Acquire)));
+    for k in 1..=10 {
+        rec.push(block(k));
+    }
+    disk.answer.store(true, Ordering::Release);
+    assert!(until("the recording has ended", || rec.status().done));
+    let s = rec.status();
+    assert!(s.disk_full && s.error.is_some(), "{s:?}");
+    assert_eq!(crate::wav::read(Path::new(&s.file)).unwrap().channels[0].len(), 11 * 4800);
 }
 
 #[test]
