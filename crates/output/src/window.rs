@@ -259,13 +259,15 @@ fn present_loop(
             }
         }
         let frame = match surface.get_current_texture() {
-            wgpu::CurrentSurfaceTexture::Success(t) | wgpu::CurrentSurfaceTexture::Suboptimal(t) => {
-                if let Some(n) = upkeep.frame() {
-                    log::info!("output: surface back after {n} reconfigures");
+            wgpu::CurrentSurfaceTexture::Success(t) | wgpu::CurrentSurfaceTexture::Suboptimal(t) => t,
+            wgpu::CurrentSurfaceTexture::Lost => {
+                if upkeep.lost(Instant::now()) {
+                    log::warn!("output: the surface is lost, configuring it again");
+                    problem = "the surface is lost".to_string();
                 }
-                t
+                continue;
             }
-            wgpu::CurrentSurfaceTexture::Outdated | wgpu::CurrentSurfaceTexture::Lost => {
+            wgpu::CurrentSurfaceTexture::Outdated => {
                 if upkeep.outdated() {
                     log::warn!("output: the surface stays outdated, retrying with backoff");
                 }
@@ -329,6 +331,9 @@ fn present_loop(
         drop(view);
         gpu.present(frame);
         presented += 1;
+        if let Some(n) = upkeep.frame() {
+            log::info!("output: surface back after {n} reconfigures");
+        }
         // Which pass each projector shows, for measurements that wait for their change.
         engine.board().update(|b| {
             for p in out.projectors.iter().filter(|p| p.active && nodes.contains(&p.node)) {
