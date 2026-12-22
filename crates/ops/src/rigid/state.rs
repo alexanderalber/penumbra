@@ -87,15 +87,27 @@ impl Saved {
     /// For each dynamic group of `now` (input and print) the number of the group here whose
     /// bodies it takes over. A group wired to another input than before is found by its print.
     pub fn matches(&self, now: &[(usize, u64)]) -> Vec<(usize, usize)> {
+        self.pairs(now, true, &[(true, true), (false, true)])
+    }
+
+    /// The same for the driven and fixed groups of `now`, whose bodies tell where they stood. One
+    /// whose shape changed on the same input is still the same hold.
+    pub fn held(&self, now: &[(usize, u64)]) -> Vec<(usize, usize)> {
+        self.pairs(now, false, &[(true, true), (false, true), (true, false)])
+    }
+
+    /// Pairs each group of `now` with one here that is not taken yet. `rounds` says, one after
+    /// the other, whether the input and whether the print must be the same.
+    fn pairs(&self, now: &[(usize, u64)], dynamic: bool, rounds: &[(bool, bool)]) -> Vec<(usize, usize)> {
         let mut found: Vec<(usize, usize)> = Vec::new();
-        for same_input in [true, false] {
+        for (same_input, same_print) in rounds {
             for (input, print) in now {
                 if found.iter().any(|(i, _)| i == input) {
                     continue;
                 }
                 let fits = |(k, g): &(usize, &Group)| {
-                    g.dynamic
-                        && g.print == *print
+                    g.dynamic == dynamic
+                        && (!same_print || g.print == *print)
                         && (!same_input || g.input == *input)
                         && !found.iter().any(|(_, taken)| taken == k)
                 };
@@ -105,6 +117,18 @@ impl Saved {
             }
         }
         found
+    }
+
+    /// The points of the world that bodies of the groups `resumed` hung from (the input of each
+    /// now, and its number here), by the input the group is on now. Of two groups kept for one
+    /// input, the one that was still waited for comes second and hung from nothing.
+    pub fn hooks_of(&self, resumed: &[(usize, usize)]) -> Vec<HookState> {
+        let now = |h: &HookState| {
+            let then = self.groups.iter().position(|g| g.input == h.group)?;
+            let (group, _) = *resumed.iter().find(|(_, k)| *k == then)?;
+            Some(HookState { group, ..*h })
+        };
+        self.hooks.iter().filter_map(now).collect()
     }
 
     /// Drops the groups `taken`, and those that have waited long enough: `seconds` have passed

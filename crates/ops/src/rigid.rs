@@ -652,7 +652,7 @@ impl Operator for RigidBodies {
         if let Some(saved) = waiting {
             let all = groups.iter().filter(|(_, _, bodies)| bodies.mode == Mode::Dynamic).count();
             if !resumed.is_empty() && resumed.len() == all {
-                settle(world, saved, &resumed);
+                settle(world, saved, &resumed, &groups);
             }
             let taken: Vec<usize> = resumed.iter().map(|(_, k)| *k).collect();
             if !saved.wait(&taken, passed, &failed, wired) {
@@ -770,13 +770,15 @@ impl Operator for RigidBodies {
 }
 
 /// Brings the bodies of `world` back to rest as they were, once every dynamic group has been
-/// resumed from `saved`: `resumed` has the input of each and its number there.
-fn settle(world: &mut World, saved: &Saved, resumed: &[(usize, usize)]) {
-    let held = saved.groups.iter().filter(|g| !g.dynamic).map(|g| (g.input, g.bodies.as_slice()));
-    let held: Vec<(usize, &[Option<BodyState>])> = held.collect();
-    world.follow(&held, &saved.hooks);
+/// resumed from `saved`: `resumed` has the input of each and its number there, `groups` what is
+/// on the inputs now.
+fn settle(world: &mut World, saved: &Saved, resumed: &[(usize, usize)], groups: &[(usize, &Data, &Bodies)]) {
+    let others = groups.iter().filter(|(_, _, bodies)| bodies.mode != Mode::Dynamic);
+    let others: Vec<(usize, u64)> = others.map(|(i, _, bodies)| (*i, state::print_of(bodies))).collect();
+    let states = |(i, k): &(usize, usize)| Some((*i, saved.groups.get(*k)?.bodies.as_slice()));
+    let held: Vec<_> = saved.held(&others).iter().filter_map(states).collect();
+    world.follow(&held, &saved.hooks_of(resumed));
     if world.surroundings() == saved.surroundings {
-        let states = |(i, k): &(usize, usize)| Some((*i, saved.groups.get(*k)?.bodies.as_slice()));
         world.lull(&resumed.iter().filter_map(states).collect::<Vec<_>>());
     }
 }
@@ -2478,6 +2480,30 @@ mod tests {
         rig.apply(&[set("/r.persist", false)]);
         rig.run(1);
         assert_eq!(rig.kept(), None);
+    }
+
+    #[test]
+    fn groups_wired_the_other_way_round_hang_on_where_they_hung() {
+        // Two boxes hang from points 10 m apart, a group each.
+        let mut old = Rig::new(&["tx,tz\n0.6,4.2", "tx,tz\n10,4"]);
+        old.apply(&joints("/j", 0, "group_b,px,pz,bz\n0,0,5,1\n1,10,5,1"));
+        let (last, _) = old.run(40);
+        // While the app is closed the two swap their inputs, and the joints name them anew.
+        let mut swap = vec![Op::Disconnect { to: "/r".parse().unwrap(), input: 0 }];
+        swap.push(Op::Disconnect { to: "/r".parse().unwrap(), input: 1 });
+        swap.extend([connect("/b1", "/r", 0), connect("/b0", "/r", 1)]);
+        swap.push(set("/j.text", "group_b,px,pz,bz\n1,0,5,1\n0,10,5,1"));
+        let mut new = old.reopened(&swap);
+        let (first, warning) = new.run(1);
+        assert_eq!(warning, None);
+        for (row, was) in [(1, 2), (2, 1)] {
+            let (now, then) = (at(&first, row), at(&last, was));
+            assert!(distance(now, then) < 1e-4, "{now:?} hung at {then:?}");
+        }
+        for _ in 0..30 {
+            let ((a, _), (b, _)) = (old.run(1), new.run(1));
+            assert!(distance(at(&a, 1), at(&b, 2)) < 1e-3 && distance(at(&a, 2), at(&b, 1)) < 1e-3);
+        }
     }
 
     #[test]
