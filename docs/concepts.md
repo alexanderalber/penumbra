@@ -484,7 +484,9 @@ and number:
 A control appears only after it has moved once. **learn from OSC** in a param's link menu
 takes MIDI too: move a fader, and the param is bound to it. A pad binds its `note_` channel.
 The channels hold their last value when the device is unplugged. penumbra looks for the
-device every second, so a device plugged in again goes on by itself. Many controllers send
+device every second, so a device plugged in again goes on by itself. Windows may give it another
+name then (`Pad 2` for `Pad 1`). A `device` that is part of both names finds it again, and each
+control takes over as soon as you move it. Many controllers send
 7-bit steps, which can show on a slow fade; a `chan.filter` after the node smooths them.
 `pairs` reads 14-bit controls (control changes 32 to 63 refining 0 to 31). Leave it off for a
 controller that uses 32 to 63 as controls of their own, as most do.

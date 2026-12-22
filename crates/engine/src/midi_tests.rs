@@ -85,6 +85,56 @@ fn controls_become_channels_learn_binds_them_and_the_clock_is_a_tempo() {
 }
 
 #[test]
+fn a_controller_back_under_another_name_takes_over() {
+    let f = Fixture::new("midi_renamed");
+    let midi = f.engine.midi();
+    f.call("node.create", json!({"path": "/in", "kind": "chan.midi_in", "params": {"device": "test pad"}}));
+    f.call("node.watch", json!({"path": "/in"}));
+    let warning = || {
+        f.call("node.info", json!({"path": "/in"}))["status"]["warning"].as_str().unwrap_or("").to_string()
+    };
+    // Clocks at 100 BPM, then two faders.
+    for i in 0..30 {
+        midi.inject("Test Pad 1", &[0xF8], Some(i * 25_000));
+    }
+    midi.inject("Test Pad 1", &[0xB0, 7, 127, 0xB0, 8, 127], None);
+    eventually("the first device", || value(&f, "/in", "cc_1_8") == Some(1.0));
+    eventually("its clock", || value(&f, "/in", "bpm").is_some_and(|b| (b - 100.0).abs() < 0.5));
+    midi.unplug("Test Pad 1");
+    eventually("the warning", || warning().contains("Test Pad 1 is unplugged"));
+    assert_eq!(value(&f, "/in", "cc_1_7"), Some(1.0));
+
+    // The same controller under another name: what it moves counts, the rest is held, and every
+    // channel stays in its place.
+    midi.inject("Test Pad 2", &[0xB0, 7, 0], None);
+    eventually("the fader moved on the second name", || value(&f, "/in", "cc_1_7") == Some(0.0));
+    assert_eq!(value(&f, "/in", "cc_1_8"), Some(1.0));
+    let read = f.call("chan.read", json!({"path": "/in"}));
+    assert_eq!(
+        (&read["channels"][0]["name"], &read["channels"][1]["name"]),
+        (&json!("cc_1_7"), &json!("cc_1_8"))
+    );
+    assert!(!warning().contains("both make"), "{}", warning());
+    // Its clock counts once the old one is silent.
+    std::thread::sleep(Duration::from_millis(600));
+    for i in 0..30 {
+        midi.inject("Test Pad 2", &[0xF8], Some(i * 20_000));
+    }
+    eventually("the second clock", || value(&f, "/in", "bpm").is_some_and(|b| (b - 125.0).abs() < 0.5));
+
+    // Unplugged too: the value that moved last is held, not the first device's.
+    midi.unplug("Test Pad 2");
+    eventually("the second warning", || warning().contains("Test Pad 2 is unplugged"));
+    assert_eq!(value(&f, "/in", "cc_1_7"), Some(0.0));
+
+    // Both there: the first is kept, with a warning.
+    midi.inject("Test Pad 2", &[0xB0, 7, 64], None);
+    midi.inject("Test Pad 1", &[0xB0, 7, 32], None);
+    eventually("the clash", || warning().contains("Test Pad 2 and Test Pad 1 both make `cc_1_7`"));
+    assert_eq!(value(&f, "/in", "cc_1_7"), Some(32.0 / 127.0));
+}
+
+#[test]
 fn a_missing_device_says_which_there_are() {
     if let Some(e) = penumbra_midi::hub::list().error {
         eprintln!("skipping missing MIDI device test: {e}");
