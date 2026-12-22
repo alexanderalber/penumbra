@@ -230,7 +230,7 @@ fn desc() -> NodeDesc {
         )
         .describe_output("chans", "count, and id, x, y, area, angle, rect_width, rect_height per slot (x1, y1, ...); a blob keeps \
              its slot. light: 1 while a capture needs the even light, else 0")
-        .describe_input("in", "The picture to search, a camera usually")
+        .describe_input("in", "The picture to search, a camera usually. Transparent parts count as black, half transparent ones as half as bright")
         .describe_input("background", "The empty scene, for detect background; unconnected: learned")
 }
 
@@ -809,7 +809,7 @@ fn look(cx: &CookContext<'_>) -> Result<Look, CookError> {
     Ok((settings(cx)?, cx.text("show")?.to_string(), slots))
 }
 
-/// The readback's rows as straight RGB.
+/// The readback's rows as RGB; the pass made them opaque.
 fn image_of(read: &PendingRead, index: usize) -> Result<Image, String> {
     let (w, h) = read.size(index).ok_or("nothing was read back")?;
     let mut data = Vec::with_capacity(w as usize * h as usize);

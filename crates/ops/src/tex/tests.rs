@@ -4156,6 +4156,95 @@ fn blend_weight_splits_small_features_off() {
     assert!(warning.contains("detail weight"), "{warning}");
 }
 
+/// A bar of rows 16 to 47 of 64 whose neighbour rows are all but transparent.
+const FAINT_EDGE: &str = "@fragment fn main(v: PnVertex) -> @location(0) vec4f {
+    let y = floor(v.pos.y);
+    if (y >= 16.0 && y < 48.0) { return vec4f(COLOR); }
+    if (y == 15.0 || y == 48.0) { return vec4f(6e-6); }
+    return vec4f(0.0);
+}";
+
+#[test]
+fn blob_track_takes_a_transparent_picture_as_it_looks_over_black() {
+    let Some(gpu) = gpu() else { return };
+    let dir = scratch("blob_alpha");
+    let bar = |color: &str| FAINT_EDGE.replace("COLOR", color);
+    std::fs::write(dir.join("solid.wgsl"), bar("1.0, 1.0, 1.0, 1.0")).unwrap();
+    std::fs::write(dir.join("half.wgsl"), bar("0.5, 0.5, 0.5, 0.5")).unwrap();
+    std::fs::write(dir.join("grey.wgsl"), bar("0.5, 0.5, 0.5, 1.0")).unwrap();
+    let picture = |path: &str, file: &str| {
+        let size = [("width", Value::Int(64)), ("height", Value::Int(64))];
+        let mut params = vec![("file", Value::Text(file.into())), ("resolution", "custom".into())];
+        params.extend(size);
+        create(path, "tex.shader", &params)
+    };
+    let tracker = |path: &str, detect: &str, threshold: f64| {
+        let params = [
+            ("detect", detect.into()),
+            ("threshold", Value::Float(threshold)),
+            ("size", Value::Int(64)),
+            ("open", Value::Int(0)),
+            ("close", Value::Int(0)),
+            ("max_area", Value::Float(100.0)),
+        ];
+        create(path, "tex.blob_track", &params)
+    };
+    let clear = [("width", Value::Int(64)), ("height", Value::Int(64)), ("color", Value::Vec4([0.0; 4]))];
+    let mut ops = vec![create("/empty", "tex.constant", &clear)];
+    let pictures = ["solid", "half", "grey"];
+    for name in pictures {
+        ops.push(picture(&format!("/{name}"), &format!("{name}.wgsl")));
+        for (kind, detect, threshold) in
+            [("low", "bright", 0.3), ("high", "bright", 0.7), ("diff", "background", 0.3)]
+        {
+            let path = format!("/{name}_{kind}");
+            ops.push(tracker(&path, detect, threshold));
+            ops.push(connect(&format!("/{name}"), &path, 0));
+            if detect == "background" {
+                ops.push(connect("/empty", &path, 1));
+            }
+        }
+    }
+    let mut rig = Rig::new(gpu, Some(&dir), &ops);
+    // The rows of the blob table as (y, height, r), y and height in pixels.
+    let mut blobs = |path: &str| -> Vec<[f64; 3]> {
+        let deadline = Instant::now() + Duration::from_secs(20);
+        loop {
+            rig.clock.advance(1);
+            rig.gpu.poll();
+            rig.cook(path);
+            let out = rig.cooker.output(Port { node: rig.id(path), output: 1 });
+            if let Some(t) = out.and_then(|d| d.get::<penumbra_core::Table>()) {
+                let rows = t.rows();
+                let column = |name: &str| rows[0].iter().position(|c| c == name).unwrap();
+                let (y, height, r) = (column("y"), column("height"), column("r"));
+                let number = |row: &Vec<String>, i: usize| row[i].parse::<f64>().unwrap();
+                return rows[1..]
+                    .iter()
+                    .map(|row| [number(row, y) * 64.0, number(row, height) * 64.0, number(row, r)])
+                    .collect();
+            }
+            assert!(Instant::now() < deadline, "{path}: no blobs table");
+            std::thread::sleep(Duration::from_millis(5));
+        }
+    };
+    let near = |found: Vec<[f64; 3]>, r: f64, what: &str| {
+        assert_eq!(found.len(), 1, "{what}: {found:?}");
+        for (a, b) in found[0].iter().zip([32.0, 32.0, r]) {
+            assert!((a - b).abs() < 0.01, "{what}: {found:?}");
+        }
+    };
+    for (name, r) in [("solid", 1.0), ("half", 0.5), ("grey", 0.5)] {
+        for kind in ["low", "diff"] {
+            let path = format!("/{name}_{kind}");
+            near(blobs(&path), r, &path);
+        }
+    }
+    near(blobs("/solid_high"), 1.0, "/solid_high");
+    assert!(blobs("/half_high").is_empty(), "half transparent white is as bright as grey");
+    assert!(blobs("/grey_high").is_empty());
+}
+
 #[test]
 fn blob_track_follows_a_param_change_on_a_still_picture() {
     let Some(gpu) = gpu() else { return };

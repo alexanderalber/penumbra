@@ -3423,7 +3423,7 @@ claude mcp add penumbra -- C:\penumbra\penumbra-cli.exe --port 9881 mcp
 <p class="note">Keeps state from frame to frame. <a class="ref" href="#node.reset"><code>node.reset</code></a>, the reset button or R starts the node over.</p>
 <h4>Inputs</h4>
 <ul>
-<li><code>in</code> <span class="kind">tex</span>: The picture to search, a camera usually</li>
+<li><code>in</code> <span class="kind">tex</span>: The picture to search, a camera usually. Transparent parts count as black, half transparent ones as half as bright</li>
 <li><code>background</code> <span class="kind">tex</span>: The empty scene, for detect background; unconnected: learned</li>
 </ul>
 <h4>Outputs</h4>
