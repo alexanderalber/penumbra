@@ -541,7 +541,7 @@ fn run_link(hub: &Weak<Inner>, link: &Arc<Link>) {
                         }
                     }
                     if let Some(s) = socket.as_ref() {
-                        sequence = sequence.wrapping_add(1);
+                        sequence = next_sequence(target, sequence);
                         let t0 = Instant::now();
                         let (sent, to) = send_packets(s, target, &cid, sequence, &frame, &blank);
                         device = to;
@@ -660,6 +660,16 @@ fn open_socket(target: &Target) -> Result<UdpSocket, String> {
     Ok(s)
 }
 
+/// The sequence number after `last`. Art-Net counts from 1 to 255, since 0 switches the sequence
+/// off, and DDP's 1 to 15 come from the same count. A number sent twice in a row makes a receiver
+/// drop the second frame as late.
+fn next_sequence(target: &Target, last: u8) -> u8 {
+    match (last.wrapping_add(1), target) {
+        (0, Target::ArtNet { .. } | Target::Ddp { .. }) => 1,
+        (n, _) => n,
+    }
+}
+
 /// Sends one frame's packets; the address sent to, for the status.
 fn send_packets(
     s: &UdpSocket,
@@ -680,7 +690,7 @@ fn send_packets(
     let device = match target {
         Target::ArtNet { to } => {
             for (universe, data) in &frame.parts {
-                send(&artnet::dmx_packet(*universe, sequence.max(1), &blank(data)), *to);
+                send(&artnet::dmx_packet(*universe, sequence, &blank(data)), *to);
             }
             Some(to.to_string())
         }
@@ -849,6 +859,42 @@ mod tests {
         r.set_read_timeout(Some(Duration::from_millis(150))).unwrap();
         assert!(r.recv(&mut buf).is_err(), "a stopped link still sends");
         hub.shutdown();
+    }
+
+    #[test]
+    fn no_two_frames_in_a_row_have_the_same_sequence_number() {
+        let (r, to) = receiver();
+        let s = UdpSocket::bind((Ipv4Addr::LOCALHOST, 0)).unwrap();
+        let blank = |v: &Vec<u8>| v.clone();
+        // Where the number sits in the packet, and how many there are.
+        let cases = [
+            (Target::ArtNet { to }, 12, 255),
+            (Target::Sacn { to: Some(to) }, 111, 256),
+            (Target::Ddp { to }, 1, 15),
+        ];
+        for (target, at, count) in cases {
+            let mut sequence = 0;
+            let mut seen = Vec::new();
+            for i in 0..513usize {
+                sequence = next_sequence(&target, sequence);
+                let frame = Frame {
+                    parts: BTreeMap::from([(1, vec![i as u8; SLOTS]), (0, vec![1])]),
+                    ..Frame::default()
+                };
+                send_packets(&s, &target, &[1; 16], sequence, &frame, &blank).0.unwrap();
+                let mut buf = [0u8; 1024];
+                r.recv(&mut buf).unwrap();
+                if !matches!(target, Target::Ddp { .. }) {
+                    r.recv(&mut buf).unwrap();
+                }
+                seen.push(if matches!(target, Target::Ddp { .. }) { buf[at] & 0x0f } else { buf[at] });
+            }
+            for (i, w) in seen.windows(2).enumerate() {
+                let step = (i32::from(w[1]) - i32::from(w[0])).rem_euclid(count);
+                assert_eq!(step, 1, "{target:?}: {} then {} at frame {i}", w[0], w[1]);
+            }
+            assert!(matches!(target, Target::Sacn { .. }) || !seen.contains(&0));
+        }
     }
 
     #[test]
