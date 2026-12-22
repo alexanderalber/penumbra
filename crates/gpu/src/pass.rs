@@ -12,13 +12,18 @@
 //!                                    // pn.iteration (0 first), pn.iterations (passes this cook),
 //!                                    // pn.grid (a compute pass's invocations along x and y,
 //!                                    // the resolution for a fragment pass)
-//! var<uniform> pn_time: PnTime;      // pn_time.seconds, pn_time.frame (show time)
+//! var<uniform> pn_time: PnTime;      // pn_time.seconds, pn_time.frame (show time, [`time_words`])
 //! var<uniform> params: Params;       // one field per declared numeric parameter
 //! var in0, in1, ..., in7: texture_2d<f32>;      // inputs, transparent black when unconnected
 //! var pn_clamp, pn_repeat, pn_mirror: sampler;  // linear filtering, three edge modes
 //! fn pn_pixel(t: texture_2d<f32>, v: PnVertex) -> vec4f // exact pixel, or resampled if resized
 //! fn pn_noise(p: vec3f, seed: u32) -> f32       // gradient noise, about -1..1, integer hashes
 //! fn pn_value_noise(p: vec3f, seed: u32) -> f32
+//! fn pn_cycle(rate: f32) -> f32                 // 0..1, `rate` times per second, at any show time
+//! struct PnDrift { cell: i32, part: f32 }
+//! fn pn_drift(rate: f32) -> PnDrift             // show time * rate, whole and fraction
+//! fn pn_noise_at(cell: vec3i, part: vec3f, seed: u32) -> f32        // pn_noise(cell + part)
+//! fn pn_value_noise_at(cell: vec3i, part: vec3f, seed: u32) -> f32
 //! fn pn_hash(p: vec3u) -> vec3u                 // PCG3D
 //! fn pn_unpremultiply(c: vec4f) -> vec4f
 //! fn pn_luma(rgb: vec3f) -> f32                 // Rec. 709 weights, linear light
@@ -87,7 +92,7 @@ const OUTPUT_GROUP: u32 = 2;
 const PRELUDE: &str = r#"
 // ---- penumbra prelude ----
 struct PnFrame { resolution: vec2f, texel: vec2f, iteration: i32, iterations: i32, grid: vec2u }
-struct PnTime { seconds: f32, frame: f32, _pn0: f32, _pn1: f32 }
+struct PnTime { seconds: f32, frame: f32, rest: f32, _pn0: f32 }
 struct PnVertex { @builtin(position) pos: vec4f, @location(0) uv: vec2f }
 @group(0) @binding(0) var<uniform> pn: PnFrame;
 @group(0) @binding(1) var<uniform> pn_time: PnTime;
@@ -124,7 +129,23 @@ fn pn_pixel(t: texture_2d<f32>, v: PnVertex) -> vec4f {
 }
 "#;
 
-/// The hashes and noise every shader gets, fragment passes and compute programs alike.
+/// `pn_time` for a shader: the seconds, the frame, and what the seconds lost by becoming a 32-bit
+/// float (`pn_time.rest`). After 3 days that float moves in steps of 31 ms, so `pn_drift` and
+/// `pn_cycle` put the rest back.
+///
+/// A float holds whole numbers up to 2^24, 77.7 hours at 60 frames per second. From there on the
+/// frame starts again at 2^23, every 38.8 hours: every frame keeps a number of its own, odd and
+/// even still alternate, and a shader that sets itself up at frame 0 does not start over.
+pub(crate) fn time_words(seconds: f64, frame: i64) -> [f32; 4] {
+    const HALF: i64 = 1 << 23;
+    let seconds = if seconds.is_finite() { seconds } else { 0.0 };
+    let near = seconds as f32;
+    let frame = if frame < 2 * HALF { frame } else { HALF + frame % HALF };
+    [near, frame as f32, (seconds - f64::from(near)) as f32, 0.0]
+}
+
+/// The hashes and noise every shader gets, and the motion that stays smooth in a long show:
+/// fragment passes, material programs and compute programs alike.
 pub(crate) const SHARED: &str = r#"
 // PCG3D (Jarzynski and Olano 2020). Integer hashes are bit-identical on every backend, unlike
 // fract(sin(x) * 43758), which differs by up to 254 LSB between Vulkan and DX12.
@@ -151,8 +172,11 @@ fn pn_fade(t: vec3f) -> vec3f {
 }
 
 fn pn_noise(p: vec3f, seed: u32) -> f32 {
-    let i = vec3i(floor(p));
-    let f = p - floor(p);
+    return pn_noise_at(vec3i(floor(p)), p - floor(p), seed);
+}
+
+// pn_noise at `i + f`, `f` in 0..1, for a place too far out for one float.
+fn pn_noise_at(i: vec3i, f: vec3f, seed: u32) -> f32 {
     let u = pn_fade(f);
     var n: array<f32, 8>;
     for (var k = 0u; k < 8u; k++) {
@@ -165,8 +189,11 @@ fn pn_noise(p: vec3f, seed: u32) -> f32 {
 }
 
 fn pn_value_noise(p: vec3f, seed: u32) -> f32 {
-    let i = vec3i(floor(p));
-    let u = pn_fade(p - floor(p));
+    return pn_value_noise_at(vec3i(floor(p)), p - floor(p), seed);
+}
+
+fn pn_value_noise_at(i: vec3i, f: vec3f, seed: u32) -> f32 {
+    let u = pn_fade(f);
     var n: array<f32, 8>;
     for (var k = 0u; k < 8u; k++) {
         let o = vec3i(i32(k & 1u), i32((k >> 1u) & 1u), i32(k >> 2u));
@@ -175,6 +202,37 @@ fn pn_value_noise(p: vec3f, seed: u32) -> f32 {
     let x0 = mix(mix(n[0], n[1], u.x), mix(n[2], n[3], u.x), u.y);
     let x1 = mix(mix(n[4], n[5], u.x), mix(n[6], n[7], u.x), u.y);
     return mix(x0, x1, u.z);
+}
+
+// Show time times `rate`: the whole number in `cell`, the fraction in `part` (0..1). As one float
+// the product moves in steps of 1/32 beyond 262144.
+struct PnDrift { cell: i32, part: f32 }
+
+fn pn_drift(rate: f32) -> PnDrift {
+    let whole = floor(pn_time.seconds);
+    // Whole seconds times the rate, exact: whole numbers and 32 bits of fraction.
+    let size = abs(rate);
+    let n = u32(abs(whole));
+    let f = u32((size - floor(size)) * 4294967296.0);
+    let low = (n & 0xffffu) * (f & 0xffffu);
+    let a = (n & 0xffffu) * (f >> 16u);
+    let b = (n >> 16u) * (f & 0xffffu);
+    let carry = ((low >> 16u) + (a & 0xffffu) + (b & 0xffffu)) >> 16u;
+    let high = (n >> 16u) * (f >> 16u) + (a >> 16u) + (b >> 16u) + carry;
+    var cell = i32(n * u32(floor(size)) + high);
+    var part = f32(n * f) / 4294967296.0;
+    if ((rate < 0.0) != (whole < 0.0)) {
+        cell = -cell;
+        part = -part;
+    }
+    // And the share of the second that has begun.
+    part += (pn_time.seconds - whole + pn_time.rest) * rate;
+    return PnDrift(cell + i32(floor(part)), part - floor(part));
+}
+
+// Runs from 0 to 1 `rate` times per second.
+fn pn_cycle(rate: f32) -> f32 {
+    return pn_drift(rate).part;
 }
 
 fn pn_unpremultiply(c: vec4f) -> vec4f {
@@ -1186,7 +1244,7 @@ impl Pass {
         for (slot, n) in frame[24..32].as_chunks_mut::<4>().0.iter_mut().zip(grid) {
             slot.copy_from_slice(&n.to_le_bytes());
         }
-        let time = words([input.seconds as f32, input.frame as f32, 0.0, 0.0]);
+        let time = words(time_words(input.seconds, input.frame));
         let params = self.pack(input.param);
         let pipeline = match &self.pipeline {
             Pipeline::Render(p) => p,
@@ -1733,6 +1791,55 @@ fn main(v: PnVertex) -> @location(0) vec4f {
         )
         .unwrap();
         assert!(timed.uses_time() && timed.uses_input(1) && !timed.uses_input(0));
+        assert_eq!(gpu.errors().count, 0);
+    }
+
+    #[test]
+    fn frames_beyond_a_floats_whole_numbers_keep_one_of_their_own() {
+        let frame = |n: i64| time_words(0.0, n)[1];
+        let top = 1i64 << 24;
+        for n in [0, 1, 5, top - 1] {
+            assert_eq!(frame(n) as i64, n);
+        }
+        for n in (top - 3..top + 5).chain(5 * top - 3..5 * top + 5) {
+            assert_ne!(frame(n), frame(n + 1), "{n}");
+            assert_eq!(frame(n) as i64 % 2, n % 2, "odd and even alternate at {n}");
+            assert!(frame(n) > 0.0);
+        }
+        assert_eq!(time_words(f64::NAN, 1)[0], 0.0);
+    }
+
+    /// `pn_cycle` and `pn_drift` against the same product in 64 bits, up to a year of show.
+    #[test]
+    fn drift_keeps_its_fraction_at_any_show_time() {
+        let Some(gpu) = gpu() else { return };
+        let src = "@fragment fn main(v: PnVertex) -> @location(0) vec4f {
+            let d = pn_drift(params.rate);
+            return vec4f(f32(d.cell >> 12u), f32(d.cell & 4095), d.part, pn_cycle(params.rate));
+        }";
+        let pass =
+            Pass::compile_in(&gpu, "drift", src, &[ParamSpec::float("rate", 1.0)], crate::FLOAT_FORMAT);
+        let pass = pass.unwrap();
+        assert!(pass.uses_time(), "a shader that only calls pn_cycle cooks every frame");
+        let target = Tex::new_in(&gpu, 1, 1, crate::FLOAT_FORMAT, "t").unwrap();
+        for seconds in [0.0, 0.35, 59.99, 7201.0 + 1.0 / 60.0, 259_200.0 + 1.0 / 60.0, 3.15e7 + 0.123, -2.75]
+        {
+            for rate in [0.0f32, 0.3, 1.0, -0.7, 13.0, 0.0101, 29.37, -1e-3, 400.25] {
+                let value = |_: &str| Some(Value::Float(f64::from(rate)));
+                pass.render(&gpu, &target, &PassInput { inputs: &[], seconds, frame: 0, param: &value })
+                    .unwrap();
+                let [high, low, part, cycle] = gpu.read(&target).unwrap().get(0, 0).unwrap();
+                let got = f64::from(high) * 4096.0 + f64::from(low) + f64::from(part);
+                let want = seconds * f64::from(rate);
+                // The rate's fraction has 32 bits: 2^-32 per second, 0.008 after a year.
+                let near = 2e-6 * f64::from(rate).abs().max(1.0) + seconds.abs() / 4294967296.0;
+                // The whole number has 32 bits too, and starts again beyond them.
+                let off = got - want;
+                let off = off - (off / 4294967296.0).round() * 4294967296.0;
+                assert!(off.abs() <= near, "{seconds} s at {rate}: {got}, not {want}");
+                assert!((0.0..=1.0).contains(&part) && part == cycle);
+            }
+        }
         assert_eq!(gpu.errors().count, 0);
     }
 

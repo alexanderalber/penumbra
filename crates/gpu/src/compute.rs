@@ -72,7 +72,7 @@ const PRELUDE_UNIFORMS: u32 = 3;
 const PRELUDE: &str = r#"
 // ---- penumbra compute prelude ----
 struct PnGrid { size: vec3u, _pn0: u32 }
-struct PnTime { seconds: f32, frame: f32, _pn0: f32, _pn1: f32 }
+struct PnTime { seconds: f32, frame: f32, rest: f32, _pn0: f32 }
 @group(0) @binding(0) var<uniform> pn: PnGrid;
 @group(0) @binding(1) var<uniform> pn_time: PnTime;
 @group(0) @binding(2) var<uniform> params: Params;
@@ -692,7 +692,7 @@ impl Compute {
                             .as_chunks_mut::<4>()
                             .0
                             .iter_mut()
-                            .zip([input.seconds as f32, input.frame as f32])
+                            .zip(pass::time_words(input.seconds, input.frame))
                         {
                             slot.copy_from_slice(&x.to_le_bytes());
                         }

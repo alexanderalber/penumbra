@@ -350,6 +350,17 @@ const TIMED: &str = "fn pn_surface(s: PnSurfaceIn) -> PnSurface {
 ";
 
 #[test]
+fn a_program_that_only_calls_pn_cycle_reads_the_time() {
+    let Some(gpu) = crate::testing::gpu() else { return };
+    let source = "fn pn_surface(s: PnSurfaceIn) -> PnSurface {
+        var o = pn_material(s);
+        o.color *= pn_cycle(0.5);
+        return o;
+    }";
+    assert!(compile(&gpu, source, &[]).uses_time());
+}
+
+#[test]
 fn a_program_draws_as_its_material_until_its_pipelines_are_built() {
     let Some(gpu) = crate::testing::gpu() else { return };
     let program = compile(&gpu, TIMED, &[]);
