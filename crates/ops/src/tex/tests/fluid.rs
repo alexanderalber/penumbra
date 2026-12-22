@@ -98,6 +98,47 @@ fn dye_moves_the_way_the_force_pushes() {
     }
 }
 
+/// Once nothing pushes any more, a stream across a picture with open edges runs out: what flows in
+/// from beyond the edges is still, and carries no dye.
+#[test]
+fn a_stream_through_open_edges_runs_out() {
+    let Some(gpu) = gpu() else { return };
+    let ops = [
+        fluid(&[
+            ("color", Value::Vec4([1.0, 0.0, 0.0, 1.0])),
+            ("edges", "open".into()),
+            ("velocity_fade", Value::Float(60.0)),
+            ("dye_fade", Value::Float(60.0)),
+        ]),
+        create(
+            "/push",
+            "tex.constant",
+            &[
+                ("width", Value::Int(8)),
+                ("height", Value::Int(8)),
+                ("color", Value::Vec4([0.02, 0.0, 0.0, 1.0])),
+            ],
+        ),
+        create("/v", "tex.null", &[]),
+        wire("/push", 0, "/fluid", 0),
+        wire("/fluid", 1, "/v", 0),
+    ];
+    let mut rig = Rig::new(gpu, None, &ops);
+    let mean = |px: &Pixels| mass(px).0 / f64::from(px.width * px.height);
+    for _ in 0..30 {
+        frame(&mut rig, "/v");
+    }
+    let (pushed, dyed) = (mean(&frame(&mut rig, "/v")), mean(&frame(&mut rig, "/fluid")));
+    rig.edit(&[set("/push.color", Value::Vec4([0.0, 0.0, 0.0, 1.0]))]);
+    for _ in 0..300 {
+        frame(&mut rig, "/v");
+    }
+    let (speed, dye) = (mean(&frame(&mut rig, "/v")), mean(&frame(&mut rig, "/fluid")));
+    assert!(pushed > 0.1 && dyed > 0.1, "it streamed: {pushed} {dyed}");
+    assert!(speed < 0.2 * pushed, "the stream dies down: {pushed} then {speed}");
+    assert!(dye < 0.1 * dyed, "the dye leaves with it: {dyed} then {dye}");
+}
+
 /// Mean absolute divergence of a velocity picture (image sizes per second) in its interior,
 /// relative to the mean speed, both per cell.
 fn divergence(px: &Pixels) -> f64 {

@@ -179,7 +179,7 @@ fn desc() -> NodeDesc {
                 .more()
                 .doc("What the picture's edges are to the fluid")
                 .choice_doc("walls", "the fluid turns along them")
-                .choice_doc("open", "the fluid flows out, with the dye"),
+                .choice_doc("open", "the fluid flows out, with the dye; what flows in is still and clear"),
         )
         .param(
             ParamSpec::bool("reset", false)

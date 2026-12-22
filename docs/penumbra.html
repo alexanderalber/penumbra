@@ -4016,7 +4016,7 @@ claude mcp add penumbra -- C:\penumbra\penumbra-cli.exe --port 9881 mcp
 <tr><td><code>size</code></td><td>int</td><td><code>256</code></td><td>64 to 512 px (soft, held within 16 to 1024 px)</td><td>Width of the simulation grid; the height follows the picture's shape. More gives finer swirls and costs more. The dye keeps the output's size</td></tr>
 <tr><td><code>iterations</code></td><td>int</td><td><code>20</code></td><td>4 to 60 (soft, held within 1 to 80)</td><td>Steps that keep the fluid from being squeezed together. Fewer cost less and let the fluid bulge and leak</td></tr>
 <tr><td><code>splat_radius</code></td><td>float</td><td><code>0.05</code></td><td>0.005 to 0.3 (soft, held within 0.0001 to 10)</td><td>Radius of a splat from the table without a radius column, in image heights</td></tr>
-<tr><td><code>edges</code></td><td>walls | open</td><td><code>&quot;walls&quot;</code></td><td></td><td>What the picture's edges are to the fluid<ul><li><code>walls</code>: the fluid turns along them</li><li><code>open</code>: the fluid flows out, with the dye</li></ul></td></tr>
+<tr><td><code>edges</code></td><td>walls | open</td><td><code>&quot;walls&quot;</code></td><td></td><td>What the picture's edges are to the fluid<ul><li><code>walls</code>: the fluid turns along them</li><li><code>open</code>: the fluid flows out, with the dye; what flows in is still and clear</li></ul></td></tr>
 <tr><td><code>persist</code></td><td>bool</td><td><code>true</code></td><td></td><td>Keep velocity and dye in the state snapshots, so a restart carries on from them</td></tr>
 </tbody>
 </table>
