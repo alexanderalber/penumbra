@@ -193,7 +193,7 @@ fn run() -> Result<(), String> {
     }
     let engine = Engine::start(session).map_err(|e| e.to_string())?;
     let instance: host::InstanceSlot = Arc::new(Mutex::new(None));
-    close_with_console(&engine, &instance);
+    close_with_console(&engine, &instance, args.headless.is_some());
     engine.set_shipped_library(penumbra_engine::components::shipped_source());
     if args.fresh {
         // Before the GPU arrives, so the start restore leaves the state out.
@@ -269,26 +269,74 @@ fn run() -> Result<(), String> {
 }
 
 /// Ends the app properly when its console window is closed, also in show mode: Windows leaves
-/// about 5 seconds, enough to finish the recordings and write what is unsaved.
-fn close_with_console(engine: &Arc<Engine>, instance: &host::InstanceSlot) {
+/// about 5 seconds, enough to finish the recordings and write what is unsaved. Ctrl+C and
+/// Ctrl+Break end it as properly, in show mode only when pressed twice. A `headless` run ends at
+/// once with Ctrl+C.
+fn close_with_console(engine: &Arc<Engine>, instance: &host::InstanceSlot, headless: bool) {
+    use penumbra_system::console::{CONFIRM, Event, Interrupts, Press, on_event};
     let (engine, instance) = (Arc::downgrade(engine), Arc::downgrade(instance));
-    let watched = penumbra_system::console::on_close(move || {
-        let Some(engine) = engine.upgrade() else { return };
-        log::warn!("the console window was closed: closing penumbra");
-        engine.shutdown_hurried();
-        let ctx = instance.upgrade().and_then(|slot| lock(&slot).as_ref().map(|(_, ctx)| ctx.clone()));
-        if let Some(ctx) = ctx {
-            // The editor window does the rest (its layout, the outputs), and the process ends with
-            // it. Windows ends it anyway if that takes too long.
-            ctx.send_viewport_cmd_to(egui::ViewportId::ROOT, egui::ViewportCommand::Close);
-            log_out::flush();
-            std::thread::sleep(CONSOLE_CLOSE);
+    let interrupts = Mutex::new(Interrupts::default());
+    let watched = on_event(move |event| {
+        let Some(engine) = engine.upgrade() else { return event == Event::Closed };
+        if event == Event::Closed {
+            log::warn!("the console window was closed: closing penumbra");
+            engine.shutdown_hurried();
+            close_window(&instance);
+            return true;
         }
-        log_out::flush();
+        if headless {
+            return false;
+        }
+        let show = engine.show_on() && !engine.shutting_down();
+        let press = lock(&interrupts).press(std::time::Instant::now(), show);
+        match press {
+            Press::Same => {}
+            Press::Ask => log::warn!(
+                "Ctrl+C: the show is on and goes on. To end it, wait a second and press Ctrl+C again within {} seconds",
+                CONFIRM.as_secs()
+            ),
+            Press::Close => {
+                log::warn!(
+                    "Ctrl+C: closing penumbra. Ctrl+C once more ends it at once, recordings unfinished"
+                );
+                let instance = instance.clone();
+                // On a thread of its own, since the next Ctrl+C waits until this one is answered.
+                let closing = std::thread::Builder::new().name("console-close".into()).spawn(move || {
+                    engine.shutdown();
+                    close_window(&instance);
+                    // No window yet, or one that does not answer. Everything is saved by now.
+                    std::process::exit(0);
+                });
+                if let Err(e) = closing {
+                    log::error!("cannot close in good order: {e}");
+                    return false;
+                }
+            }
+            Press::Kill => {
+                log::warn!("Ctrl+C again: ending penumbra at once");
+                log_out::flush();
+                return false;
+            }
+        }
+        true
     });
     if let Err(e) = watched {
-        log::warn!("closing the console window will end penumbra without finishing recordings: {e}");
+        log::warn!(
+            "closing the console window or Ctrl+C will end penumbra without finishing recordings: {e}"
+        );
     }
+}
+
+/// Closes the editor window, which does the rest (its layout, the outputs), and the process ends
+/// with it. Returns when there is no window, or it did not end the process in time.
+fn close_window(instance: &std::sync::Weak<Mutex<Option<(wgpu::Instance, egui::Context)>>>) {
+    let ctx = instance.upgrade().and_then(|slot| lock(&slot).as_ref().map(|(_, ctx)| ctx.clone()));
+    if let Some(ctx) = ctx {
+        ctx.send_viewport_cmd_to(egui::ViewportId::ROOT, egui::ViewportCommand::Close);
+        log_out::flush();
+        std::thread::sleep(CONSOLE_CLOSE);
+    }
+    log_out::flush();
 }
 
 /// Longer than Windows waits for a program whose console was closed.

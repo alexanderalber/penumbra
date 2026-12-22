@@ -318,7 +318,11 @@ displays change. If the editor was on a projector's display when you turned show
 that projector stays closed.
 
 **The console window.** On Windows, closing the console window that penumbra was started with
-quits penumbra, also in show mode. Minimise it instead.
+quits penumbra, also in show mode. Minimise it instead. Ctrl+C or Ctrl+Break in that window
+quits it too, and recordings finish first. In show mode the first Ctrl+C only writes a line to
+the console, so copying text there does not end the show. Press Ctrl+C again after one second
+and within ten to end it. One more Ctrl+C while penumbra closes ends it at once and can leave a
+recording unplayable. On Linux and macOS, and in a `--headless` run, Ctrl+C ends penumbra at once.
 
 **Crash recovery.** If the GPU device is lost or the editor fails (exit code 3), penumbra
 restarts immediately without prompting. The clock advances as if the show had continued.
