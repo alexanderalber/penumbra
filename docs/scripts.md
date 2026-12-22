@@ -160,9 +160,34 @@ Use `cook` to choose when to run the script.
 ## Errors and limits
 
 The node reports errors with the line number in the script. If a new version fails
-to load, the last working version continues to run. When a call exceeds `timeout`
-(100 ms by default), penumbra tries to interrupt it and stops running the node until
-you change the code or the timeout.
+to load, the last working version continues to run.
+
+When a call exceeds `timeout` (100 ms by default), penumbra tries to interrupt it. A
+busy computer can cause this once in a while, so the node tries again after a pause.
+Meanwhile its outputs keep their last values, and its error says how long the pause is.
+
+| Timeouts in a row | What happens |
+|---|---|
+| 1 | tries again after 1 s |
+| 2 | tries again after 10 s |
+| 3 | tries again after 100 s |
+| 4 | tries again after 1000 s |
+| 5 | stays stopped until you change the script or `timeout` |
+
+A call that ends in time starts the count again. The pauses return to 1 s once the
+script has run for 100 s without a timeout. A script that hangs now and then therefore
+never stops for good, but it also gets the longer pauses.
+
+The pauses are longer when a call blocks Python for longer: at least 10 times as long
+as the call for the first pause, and at least 100 times as long for the next ones.
+With `timeout` at 1 s, the first two pauses are 10 s and 100 s. If penumbra can't interrupt
+the call, the pause starts once the call has returned.
+
+Module globals keep their values when a call is interrupted. The call can end at any
+line, so a global it was changing may be half updated. The results of the interrupted
+call are lost. Code in `finally` and `with` blocks still runs. If your script changes
+several globals that belong together, compute the new values first and assign them at
+the end.
 
 Scripts run without a sandbox and have full access to Python. A call to `os._exit`
 or a crash in a C extension can terminate penumbra. All scripts share one Python

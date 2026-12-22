@@ -4,7 +4,9 @@
 //! The script comes from `code` or, when set, from `file` (hot reloaded). Loading runs in a job,
 //! so a slow import costs the show nothing; a version that fails to load leaves the last good
 //! one running, with the error as a warning. Calls run on the cook thread, for at most
-//! `timeout`; one stopped by the watchdog stays stopped until its code or `timeout` changes.
+//! `timeout`; one stopped by the watchdog runs again after a pause that grows, and stays stopped
+//! after several timeouts in a row until its code or `timeout` changes (see `retry`). Its module
+//! stays loaded, so its globals are as the interrupted call left them.
 //!
 //! Pictures and meshes are numpy arrays on the Python side. A picture input is read back from
 //! the GPU when its source made a new one, before the call (the cook waits a few milliseconds
@@ -14,8 +16,8 @@
 
 use std::collections::BTreeMap;
 use std::path::PathBuf;
-use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::{Arc, OnceLock};
 use std::time::{Duration, Instant};
 
 use half::f16;
@@ -29,6 +31,10 @@ use penumbra_graph::{
 };
 use penumbra_mesh::{Material, Mesh, Range, Vertex};
 use penumbra_script::{Call, InPicture, Load, Loaded, OutMesh, OutPicture, PictureArg, Samples, ScriptError};
+
+mod retry;
+
+use retry::Timeouts;
 
 /// The node's own params; a script's `PARAMS` may not reuse these names.
 const FIXED: &[&str] = &["file", "code", "cook", "timeout", "values"];
@@ -101,7 +107,7 @@ pub fn register(types: &mut NodeTypes) -> Result<(), Error> {
                 .range(0.01, 1.0)
                 .curve(Curve::Log)
                 .unit(Unit::Seconds)
-                .doc("A call running longer than this is stopped. The node then stays stopped until the script or `timeout` changes"),
+                .doc("A call running longer than this is stopped. The node tries again after 1 s, then after longer and longer pauses. After 5 timeouts in a row it stays stopped until the script or `timeout` changes"),
         )
         .param(ParamSpec::text("code", DEFAULT_CODE).lines(14).code().doc("The script while `file` is empty"))
         .param(
@@ -156,8 +162,9 @@ struct Script {
     running: Option<u64>,
     source: Option<Source>,
     watch: Option<FileWatch>,
-    /// Stopped by the watchdog: the message, and the timeout it ran into.
-    stopped: Option<(String, f64)>,
+    /// Stopped by the watchdog.
+    stopped: Option<Stopped>,
+    timeouts: Timeouts,
     /// The `cook` param as last seen: `Some(true)` every frame, `Some(false)` on change, `None`
     /// as the code says.
     every_frame: Option<bool>,
@@ -181,6 +188,26 @@ struct Script {
     last: Option<Result<Vec<String>, String>>,
     /// The node failed for lack of a Python and has asked to be woken when one is chosen.
     waits_for_python: bool,
+}
+
+/// A script stopped by the watchdog.
+struct Stopped {
+    /// What the node shows.
+    message: String,
+    /// The `timeout` it ran into.
+    at: f64,
+    until: Until,
+}
+
+/// What a stopped script waits for.
+enum Until {
+    /// The end of the pause before the next try.
+    Pause(Instant),
+    /// The call ignored the watchdog and still holds Python. It began at the first time; the
+    /// second is set once it has returned, and the pause starts there.
+    Returned(Instant, Arc<OnceLock<Instant>>),
+    /// Too many timeouts in a row: only a new version or another `timeout`.
+    Changed,
 }
 
 /// A picture input as read back: what the script gets, the input's result it was read from,
@@ -210,6 +237,7 @@ impl Script {
             source: None,
             watch: None,
             stopped: None,
+            timeouts: Timeouts::default(),
             every_frame: None,
             pictures: [None, None],
             next_generation: 1,
@@ -343,6 +371,7 @@ impl Script {
         let host = penumbra_script::host();
         let name = cx.def().name.to_string();
         let mut resent = false;
+        let started = Instant::now();
         let result = loop {
             let sent = self.sent;
             let pictures = self
@@ -386,6 +415,12 @@ impl Script {
             }),
             Err(_) => [None; PICTURES],
         };
+        if matches!(result, Ok(_) | Err(ScriptError::Script(_))) {
+            let before = self.timeouts.in_time();
+            if before > 0 {
+                log::info!("{name}: runs again (timeouts in a row before: {before})");
+            }
+        }
         match result {
             Ok(out) => {
                 warnings.extend(out.warnings);
@@ -403,13 +438,82 @@ impl Script {
             }
             // Something else runs in Python right now; the waker brings this node back.
             Err(ScriptError::Busy) => Err(CookError::Pending),
-            Err(e @ (ScriptError::Timeout(_) | ScriptError::Hung(_))) => {
-                let message = format!("{e}; the node stays stopped until the script or `timeout` changes");
-                self.stopped = Some((message.clone(), timeout));
+            Err(e @ ScriptError::Timeout(_)) => {
+                let now = Instant::now();
+                Err(CookError::failed(self.pause(cx, &e.to_string(), timeout, now - started, now)))
+            }
+            Err(e @ ScriptError::Hung(_)) => {
+                let returned = Arc::new(OnceLock::new());
+                let (set, waker) = (returned.clone(), cx.waker());
+                host.wake_when_unstuck(Box::new(move || {
+                    set.set(Instant::now()).ok();
+                    waker.wake();
+                }));
+                let message = e.to_string();
+                let until = Until::Returned(started, returned);
+                self.stopped = Some(Stopped { message: message.clone(), at: timeout, until });
                 Err(CookError::failed(message))
             }
             Err(e) => Err(CookError::failed(e.to_string())),
         }
+    }
+
+    /// Stops the script after a call that held Python for `held`, until `now`, and failed with
+    /// `error`: for a pause, or for good after too many in a row. The message to show.
+    fn pause(
+        &mut self,
+        cx: &CookContext<'_>,
+        error: &str,
+        timeout: f64,
+        held: Duration,
+        now: Instant,
+    ) -> String {
+        let (message, until) = match self.timeouts.timed_out(held, now) {
+            Some(pause) => {
+                let waker = cx.waker();
+                penumbra_script::host().wake_in(pause, Box::new(move || waker.wake()));
+                let message = format!(
+                    "{error}; tries again after a pause of {} (timeout {} in a row, at {} the node stays stopped)",
+                    retry::spoken(pause),
+                    self.timeouts.in_a_row(),
+                    retry::TRIES
+                );
+                (message, Until::Pause(now + pause))
+            }
+            None => (
+                format!(
+                    "{error}; {} timeouts in a row, so the node stays stopped until the script or `timeout` changes",
+                    retry::TRIES
+                ),
+                Until::Changed,
+            ),
+        };
+        self.stopped = Some(Stopped { message: message.clone(), at: timeout, until });
+        message
+    }
+
+    /// What to show if the script is stopped and may not run yet.
+    fn still_stopped(&mut self, cx: &CookContext<'_>, timeout: f64) -> Option<String> {
+        let stopped = self.stopped.take()?;
+        if stopped.at != timeout {
+            self.timeouts = Timeouts::default();
+            return None;
+        }
+        match &stopped.until {
+            Until::Pause(end) if Instant::now() >= *end => return None,
+            Until::Returned(began, returned) => {
+                if let Some(at) = returned.get() {
+                    let held = at.saturating_duration_since(*began);
+                    let error =
+                        format!("a call held Python for {:.1} s and ignored the timeout", held.as_secs_f64());
+                    return Some(self.pause(cx, &error, timeout, held, *at));
+                }
+            }
+            Until::Pause(_) | Until::Changed => {}
+        }
+        let message = stopped.message.clone();
+        self.stopped = Some(stopped);
+        Some(message)
     }
 
     /// The `picture` output: `made` uploaded if the script set one, else the last picture.
@@ -567,6 +671,7 @@ impl Operator for Script {
             // A slot holds the newest load only.
             self.running = Some(self.generation);
             self.stopped = None;
+            self.timeouts = Timeouts::default();
         }
         let file = cx.text("file")?.trim();
         let source = if file.is_empty() {
@@ -586,27 +691,24 @@ impl Operator for Script {
             self.source = Some(source);
         }
 
-        let Some(current) = &self.current else {
+        if self.current.is_none() {
             return Err(match self.slot.error() {
                 Some(e) => CookError::failed(e),
                 None => CookError::Pending,
             });
-        };
+        }
         if let Some(e) = self.slot.error() {
             cx.warn(format!("{e}\n(running the last version that loaded)"));
         }
         let timeout = cx.float("timeout")?;
-        if let Some((message, at)) = &self.stopped {
-            if *at == timeout {
-                // A new version on its way gets its chance once loaded.
-                return Err(if self.slot.busy() {
-                    CookError::Pending
-                } else {
-                    CookError::failed(message.clone())
-                });
-            }
-            self.stopped = None;
+        if self.stopped.is_some() && self.slot.busy() {
+            // A new version on its way gets its chance once loaded.
+            return Err(CookError::Pending);
         }
+        if let Some(message) = self.still_stopped(cx, timeout) {
+            return Err(CookError::failed(message));
+        }
+        let Some(current) = &self.current else { return Err(CookError::Pending) };
 
         let params = Self::params(cx, current);
         self.every_frame = match cx.text("cook")? {
@@ -1000,6 +1102,38 @@ pub(crate) mod tests {
     }
 
     #[test]
+    fn a_script_stopped_once_runs_again_with_its_state() {
+        if penumbra_script::host().install().is_err() {
+            eprintln!("no Python, skipped");
+            return;
+        }
+        let _python = penumbra_core::lock(&PYTHON);
+        // One call hangs, as a call does when the machine is busy with something else.
+        // The script cooks on change, so nothing but the end of the pause brings the node back.
+        let once = "PARAMS = {'hang': False}\nn = 0\nhung = False\ndef cook(cx):\n    global n, hung\n    n += 1\n    if cx.params['hang'] and not hung:\n        hung = True\n        while True: pass\n    cx.out['n'] = n\n";
+        let mut f = F::new(&[create("/s", "script.python"), set("/s.timeout", 0.4), set("/s.code", once)]);
+        // A loaded machine may stop a good call as well, so each result gets time for a retry.
+        fn result(f: &mut F) -> f64 {
+            let start = Instant::now();
+            loop {
+                match f.cook() {
+                    Ok((c, _)) => return c.value(None).unwrap(),
+                    Err(e) => assert!(start.elapsed() < Duration::from_secs(90), "never ran again: {e}"),
+                }
+                std::thread::sleep(Duration::from_millis(5));
+            }
+        }
+        let before = result(&mut f);
+        f.apply(&[set("/s.hang", true)]);
+        let start = Instant::now();
+        let e = f.cook().unwrap_err();
+        assert!(e.contains("tries again after a pause") || e.contains("ran past its timeout"), "{e}");
+        let after = result(&mut f);
+        assert!(start.elapsed() >= Duration::from_secs(4), "after {:?}", start.elapsed());
+        assert!(after >= before + 2.0, "the script's globals were lost: {before}, then {after}");
+    }
+
+    #[test]
     fn a_reload_takes_over_code_and_declaration_together() {
         if penumbra_script::host().install().is_err() {
             eprintln!("no Python, skipped");
@@ -1096,8 +1230,9 @@ pub(crate) mod tests {
         f.clock.advance(3);
         assert_eq!(f.cook().unwrap().0.value(None), at, "on change: the time alone does not recook");
 
-        // A runaway: stopped, and stays stopped until the code changes. It leaves a mark in a file
-        // each time it runs, so a second run shows.
+        // A runaway: stopped, with a pause of at least ten times its timeout before the next try,
+        // which new code does not wait for. It leaves a mark in a file each time it runs, so a
+        // second run shows.
         let runs = dir.join("runs.txt").to_string_lossy().replace('\\', "/");
         let runaway =
             format!("def cook(cx):\n    with open('{runs}', 'a') as f: f.write('x')\n    while True: pass\n");
@@ -1112,7 +1247,8 @@ pub(crate) mod tests {
         assert!(e.contains("stopped after 1000 ms") || e.contains("ran past its timeout of 1000 ms"), "{e}");
         for _ in 0..3 {
             f.clock.advance(1);
-            assert!(f.cook().unwrap_err().contains("stays stopped"));
+            let e = f.cook().unwrap_err();
+            assert!(e.contains("tries again") || e.contains("ran past its timeout"), "{e}");
         }
         f.apply(&[set("/s.code", "def cook(cx):\n    cx.out['ok'] = 1\n")]);
         let deadline = Instant::now() + Duration::from_secs(20);

@@ -185,12 +185,20 @@ enum Request {
     BenchAttach(u32),
 }
 
+/// The watchdog's assignment.
+#[derive(Default)]
+struct Watch {
+    /// The request to interrupt, and when.
+    request: Option<(u64, Instant)>,
+    /// What [`Host::wake_in`] left, and when to run it.
+    alarms: Vec<(Instant, Box<dyn FnOnce() + Send>)>,
+}
+
 struct Shared {
     state: Mutex<State>,
     /// Signalled when the phase changes (loads wait for idle).
     changed: Condvar,
-    /// The watchdog's assignment: request and deadline.
-    watch: Mutex<Option<(u64, Instant)>>,
+    watch: Mutex<Watch>,
     watch_changed: Condvar,
     /// The request running in Python right now (0: none); see the module docs.
     gate: Mutex<u64>,
@@ -224,7 +232,7 @@ impl Host {
                     stats: Stats::default(),
                 }),
                 changed: Condvar::new(),
-                watch: Mutex::new(None),
+                watch: Mutex::default(),
                 watch_changed: Condvar::new(),
                 gate: Mutex::new(0),
                 library: OnceLock::new(),
@@ -407,6 +415,13 @@ impl Host {
         }
         drop(st);
         wake();
+    }
+
+    /// Runs `wake` once `after` has passed, on the watchdog's thread, so not before Python has
+    /// started. Late while that thread waits for a script that holds the GIL in C code.
+    pub fn wake_in(&self, after: Duration, wake: Box<dyn FnOnce() + Send>) {
+        lock(&self.shared.watch).alarms.push((Instant::now() + after, wake));
+        self.shared.watch_changed.notify_all();
     }
 
     /// Measures what a script call costs (`runs` of each); see [`Bench`].
@@ -695,35 +710,44 @@ fn finish(shared: &Shared, phase: Phase) {
 }
 
 fn arm(shared: &Shared, to: Option<(u64, Instant)>) {
-    *lock(&shared.watch) = to;
+    lock(&shared.watch).request = to;
     shared.watch_changed.notify_all();
 }
 
 fn watchdog(shared: &Shared) {
     let Some(lib) = shared.library.get() else { return };
     loop {
-        let seq = {
+        // What is due now: alarms, and the request past its deadline.
+        let (alarms, late) = {
             let mut w = lock(&shared.watch);
             loop {
-                match *w {
-                    None => {
-                        w = shared.watch_changed.wait(w).unwrap_or_else(std::sync::PoisonError::into_inner)
-                    }
-                    Some((seq, deadline)) => {
-                        let now = Instant::now();
-                        if now >= deadline {
-                            *w = Some((seq, now + RETRY));
-                            break seq;
-                        }
-                        w = shared
-                            .watch_changed
-                            .wait_timeout(w, deadline - now)
-                            .map(|(g, _)| g)
-                            .unwrap_or_else(|p| p.into_inner().0);
-                    }
+                let now = Instant::now();
+                let alarms: Vec<_> = w.alarms.extract_if(.., |(at, _)| *at <= now).collect();
+                let mut late = None;
+                if let Some((seq, deadline)) = &mut w.request
+                    && *deadline <= now
+                {
+                    late = Some(*seq);
+                    *deadline = now + RETRY;
                 }
+                if late.is_some() || !alarms.is_empty() {
+                    break (alarms, late);
+                }
+                let next = w.alarms.iter().map(|(at, _)| *at).chain(w.request.map(|(_, at)| at)).min();
+                w = match next {
+                    None => shared.watch_changed.wait(w).unwrap_or_else(std::sync::PoisonError::into_inner),
+                    Some(at) => shared
+                        .watch_changed
+                        .wait_timeout(w, at - now)
+                        .map(|(g, _)| g)
+                        .unwrap_or_else(|p| p.into_inner().0),
+                };
             }
         };
+        for (_, wake) in alarms {
+            wake();
+        }
+        let Some(seq) = late else { continue };
         let gate = lock(&shared.gate);
         if *gate == seq {
             lib.interrupt(shared.thread.load(Ordering::Relaxed));
