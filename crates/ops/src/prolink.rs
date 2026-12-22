@@ -100,13 +100,8 @@ impl Operator for ProlinkIn {
         reader.set_join(join);
         let player = u8::try_from(cx.int("player")?.clamp(0, 64)).unwrap_or(0);
         let offset = cx.float("offset")?.clamp(-5000.0, 5000.0) / 1000.0;
-        let real = Instant::now();
-        let now = if offset >= 0.0 {
-            real + Duration::from_secs_f64(offset)
-        } else {
-            real.checked_sub(Duration::from_secs_f64(-offset)).unwrap_or(real)
-        };
-        let reading = reader.read(real);
+        let now = Instant::now();
+        let reading = reader.read(now);
 
         let mut warnings = Vec::new();
         let closed: Vec<String> = reading.ports.iter().filter_map(|p| p.error.clone()).collect();
@@ -118,8 +113,8 @@ impl Operator for ProlinkIn {
             warnings.push(p.clone());
         }
         if reading.devices.is_empty() {
-            let since = *self.since.get_or_insert(real);
-            if real.saturating_duration_since(since) > Duration::from_secs(3) {
+            let since = *self.since.get_or_insert(now);
+            if now.saturating_duration_since(since) > Duration::from_secs(3) {
                 warnings.push(
                     "no Pro DJ Link device heard: connect this computer to the players' network (LAN cable to the mixer, the players' switch or the LINK port), and turn on the players; prolink.simulate tries it without".to_string(),
                 );
@@ -144,7 +139,7 @@ impl Operator for ProlinkIn {
             };
             warnings.push(note.to_string());
         }
-        let f = follow(&reading.seen, number, now);
+        let f = follow(&reading.seen, number, now, offset);
         // `as`: a beat count far below 2^63.
         let whole = f.beats.floor() as i64;
         let tick = f.beating && self.last_beat.is_some_and(|(n, b)| n == number && whole > b);

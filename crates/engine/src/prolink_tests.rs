@@ -39,6 +39,16 @@ fn simulated_players_give_tempo_beat_and_master() {
     let bar_beat = value(&f, "/dj", "bar_beat").unwrap_or(-1.0);
     assert!((0.0..=3.0).contains(&bar_beat), "{bar_beat}");
 
+    // Far ahead: still linked, and the beat still runs.
+    f.call("node.set", json!({"path": "/dj", "params": {"offset": 1500}}));
+    let before = value(&f, "/dj", "beats").unwrap_or(0.0);
+    eventually("the beat moved ahead", || value(&f, "/dj", "beats").is_some_and(|b| b > before + 2.0));
+    for _ in 0..60 {
+        assert_eq!(value(&f, "/dj", "linked"), Some(1.0));
+        std::thread::sleep(Duration::from_millis(10));
+    }
+    f.call("node.set", json!({"path": "/dj", "params": {"offset": 0}}));
+
     // A player chosen by number.
     f.call("node.set", json!({"path": "/dj", "params": {"player": 2}}));
     eventually("player 2 followed", || value(&f, "/dj", "following") == Some(2.0));
