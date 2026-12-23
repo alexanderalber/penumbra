@@ -218,3 +218,39 @@ fn midi_out_sends_what_changed_and_everything_when_opened_anew() {
     });
     assert_eq!(more, vec![vec![0xB0, 7, 0]]);
 }
+
+/// A note whose channel is gone from the input goes off: renamed, sent on another MIDI channel, or
+/// unwired. A fader stays where it is.
+#[test]
+fn midi_out_lets_go_of_a_note_whose_channel_is_gone() {
+    let f = Fixture::new("midi_out_gone");
+    f.engine.midi().capture("Test Out");
+    let channel = |name: &str| {
+        f.call("node.create", json!({"path": format!("/{name}"), "kind": "chan.constant", "params": {"name0": name, "value0": 1}}));
+    };
+    channel("note_36");
+    f.call("node.create", json!({"path": "/out", "kind": "out.midi", "params": {"device": "test out"}}));
+    f.call("node.connect", json!({"from": "/note_36", "to": "/out"}));
+    f.call("node.watch", json!({"path": "/out"}));
+    let sent = |what: &str, want: &[[u8; 3]]| {
+        let mut got: Vec<Vec<u8>> = Vec::new();
+        eventually(what, || {
+            got.extend(f.engine.midi().captured("Test Out"));
+            got.len() >= want.len()
+        });
+        assert_eq!(got, want, "{what}");
+    };
+    sent("the note on", &[[0x90, 36, 127]]);
+    f.call("node.set", json!({"path": "/note_36", "params": {"name0": "note_40"}}));
+    sent("another note", &[[0x90, 40, 127], [0x90, 36, 0]]);
+    f.call("node.set", json!({"path": "/out", "params": {"channel": 2}}));
+    sent("the note on another MIDI channel", &[[0x91, 40, 127], [0x90, 40, 0]]);
+    f.call("node.set", json!({"path": "/note_36", "params": {"name0": "cc_7"}}));
+    sent("a fader for the note", &[[0xB1, 7, 127], [0x91, 40, 0]]);
+    f.call("node.set", json!({"path": "/note_36", "params": {"name0": "note_50"}}));
+    sent("a note for the fader, which stays", &[[0x91, 50, 127]]);
+    f.call("node.disconnect", json!({"to": "/out", "input": 0}));
+    sent("the wire pulled", &[[0x91, 50, 0]]);
+    std::thread::sleep(Duration::from_millis(200));
+    sent("nothing more", &[]);
+}
