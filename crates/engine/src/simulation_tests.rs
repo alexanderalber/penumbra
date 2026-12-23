@@ -190,6 +190,30 @@ fn every_simulation_in_the_library_draws_its_default_alive() {
     }
 }
 
+/// A simulation that nothing shows costs nothing: only its clocks go on. A clock cooks in every
+/// frame and takes along whatever its params are bound to, so a clock bound to a measurement of
+/// the picture would keep the whole simulation running behind a switch.
+#[test]
+fn a_simulation_nothing_shows_rests() {
+    let f = Fixture::new("simulations_rest");
+    f.engine.set_shipped_library(Some(repo().join("library")));
+    f.call("cook.stepping", json!({"on": true}));
+    for name in simulations(&f) {
+        let path = format!("/{name}");
+        f.call("comp.load", json!({"file": name, "path": path}));
+        f.call("cook.step", json!({"frames": 5}));
+        let nodes = f.call("node.list", json!({"path": path, "recursive": true}));
+        let nodes = nodes["nodes"].as_array().unwrap();
+        assert!(nodes.len() > 5, "{name}: {nodes:?}");
+        for node in nodes {
+            let at = node["path"].as_str().unwrap();
+            let cooks = f.call("node.info", json!({"path": at}))["status"]["cooks"].as_u64().unwrap_or(0);
+            assert!(cooks == 0 || node["kind"] == "chan.clock", "{at} cooked {cooks} times unseen");
+        }
+        f.call("node.delete", json!({"path": path}));
+    }
+}
+
 /// An example that carries a simulation's files (`library/<name>/` beside its project, as
 /// `comp.load` copies them) carries the library's own: a fix in the library reaches the example.
 #[test]
