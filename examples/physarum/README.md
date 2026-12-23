@@ -13,6 +13,9 @@ Look at `/out`. Select `/physarum` to change what happens.
   link the food dots, and veins coloured by direction. Choosing a preset writes its values into
   the params below it. Then tune any of them. "back" beside the preset brings the preset's
   values back.
+- In `lace` and `walls` the mesh stays fine however long it runs: **`renew`** lets 1 in 500 agents
+  die per step and be born again anywhere. At 0 the mesh thins out within a minute, and after a
+  few minutes only a few thick strands are left.
 - A new preset **carries on** from the network that is there: the agents change their ways,
   and the network reshapes within a second or two. With **`fresh`** on, a new preset starts
   over instead.
