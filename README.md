@@ -28,7 +28,7 @@ These projects ship with penumbra. Open any of them to see how the effect works.
 | Three emitters inject smoke, heat and fuel into a 3D box. The hottest parts glow. | A virtual projector illuminates a model of a room. You can try out a mapping before you go on site. |
 
 <details>
-<summary>More examples (curl noise, liquid and the demo)</summary>
+<summary>More examples (curl noise, liquid, rigid bodies and the demo)</summary>
 
 In [curl-noise](examples/curl-noise/README.md), shaders simulate 65,536 particles moving
 through a curl-noise field. The renderer uses instancing to draw each particle as a stick
@@ -43,6 +43,12 @@ flow over the word "penumbra" and drain through a gap in a basin. Sand piles up 
 to the right.
 
 ![Three streams of water flow over grey letters into a basin and drain through a gap in its floor. Sand spills off a shelf on the right.](assets/gallery/liquid.jpg)
+
+In [rigid-bodies](examples/rigid-bodies/README.md), 25 balls and 50 boxes fall out of the air
+and pile up on a ramp. A paddle shoves the heap up the ramp. Then a spring pulls every body
+back to its place in the air.
+
+![Blue boxes and orange balls lie in a heap on a grey ramp. A yellow paddle stands at its lower end with two boxes on top.](assets/gallery/rigid-bodies.jpg)
 
 The demo opens the first time you run penumbra. A reaction-diffusion simulation produces
 stripes and spots around the title.
