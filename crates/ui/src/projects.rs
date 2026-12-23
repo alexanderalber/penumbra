@@ -69,8 +69,9 @@ pub struct ProjectMenu {
     /// The changes cannot be saved: what was wanted, the reason, and the [`Engine::generation`] of
     /// the project that has them.
     asking: Option<(Leaving, String, u64)>,
-    /// The user closes the window without the changes.
-    close_anyway: bool,
+    /// The user closes the window without the changes of the project with this
+    /// [`Engine::generation`].
+    close_anyway: Option<u64>,
     /// The recent projects, listed when the menu opens.
     recent: Option<Vec<PathBuf>>,
     /// The shipped examples, listed when the menu opens.
@@ -287,10 +288,10 @@ impl ProjectMenu {
     /// Whether the window may close now. When the last changes cannot be saved it may not, and
     /// the dialog asks.
     pub fn may_close(&mut self, engine: &Engine) -> bool {
-        if self.close_anyway {
+        let (session, generation) = engine.current();
+        if self.close_anyway == Some(generation) {
             return true;
         }
-        let (session, generation) = engine.current();
         match session.save_changes(std::time::Instant::now()) {
             Ok(()) => true,
             Err(e) => {
@@ -352,11 +353,11 @@ impl ProjectMenu {
             }
         } else if discard {
             match self.asking.take() {
-                Some((Leaving::Open(target, _), ..)) if !self.busy() => {
-                    return Some(self.open(engine, target, Unsaved::Discard));
+                Some((Leaving::Open(target, _), _, generation)) if !self.busy() => {
+                    return Some(self.open(engine, target, Unsaved::Discard(generation)));
                 }
-                Some((Leaving::Close, ..)) => {
-                    self.close_anyway = true;
+                Some((Leaving::Close, _, generation)) => {
+                    self.close_anyway = Some(generation);
                     ctx.send_viewport_cmd_to(egui::ViewportId::ROOT, egui::ViewportCommand::Close);
                 }
                 _ => {}
@@ -400,6 +401,11 @@ impl ProjectMenu {
         let engine = engine.clone();
         let spawned = std::thread::Builder::new().name("project-open".into()).spawn(move || {
             let generation = engine.generation();
+            // The answer was about that project. Another one open by now is asked about anew.
+            let unsaved = match unsaved {
+                Unsaved::Discard(asked) if asked != generation => Unsaved::Refuse,
+                unsaved => unsaved,
+            };
             let result = match &target {
                 Target::Open(dir) => projects::open(&engine, dir, unsaved),
                 Target::New(dir) => projects::create(&engine, dir, unsaved),
@@ -439,4 +445,56 @@ fn reveal(dir: &Path) -> Result<(), String> {
         })
         .map(|_| ())
         .map_err(|e| format!("cannot wait for {program}: {e}"))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use penumbra_core::scratch::ScratchDir;
+    use penumbra_project::{Actor, Content, Session, TEMP_NAME};
+
+    /// Gives the open project of `engine` a change that cannot be written.
+    fn unsaved_change(engine: &Engine) {
+        let session = engine.session();
+        std::fs::create_dir_all(session.dir().join(TEMP_NAME)).unwrap();
+        let path = "/work".parse().unwrap();
+        let op =
+            penumbra_graph::Op::Create { path, kind: "chan.constant".into(), params: Default::default() };
+        session.edit(Actor::User, &[op], None, "", std::time::Instant::now()).unwrap();
+    }
+
+    #[test]
+    fn an_answer_counts_only_for_the_project_it_was_given_for() {
+        let [a, b, c] = ["a", "b", "c"].map(|n| ScratchDir::unborn(&format!("ui-answer-{n}")));
+        let types = Arc::new(penumbra_ops::builtin_types().unwrap());
+        let open = |dir: &ScratchDir| {
+            Arc::new(Session::open(dir.path(), types.clone(), &Content::default()).unwrap())
+        };
+        open(&c);
+        let engine = Engine::start(open(&a)).unwrap();
+        let mut menu = ProjectMenu::default();
+        unsaved_change(&engine);
+        assert!(!menu.may_close(&engine));
+        // "Close without saving", and before the window closes another project opens.
+        let answered = engine.generation();
+        menu.close_anyway = Some(answered);
+        assert!(menu.may_close(&engine));
+        projects::open(&engine, c.path(), Unsaved::Discard(answered)).unwrap();
+        projects::create(&engine, b.path(), Unsaved::Refuse).unwrap();
+        unsaved_change(&engine);
+        assert!(!menu.may_close(&engine), "asked again");
+
+        // "Open without saving", the same.
+        menu.asking = None;
+        menu.open(&engine, Target::Open(c.path().to_path_buf()), Unsaved::Discard(answered));
+        let until = std::time::Instant::now() + std::time::Duration::from_secs(20);
+        while menu.busy() && std::time::Instant::now() < until {
+            menu.poll(&engine, || {});
+            std::thread::sleep(std::time::Duration::from_millis(10));
+        }
+        assert!(projects::same_dir(engine.session().dir(), b.path()));
+        let asked = menu.asking.as_ref().map(|(_, _, generation)| *generation);
+        assert_eq!(asked, Some(engine.generation()), "asked again");
+        engine.shutdown();
+    }
 }
