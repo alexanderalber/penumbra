@@ -4005,6 +4005,7 @@ dependencies = [
 name = "penumbra-net"
 version = "0.12.0"
 dependencies = [
+ "log",
  "penumbra-core",
  "serde",
  "serde_json",

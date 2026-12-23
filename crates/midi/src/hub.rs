@@ -33,6 +33,7 @@ use std::time::{Duration, Instant};
 
 use midir::{Ignore, MidiInput, MidiInputConnection, MidiOutput, MidiOutputConnection};
 use penumbra_core::lock;
+use penumbra_core::sync::{DRIVER_WAIT, join_by};
 use penumbra_osc::codec::{Arg, Message};
 use penumbra_osc::hub::{BUSY, Hub as OscHub, Via};
 use serde::Serialize;
@@ -521,12 +522,15 @@ impl Hub {
         ports
     }
 
-    /// Stops the thread, which closes every device.
+    /// Stops the thread, which closes every device. A thread that a driver does not let go of is
+    /// left behind after [`DRIVER_WAIT`].
     pub fn shutdown(&self) {
         self.inner.stop.store(true, Ordering::Release);
         *lock(&self.inner.queue) = None;
-        if let Some(t) = lock(&self.inner.thread).take() {
-            let _ = t.join();
+        if let Some(t) = lock(&self.inner.thread).take()
+            && !join_by(t, Instant::now() + DRIVER_WAIT)
+        {
+            log::warn!("the MIDI thread is still in a driver; it is left behind");
         }
     }
 }
@@ -1076,6 +1080,24 @@ mod tests {
         reader.join().unwrap();
         assert!(read.expect("the status waits for the driver").is_some_and(|s| s.connected));
         assert_eq!(hub.output("Slow").map(|s| s.sent), Some(1));
+    }
+
+    #[test]
+    fn a_driver_that_never_returns_does_not_hold_up_the_shutdown() {
+        let hub = Hub::new(OscHub::new());
+        let (stuck, release) = std::sync::mpsc::channel::<()>();
+        *lock(&hub.inner.thread) = Some(std::thread::spawn(move || {
+            release.recv().ok();
+        }));
+        let (tx, ended) = std::sync::mpsc::channel();
+        let closing = std::thread::spawn(move || {
+            hub.shutdown();
+            tx.send(()).ok();
+        });
+        let ended = ended.recv_timeout(Duration::from_secs(10));
+        drop(stuck);
+        closing.join().unwrap();
+        ended.expect("the shutdown waits for the driver");
     }
 
     #[test]

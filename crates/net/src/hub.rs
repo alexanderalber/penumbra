@@ -39,6 +39,7 @@ use std::thread::JoinHandle;
 use std::time::{Duration, Instant};
 
 use penumbra_core::lock;
+use penumbra_core::sync::{DRIVER_WAIT, join_by};
 use penumbra_core::tcp::Stream;
 use penumbra_core::udp::Inbox;
 use serde::Serialize;
@@ -362,20 +363,20 @@ impl Hub {
         lock(&self.inner.links).values().map(|(l, _)| l.status()).collect()
     }
 
-    /// Stops every link and waits for the threads.
+    /// Stops every link and waits for the threads, at most [`DRIVER_WAIT`]: a serial driver may
+    /// never return.
     pub fn shutdown(&self) {
         let links = std::mem::take(&mut *lock(&self.inner.links));
         let stopping = std::mem::take(&mut *lock(&self.inner.stopping));
         for (l, _) in links.values() {
             l.stop.store(true, Ordering::Release);
         }
-        for (_, h) in links.into_values() {
-            if let Some(h) = h {
-                h.join().ok();
+        let deadline = Instant::now() + DRIVER_WAIT;
+        let running = links.into_iter().filter_map(|(t, (_, h))| Some((t, h?)));
+        for (endpoint, h) in running.chain(stopping) {
+            if !join_by(h, deadline) {
+                log::warn!("network {endpoint}: still busy; its thread is left behind");
             }
-        }
-        for (_, h) in stopping {
-            h.join().ok();
         }
     }
 }
@@ -1100,6 +1101,26 @@ mod tests {
         assert!(Endpoint::Udp { lan: false, port: 1 }.datagrams());
         assert!(!Endpoint::TcpConnect("127.0.0.1:1".parse().unwrap()).datagrams());
         assert_eq!(b.to_string(), "serial COM3");
+    }
+
+    #[test]
+    fn a_driver_that_never_returns_does_not_hold_up_the_shutdown() {
+        let hub = Hub::new();
+        let (stuck, release) = std::sync::mpsc::channel::<()>();
+        let thread = std::thread::spawn(move || {
+            release.recv().ok();
+        });
+        let endpoint = Endpoint::Serial { name: "stuck".into(), baud: 0 };
+        lock(&hub.inner.stopping).push((endpoint, thread));
+        let (tx, ended) = std::sync::mpsc::channel();
+        let closing = std::thread::spawn(move || {
+            hub.shutdown();
+            tx.send(()).ok();
+        });
+        let ended = ended.recv_timeout(Duration::from_secs(10));
+        drop(stuck);
+        closing.join().unwrap();
+        ended.expect("the shutdown waits for the driver");
     }
 
     #[test]
