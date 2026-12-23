@@ -135,6 +135,9 @@ const STEP_GPU_EVERY: u64 = 8;
 
 /// How often a stepping cook thread looks for messages; it has nothing else to do.
 const STEPPING_POLL: Duration = Duration::from_millis(100);
+/// The share of a refresh period the output that paces the show clock waits for the picture cooked
+/// for its vsync. The rest of the period is for drawing it and for the GPU.
+pub const OUTPUT_WAIT: f64 = 0.75;
 /// Passes between two resolution analyses while they are wanted and the network stays the
 /// same (a second at 60 Hz; sizes change without an edit only when a file loads). An analysis
 /// costs about a millisecond per mapper with a mesh.
@@ -233,6 +236,14 @@ pub struct PassStats {
     pub late: u64,
     /// Gaps longer than 100 ms (a visible stall).
     pub stalls: u64,
+    /// Passes that moved the show clock by more than one frame (a jump in the picture).
+    pub jumps: u64,
+    /// From the tick or vsync a pass answers to its picture handed to the output windows.
+    pub output_ms_total: f64,
+    pub output_ms_max: f64,
+    /// Pictures handed over later than the pacing output waits ([`OUTPUT_WAIT`]): it shows the
+    /// one before again.
+    pub output_late: u64,
     /// Seconds covered.
     pub seconds: f64,
     #[serde(skip)]
@@ -242,7 +253,8 @@ pub struct PassStats {
 }
 
 impl PassStats {
-    fn add(&mut self, start: Instant, cook: Duration, frames: u64, period: Duration) {
+    /// `output`: from the tick of the pass to its picture handed to the outputs.
+    fn add(&mut self, start: Instant, cook: Duration, output: Duration, frames: u64, period: Duration) {
         let since = *self.since.get_or_insert(start);
         self.seconds = start.saturating_duration_since(since).as_secs_f64();
         self.passes += 1;
@@ -252,6 +264,15 @@ impl PassStats {
         self.cook_ms_max = self.cook_ms_max.max(ms);
         if cook > period {
             self.slow += 1;
+        }
+        if frames > 1 {
+            self.jumps += 1;
+        }
+        let ms = output.as_secs_f64() * 1000.0;
+        self.output_ms_total += ms;
+        self.output_ms_max = self.output_ms_max.max(ms);
+        if output > period.mul_f64(OUTPUT_WAIT) {
+            self.output_late += 1;
         }
         if let Some(last) = self.last_start {
             let gap = start.saturating_duration_since(last);
@@ -462,7 +483,8 @@ impl CookState {
         self.resolution = Some((net.clone(), self.last.pass, report));
     }
 
-    fn frame(&mut self, session: &Session, due: u64, now: Instant) {
+    /// One pass, `due` show frames after the last; `tick` is the moment it answers to.
+    fn frame(&mut self, session: &Session, due: u64, tick: Instant) {
         // A lost device fails every call and reads back garbage: no more passes (and so no
         // state snapshots) until the app ends.
         if due == 0 || self.gpu.as_ref().is_some_and(Gpu::is_lost) {
@@ -568,7 +590,7 @@ impl CookState {
         let t_state = Instant::now();
         let free = self.draw_free_views(&net, &request.free);
         let t_free = Instant::now();
-        self.publish(&net, session.types(), &request, now, free);
+        self.publish(&net, session.types(), &request, started, free);
         let t_publish = Instant::now();
         let spent = &mut self.spent;
         spent.since.get_or_insert(started);
@@ -584,7 +606,8 @@ impl CookState {
         spent.free_views += t_free - t_state;
         spent.publish += t_publish - t_free;
         spent.total += t_publish - started;
-        self.stats.add(started, self.last.elapsed, due, self.clock.now().rate.period());
+        let handed_over = t_outputs.saturating_duration_since(tick);
+        self.stats.add(started, self.last.elapsed, handed_over, due, self.clock.now().rate.period());
         // The whole pass, not only the cooking: outputs, free views and publishing take from
         // the same frame.
         let took = started.elapsed();
@@ -2087,9 +2110,9 @@ fn cook_loop(session: &Session, mut state: CookState, rx: &Receiver<CookMsg>) {
     }
 }
 
-fn run_frame(session: &Session, state: &mut CookState, due: u64, now: Instant) {
+fn run_frame(session: &Session, state: &mut CookState, due: u64, tick: Instant) {
     // The cooker catches operator panics itself; this guards the loop's own code.
-    if catch_unwind(AssertUnwindSafe(|| state.frame(session, due, now))).is_err() {
+    if catch_unwind(AssertUnwindSafe(|| state.frame(session, due, tick))).is_err() {
         log::error!("a cook pass panicked; continuing with the next frame");
     }
 }
@@ -2129,12 +2152,12 @@ fn handle(msgs: impl Iterator<Item = CookMsg>, session: &Session, state: &mut Co
     if let Some(at) = real {
         state.real_vsync = Some(at);
         let due = state.pacer.vsync(at);
-        run_frame(session, state, due, Instant::now());
+        run_frame(session, state, due, at);
     } else if let Some(at) = tick
         && !state.real_vsync_recent(at)
     {
         let due = state.pacer.vsync(at);
-        run_frame(session, state, due, Instant::now());
+        run_frame(session, state, due, at);
     }
     true
 }
@@ -2149,22 +2172,25 @@ mod tests {
         let ms = Duration::from_millis;
         let t0 = Instant::now();
         let mut s = PassStats::default();
-        s.add(t0, ms(10), 1, period);
-        s.add(t0 + ms(16), ms(20), 1, period);
+        s.add(t0, ms(10), ms(4), 1, period);
+        s.add(t0 + ms(16), ms(20), ms(14), 1, period);
         // 44 ms after the one before: a frame shown twice.
-        s.add(t0 + ms(60), ms(5), 3, period);
+        s.add(t0 + ms(60), ms(5), ms(2), 3, period);
         // 140 ms: a visible stall too.
-        s.add(t0 + ms(200), ms(5), 9, period);
+        s.add(t0 + ms(200), ms(5), ms(2), 9, period);
         assert_eq!((s.passes, s.frames, s.slow, s.late, s.stalls), (4, 14, 1, 2, 1));
         assert!((s.cook_ms_total - 40.0).abs() < 1e-9 && (s.cook_ms_max - 20.0).abs() < 1e-9);
         assert!((s.gap_ms_max - 140.0).abs() < 1e-9);
         assert!((s.seconds - 0.2).abs() < 1e-9);
+        // The second pass handed its picture over after three quarters of the period.
+        assert_eq!((s.jumps, s.output_late), (2, 1));
+        assert!((s.output_ms_total - 22.0).abs() < 1e-9 && (s.output_ms_max - 14.0).abs() < 1e-9);
 
         // Taken: counting starts afresh, the next gap is still measured.
         let taken = s.take();
         assert_eq!(taken.passes, 4);
         assert_eq!((s.passes, s.late), (0, 0));
-        s.add(t0 + ms(400), ms(5), 1, period);
+        s.add(t0 + ms(400), ms(5), ms(2), 1, period);
         assert_eq!((s.passes, s.late, s.stalls), (1, 1, 1));
         assert_eq!(s.seconds, 0.0);
     }

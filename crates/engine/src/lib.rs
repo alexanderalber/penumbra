@@ -75,7 +75,8 @@ use std::sync::Arc;
 
 pub use command::{Command, CommandError, FnCommand, Registry};
 pub use engine::{
-    CookState, Engine, NOT_SAVED, OutputFrame, PassStats, ResetReport, Unsaved, ViewFrame, ViewRequest,
+    CookState, Engine, NOT_SAVED, OUTPUT_WAIT, OutputFrame, PassStats, ResetReport, Unsaved, ViewFrame,
+    ViewRequest,
 };
 pub use penumbra_audio::keep_off_devices;
 

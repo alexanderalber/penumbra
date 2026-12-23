@@ -14,7 +14,7 @@ use std::thread::JoinHandle;
 use std::time::{Duration, Instant};
 
 use penumbra_core::{NodeId, lock};
-use penumbra_engine::Engine;
+use penumbra_engine::{Engine, OUTPUT_WAIT};
 use penumbra_gpu::{Gpu, Projection};
 use penumbra_ops::out::{Shows, TestClock, WindowInfo, item};
 use winit::window::Window;
@@ -307,7 +307,7 @@ fn present_loop(
         };
         let out = if shared.paces.load(Ordering::Relaxed) {
             engine.vsync(now);
-            engine.wait_output(last_pass, refresh.mul_f64(0.75))
+            engine.wait_output(last_pass, refresh.mul_f64(OUTPUT_WAIT))
         } else {
             engine.output()
         };
