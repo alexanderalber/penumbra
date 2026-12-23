@@ -4,12 +4,13 @@
 //! ([`caption`]). The order is the network's: top to bottom, then left to right. The engine
 //! lists them and sets their values while show mode locks the project
 //! ([`penumbra_engine::buttons::show_controls`], [`penumbra_engine::buttons::set_in_show`]).
+//! Below them stands a record button per recorder ([`recorders`]).
 
 use std::collections::BTreeMap;
 
 use egui::{Align2, Color32, CornerRadius, FontId, Rect, Sense, Ui, pos2, vec2};
-use penumbra_core::{GroupId, Name, NodeId, ParamPath};
-use penumbra_graph::{Network, NodeStatus, NodeTypes};
+use penumbra_core::{GroupId, Name, NodeId, ParamPath, Value};
+use penumbra_graph::{Network, NodeStatus, NodeTypes, Op};
 use penumbra_ops::chan::controls::Buttons;
 
 use crate::node_controls::{self, Press};
@@ -46,6 +47,47 @@ pub struct Inputs<'a> {
     /// A fresh history group for a slider's drag (the locked project records none, but a drag
     /// keeps one group like on the node body).
     pub new_group: &'a dyn Fn() -> GroupId,
+}
+
+/// Draws a record or stop button for every recorder that no channel drives
+/// ([`penumbra_engine::buttons::show_recorders`]), with how its recording stands below it.
+pub fn recorders(
+    ui: &mut Ui,
+    net: &Network,
+    hub: &penumbra_record::Hub,
+    auto: &mut automation::Registry,
+    actions: &mut Vec<Action>,
+) {
+    for (path, id) in penumbra_engine::buttons::show_recorders(net) {
+        let on = net.node(id).and_then(|n| n.params.get("record")).and_then(Value::as_bool).unwrap_or(false);
+        let verb = if on { "stop" } else { "record" };
+        let shown = path.to_string();
+        let text = format!("{verb} {}", shown.trim_start_matches('/'));
+        let r = ui
+            .add(egui::Button::new(text).min_size(vec2(WIDTH, 36.0)))
+            .on_hover_text("Starts a new file, or stops and finishes it. Works in show mode");
+        auto.add(format!("show.record.{shown}"), r.rect, verb);
+        if r.clicked()
+            && let Some(param) = Name::new("record").ok().and_then(|n| ParamPath::new(path, n).ok())
+        {
+            actions.push(Action::Edit {
+                ops: vec![Op::Set { param, value: Value::Bool(!on) }],
+                label: if on { "stop recording" } else { "start recording" }.into(),
+                group: None,
+            });
+        }
+        let state = hub
+            .status(id)
+            .map(|s| (s.recording, s.seconds, s.error))
+            .or_else(|| hub.sound_status(id).map(|s| (s.recording, s.seconds, s.error)));
+        let (text, colour) = match state {
+            Some((_, _, Some(e))) => (e, theme::ERROR),
+            Some((true, seconds, None)) => (format!("recording {seconds:.0} s"), theme::ERROR),
+            _ => ("not recording".to_string(), theme::TEXT_WEAK),
+        };
+        ui.label(egui::RichText::new(text).color(colour).small());
+        ui.add_space(GAP);
+    }
 }
 
 /// Draws the show screen's controls in rows centred in the space left, and presses them.

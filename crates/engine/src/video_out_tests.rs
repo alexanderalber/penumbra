@@ -78,6 +78,26 @@ fn commands_start_and_stop_a_recording() {
     assert_eq!(d.info().frames as u64, s.frames + s.skipped + s.dropped, "{s:?}");
 }
 
+#[test]
+fn a_recording_starts_and_stops_in_show_mode() {
+    let Some(f) = with_gpu("video_out_show") else { return };
+    f.call("node.create", json!({"path": "/n", "kind": "tex.noise", "params": {"width": 64, "height": 32}}));
+    f.call("node.create", json!({"path": "/rec", "kind": "out.video", "params": {"codec": "prores_422"}}));
+    f.call("node.connect", json!({"from": "/n", "to": "/rec"}));
+    let history = f.call("history.list", json!({"limit": 100}))["total"].clone();
+    f.call("show.lock", json!({}));
+    for file in ["rec.mov", "rec_2.mov"] {
+        let s = f.call("video_out.start", json!({"path": "/rec"}));
+        assert_eq!(s["recording"], true, "{s}");
+        assert!(s["file"].as_str().unwrap().ends_with(file), "{s}");
+        let s = f.call("video_out.stop", json!({"path": "/rec"}));
+        assert_eq!(s["recording"], false, "{s}");
+    }
+    f.fail("node.set", json!({"path": "/rec", "params": {"codec": "h264"}}));
+    assert_eq!(f.call("history.list", json!({"limit": 100}))["total"], history, "no edit");
+    f.call("show.unlock", json!({}));
+}
+
 /// Windows ends an app a few seconds after its console window was closed. A cook thread busy for
 /// longer than that must not keep the recordings from finishing their files.
 #[test]

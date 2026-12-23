@@ -59,10 +59,12 @@ after a second the node says so.
 If recording can't start, or has given up, the node displays the reason. Switch `record` off and
 on to retry.
 
-**In show mode.** [Show mode](getting-started.md#show-mode) refuses `video_out.start` and
-`video_out.stop`, because both change the project. The show screen also hides the parameter panel
-with its **record** button. A recording that is already running goes on. To start and stop
-recordings during the show, set up a button before you turn show mode on:
+**In show mode.** The [show screen](getting-started.md#show-mode) has a **record** button for every
+`out.video` and `out.audio_file`. `video_out.start` and `video_out.stop` work too. A recording that
+is already running when you turn show mode on goes on. After a restart these recordings stay off.
+
+To let a recording go on by itself after a restart, drive `record` with a button instead. Set it up
+before you turn show mode on:
 
 1. Add a `chan.button`. Set its `mode` to `toggle`, turn `show` on and set `label` to `record`.
 2. Bind `record` on the `out.video` to that button.

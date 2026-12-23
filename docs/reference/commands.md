@@ -35,9 +35,9 @@ Every command of the running app, as `penumbra-cli ctl <command>` or a control-c
 
 | command | |
 |---|---|
-| `audio_file_out.start` | Start recording an out.audio_file node to a new WAV file (its params say what and how): turns its record param on (an edit); {path}; answers with the status once the file is created, or with a note while no sound came yet |
+| `audio_file_out.start` | Start recording an out.audio_file node to a new WAV file (its params say what and how): turns its record param on (an edit; in show mode a change without history); {path}; answers with the status once the file is created, or with a note while no sound came yet |
 | `audio_file_out.status` | Sound recordings: node, recording, finishing, done, file, opened, format, rate, channels, seconds, samples, bytes, gap_samples, cut_samples, refused, dropped, sources (out.audio nodes heard with source all, else null), parts (the recording's files before this one, after a fault or at 4 GB), part_error, disk_free, disk_seconds and disk_full (as in video_out.status), error; {path?} |
-| `audio_file_out.stop` | Stop an out.audio_file's recording and finish the file: turns record off (an edit); {path}; answers with the status |
+| `audio_file_out.stop` | Stop an out.audio_file's recording and finish the file: turns record off (an edit; in show mode a change without history); {path}; answers with the status |
 
 ## beats
 
@@ -460,9 +460,9 @@ Every command of the running app, as `penumbra-cli ctl <command>` or a control-c
 
 | command | |
 |---|---|
-| `video_out.start` | Start recording an out.video node to a new file (its params say which and how): turns its record param on (an edit); {path}; answers with the status once recording, audio.sources saying how many out.audio nodes it takes sound from |
+| `video_out.start` | Start recording an out.video node to a new file (its params say which and how): turns its record param on (an edit; in show mode a change without history); {path}; answers with the status once recording, audio.sources saying how many out.audio nodes it takes sound from |
 | `video_out.status` | Recordings: node, recording, finishing, done, file, codec, size, fps, frames, dropped, skipped, seconds, bytes, encoder_fps, encoder (gpu, cpu or prores), encoder_note (why auto took the CPU), queue, error, parts (the recording's files before this one: after a fault it goes on in the next numbered file), part_error (why the last of them ended), disk_free (bytes, null when the disk does not say), disk_seconds (until it has to stop for a full disk, null while there is room), disk_full (it ended for that), audio (codec, rate, channels, sources, seconds, samples, gap_samples, cut_samples, refused, dropped, error; null without sound), and loop (as video.loop_status) once a loop was asked for; {path?} |
-| `video_out.stop` | Stop an out.video's recording and finish the file: turns record off (an edit); {path}; answers with the status |
+| `video_out.stop` | Stop an out.video's recording and finish the file: turns record off (an edit; in show mode a change without history); {path}; answers with the status |
 
 ## view
 

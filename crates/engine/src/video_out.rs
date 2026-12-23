@@ -6,7 +6,8 @@
 //! the node's `record` param, so there is one switch whoever flips it: each is an edit of its
 //! own (undoable) through the gate. When the user changed something less than
 //! [`Gate::QUIET`] ago, the command waits for that quiet rather than fail; while the user keeps
-//! editing, or while `record` follows a channel (a binding), it fails and says why.
+//! editing, or while `record` follows a channel (a binding), it fails and says why. In show
+//! mode the change is no edit: it is set live, without history ([`crate::buttons::set_in_show`]).
 
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
@@ -34,12 +35,12 @@ pub fn register(registry: &mut Registry, engine: &Arc<Engine>) {
     let mut add = engine_commands(registry, engine);
     add(
         "video_out.start",
-        "Start recording an out.video node to a new file (its params say which and how): turns its record param on (an edit); {path}; answers with the status once recording, audio.sources saying how many out.audio nodes it takes sound from",
+        "Start recording an out.video node to a new file (its params say which and how): turns its record param on (an edit; in show mode a change without history); {path}; answers with the status once recording, audio.sources saying how many out.audio nodes it takes sound from",
         start,
     );
     add(
         "video_out.stop",
-        "Stop an out.video's recording and finish the file: turns record off (an edit); {path}; answers with the status",
+        "Stop an out.video's recording and finish the file: turns record off (an edit; in show mode a change without history); {path}; answers with the status",
         stop,
     );
     add(
@@ -98,6 +99,11 @@ pub(crate) fn set_record(e: &Engine, path: &NodePath, on: bool) -> CmdResult<()>
     let name = Name::new("record").map_err(|e| CommandError(e.0))?;
     let param = ParamPath::new(path.clone(), name).map_err(|e| CommandError(e.0))?;
     let ops = [Op::Set { param, value: Value::Bool(on) }];
+    if crate::buttons::set_in_show(&e.session(), &ops)
+        .map_err(|err| CommandError(format!("{path}: {}", err.0)))?
+    {
+        return Ok(());
+    }
     let label = if on { "start recording" } else { "stop recording" };
     let deadline = Instant::now() + Gate::QUIET + Duration::from_millis(500);
     loop {

@@ -98,6 +98,47 @@ fn controls_on_the_show_screen_change_values_without_history() {
 }
 
 #[test]
+fn a_recorder_starts_and_stops_on_the_show_screen() {
+    let dir = ScratchDir::unborn("ui-show-record");
+    let types = Arc::new(penumbra_ops::builtin_types().unwrap());
+    let project = r#"(version: 1, nodes: {
+        "/n": (kind: "tex.noise", params: {"width": 64, "height": 32}, pos: [0, 0]),
+        "/rec": (kind: "out.video", params: {"codec": "prores_422"}, inputs: {"in": "/n"}, pos: [200, 0]),
+        "/on": (kind: "chan.constant", pos: [0, 200]),
+        "/bound": (kind: "out.video", binds: {"record": "/on"}, pos: [200, 200]),
+    })"#;
+    let content = penumbra_project::parse(project, &types).unwrap();
+    let session = Arc::new(Session::open(dir.path(), types, &content).unwrap());
+    let engine = Engine::start(session).unwrap();
+    let shot = std::env::var_os("PENUMBRA_KEEP_SHOTS")
+        .map_or_else(|| dir.path().to_path_buf(), std::path::PathBuf::from)
+        .join("show_record.png");
+    let call = |method: &str, params: Json| json!({"method": method, "params": params});
+    let click = || call("ui.click", json!({"id": "show.record./rec"}));
+    let script = [
+        call("show.lock", json!({})),
+        json!({"wait_for": "show.record./rec"}),
+        call("ui.elements", json!({"prefix": "show.record."})),
+        click(),
+        json!({"wait": 2.0}),
+        call("video_out.status", json!({"path": "/rec"})),
+        call("ui.screenshot", json!({"file": shot.display().to_string()})),
+        click(),
+        json!({"wait": 1.0}),
+        call("video_out.status", json!({"path": "/rec"})),
+        call("history.list", json!({"limit": 100})),
+    ];
+    let script: Vec<String> = script.iter().map(Json::to_string).collect();
+    let options = headless::Options { size: [1200.0, 800.0], pixels_per_point: 1.0, software: true };
+    let replies = headless::run(engine.clone(), &script.join("\n"), &options).unwrap();
+    assert_eq!(ids(reply(&replies, "ui.elements", 0)), ["show.record./rec"], "not the bound one");
+    assert_eq!(reply(&replies, "video_out.status", 0)["recording"], true, "{replies:?}");
+    assert_eq!(reply(&replies, "video_out.status", 1)["recording"], false, "{replies:?}");
+    assert_eq!(reply(&replies, "history.list", 0)["entries"], json!([]), "no history entry");
+    engine.shutdown();
+}
+
+#[test]
 fn a_button_with_a_label_has_no_caption_above_its_face() {
     use crate::node_controls::Control;
     let button = |label: &str| Control::Button { toggle: true, on: false, label: label.into(), bound: false };

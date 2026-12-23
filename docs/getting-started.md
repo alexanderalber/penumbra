@@ -309,6 +309,8 @@ reduces processing time. Enable `show` on any `chan.button`, `chan.slider` or `c
 you want to use during the performance. The controls appear below Unlock in the order of
 their positions in the network, top to bottom and then left to right. Buttons with a
 `label` display it on the button. Other controls display the label or node name above them.
+Every `out.video` and `out.audio_file` has a **record** button below the controls, unless a
+channel drives its `record`.
 
 Use these controls as you would on the node. You can also send `chan.press`, `chan.pick`
 or `node.set` on `value`. `show.status` lists the controls and their values. Changes

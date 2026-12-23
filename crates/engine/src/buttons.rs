@@ -18,6 +18,8 @@ use penumbra_ops::chan::controls::{
     BUTTON, Buttons, DROPDOWN, Holder, MOMENTARY, SHOW, SLIDER, TOGGLE, dropdown_entries, dropdown_pick,
     slider_value,
 };
+use penumbra_ops::out::audio_file::AUDIO_FILE_OUT;
+use penumbra_ops::out::video::VIDEO_OUT;
 use penumbra_project::Session;
 use serde::{Deserialize, Serialize};
 use serde_json::{Value as Json, json};
@@ -349,8 +351,22 @@ pub fn kept_values(net: &Network, types: &NodeTypes) -> BTreeMap<String, Value> 
         .collect()
 }
 
+/// The recorders whose `record` no channel drives, by path: show mode lets them start and stop.
+pub fn show_recorders(net: &Network) -> Vec<(NodePath, NodeId)> {
+    let mut found: Vec<_> =
+        net.nodes().filter(|n| free_recorder(n)).filter_map(|n| Some((net.path_of(n.id)?, n.id))).collect();
+    found.sort();
+    found
+}
+
+fn free_recorder(node: &NodeDef) -> bool {
+    (node.kind == VIDEO_OUT || node.kind == AUDIO_FILE_OUT)
+        && !node.binds.keys().any(|k| k.param.as_str() == "record")
+}
+
 /// While show mode locks `session`, sets the values `ops` set if each sets the `value` of a
-/// toggle button, slider or dropdown flagged `show`: live, without a history entry, written to the file
+/// toggle button, slider or dropdown flagged `show`, or the `record` of a recorder
+/// ([`show_recorders`]): live, without a history entry, written to the file
 /// after show mode ends. Returns `Ok(false)` and does nothing when the project is not locked
 /// or `ops` change anything else; the caller then edits as usual (and the locked project
 /// refuses it).
@@ -362,10 +378,12 @@ pub fn set_in_show(session: &Session, ops: &[Op]) -> Result<bool, Error> {
     let types = session.types();
     let allowed = ops.iter().all(|op| {
         let Op::Set { param: p, .. } = op else { return false };
-        if p.param().as_str() != "value" {
-            return false;
-        }
         let Some(node) = net.resolve(p.node()).and_then(|id| net.node(id)) else { return false };
+        match p.param().as_str() {
+            "record" => return free_recorder(node),
+            "value" => {}
+            _ => return false,
+        }
         let momentary =
             node.kind == BUTTON && param(types, node, "mode").and_then(Value::as_str) != Some(TOGGLE);
         on_show_screen(types, node) && !momentary

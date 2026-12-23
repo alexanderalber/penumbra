@@ -29,12 +29,12 @@ pub fn register(registry: &mut Registry, engine: &Arc<Engine>) {
     let mut add = engine_commands(registry, engine);
     add(
         "audio_file_out.start",
-        "Start recording an out.audio_file node to a new WAV file (its params say what and how): turns its record param on (an edit); {path}; answers with the status once the file is created, or with a note while no sound came yet",
+        "Start recording an out.audio_file node to a new WAV file (its params say what and how): turns its record param on (an edit; in show mode a change without history); {path}; answers with the status once the file is created, or with a note while no sound came yet",
         start,
     );
     add(
         "audio_file_out.stop",
-        "Stop an out.audio_file's recording and finish the file: turns record off (an edit); {path}; answers with the status",
+        "Stop an out.audio_file's recording and finish the file: turns record off (an edit; in show mode a change without history); {path}; answers with the status",
         stop,
     );
     add(

@@ -287,7 +287,7 @@ details.target { outline: 2px solid var(--accent); }
 <h3 id="getting-started-show-mode">Show mode</h3>
 <p>Show mode protects a project from accidental edits during a performance. To turn it on, right-click an empty area of the canvas and choose <strong>Show mode</strong>, press Ctrl+Shift+L or run <code>penumbra-cli ctl show.lock</code>. To exit, click <strong>Unlock</strong> twice or send <a class="ref" href="#show.unlock"><code>show.unlock</code></a>.</p>
 <p><strong>What you can still control.</strong> OSC, DMX, keys, mouse, audio and cameras continue to work. The Play/Pause button is disabled, but a script or cue program can still pause and resume the clock with <a class="ref" href="#cook.play"><code>cook.play</code></a>.</p>
-<p><strong>Show screen.</strong> The show screen replaces the network. Skipping thumbnails and the viewer reduces processing time. Enable <code>show</code> on any <a class="ref" href="#chan.button"><code>chan.button</code></a>, <a class="ref" href="#chan.slider"><code>chan.slider</code></a> or <a class="ref" href="#chan.dropdown"><code>chan.dropdown</code></a> you want to use during the performance. The controls appear below Unlock in the order of their positions in the network, top to bottom and then left to right. Buttons with a <code>label</code> display it on the button. Other controls display the label or node name above them.</p>
+<p><strong>Show screen.</strong> The show screen replaces the network. Skipping thumbnails and the viewer reduces processing time. Enable <code>show</code> on any <a class="ref" href="#chan.button"><code>chan.button</code></a>, <a class="ref" href="#chan.slider"><code>chan.slider</code></a> or <a class="ref" href="#chan.dropdown"><code>chan.dropdown</code></a> you want to use during the performance. The controls appear below Unlock in the order of their positions in the network, top to bottom and then left to right. Buttons with a <code>label</code> display it on the button. Other controls display the label or node name above them. Every <a class="ref" href="#out.video"><code>out.video</code></a> and <a class="ref" href="#out.audio_file"><code>out.audio_file</code></a> has a <strong>record</strong> button below the controls, unless a channel drives its <code>record</code>.</p>
 <p>Use these controls as you would on the node. You can also send <a class="ref" href="#chan.press"><code>chan.press</code></a>, <a class="ref" href="#chan.pick"><code>chan.pick</code></a> or <a class="ref" href="#node.set"><code>node.set</code></a> on <code>value</code>. <a class="ref" href="#show.status"><code>show.status</code></a> lists the controls and their values. Changes don't create undo steps. When you unlock the project, penumbra keeps and saves the values.</p>
 <p><strong>What the lock prevents.</strong> Both the editor and control channel reject edits, node moves, undo, redo, saves, project switches, scans, palette and component edits and OSC learn. The error message tells you how to unlock the project. During the show, penumbra still saves node state in <code>state/</code> but leaves <code>project.ron</code> and <code>layout.ron</code> unchanged. If you edit <code>project.ron</code> on disk, penumbra loads the changes at the next file check after unlocking.</p>
 <p><strong>If the operator's monitor goes away.</strong> Windows can move the editor onto a projector. In show mode the projector keeps its picture, in front of the editor. penumbra moves the editor to a display that shows no output. Without such a display it minimises the editor, and brings it back about two seconds after the monitor returns. The editor only makes way for a projector that shows a picture. If the output window can't open, or its picture is gone for ten seconds, the minimised editor comes back so that you can see the error. To get to the editor before that, press Alt+Tab. It then stays in front of that projector until you minimise it or the connected displays change. If the editor was on a projector's display when you turned show mode on, that projector stays closed.</p>
@@ -2192,7 +2192,8 @@ socket.socket(socket.AF_INET, socket.SOCK_DGRAM).sendto(b&quot;x=0.5 y=0.25\n&qu
 <p><strong>Automatic recording.</strong> Bind <code>record</code> to a channel from an OSC button, timer or beat tracker. Switching the channel on starts a new file and switching it off finishes the file. While the binding is active, the button is disabled and the commands return an error. Otherwise both the button and the commands edit <code>record</code> like any other parameter. Undoing a start stops the recording.</p>
 <p>Projects always open with <code>record</code> off, regardless of the saved value. A bound <code>record</code> follows its channel from the first frame. If the picture isn't ready yet, the recorder waits for it, and after a second the node says so.</p>
 <p>If recording can't start, or has given up, the node displays the reason. Switch <code>record</code> off and on to retry.</p>
-<p><strong>In show mode.</strong> <a href="#getting-started-show-mode">Show mode</a> refuses <a class="ref" href="#video_out.start"><code>video_out.start</code></a> and <a class="ref" href="#video_out.stop"><code>video_out.stop</code></a>, because both change the project. The show screen also hides the parameter panel with its <strong>record</strong> button. A recording that is already running goes on. To start and stop recordings during the show, set up a button before you turn show mode on:</p>
+<p><strong>In show mode.</strong> The <a href="#getting-started-show-mode">show screen</a> has a <strong>record</strong> button for every <a class="ref" href="#out.video"><code>out.video</code></a> and <a class="ref" href="#out.audio_file"><code>out.audio_file</code></a>. <a class="ref" href="#video_out.start"><code>video_out.start</code></a> and <a class="ref" href="#video_out.stop"><code>video_out.stop</code></a> work too. A recording that is already running when you turn show mode on goes on. After a restart these recordings stay off.</p>
+<p>To let a recording go on by itself after a restart, drive <code>record</code> with a button instead. Set it up before you turn show mode on:</p>
 <ol>
 <li>Add a <a class="ref" href="#chan.button"><code>chan.button</code></a>. Set its <code>mode</code> to <code>toggle</code>, turn <code>show</code> on and set <code>label</code> to <code>record</code>.
 </li>
@@ -9036,7 +9037,7 @@ rope,1,1,0,6,0.5,-0.5,-0.5,,,,1.8
 <tr><td><code>file</code></td><td>text</td><td></td><td></td><td>The WAV file, relative to the project; empty records to recordings/&lt;node name&gt;.wav. A file that exists is never overwritten: the recording gets the next free name with _2, _3, ...</td></tr>
 </tbody>
 </table>
-<p class="mentions">Mentioned in: <a href="#audio-playing-sound">Audio › Playing sound</a>, <a href="#audio-recording-sound-to-a-file">Audio › Recording sound to a file</a>, <a href="#recording-sound">Recording › Sound</a></p>
+<p class="mentions">Mentioned in: <a href="#getting-started-show-mode">Getting started › Show mode</a>, <a href="#audio-playing-sound">Audio › Playing sound</a>, <a href="#audio-recording-sound-to-a-file">Audio › Recording sound to a file</a>, <a href="#recording-recording-1">Recording › Recording</a>, <a href="#recording-sound">Recording › Sound</a></p>
 </div></details>
 <details class="entry node" id="out.data"><summary><code class="name">out.data</code><span class="sum">Sends channels and table rows to a serial port, UDP or TCP, as lines, JSON or bytes</span></summary>
 <div class="body">
@@ -9294,7 +9295,7 @@ rope,1,1,0,6,0.5,-0.5,-0.5,,,,1.8
 <tr><td><code>loop_fade</code></td><td>float</td><td><code>1</code></td><td>0.1 to 10 s (soft, held within 0 to 600 s)</td><td>Length of the cross-fade at the seam. The loop gets this much shorter than the recording</td></tr>
 </tbody>
 </table>
-<p class="mentions">Mentioned in: <a href="#audio-playing-sound">Audio › Playing sound</a>, <a href="#audio-recording-sound-to-a-file">Audio › Recording sound to a file</a>, <a href="#audio-beats-of-a-sound-file">Audio › Beats of a sound file</a>, <a href="#recording">Recording</a>, <a href="#recording-recording-1">Recording › Recording</a>, <a href="#recording-sound">Recording › Sound</a>, <a href="#recording-looping-a-recording">Recording › Looping a recording</a></p>
+<p class="mentions">Mentioned in: <a href="#getting-started-show-mode">Getting started › Show mode</a>, <a href="#audio-playing-sound">Audio › Playing sound</a>, <a href="#audio-recording-sound-to-a-file">Audio › Recording sound to a file</a>, <a href="#audio-beats-of-a-sound-file">Audio › Beats of a sound file</a>, <a href="#recording">Recording</a>, <a href="#recording-recording-1">Recording › Recording</a>, <a href="#recording-sound">Recording › Sound</a>, <a href="#recording-looping-a-recording">Recording › Looping a recording</a></p>
 </div></details>
 </div>
 <div class="group" id="family-comp">
@@ -9843,9 +9844,9 @@ node.bind {param: &quot;/sim.reset&quot;, from: &quot;/keys&quot;, channel: &quo
 </div>
 <div class="group" id="group-audio_file_out">
 <h3>audio_file_out</h3>
-<details class="entry command" id="audio_file_out.start"><summary><code class="name">audio_file_out.start</code><span class="sum">Start recording an out.audio_file node to a new WAV file (its params say what and how): turns its record param on (an edit)</span></summary>
+<details class="entry command" id="audio_file_out.start"><summary><code class="name">audio_file_out.start</code><span class="sum">Start recording an out.audio_file node to a new WAV file (its params say what and how): turns its record param on (an edit; in show mode a change without history)</span></summary>
 <div class="body">
-<p>Start recording an out.audio_file node to a new WAV file (its params say what and how): turns its record param on (an edit); {path}; answers with the status once the file is created, or with a note while no sound came yet</p>
+<p>Start recording an out.audio_file node to a new WAV file (its params say what and how): turns its record param on (an edit; in show mode a change without history); {path}; answers with the status once the file is created, or with a note while no sound came yet</p>
 <p class="mentions">Mentioned in: <a href="#audio-recording-sound-to-a-file">Audio › Recording sound to a file</a></p>
 </div></details>
 <details class="entry command" id="audio_file_out.status"><summary><code class="name">audio_file_out.status</code><span class="sum">Sound recordings: node, recording, finishing, done, file, opened, format, rate, channels, seconds, samples, bytes, gap_samples, cut_samples, refused, dropped, sources (out.audio nodes heard with source all, else null), parts (the recording's files before this one, after a fault or at 4 GB), part_error, disk_free, disk_seconds and disk_full (as in video_out.status), error</span></summary>
@@ -9853,9 +9854,9 @@ node.bind {param: &quot;/sim.reset&quot;, from: &quot;/keys&quot;, channel: &quo
 <p>Sound recordings: node, recording, finishing, done, file, opened, format, rate, channels, seconds, samples, bytes, gap_samples, cut_samples, refused, dropped, sources (out.audio nodes heard with source all, else null), parts (the recording's files before this one, after a fault or at 4 GB), part_error, disk_free, disk_seconds and disk_full (as in video_out.status), error; {path?}</p>
 <p class="mentions">Mentioned in: <a href="#audio-recording-sound-to-a-file">Audio › Recording sound to a file</a></p>
 </div></details>
-<details class="entry command" id="audio_file_out.stop"><summary><code class="name">audio_file_out.stop</code><span class="sum">Stop an out.audio_file's recording and finish the file: turns record off (an edit)</span></summary>
+<details class="entry command" id="audio_file_out.stop"><summary><code class="name">audio_file_out.stop</code><span class="sum">Stop an out.audio_file's recording and finish the file: turns record off (an edit; in show mode a change without history)</span></summary>
 <div class="body">
-<p>Stop an out.audio_file's recording and finish the file: turns record off (an edit); {path}; answers with the status</p>
+<p>Stop an out.audio_file's recording and finish the file: turns record off (an edit; in show mode a change without history); {path}; answers with the status</p>
 </div></details>
 </div>
 <div class="group" id="group-beats">
@@ -10874,9 +10875,9 @@ node.bind {param: &quot;/sim.reset&quot;, from: &quot;/keys&quot;, channel: &quo
 </div>
 <div class="group" id="group-video_out">
 <h3>video_out</h3>
-<details class="entry command" id="video_out.start"><summary><code class="name">video_out.start</code><span class="sum">Start recording an out.video node to a new file (its params say which and how): turns its record param on (an edit)</span></summary>
+<details class="entry command" id="video_out.start"><summary><code class="name">video_out.start</code><span class="sum">Start recording an out.video node to a new file (its params say which and how): turns its record param on (an edit; in show mode a change without history)</span></summary>
 <div class="body">
-<p>Start recording an out.video node to a new file (its params say which and how): turns its record param on (an edit); {path}; answers with the status once recording, audio.sources saying how many out.audio nodes it takes sound from</p>
+<p>Start recording an out.video node to a new file (its params say which and how): turns its record param on (an edit; in show mode a change without history); {path}; answers with the status once recording, audio.sources saying how many out.audio nodes it takes sound from</p>
 <p class="mentions">Mentioned in: <a href="#recording-recording-1">Recording › Recording</a></p>
 </div></details>
 <details class="entry command" id="video_out.status"><summary><code class="name">video_out.status</code><span class="sum">Recordings: node, recording, finishing, done, file, codec, size, fps, frames, dropped, skipped, seconds, bytes, encoder_fps, encoder (gpu, cpu or prores), encoder_note (why auto took the CPU), queue, error, parts (the recording's files before this one: after a fault it goes on in the next numbered file), part_error (why the last of them ended), disk_free (bytes, null when the disk does not say), disk_seconds (until it has to stop for a full disk, null while there is room), disk_full (it ended for that), audio (codec, rate, channels, sources, seconds, samples, gap_samples, cut_samples, refused, dropped, error; null without sound), and loop (as video.loop_status) once a loop was asked for</span></summary>
@@ -10884,9 +10885,9 @@ node.bind {param: &quot;/sim.reset&quot;, from: &quot;/keys&quot;, channel: &quo
 <p>Recordings: node, recording, finishing, done, file, codec, size, fps, frames, dropped, skipped, seconds, bytes, encoder_fps, encoder (gpu, cpu or prores), encoder_note (why auto took the CPU), queue, error, parts (the recording's files before this one: after a fault it goes on in the next numbered file), part_error (why the last of them ended), disk_free (bytes, null when the disk does not say), disk_seconds (until it has to stop for a full disk, null while there is room), disk_full (it ended for that), audio (codec, rate, channels, sources, seconds, samples, gap_samples, cut_samples, refused, dropped, error; null without sound), and loop (as video.loop_status) once a loop was asked for; {path?}</p>
 <p class="mentions">Mentioned in: <a href="#recording-recording-1">Recording › Recording</a>, <a href="#recording-sound">Recording › Sound</a>, <a href="#recording-h264-on-the-graphics-card">Recording › H.264 on the graphics card</a>, <a href="#recording-looping-a-recording">Recording › Looping a recording</a></p>
 </div></details>
-<details class="entry command" id="video_out.stop"><summary><code class="name">video_out.stop</code><span class="sum">Stop an out.video's recording and finish the file: turns record off (an edit)</span></summary>
+<details class="entry command" id="video_out.stop"><summary><code class="name">video_out.stop</code><span class="sum">Stop an out.video's recording and finish the file: turns record off (an edit; in show mode a change without history)</span></summary>
 <div class="body">
-<p>Stop an out.video's recording and finish the file: turns record off (an edit); {path}; answers with the status</p>
+<p>Stop an out.video's recording and finish the file: turns record off (an edit; in show mode a change without history); {path}; answers with the status</p>
 <p class="mentions">Mentioned in: <a href="#recording-recording-1">Recording › Recording</a></p>
 </div></details>
 </div>
