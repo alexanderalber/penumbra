@@ -74,9 +74,8 @@ fn pegs(q: vec2f) -> bool {
 
 // A bar of 0.5 x 0.07 picture heights that moves across and up and down through the sand.
 fn bar(q: vec2f, aspect: f32) -> bool {
-    let t = pn_time.seconds;
-    let cx = 0.5 + 0.25 * sin(6.2831853 * 0.04 * t);
-    let cy = 0.62 + 0.22 * sin(6.2831853 * (0.1 * t + 0.75));
+    let cx = 0.5 + 0.25 * sin(6.2831853 * pn_cycle(0.04));
+    let cy = 0.62 + 0.22 * sin(6.2831853 * (pn_cycle(0.1) + 0.75));
     let c = vec2f((cx - 0.5) * aspect, cy - 0.5);
     let d = abs(q - c);
     return d.x < 0.25 && d.y < 0.035;

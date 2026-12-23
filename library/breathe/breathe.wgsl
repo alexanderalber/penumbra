@@ -63,19 +63,30 @@ fn edge_colour() -> vec3f {
     return best;
 }
 
-// The wipe's band at pixel `pos`, 0..1, 0 between wipes.
-fn band(pos: vec2f, t: f32) -> f32 {
-    let since = t - params.first;
-    if (since < 0.0) {
-        return 0.0;
+// The way of a motion that runs `rate` times per second: whole steps and the part of a step. Two
+// numbers, as the show time in one float gets too coarse for motion within a day or two.
+fn way(rate: f32) -> PnDrift {
+    if (params.clock < 0.0) {
+        return pn_drift(rate);
     }
-    let k = floor(since / params.every);
-    let u = (since - k * params.every) / params.wipe;
-    if (u > 1.0) {
+    let x = params.clock * rate;
+    return PnDrift(i32(floor(x)), x - floor(x));
+}
+
+// The wipe's band at pixel `pos`, 0..1, 0 between wipes.
+fn band(pos: vec2f) -> f32 {
+    // Wipes since the first one: `k` whole ones, `part` of the next.
+    let w = way(1.0 / params.every);
+    let since = w.part - params.first / params.every;
+    let k = w.cell + i32(floor(since));
+    let part = since - floor(since);
+    let u = part * params.every / params.wipe;
+    if (k < 0 || u > 1.0) {
         return 0.0;
     }
     let size = pn.resolution;
-    let a = radians(params.angle + k * params.turn);
+    let turned = f32(k) * params.turn;
+    let a = radians(params.angle + turned - 360.0 * floor(turned / 360.0));
     let dir = vec2f(cos(a), sin(a));
     // Position along the direction, 0 where the band enters the picture, 1 where it leaves.
     let reach = abs(dir.x) * size.x + abs(dir.y) * size.y;
@@ -128,9 +139,9 @@ fn main(v: PnVertex) -> @location(0) vec4f {
     let t = select(pn_time.seconds, params.clock, params.clock >= 0.0);
     let up = smoothstep(0.0, max(params.fade, 0.001), t);
     // A breath: base up to full and back, each region a little later than the one to its left.
-    let breath = 0.5 - 0.5 * cos(6.2831853 * (t / params.period - entry.g * params.spread));
+    let breath = 0.5 - 0.5 * cos(6.2831853 * (way(1.0 / params.period).part - entry.g * params.spread));
     let level = params.gain * mix(params.base, 1.0, breath) * up;
-    let b = band(v.pos.xy, t);
+    let b = band(v.pos.xy);
     var c = colour(slot) * level * (1.0 + params.lift * b);
     var edge = raw(textureLoad(in2, p, 0)).r;
     if (textureDimensions(in2).x <= 1u) {

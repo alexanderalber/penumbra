@@ -20,6 +20,16 @@ fn hue(h: f32) -> vec3f {
     return clamp(abs(fract(h + vec3f(0.0, 2.0 / 3.0, 1.0 / 3.0)) * 6.0 - 3.0) - 1.0, vec3f(0.0), vec3f(1.0));
 }
 
+// The way of a motion that runs `rate` times per second: whole steps and the part of a step. Two
+// numbers, as the show time in one float gets too coarse for motion within a day or two.
+fn way(rate: f32) -> PnDrift {
+    if (params.clock < 0.0) {
+        return pn_drift(rate);
+    }
+    let x = params.clock * rate;
+    return PnDrift(i32(floor(x)), x - floor(x));
+}
+
 @fragment
 fn main(v: PnVertex) -> @location(0) vec4f {
     let p = vec2i(v.pos.xy);
@@ -34,8 +44,7 @@ fn main(v: PnVertex) -> @location(0) vec4f {
     // Position along the direction, 0 where the sweep enters the picture, 1 where it leaves.
     let reach = abs(dir.x) * size.x + abs(dir.y) * size.y;
     let s = (dot(v.pos.xy - size * 0.5, dir) + reach * 0.5) / reach;
-    let t = select(pn_time.seconds, params.clock, params.clock >= 0.0);
-    let cycle = fract(t * params.speed);
+    let cycle = way(params.speed).part;
     let front = cycle * (1.0 + params.pause + params.trail) - params.trail * 0.5;
     let ahead = (s - front) * reach;
     let core = exp(-ahead * ahead / max(params.line * params.line * 0.25, 0.25));

@@ -27,6 +27,16 @@ fn grey(c: vec4f) -> f32 {
     return dot(c.rgb, vec3f(0.2126, 0.7152, 0.0722)) / max(c.a, 1e-4);
 }
 
+// The way of a motion that runs `rate` times per second: whole steps and the part of a step. Two
+// numbers, as the show time in one float gets too coarse for motion within a day or two.
+fn way(rate: f32) -> PnDrift {
+    if (params.clock < 0.0) {
+        return pn_drift(rate);
+    }
+    let x = params.clock * rate;
+    return PnDrift(i32(floor(x)), x - floor(x));
+}
+
 // The distance inside the silhouette at a point of the picture (0 to 1), pixels.
 fn inside(uv: vec2f) -> f32 {
     return -textureSampleLevel(in1, pn_clamp, uv, 0.0).r * f32(textureDimensions(in1).x);
@@ -48,7 +58,7 @@ fn main(v: PnVertex) -> @location(0) vec4f {
     // A dome: r the distance from the middle in units of the radius.
     let r = clamp(1.0 - t / params.radius, 0.0, 1.0);
     let n = normalize(vec3f(out * r, sqrt(max(1.0 - r * r, 0.0)) + 0.05));
-    let az = select(pn_time.seconds, params.clock, params.clock >= 0.0) * params.speed * 6.2831853;
+    let az = 6.2831853 * way(params.speed).part;
     let el = radians(params.elevation);
     // Picture axes: x right, y down, z out of the picture towards the camera.
     let l = vec3f(cos(az) * cos(el), sin(az) * cos(el), sin(el));

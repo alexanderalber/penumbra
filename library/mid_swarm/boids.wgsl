@@ -56,7 +56,7 @@ fn main(v: PnVertex) -> @location(0) vec4f {
     let j = cell.y;
     let me = j * SIDE + a;
     let is_vel = (cell.x & 1u) == 1u;
-    let now = pn_time.seconds - 2.0 * floor(pn_time.seconds / 2.0);
+    let now = 2.0 * pn_cycle(0.5);
     let dims = textureDimensions(in0);
     let home = vec3f(0.0, params.at, params.hover);
     // Not set up yet: a place in a ball around the home point, a small random velocity.
