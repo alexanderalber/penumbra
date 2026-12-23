@@ -4,6 +4,8 @@
 //! while a datagram arrives takes the datagram along: it is neither returned nor left in the
 //! socket's buffer. That hits the message sent once and alone, such as a cue. An [`Inbox`] waits
 //! with `poll` instead, which only looks at the socket, and receives without blocking.
+//!
+//! Nothing another machine sends is an error of the socket either: see [`Inbox::receive`].
 
 use std::io;
 use std::net::{SocketAddr, UdpSocket};
@@ -29,6 +31,9 @@ impl Inbox {
 
     /// The next datagram, as soon as it is there; `None` when none came within `timeout`. It may
     /// also be `None` earlier (a signal, a datagram the system discarded), so call it in a loop.
+    ///
+    /// A datagram larger than `buf` is dropped on Windows and cut to `buf` elsewhere. An error
+    /// means that the socket itself failed.
     pub fn receive(&self, buf: &mut [u8], timeout: Duration) -> io::Result<Option<(usize, SocketAddr)>> {
         if let Some(got) = self.waiting(buf)? {
             return Ok(Some(got));
@@ -46,9 +51,18 @@ impl Inbox {
         match self.0.recv_from(buf) {
             Ok(got) => Ok(Some(got)),
             Err(e) if matches!(e.kind(), io::ErrorKind::WouldBlock | io::ErrorKind::Interrupted) => Ok(None),
+            Err(e) if from_outside(&e) => Ok(None),
             Err(e) => Err(e),
         }
     }
+}
+
+/// Whether a failed receive is about one datagram and leaves the socket in order. Windows reports
+/// a datagram larger than the buffer (`WSAEMSGSIZE`) and, on the next receive, what became of one
+/// sent earlier: nobody listens there (`WSAECONNRESET`), or it ran out of hops (`WSAENETRESET`).
+/// Anyone on the network can cause all three.
+fn from_outside(e: &io::Error) -> bool {
+    cfg!(windows) && matches!(e.raw_os_error(), Some(10040 | 10052 | 10054))
 }
 
 #[cfg(test)]
@@ -70,6 +84,42 @@ mod tests {
         assert!(inbox.receive(&mut [0; 16], Duration::from_millis(60)).unwrap().is_none());
         // The system's timer may be a tick early.
         assert!(started.elapsed() >= Duration::from_millis(40), "{:?}", started.elapsed());
+    }
+
+    #[test]
+    fn a_datagram_larger_than_the_buffer_is_no_error() {
+        let (inbox, to) = inbox();
+        let sender = UdpSocket::bind("127.0.0.1:0").unwrap();
+        sender.send_to(&[1; 100], to).unwrap();
+        sender.send_to(b"next", to).unwrap();
+        let mut buf = [0u8; 16];
+        let until = Instant::now() + Duration::from_secs(20);
+        while Instant::now() < until {
+            match inbox.receive(&mut buf, Duration::from_millis(50)).unwrap() {
+                Some((4, _)) => return assert_eq!(&buf[..4], b"next"),
+                // Cut to the buffer, where the system does that.
+                Some((n, _)) => assert_eq!(n, buf.len()),
+                None => {}
+            }
+        }
+        panic!("the datagram after it never came");
+    }
+
+    #[test]
+    fn an_answer_that_nobody_listens_is_no_error() {
+        let (inbox, to) = inbox();
+        // A port that is closed again: Windows reports it on the inbox's next receive.
+        let closed = UdpSocket::bind("127.0.0.1:0").unwrap().local_addr().unwrap();
+        inbox.socket().send_to(b"anyone?", closed).unwrap();
+        UdpSocket::bind("127.0.0.1:0").unwrap().send_to(b"next", to).unwrap();
+        let mut buf = [0u8; 16];
+        let until = Instant::now() + Duration::from_secs(20);
+        while Instant::now() < until {
+            if let Some((n, _)) = inbox.receive(&mut buf, Duration::from_millis(50)).unwrap() {
+                return assert_eq!(&buf[..n], b"next");
+            }
+        }
+        panic!("the datagram after it never came");
     }
 
     /// Single datagrams, each sent only after the one before was taken, at times spread around

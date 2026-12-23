@@ -927,15 +927,9 @@ fn listen(inner: &Weak<Inner>, l: &Arc<Listener>) {
             }
             Ok(None) => failures = 0,
             Err(e) => {
-                // A datagram larger than the buffer (WSAEMSGSIZE on Windows) or an ICMP error
-                // reported on the socket: count it and go on.
                 let mut st = lock(&l.status);
-                if e.raw_os_error() == Some(10040) {
-                    st.oversize += 1;
-                } else {
-                    st.malformed += 1;
-                    st.last_malformed = Some(e.to_string());
-                }
+                st.malformed += 1;
+                st.last_malformed = Some(e.to_string());
                 // An error that comes back at once, receive after receive, is the socket's
                 // own: it would spin this thread. The socket is opened again after RETRY.
                 failures += 1;
