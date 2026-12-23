@@ -48,7 +48,7 @@ fn the_cut_finds_the_period_despite_noise_and_a_dropped_frame() {
     let phase_of = |i: usize| if i <= 50 { i as f64 } else { i as f64 - 1.0 };
     let n = 160;
     for i in 0..n {
-        thumbs.push(&periodic_thumb(phase_of(i), period, &mut noise));
+        thumbs.push(&periodic_thumb(phase_of(i), period, &mut noise)).unwrap();
     }
     let cut = find_cut(&thumbs, 30, &|| false).unwrap();
     assert!(cut.end - cut.start >= 30, "{cut:?}");
@@ -69,9 +69,9 @@ fn a_long_recording_is_searched_coarsely_and_still_found() {
     // 30000 frames take the coarse pass on every second or third frame.
     let period = 611.0;
     let mut noise = Noise(42);
-    let mut thumbs = Thumbs::with_capacity(30_000);
+    let mut thumbs = Thumbs::default();
     for i in 0..30_000 {
-        thumbs.push(&periodic_thumb(i as f64, period, &mut noise));
+        thumbs.push(&periodic_thumb(i as f64, period, &mut noise)).unwrap();
     }
     let started = Instant::now();
     let cut = find_cut(&thumbs, 3000, &|| false).unwrap();
@@ -281,6 +281,60 @@ fn pingpong_plays_forward_then_backward_in_stretches() {
         })
         .collect();
     assert_eq!(order, [0, 1, 2, 3, 4, 5, 6, 7, 8, 7, 6, 5, 4, 3, 2, 1]);
+}
+
+/// A decoder that notes which frames are asked for, and by whom.
+struct Noted<'a> {
+    inner: Box<dyn Decoder>,
+    who: char,
+    log: &'a std::cell::RefCell<Vec<(char, usize)>>,
+}
+
+impl Decoder for Noted<'_> {
+    fn info(&self) -> &ClipInfo {
+        self.inner.info()
+    }
+
+    fn frame(&mut self, index: usize) -> Result<Decoded, String> {
+        self.log.borrow_mut().push((self.who, index));
+        self.inner.frame(index)
+    }
+}
+
+/// A fade reads each frame of the start when the frame of the end it goes into has come. Read ahead,
+/// a long fade would have to hold all of them.
+#[test]
+fn a_fade_reads_the_start_beside_the_end() {
+    let dir = scratch("fade");
+    let codec = Codec::Prores422;
+    let layout = codec.layout(64, 48);
+    let levels: Vec<f64> = (0..9).map(|k| 40.0 + 20.0 * f64::from(k)).collect();
+    let frames: Vec<Vec<u8>> = levels.iter().map(|&l| planes(&layout, |_, _| l)).collect();
+    let input = write_clip(&dir.join("steps.mov"), codec, 64, 48, 30, &frames);
+    let plan = prepare(&input, &Spec::new(Method::Fade)).unwrap();
+    let mut sink = Sink::with_file(&plan.settings, plan.file, plan.out.clone()).unwrap();
+    let log = std::cell::RefCell::new(Vec::new());
+    let open =
+        |who| Noted { inner: penumbra_video::open(&input, &Limits::default()).unwrap(), who, log: &log };
+    let (mut end, mut start) = (open('e'), open('s'));
+    let job = Job::new(LoopStatus::default());
+    let progress = Progress { job: &job, base: 0.0, span: 1.0, total: 0 };
+    let layout = sink.layout();
+    linear(&mut end, Some(&mut start), &mut sink, &layout, (1, 9), 3, progress).unwrap();
+    sink.finish().unwrap();
+    let want = [('e', 4), ('e', 5), ('e', 6), ('s', 1), ('e', 7), ('s', 2), ('e', 8), ('s', 3)];
+    assert_eq!(*log.borrow(), want);
+    // Frames 4 and 5, then 6, 7, 8 with 1, 2, 3 coming in over them.
+    let mut d = penumbra_video::open(&plan.out, &Limits::default()).unwrap();
+    let got: Vec<f64> = (0..d.info().frames)
+        .map(|i| {
+            let t = thumbnail(d.frame(i).unwrap().pixels().unwrap()).unwrap();
+            (t.iter().map(|&v| f64::from(v)).sum::<f64>() / THUMB as f64 - 40.0) / 20.0
+        })
+        .collect();
+    let expected = [4.0, 5.0, 4.75, 4.5, 4.25];
+    assert_eq!(got.len(), expected.len(), "{got:?}");
+    assert!(got.iter().zip(expected).all(|(g, w)| (g - w).abs() < 0.1), "{got:?}");
 }
 
 #[test]

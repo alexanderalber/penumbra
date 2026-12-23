@@ -35,12 +35,14 @@ pub struct Thumbs {
 }
 
 impl Thumbs {
-    pub fn with_capacity(frames: usize) -> Self {
-        Thumbs { data: Vec::with_capacity(frames.saturating_mul(THUMB)) }
-    }
-
-    pub fn push(&mut self, thumb: &[u8; THUMB]) {
+    /// Adds the next frame. The room grows with the frames decoded: how many there are to come is
+    /// only what the file says.
+    pub fn push(&mut self, thumb: &[u8; THUMB]) -> Result<(), String> {
+        self.data
+            .try_reserve(THUMB)
+            .map_err(|_| format!("no memory for the pictures of more than {} frames", self.len()))?;
         self.data.extend_from_slice(thumb);
+        Ok(())
     }
 
     pub fn len(&self) -> usize {

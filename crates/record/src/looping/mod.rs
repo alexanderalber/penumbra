@@ -10,8 +10,9 @@
 //!
 //! A loop runs as a [`Job`] on a thread of its own ([`Jobs::start`]). It decodes the recording
 //! once for the thumbnails (cut only), then again frame by frame for the output, encoding as it
-//! goes. Memory stays bounded: the thumbnails (576 bytes per frame), the start frames a fade
-//! blends in, and for pingpong a stretch of at most [`REVERSE_BYTES`] decoded backward.
+//! goes. A fade reads the start frames it blends in with a decoder of its own, while the first one
+//! is at the end. So little is held: the thumbnails (576 bytes per frame), and for pingpong a
+//! stretch of at most [`REVERSE_BYTES`] decoded backward.
 
 mod convert;
 mod search;
@@ -499,11 +500,11 @@ fn run(plan: Plan, job: &Job) -> Result<(), String> {
     let cut_share = if spec.method.cuts() { 0.4 } else { 0.0 };
     if spec.method.cuts() {
         let progress = Progress { job, base: 0.0, span: cut_share, total: n };
-        let mut thumbs = Thumbs::with_capacity(n);
+        let mut thumbs = Thumbs::default();
         for i in 0..n {
             progress.at(i)?;
             match pixels(dec.as_mut(), i) {
-                Ok(f) => thumbs.push(&thumbnail(&f)?),
+                Ok(f) => thumbs.push(&thumbnail(&f)?)?,
                 // The frame count comes from the file's duration and may be one too many.
                 Err(_) if i + 1 == n && i > 0 => break,
                 Err(e) => return Err(e),
@@ -529,16 +530,19 @@ fn run(plan: Plan, job: &Job) -> Result<(), String> {
         let len = seg.1 - seg.0;
         let fade = fade.min(len / 2);
         job.update(|s| s.fade_frames = fade as u64);
-        linear(dec.as_mut(), &mut sink, &layout, seg, fade, progress)?
+        let mut start = if fade > 0 { Some(penumbra_video::open(&input, &Limits::default())?) } else { None };
+        linear(dec.as_mut(), start.as_deref_mut(), &mut sink, &layout, seg, fade, progress)?
     };
     let frames = sink.finish()?;
     job.update(|s| s.frames_out = frames.max(written));
     Ok(())
 }
 
-/// Frames `seg.0..seg.1`, the last `fade` blended with the first `fade`, which are left out.
+/// Frames `seg.0..seg.1`, the last `fade` blended with the first `fade`, which are left out. `start`
+/// reads those first frames (needed for a fade) one by one as the end comes, so none are held.
 fn linear(
     dec: &mut dyn Decoder,
+    mut start: Option<&mut (dyn Decoder + '_)>,
     sink: &mut Sink,
     layout: &Layout,
     seg: (usize, usize),
@@ -547,25 +551,21 @@ fn linear(
 ) -> Result<u64, String> {
     let (a, b) = seg;
     let len = b - a;
-    let progress = Progress { total: len, ..progress };
-    let mut held: Vec<Vec<u8>> = Vec::with_capacity(fade);
+    let progress = Progress { total: len - fade, ..progress };
     let mut buf = Vec::new();
+    let mut other = Vec::new();
     let mut written = 0u64;
-    for k in 0..len {
-        progress.at(k)?;
-        let f = pixels(dec, a + k)?;
-        to_planes(&f, layout, &mut buf)?;
-        if k < fade {
-            held.push(std::mem::take(&mut buf));
-            continue;
-        }
-        if let Some(m) = k.checked_sub(len - fade) {
+    for k in fade..len {
+        progress.at(k - fade)?;
+        to_planes(pixels(dec, a + k)?.as_ref(), layout, &mut buf)?;
+        if let Some(m) = k.checked_sub(len - fade)
+            && let Some(start) = start.as_deref_mut()
+        {
             // The start fades in over the end: weight 1/(F+1) at the first blended frame,
             // F/(F+1) at the last; the frame after that is the start's frame F.
             let w = (m + 1) as f64 / (fade + 1) as f64;
-            if let Some(start) = held.get(m) {
-                blend(&mut buf, start, w, layout.sample_bytes());
-            }
+            to_planes(pixels(start, a + m)?.as_ref(), layout, &mut other)?;
+            blend(&mut buf, &other, w, layout.sample_bytes());
         }
         sink.push(&buf)?;
         written += 1;
