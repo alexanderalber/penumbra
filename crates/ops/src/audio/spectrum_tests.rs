@@ -237,3 +237,38 @@ fn hostile_samples_stay_finite() {
         assert!(b.iter().all(|v| v.is_finite() && (-60.0..=30.0).contains(v)), "{x}: {b:?}");
     }
 }
+
+/// Another `channel` while no new sound comes: the bands are the other channel's.
+#[test]
+fn a_change_of_channel_counts_for_the_block_that_is_there() {
+    let mut f = F::new(&[
+        create("/in", "audio.device_in"),
+        set("/in.device", "test"),
+        create("/s", SPECTRUM),
+        set("/s.channel", "ch1"),
+        connect("/in", "/s", 0),
+    ]);
+    f.cooker.provide(Hub::new());
+    let hub = f.cooker.resource::<Hub>().unwrap().clone();
+    // A tone on the left, silence on the right.
+    let block: Vec<f32> = (0..4096).flat_map(|i| [(0.3 * (f64::from(i) * 0.4).sin()) as f32, 0.0]).collect();
+    hub.feed("test", 48_000, 2, &[0.0; 32]).unwrap();
+    f.clock.advance(1);
+    let id = f.net.resolve(&"/s".parse().unwrap()).unwrap();
+    f.cooker.cook(&f.net, f.clock.now(), &[id], &[]);
+    for _ in 0..5 {
+        hub.feed("test", 48_000, 2, &block).unwrap();
+        f.clock.advance(1);
+        chans(&mut f, "/s");
+    }
+    let top = |f: &mut F| chans(f, "/s").channels()[0].samples.iter().copied().fold(0.0, f64::max);
+    let left = top(&mut f);
+    assert!(left > 0.5, "{left}");
+    f.edit(&[set("/s.channel", "ch2")]);
+    f.clock.advance(1);
+    assert_eq!(top(&mut f), 0.0, "still the left channel");
+    f.edit(&[set("/s.channel", "ch1")]);
+    f.clock.advance(1);
+    let back = top(&mut f);
+    assert!((back - left).abs() < 0.02, "{back}, was {left}");
+}
