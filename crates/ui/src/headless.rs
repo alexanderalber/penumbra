@@ -5,7 +5,7 @@
 //! The script is JSON lines. Each line is a request (`{"method": ..., "params": {...}}`, any
 //! engine or `ui.*` command), `{"wait": seconds}` to let the show run (thumbnails cook at
 //! 10 Hz, a shader compiles in a job), `{"wait_for": id, "timeout"?: seconds}` to let it run
-//! until the element `id` is on screen (at most `timeout`, 30 s unless given), or
+//! until the element `id` is on screen and at rest (at most `timeout`, 30 s unless given), or
 //! `{"resize": [width, height]}` to change the window's size in points, as a maximize would.
 //! Empty lines and lines starting with `//` are skipped. `$HERE` in any string of a line
 //! stands for the project's folder (forward slashes), so a script kept in a project can name
@@ -40,6 +40,9 @@ use crate::control::{self, Bridge};
 const REQUEST_TIMEOUT: Duration = Duration::from_secs(60);
 /// Seconds a `wait_for` line waits unless it says.
 const WAIT_FOR_TIMEOUT: f64 = 30.0;
+/// Frames `wait_for` gives an element on screen to come to rest. One that never does (a handle on
+/// something animated) counts as there after that.
+const MOVING_FRAMES: u32 = 30;
 
 /// One software run at a time in the process. Two WARP devices compiling shaders at once can
 /// crash the process inside `d3d10warp.dll`. `penumbra_gpu::Gpu::submit` keeps the engine's
@@ -337,6 +340,39 @@ fn record_line(engine: &Arc<Engine>, rec: &mut Option<record::Recorder>, line: &
     }
 }
 
+/// Draws frames until the element `id` is on screen and at rest, for at most `timeout` seconds.
+///
+/// At rest: a line that appears can make its panel grow, and the panel moves in the frame after.
+/// A click aimed at the place of the first frame would miss.
+fn wait_for(
+    harness: &mut Harness<'_>,
+    rec: &mut Option<record::Recorder>,
+    id: &str,
+    timeout: f64,
+) -> Result<(), String> {
+    let end = Instant::now() + Duration::from_secs_f64(timeout);
+    // Recording, the timeout counts show time as well; the wall-clock one still holds.
+    let mut budget = rec.as_ref().map(|r| r.frames_in(timeout));
+    let mut last = None;
+    let mut moved = 0;
+    while Instant::now() < end && budget != Some(0) {
+        let place = harness.state().element(id);
+        if place.is_some() {
+            if place == last || moved >= MOVING_FRAMES {
+                break;
+            }
+            moved += 1;
+        }
+        last = place;
+        advance(harness, rec)?;
+        if rec.is_none() {
+            std::thread::sleep(Duration::from_millis(6));
+        }
+        budget = budget.map(|b| b.saturating_sub(1));
+    }
+    Ok(())
+}
+
 /// Runs one script line. `Err` only when a recording cannot go on.
 fn run_line(
     engine: &Arc<Engine>,
@@ -365,16 +401,7 @@ fn run_line(
     if let Some(id) = line.get("wait_for").and_then(Json::as_str) {
         let timeout = line.get("timeout").and_then(Json::as_f64).unwrap_or(WAIT_FOR_TIMEOUT);
         let timeout = if timeout.is_finite() { timeout.clamp(0.0, 600.0) } else { WAIT_FOR_TIMEOUT };
-        let end = Instant::now() + Duration::from_secs_f64(timeout);
-        // Recording, the timeout counts show time as well; the wall-clock one still holds.
-        let mut budget = rec.as_ref().map(|r| r.frames_in(timeout));
-        while !harness.state().shows(id) && Instant::now() < end && budget != Some(0) {
-            advance(harness, rec)?;
-            if rec.is_none() {
-                std::thread::sleep(Duration::from_millis(6));
-            }
-            budget = budget.map(|b| b.saturating_sub(1));
-        }
+        wait_for(harness, rec, id, timeout)?;
         let reply = if harness.state().shows(id) {
             json!({"ok": true, "result": {"id": id}})
         } else {
@@ -453,6 +480,47 @@ fn step_for(harness: &mut Harness<'_>, d: Duration) {
     while Instant::now() < end {
         step(harness);
         std::thread::sleep(Duration::from_millis(8));
+    }
+}
+
+#[cfg(test)]
+mod wait_tests {
+    use std::sync::Arc;
+    use std::time::{Duration, Instant};
+
+    use penumbra_core::scratch::ScratchDir;
+    use penumbra_engine::Engine;
+    use penumbra_project::Session;
+    use serde_json::json;
+
+    /// The mapping line appears in the viewer, and a frame later the viewer grows by it: what
+    /// `wait_for` found stays where it is, so the click that follows meets it.
+    #[test]
+    fn what_wait_for_found_does_not_move_any_more() {
+        let dir = ScratchDir::unborn("ui-wait-for");
+        let types = Arc::new(penumbra_ops::builtin_types().unwrap());
+        let content = penumbra_project::parse(
+            r#"(
+                version: 1,
+                nodes: {
+                    "/noise1": (kind: "tex.noise", params: {"width": 160, "height": 90}),
+                    "/m": (kind: "tex.mapper", inputs: {"in": "/noise1"}),
+                    "/p": (kind: "out.projector", inputs: {"in": "/m"}),
+                },
+            )"#,
+            &types,
+        )
+        .unwrap();
+        let session = Arc::new(Session::open(dir.path(), types, &content).unwrap());
+        let engine = Engine::start(session).unwrap();
+        let (_guard, mut harness) = super::software_app(engine.clone());
+        harness.state_mut().select(&json!({"paths": ["/m"]}), Instant::now()).unwrap();
+        super::wait_for(&mut harness, &mut None, "viewer.mesh", 30.0).unwrap();
+        let found = harness.state().element("viewer.mesh");
+        assert!(found.is_some(), "the mapping line is there");
+        super::step_for(&mut harness, Duration::from_millis(300));
+        assert_eq!(harness.state().element("viewer.mesh"), found);
+        engine.shutdown();
     }
 }
 
