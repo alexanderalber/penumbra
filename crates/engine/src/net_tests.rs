@@ -147,6 +147,10 @@ fn tcp_in_and_out_share_a_connection_and_survive_the_server_going_away() {
     conn.set_read_timeout(Some(Duration::from_secs(5))).unwrap();
     let mut lines = BufReader::new(conn.try_clone().unwrap()).lines();
     assert_eq!(lines.next().unwrap().unwrap(), "7");
+    // The output opens the connection, too, and what arrives before the input listens is not kept.
+    eventually("the input to listen", || {
+        f.call("net.status", json!({}))["links"][0]["readers"] == json!(["in"])
+    });
     (&conn).write_all(b"reply=1\n").unwrap();
     eventually("the reply", || channel(&f, "/in", "reply") == Some(1.0));
     let status = f.call("net.status", json!({}));
