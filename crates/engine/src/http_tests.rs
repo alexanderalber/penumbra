@@ -189,6 +189,48 @@ fn ws_text(s: &mut std::net::TcpStream, text: &str) {
     s.write_all(&out).unwrap();
 }
 
+/// An open control page that holds buttons: a thread says the same message again and again, as the
+/// real page does. Buttons let go after a second of silence, and a test on a slow machine can be
+/// silent for longer between two of its steps. Dropping it closes the page.
+struct Page {
+    message: std::sync::Arc<std::sync::Mutex<&'static str>>,
+    close: Option<std::sync::mpsc::Sender<()>>,
+    thread: Option<std::thread::JoinHandle<()>>,
+}
+
+impl Page {
+    fn open(port: u16, message: &'static str) -> Page {
+        let mut ws = ws_connect(port);
+        let message = std::sync::Arc::new(std::sync::Mutex::new(message));
+        let said = message.clone();
+        let (close, closed) = std::sync::mpsc::channel::<()>();
+        let thread = std::thread::spawn(move || {
+            loop {
+                let text = *said.lock().unwrap();
+                ws_text(&mut ws, text);
+                let wait = closed.recv_timeout(std::time::Duration::from_millis(100));
+                if wait != Err(std::sync::mpsc::RecvTimeoutError::Timeout) {
+                    break;
+                }
+            }
+        });
+        Page { message, close: Some(close), thread: Some(thread) }
+    }
+
+    fn say(&self, message: &'static str) {
+        *self.message.lock().unwrap() = message;
+    }
+}
+
+impl Drop for Page {
+    fn drop(&mut self) {
+        self.close.take();
+        if let Some(thread) = self.thread.take() {
+            let _ = thread.join();
+        }
+    }
+}
+
 #[test]
 fn the_built_in_page_presses_momentary_buttons_with_the_show_screens_checks() {
     let f = Fixture::new("http_page");
@@ -231,20 +273,15 @@ fn the_built_in_page_presses_momentary_buttons_with_the_show_screens_checks() {
     }
 
     // Two buttons held from one page at once; let go when the page goes away.
-    let mut ws = ws_connect(port);
-    ws_text(&mut ws, r#"{"press": {"/go": true, "/stop": true}}"#);
+    let page = Page::open(port, r#"{"press": {"/go": true, "/stop": true}}"#);
     eventually("both held", || channel(&f, "/go", "value") == 1.0 && channel(&f, "/stop", "value") == 1.0);
-    ws_text(&mut ws, r#"{"press": {"/stop": false}}"#);
-    eventually("stop let go", || {
-        // Renewed as a page does, or a slow machine lets go after a second of silence.
-        ws_text(&mut ws, r#"{"press": {"/go": true}}"#);
-        channel(&f, "/stop", "value") == 0.0
-    });
+    page.say(r#"{"press": {"/go": true, "/stop": false}}"#);
+    eventually("stop let go", || channel(&f, "/stop", "value") == 0.0);
     assert_eq!(channel(&f, "/go", "value"), 1.0);
     // The editor's hold and the page's are apart: the editor letting go keeps the page's press.
     f.call("chan.press", json!({"path": "/go", "down": false}));
     assert_eq!(f.call("node.info", json!({"path": "/go"}))["button"]["held"], true);
-    drop(ws);
+    drop(page);
     eventually("go let go with the page", || channel(&f, "/go", "value") == 0.0);
     assert_eq!(f.call("node.info", json!({"path": "/go"}))["button"]["presses"], 2);
 
