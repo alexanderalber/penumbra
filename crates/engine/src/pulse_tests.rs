@@ -1,6 +1,8 @@
-//! Presses as pulses of one frame, with the control channel reading between the frames.
+//! Presses and beats as pulses of one frame, with the control channel reading between the frames.
 //! The clock steps, so a test decides what comes before, between and after the reads. A
 //! `chan.trail` records what a node that cooks in every frame saw.
+
+use std::time::Duration;
 
 use penumbra_core::Chans;
 use penumbra_graph::Port;
@@ -147,4 +149,86 @@ fn a_button_let_go_and_held_again_within_a_frame_falls_in_between() {
     hold(false);
     f.call("cook.step", json!({}));
     assert_eq!(frames(&f, "value", 1), [0.0]);
+}
+
+/// Every frame in which `beats` passes a whole number has `tick` at 1, and no other.
+fn every_beat_ticks(f: &Fixture, clock: &dyn Fn()) {
+    f.call("cook.stepping", json!({}));
+    // Five beats, with a read right before each frame.
+    let mut last = read(f, "beats");
+    let mut passed = 0;
+    let end = std::time::Instant::now() + Duration::from_secs(20);
+    while passed < 5 && std::time::Instant::now() < end {
+        std::thread::sleep(Duration::from_millis(10));
+        clock();
+        read(f, "tick");
+        f.call("cook.step", json!({}));
+        let (beats, tick) = (frames(f, "beats", 1)[0], frames(f, "tick", 1)[0]);
+        let began = beats.floor() > last.floor();
+        assert_eq!(tick, if began { 1.0 } else { 0.0 }, "{last} to {beats}");
+        passed += usize::from(began);
+        last = beats;
+    }
+    assert_eq!(passed, 5, "the beat stands at {last}");
+}
+
+#[test]
+fn a_read_takes_no_beat_from_the_players() {
+    let f = recorded("pulse_prolink", "chan.prolink_in", json!({"join": false}));
+    f.call("prolink.simulate", json!({"players": 1, "bpm": 170}));
+    eventually("the beat to run", || frames(&f, "linked", 1) == [1.0] && frames(&f, "beats", 1)[0] > 0.0);
+    every_beat_ticks(&f, &|| ());
+}
+
+#[test]
+fn a_read_takes_no_beat_from_a_midi_clock() {
+    let f = recorded("pulse_midi_clock", "chan.midi_in", json!({"device": "test pads"}));
+    let send = |byte: u8| {
+        f.call("midi.inject", json!({"device": "Test Pads", "bytes": [byte]}));
+    };
+    send(0xFA);
+    eventually("the clock to run", || {
+        send(0xF8);
+        frames(&f, "playing", 1) == [1.0] && frames(&f, "beats", 1)[0] > 0.0
+    });
+    every_beat_ticks(&f, &|| send(0xF8));
+}
+
+#[test]
+fn a_read_takes_no_sound_from_the_frames() {
+    let f = Fixture::new("pulse_audio");
+    let hub = f.engine.audio().clone();
+    hub.feed("test", 48_000, 1, &[0.0; 480]).unwrap();
+    f.call("node.create", json!({"path": "/in", "kind": "audio.device_in", "params": {"device": "test"}}));
+    f.call("node.watch", json!({"path": "/in"}));
+    let id = f.engine.session().doc().snapshot().resolve(&"/in".parse().unwrap()).unwrap();
+    let block = || {
+        f.engine
+            .on_cook(move |st| {
+                let data = st.cooker.output(Port { node: id, output: 0 }).cloned();
+                data.and_then(|d| d.get::<Chans>().map(|c| c.channels()[0].samples.clone()))
+                    .unwrap_or_default()
+            })
+            .unwrap()
+    };
+    eventually("the input read", || {
+        hub.feed("test", 48_000, 1, &[0.0; 480]).unwrap();
+        !block().is_empty()
+    });
+    f.call("cook.stepping", json!({}));
+    f.call("cook.step", json!({}));
+    let mut heard = Vec::new();
+    let mut fed = Vec::new();
+    for i in 1..=6u8 {
+        for part in 0..2u8 {
+            let samples = vec![f32::from(i * 2 + part) / 64.0; 100];
+            hub.feed("test", 48_000, 1, &samples).unwrap();
+            fed.extend(samples.iter().map(|s| f64::from(*s)));
+            f.registry.dispatch("chan.read", &json!({"path": "/in"}));
+        }
+        f.call("cook.step", json!({}));
+        heard.extend(block());
+    }
+    assert_eq!(heard.len(), fed.len());
+    assert!(heard == fed, "the frames heard the sound in order");
 }
