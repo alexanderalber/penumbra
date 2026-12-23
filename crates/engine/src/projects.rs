@@ -371,7 +371,7 @@ fn switch(engine: &Arc<Engine>, dir: &Path, template: &Content, unsaved: Unsaved
     }
     let types = engine.types().clone();
     let session = Arc::new(Session::open(&absolute(dir), types, template)?);
-    engine.open_project(&old, session, unsaved)?;
+    engine.open_project(session, unsaved)?;
     log::info!("project: {shown}");
     Ok(Opened { dir: shown, switched: true })
 }
@@ -420,11 +420,11 @@ where
 {
     let target = absolute(dir);
     let shown = target.display().to_string();
-    let old = engine.session();
+    let (old, generation) = engine.current();
     let reopen = same_dir(old.dir(), &target);
     let types = engine.types().clone();
-    let unsaved = if reopen { Unsaved::Discard } else { unsaved };
-    engine.replace_project(&old, !reopen, unsaved, move || {
+    let unsaved = if reopen { Unsaved::Discard(generation) } else { unsaved };
+    engine.replace_project(!reopen, unsaved, move || {
         let template = fill(&target)?;
         Ok(Arc::new(Session::open(&target, types, &template)?))
     })?;
@@ -481,14 +481,13 @@ fn check_target(target: &Path, current: &Path) -> Result<(), Error> {
 /// then stays, and the error names the folder.
 pub fn save_copy(engine: &Arc<Engine>, dir: &Path) -> Result<Opened, Error> {
     let target = absolute(dir);
-    let project = engine.session();
+    let (project, generation) = engine.current();
     let current = absolute(project.dir());
     check_target(&target, &current)?;
     let shown = target.display().to_string();
     let types = engine.types().clone();
-    let old = project.clone();
     let mut copied = false;
-    let opened = engine.replace_project(&old, true, Unsaved::Discard, || {
+    let opened = engine.replace_project(true, Unsaved::Discard(generation), || {
         // The old project is closed by now: its state is on disk, and its changes are unless
         // they could not be written.
         copying::begin(&target)?;
@@ -579,9 +578,9 @@ struct DiscardArg {
     discard: bool,
 }
 
-/// What `discard` of a command that opens a project asks for.
-fn unsaved(discard: bool) -> Unsaved {
-    if discard { Unsaved::Discard } else { Unsaved::Refuse }
+/// What `discard` of a command that opens a project asks for, about the project open now.
+fn unsaved(e: &Engine, discard: bool) -> Unsaved {
+    if discard { Unsaved::Discard(e.generation()) } else { Unsaved::Refuse }
 }
 
 /// The reply of the commands that open a project; with the nodes that loaded under a new kind
@@ -630,7 +629,7 @@ pub fn register(registry: &mut Registry, engine: &Arc<Engine>) {
         "Close this project (state saved, changes written) and open the one in dir. Refused when the changes cannot be written; discard: true goes on without them; {dir, discard?}",
         move |p| {
             let a: OpenArg = args(p)?;
-            reply(&e, open(&e, &a.dir, unsaved(a.discard)))
+            reply(&e, open(&e, &a.dir, unsaved(&e, a.discard)))
         },
     ));
     let e = Arc::clone(engine);
@@ -639,7 +638,7 @@ pub fn register(registry: &mut Registry, engine: &Arc<Engine>) {
         "Make an empty project in dir (created if missing, must hold no project.ron) and open it; discard as in project.open; {dir, discard?}",
         move |p| {
             let a: OpenArg = args(p)?;
-            reply(&e, create(&e, &a.dir, unsaved(a.discard)))
+            reply(&e, create(&e, &a.dir, unsaved(&e, a.discard)))
         },
     ));
     let e = Arc::clone(engine);
@@ -654,7 +653,7 @@ pub fn register(registry: &mut Registry, engine: &Arc<Engine>) {
         "Open the demo project, made afresh: changes, state and layout from before are gone; discard as in project.open; {discard?}",
         move |p| {
             let a: DiscardArg = args(p)?;
-            reply(&e, open_demo(&e, unsaved(a.discard)))
+            reply(&e, open_demo(&e, unsaved(&e, a.discard)))
         },
     ));
     registry.register(FnCommand::new(
@@ -674,7 +673,7 @@ pub fn register(registry: &mut Registry, engine: &Arc<Engine>) {
          as it is). Changes last until the example is opened again; project.save_as keeps them; discard as in project.open; {name, discard?}",
         move |p| {
             let a: NameArg = args(p)?;
-            reply(&e, open_example(&e, &a.name, unsaved(a.discard)))
+            reply(&e, open_example(&e, &a.name, unsaved(&e, a.discard)))
         },
     ));
     let e = Arc::clone(engine);

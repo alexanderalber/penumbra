@@ -835,8 +835,9 @@ pub enum Unsaved {
     /// The open project stays open; the error begins with [`NOT_SAVED`].
     Refuse,
     /// The other project opens, and they are gone unless the caller has put them elsewhere. This
-    /// counts for the project the caller means, never for one that opened meanwhile.
-    Discard,
+    /// counts for the project the caller means, by its [`Engine::generation`]: one that opened
+    /// meanwhile stays open.
+    Discard(u64),
 }
 
 /// How the error begins when a project cannot be left because its last changes are not in its
@@ -1124,15 +1125,9 @@ impl Engine {
 
     /// Closes the open project and opens `session` instead; the GPU, the outputs and the hubs
     /// stay. The old project's state is saved and its unsaved changes written first, as at
-    /// closing. That can take seconds, so the UI calls this from a thread of its own. `old` as in
-    /// [`Engine::replace_project`].
-    pub fn open_project(
-        self: &Arc<Self>,
-        old: &Arc<Session>,
-        session: Arc<Session>,
-        unsaved: Unsaved,
-    ) -> Result<(), Error> {
-        self.replace_project(old, true, unsaved, move || Ok(session))
+    /// closing. That can take seconds, so the UI calls this from a thread of its own.
+    pub fn open_project(self: &Arc<Self>, session: Arc<Session>, unsaved: Unsaved) -> Result<(), Error> {
+        self.replace_project(true, unsaved, move || Ok(session))
     }
 
     /// [`Engine::open_project`] with the new session made by `make` once the old project is
@@ -1140,11 +1135,9 @@ impl Engine {
     /// while it is open). `save_state` false skips the old project's closing state snapshot,
     /// for a directory about to be replaced. When `make` fails, the old project opens again.
     /// Changes of the old project that cannot be written stop it before anything closes, unless
-    /// `unsaved` says to go on. That was decided about `old`, the project the caller found open:
-    /// when another one opened meanwhile, it stays open.
+    /// `unsaved` says to go on.
     pub fn replace_project<F>(
         self: &Arc<Self>,
-        old: &Arc<Session>,
         save_state: bool,
         unsaved: Unsaved,
         make: F,
@@ -1159,15 +1152,15 @@ impl Engine {
         if self.show_on() {
             return Err(Error::new(crate::show::SWITCH_REFUSED));
         }
-        let asked = old;
-        let old = self.session();
-        if unsaved == Unsaved::Discard && !Arc::ptr_eq(asked, &old) {
+        let (old, generation) = self.current();
+        let discard = unsaved != Unsaved::Refuse;
+        if discard && unsaved != Unsaved::Discard(generation) {
             return Err(Error::new(format!(
                 "{} opened meanwhile and stays open; try again",
                 old.dir().display()
             )));
         }
-        old.close(unsaved == Unsaved::Discard).map_err(|e| Error::new(format!("{NOT_SAVED}: {e}")))?;
+        old.close(discard).map_err(|e| Error::new(format!("{NOT_SAVED}: {e}")))?;
         let pass_base = self.view().pass.max(self.output().pass);
         for hub in self.hubs.all() {
             hub.project_closing();
