@@ -25,7 +25,8 @@ goes on as soon as a frame arrives.
 
 Some camera drivers stop answering when the camera is unplugged. 30 seconds after the error, the
 node opens the camera again without waiting for the driver. After four such attempts it asks you
-to restart penumbra.
+to restart penumbra. The attempts count for the camera: switching the node off and on or adding
+another one does not start them over.
 
 The node skips frames that are byte-for-byte identical to the previous one. For example,
 a camera sending 30p over a 60 Hz HDMI connection repeats each frame. A Cam Link may
