@@ -172,6 +172,8 @@ struct MidiIn {
     /// The clock's device, `playing` and `clock` at the last cook: a stop or the clocks falling
     /// silent change them without a new message.
     last_clock: Option<(String, bool, bool)>,
+    /// Who made each channel at the last cook.
+    makers: BTreeMap<String, Maker>,
 }
 
 /// Who made a channel, for a second device that makes it too.
@@ -182,6 +184,21 @@ struct Maker {
     at: Option<Instant>,
     /// Its place in the channels.
     index: usize,
+}
+
+impl Maker {
+    /// Whether this one makes the channel `name` and not `first`, when one of the two is unplugged:
+    /// perhaps the same device under its old name. The control that moved last counts. But a device
+    /// that is unplugged only holds what it made at the last cook (`before`): a note that did not
+    /// show while it was there could be let go by nobody.
+    fn takes_over(&self, first: &Maker, name: &str, before: &BTreeMap<String, Maker>) -> bool {
+        let holds = |m: &Maker| m.connected || before.get(name).is_none_or(|b| b.device == m.device);
+        match (holds(self), holds(first)) {
+            (true, false) => true,
+            (false, true) => false,
+            _ => self.at > first.at,
+        }
+    }
 }
 
 /// The input whose clock counts: the first that ticks, else the one it was at the last cook (so
@@ -252,11 +269,10 @@ impl Operator for MidiIn {
                     if first.device != device {
                         clashes.push(format!("{device} and {} both make `{name}`", first.device));
                     }
-                } else if at > first.at
+                } else if maker.takes_over(first, &name, &self.makers)
                     && let Some(ch) = made.channels.get_mut(first.index)
                 {
-                    // One of the two is unplugged, perhaps the same device under its old name:
-                    // the control that moved last counts, in the place the channel has.
+                    // In the place the channel has.
                     ch.samples = samples;
                     *first = Maker { index: first.index, ..maker };
                 }
@@ -326,6 +342,7 @@ impl Operator for MidiIn {
             // clocks arrive, a later cook must see them fall silent: no message says so.
             again |= c.playing || c.ticking || tick;
         }
+        self.makers = taken;
         if again {
             cx.waker().wake();
         }

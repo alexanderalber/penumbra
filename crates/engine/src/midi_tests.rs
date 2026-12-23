@@ -135,6 +135,43 @@ fn a_controller_back_under_another_name_takes_over() {
 }
 
 #[test]
+fn unplugging_a_second_controller_changes_nothing() {
+    let f = Fixture::new("midi_second");
+    let midi = f.engine.midi();
+    f.call("node.create", json!({"path": "/in", "kind": "chan.midi_in", "params": {"device": "test pad"}}));
+    f.call("node.watch", json!({"path": "/in"}));
+    let warning = || {
+        f.call("node.info", json!({"path": "/in"}))["status"]["warning"].as_str().unwrap_or("").to_string()
+    };
+    // The first controller lets a note go, then the second one holds it. The first one counts.
+    midi.inject("Test Pad 1", &[0x90, 36, 100], None);
+    eventually("the note held", || value(&f, "/in", "note_1_36") == Some(1.0));
+    midi.inject("Test Pad 1", &[0x80, 36, 0], None);
+    eventually("the note let go", || value(&f, "/in", "note_1_36") == Some(0.0));
+    midi.inject("Test Pad 2", &[0x90, 36, 50, 0xB0, 9, 127], None);
+    eventually("the second controller", || value(&f, "/in", "cc_1_9") == Some(1.0));
+    assert_eq!(value(&f, "/in", "note_1_36"), Some(0.0));
+
+    // Unplugged, the second one cannot let the note go any more: it must not go on now.
+    midi.unplug("Test Pad 2");
+    eventually("the warning", || warning().contains("Test Pad 2 is unplugged"));
+    assert_eq!(value(&f, "/in", "note_1_36"), Some(0.0), "the released note came back");
+    assert_eq!(value(&f, "/in", "note_1_36_vel"), Some(100.0 / 127.0));
+    // What only the second one makes is held.
+    assert_eq!(value(&f, "/in", "cc_1_9"), Some(1.0));
+    // The first one goes too: still nothing changes.
+    midi.unplug("Test Pad 1");
+    eventually("both warnings", || warning().contains("Test Pad 1 is unplugged"));
+    assert_eq!(value(&f, "/in", "note_1_36"), Some(0.0));
+
+    // The second one is back and holds the note while the first one is gone: it counts.
+    midi.inject("Test Pad 2", &[0x90, 36, 50], None);
+    eventually("the note on the second", || value(&f, "/in", "note_1_36") == Some(1.0));
+    midi.inject("Test Pad 2", &[0x80, 36, 0], None);
+    eventually("and its release", || value(&f, "/in", "note_1_36") == Some(0.0));
+}
+
+#[test]
 fn a_missing_device_says_which_there_are() {
     if let Some(e) = penumbra_midi::hub::list().error {
         eprintln!("skipping missing MIDI device test: {e}");
