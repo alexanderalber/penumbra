@@ -18,7 +18,7 @@
 //! included, goes, so a broken experiment never outlives a reopen. Within a run both save as
 //! usual. "Save copy as" (`project.save_as`) turns either into a project of the user's own.
 
-use std::path::{Path, PathBuf};
+use std::path::{Component, Path, PathBuf};
 use std::sync::Arc;
 
 use penumbra_core::Error;
@@ -268,9 +268,28 @@ fn comparable(dir: &Path) -> PathBuf {
     if cfg!(windows) { PathBuf::from(dir.to_string_lossy().to_lowercase()) } else { dir }
 }
 
-/// Whether `inner` is `outer` or lies below it.
+/// Where `dir` really is, every link on the way followed. What does not exist yet has no links.
+fn real(dir: &Path) -> PathBuf {
+    let mut real = PathBuf::new();
+    for part in absolute(dir).components() {
+        if part == Component::ParentDir {
+            real.pop();
+            continue;
+        }
+        real.push(part);
+        // `C:` without its root would be the current folder there.
+        if real.has_root()
+            && let Ok(found) = real.canonicalize()
+        {
+            real = found;
+        }
+    }
+    real
+}
+
+/// Whether `inner` really is `outer` or lies below it.
 fn within(inner: &Path, outer: &Path) -> bool {
-    comparable(inner).starts_with(comparable(outer))
+    comparable(&real(inner)).starts_with(comparable(&real(outer)))
 }
 
 /// Whether two project directories are the same (case-insensitive on Windows).
@@ -709,6 +728,44 @@ mod tests {
         check_target(&free, &current).unwrap();
         for lost in [demo_dir().unwrap(), examples_copy_dir().unwrap().join("x")] {
             assert!(check_target(&lost, &current).unwrap_err().0.contains("made afresh"));
+        }
+    }
+
+    /// Makes `link` lead to the folder `to`.
+    fn link_dir(to: &Path, link: &Path) {
+        #[cfg(unix)]
+        std::os::unix::fs::symlink(to, link).unwrap();
+        // A junction, which needs no rights; a symbolic link does on Windows.
+        #[cfg(windows)]
+        {
+            let paths = [link, to].map(|p| p.display().to_string().replace('/', "\\"));
+            let made = std::process::Command::new("cmd").args(["/C", "mklink", "/J"]).args(paths).output();
+            let made = made.unwrap();
+            assert!(made.status.success(), "{made:?}");
+        }
+    }
+
+    /// The copy would copy itself until the disk is full.
+    #[test]
+    fn no_copy_goes_into_the_project_through_a_link() {
+        let root = temp("through");
+        let (project, link) = (root.join("project"), root.join("link"));
+        std::fs::create_dir_all(project.join("media")).unwrap();
+        link_dir(&project.join("media"), &link);
+        let inside =
+            [link.join("copy"), link.join("copy/deeper"), project.join("media/../copy"), link.clone()];
+        for target in inside {
+            let e = check_target(&target, &project).unwrap_err().0;
+            assert!(e.contains("inside the project"), "{}: {e}", target.display());
+        }
+        // The project itself opened through a link.
+        let by_link = root.join("by-link");
+        link_dir(&project, &by_link);
+        assert!(check_target(&project.join("copy"), &by_link).is_err());
+        assert!(!project.join("media/copy").exists(), "nothing is made to find out");
+        check_target(&root.join("project-2"), &by_link).unwrap();
+        for link in [link, by_link] {
+            std::fs::remove_dir(&link).or_else(|_| std::fs::remove_file(&link)).unwrap();
         }
     }
 
