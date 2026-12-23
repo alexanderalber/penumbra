@@ -2301,6 +2301,30 @@ fn the_show_clock_keeps_wall_time_while_every_pass_is_far_too_long() {
 }
 
 #[test]
+fn the_clock_does_not_count_the_time_before_play_or_a_seek() {
+    let f = Fixture::new("clock-resume");
+    // The cook thread is busy for 60 frames, and meanwhile somebody presses Play or seeks.
+    let busy = || f.engine.post_cook(|_| std::thread::sleep(Duration::from_secs(1)));
+    let frame = || f.engine.on_cook(|st| st.clock.now().frame).unwrap();
+    f.call("cook.play", json!({"playing": false}));
+    let before = frame();
+    busy();
+    std::thread::sleep(Duration::from_millis(100));
+    f.engine.play(true);
+    // The first answer comes before the pass, the second one after it.
+    frame();
+    let after = frame();
+    assert!((before..before + 30).contains(&after), "{before} to {after}");
+
+    busy();
+    std::thread::sleep(Duration::from_millis(100));
+    f.engine.seek(5000);
+    frame();
+    let after = frame();
+    assert!((5000..5030).contains(&after), "{after}");
+}
+
+#[test]
 fn the_ticker_rests_while_real_vsyncs_arrive() {
     let f = Fixture::new("ticker-park");
     assert!(f.engine.ticking(), "no output: the ticker paces");
