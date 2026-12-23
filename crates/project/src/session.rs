@@ -84,6 +84,15 @@ pub const BACKUP_NAME: &str = "project.ron.bak";
 pub const LOCKED: &str =
     "show mode is on: the project is locked against edits and is not written; show.unlock ends it";
 
+/// Why an edit is refused once the session is closed ([`Session::close`]).
+pub const CLOSED: &str = "another project is being opened: this one takes no more edits";
+
+/// What [`write_atomic`] writes the project file through.
+pub const TEMP_NAME: &str = "project.ron.tmp";
+
+/// How often closing looks at the file again when another program writes it at that moment.
+const CLOSE_TRIES: u32 = 3;
+
 /// Delay between the first unsaved change and writing the file.
 pub const AUTOSAVE_DELAY: Duration = Duration::from_secs(1);
 
@@ -178,6 +187,8 @@ struct State {
     /// an undo of the merge brings the document back to `written`, yet the file still holds
     /// the edit.
     merged: bool,
+    /// [`Session::close`].
+    closed: bool,
 }
 
 impl State {
@@ -361,6 +372,10 @@ fn fresh(stamp: FileStamp) -> bool {
     }
 }
 
+fn refuse_if_closed(state: &State) -> Result<(), Error> {
+    if state.closed { Err(Error::new(CLOSED)) } else { Ok(()) }
+}
+
 /// Refuses a project text that [`read_text`] would refuse to read back.
 fn check_size(text: &str, max: u64) -> Result<(), Error> {
     if text.len() as u64 > max {
@@ -394,7 +409,7 @@ fn read_text(path: &Path) -> Result<Option<String>, Error> {
 
 /// Writes through a temporary file and a rename, so a reader never sees half a file.
 fn write_atomic(path: &Path, text: &str) -> Result<(), Error> {
-    let tmp = path.with_extension("ron.tmp");
+    let tmp = path.with_file_name(TEMP_NAME);
     let fail = |e: std::io::Error| Error::new(format!("cannot write {}: {e}", path.display()));
     let mut f = std::fs::File::create(&tmp).map_err(fail)?;
     f.write_all(text.as_bytes()).map_err(fail)?;
@@ -486,6 +501,7 @@ impl Session {
                 dirty_since: None,
                 rewrite: !loaded.renamed.is_empty(),
                 merged: false,
+                closed: false,
                 renamed: loaded.renamed,
                 left_out: loaded.left_out,
                 left_out_backup: None,
@@ -543,6 +559,28 @@ impl Session {
         self.autosave.store(on, Ordering::Release);
     }
 
+    /// Closes the session for another project: from here on it takes no edits ([`CLOSED`]), and
+    /// what is unsaved is written, as [`Session::save_changes`] does. When that fails, the
+    /// session stays open and says why; with `discard` it closes all the same.
+    pub fn close(&self, discard: bool) -> Result<(), Error> {
+        // First, so no edit slips in behind the last write.
+        lock(&self.state).closed = true;
+        match self.save_changes(Instant::now()) {
+            Err(e) if discard => log::warn!("{} closes without its last changes: {e}", self.dir.display()),
+            Err(e) => {
+                self.reopen();
+                return Err(e);
+            }
+            Ok(()) => {}
+        }
+        Ok(())
+    }
+
+    /// Takes edits again: the project [`Session::close`] made room for did not open.
+    pub fn reopen(&self) {
+        lock(&self.state).closed = false;
+    }
+
     pub fn autosave_on(&self) -> bool {
         self.autosave.load(Ordering::Acquire)
     }
@@ -564,6 +602,7 @@ impl Session {
     ) -> Result<EditOutcome, Error> {
         self.refuse_if_locked()?;
         let mut state = lock(&self.state);
+        refuse_if_closed(&state)?;
         let (source, group) = match actor {
             Actor::User => {
                 state.gate.user_edit(now)?;
@@ -592,6 +631,7 @@ impl Session {
             return self.doc.edit_live(ops);
         }
         let mut state = lock(&self.state);
+        refuse_if_closed(&state)?;
         state.gate.user_edit(now)?;
         self.doc.edit_live(ops)
     }
@@ -635,6 +675,7 @@ impl Session {
     fn history_step(&self, actor: Actor, now: Instant, back: bool) -> Result<Option<String>, Error> {
         self.refuse_if_locked()?;
         let mut state = lock(&self.state);
+        refuse_if_closed(&state)?;
         match actor {
             Actor::User | Actor::Osc => state.gate.user_edit(now)?,
             Actor::Claude => {
@@ -713,47 +754,108 @@ impl Session {
         if self.locked() {
             if self.unloaded() {
                 self.look_at_file();
-                self.merge_waiting(now);
+                self.merge_waiting(now, false);
             }
             return;
         }
         self.look_at_file();
-        self.merge_waiting(now);
+        self.merge_waiting(now, false);
         self.autosave(now);
     }
 
     /// Like [`Session::poll`], but writes unsaved changes at once instead of after the delay.
-    /// For closing the app. An edit of the file that has not merged yet (waiting for the gate,
-    /// or failed) is left alone, as autosave would. Without unsaved changes nothing is written,
-    /// so a file that holds parts the project opened without keeps them. With autosave off it
-    /// writes nothing.
+    /// For closing the app ([`Session::save_changes`]). What cannot be written is logged.
     pub fn flush(&self, now: Instant) {
-        let _io = lock(&self.io);
-        if self.locked() {
-            return;
-        }
-        self.look_at_file();
-        self.merge_waiting(now);
-        let due = {
-            let state = lock(&self.state);
-            let paused = state.waiting.is_some() || state.file_error.is_some() || state.read_error.is_some();
-            !paused && self.unsaved(&state)
-        };
-        if due
-            && self.autosave_on()
-            && let Err(e) = self.write(false)
-        {
+        if let Err(e) = self.save_changes(now) {
             log::error!("saving on close: {e}");
         }
+    }
+
+    /// Writes unsaved changes at once, for whoever closes the project next; an error when the
+    /// document holds changes that would then be lost, with the reason: the file cannot be
+    /// written, or it holds an edit that does not merge. An edit of the file that waits for the
+    /// gate merges first when there are changes, so that neither side is lost, and is left
+    /// alone otherwise. Without unsaved changes nothing is written, so a file that holds parts
+    /// the project opened without keeps them. Locked, or with autosave off, it writes nothing.
+    pub fn save_changes(&self, now: Instant) -> Result<(), Error> {
+        let _io = lock(&self.io);
+        if self.locked() || !self.autosave_on() {
+            return Ok(());
+        }
+        for _ in 0..CLOSE_TRIES {
+            self.look_at_file();
+            let changed = self.changed(&lock(&self.state));
+            self.merge_waiting(now, changed);
+            {
+                let state = lock(&self.state);
+                if !self.unsaved(&state) {
+                    return Ok(());
+                }
+                let changed = self.changed(&state);
+                if let Some(e) = state.read_error.as_ref().or(state.file_error.as_ref()) {
+                    return if changed {
+                        Err(Error::new(format!("{FILE_NAME} holds an edit that does not merge: {e}")))
+                    } else {
+                        Ok(())
+                    };
+                }
+                if state.waiting.is_some() && !changed {
+                    return Ok(());
+                }
+            }
+            if let Err(e) = self.write(false) {
+                if self.changed(&lock(&self.state)) {
+                    return Err(e);
+                }
+                log::warn!("{e}; the project has no changes to lose");
+                return Ok(());
+            }
+            if !self.unsaved(&lock(&self.state)) {
+                return Ok(());
+            }
+            // Another program wrote the file in between: look at it again.
+        }
+        Err(Error::new(format!("another program keeps writing {}", self.file.display())))
+    }
+
+    /// The document holds changes that are not in the file, so closing without a write would
+    /// lose them.
+    pub fn has_changes(&self) -> bool {
+        self.changed(&lock(&self.state))
+    }
+
+    fn changed(&self, state: &State) -> bool {
+        state.merged
+            || (state.file_text.is_none() && !self.unloaded())
+            || !Network::same(&self.doc.snapshot(), &state.written)
+    }
+
+    /// Writes the document as the project file of `dir`, a fresh copy of this project's folder
+    /// ("save copy as" when the project itself cannot be written). A copied file that holds
+    /// what the document does not is kept there as [`BACKUP_NAME`].
+    pub fn write_copy(&self, dir: &Path) -> Result<(), Error> {
+        let content = Content::from_network(&self.doc.snapshot())?;
+        let text = print(&content, self.doc.types())?;
+        check_size(&text, MAX_FILE_BYTES)?;
+        let to = dir.join(FILE_NAME);
+        let keep = {
+            let state = lock(&self.state);
+            state.backup_due()
+                || state.waiting.is_some()
+                || state.file_error.is_some()
+                || state.read_error.is_some()
+        };
+        if keep && to.is_file() {
+            std::fs::rename(&to, dir.join(BACKUP_NAME))
+                .map_err(|e| Error::new(format!("cannot rename {}: {e}", to.display())))?;
+        }
+        write_atomic(&to, &text)
     }
 
     /// The document differs from the file, or the file must be written again for its old kind
     /// names.
     fn unsaved(&self, state: &State) -> bool {
-        state.file_text.is_none()
-            || state.rewrite
-            || state.merged
-            || !Network::same(&self.doc.snapshot(), &state.written)
+        state.file_text.is_none() || state.rewrite || self.changed(state)
     }
 
     /// Writes the document now, also over a file that failed to merge or an edit still waiting
@@ -851,10 +953,11 @@ impl Session {
         }
     }
 
-    fn merge_waiting(&self, now: Instant) {
+    /// Merges the edit of the file that waits, once the gate allows it, or at once with `force`.
+    fn merge_waiting(&self, now: Instant, force: bool) {
         let text = {
             let mut state = lock(&self.state);
-            if state.waiting.is_none() || !state.gate.file_merge_allowed(now) {
+            if state.waiting.is_none() || !(force || state.gate.file_merge_allowed(now)) {
                 return;
             }
             let Some(text) = state.waiting.take() else { return };
@@ -867,7 +970,7 @@ impl Session {
         let types = self.doc.types();
         let loaded = load_renaming(&text, types);
         let mut state = lock(&self.state);
-        if !state.gate.file_merge_allowed(now) {
+        if !force && !state.gate.file_merge_allowed(now) {
             // The user started editing meanwhile; the edit waits for the next quiet period.
             state.waiting = Some(text);
             return;
@@ -1153,6 +1256,86 @@ mod tests {
             drop(s);
             assert_eq!(value(&open(&dir)), Some(Value::Float(1.0)), "closing: {closing}");
         }
+    }
+
+    /// Lets every write of the project file fail, as a full disk does.
+    fn block_writes(dir: &ScratchDir) {
+        std::fs::create_dir(dir.path().join(TEMP_NAME)).unwrap();
+    }
+
+    #[test]
+    fn a_project_whose_changes_cannot_be_written_stays_open() {
+        let dir = ScratchDir::unborn("test-close-full");
+        let s = open(&dir);
+        let t0 = Instant::now();
+        block_writes(&dir);
+        s.edit(Actor::User, &[set(2.0)], None, "", t0).unwrap();
+        let e = s.close(false).unwrap_err();
+        assert!(e.0.contains("cannot write"), "{e}");
+        // It takes edits as before, and closes once the file can be written.
+        s.edit(Actor::User, &[set(3.0)], None, "", t0).unwrap();
+        std::fs::remove_dir(dir.path().join(TEMP_NAME)).unwrap();
+        s.close(false).unwrap();
+        assert!(file(&s).contains("3.0"), "{}", file(&s));
+        assert_eq!(s.edit(Actor::User, &[set(4.0)], None, "", t0).unwrap_err().0, CLOSED);
+        assert_eq!(s.undo(Actor::User, t0).unwrap_err().0, CLOSED);
+        s.reopen();
+        s.edit(Actor::User, &[set(4.0)], None, "", t0).unwrap();
+        // On purpose it closes without them.
+        block_writes(&dir);
+        s.close(true).unwrap();
+        assert!(!file(&s).contains("4.0"), "{}", file(&s));
+    }
+
+    #[test]
+    fn a_project_without_changes_closes_whatever_its_file_is_like() {
+        let dir = ScratchDir::unborn("test-close-clean");
+        let s = open(&dir);
+        block_writes(&dir);
+        s.close(false).unwrap();
+        s.reopen();
+        // Someone's broken text, and nothing changed in the editor.
+        let t0 = Instant::now();
+        std::fs::write(s.file(), "(version: 1, nodes: {").unwrap();
+        s.poll(t0);
+        assert!(s.status(t0).file_error.is_some());
+        s.close(false).unwrap();
+        s.reopen();
+        // With a change, closing would lose it.
+        s.edit(Actor::User, &[set(2.0)], None, "", t0).unwrap();
+        assert!(s.close(false).unwrap_err().0.contains("does not merge"));
+        // A project that never loaded has nothing to lose either.
+        drop(s);
+        let s = open(&dir);
+        assert!(s.unloaded());
+        s.close(false).unwrap();
+        assert_eq!(file(&s), "(version: 1, nodes: {");
+    }
+
+    #[test]
+    fn closing_right_after_an_edit_merges_an_edit_of_the_file_first() {
+        let dir = ScratchDir::unborn("test-close-merge");
+        let s = open(&dir);
+        let text = file(&s).replace(r#""/a""#, r#""/b": (kind: "test.const"), "/a""#);
+        std::fs::write(s.file(), text).unwrap();
+        s.edit(Actor::User, &[set(2.0)], None, "", Instant::now()).unwrap();
+        s.close(false).unwrap();
+        assert!(file(&s).contains("2.0") && file(&s).contains(r#""/b""#), "{}", file(&s));
+    }
+
+    #[test]
+    fn a_copy_gets_the_changes_and_keeps_a_file_that_did_not_merge() {
+        let (dir, to) = (ScratchDir::unborn("test-copy"), ScratchDir::new("test-copy-to").unwrap());
+        let s = open(&dir);
+        let t0 = Instant::now();
+        s.edit(Actor::User, &[set(2.0)], None, "", t0).unwrap();
+        std::fs::write(s.file(), "broken").unwrap();
+        s.poll(t0 + 5 * S);
+        assert!(s.has_changes());
+        std::fs::copy(s.file(), to.path().join(FILE_NAME)).unwrap();
+        s.write_copy(to.path()).unwrap();
+        assert_eq!(value(&open(&to)), Some(Value::Float(2.0)));
+        assert_eq!(std::fs::read_to_string(to.path().join(BACKUP_NAME)).unwrap(), "broken");
     }
 
     #[test]

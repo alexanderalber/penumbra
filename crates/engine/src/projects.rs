@@ -23,12 +23,12 @@ use std::sync::Arc;
 
 use penumbra_core::Error;
 use penumbra_graph::NodeTypes;
-use penumbra_project::{Content, FILE_NAME, Session};
+use penumbra_project::{Content, FILE_NAME, Session, TEMP_NAME};
 use serde::Deserialize;
 use serde_json::{Value as Json, json};
 
 use crate::command::{CommandError, FnCommand, Registry, args};
-use crate::engine::Engine;
+use crate::engine::{Engine, NOT_SAVED, Unsaved};
 
 /// How many recent projects are kept.
 pub const RECENT_MAX: usize = 12;
@@ -358,44 +358,55 @@ pub struct Opened {
 }
 
 /// Switches to the project in `dir` (made from `template` when it has no project file).
-fn switch(engine: &Arc<Engine>, dir: &Path, template: &Content) -> Result<Opened, Error> {
+fn switch(engine: &Arc<Engine>, dir: &Path, template: &Content, unsaved: Unsaved) -> Result<Opened, Error> {
     let shown = absolute(dir).display().to_string();
     if same_dir(engine.session().dir(), dir) {
         return Ok(Opened { dir: shown, switched: false });
     }
+    // Before the new project's file is made: a refused switch leaves nothing behind.
+    if unsaved == Unsaved::Refuse {
+        let saved = engine.session().save_changes(std::time::Instant::now());
+        saved.map_err(|e| Error::new(format!("{NOT_SAVED}: {e}")))?;
+    }
     let types = engine.types().clone();
     let session = Arc::new(Session::open(&absolute(dir), types, template)?);
-    engine.open_project(session)?;
+    engine.open_project(session, unsaved)?;
     log::info!("project: {shown}");
     Ok(Opened { dir: shown, switched: true })
 }
 
 /// Opens the existing project in `dir`.
-pub fn open(engine: &Arc<Engine>, dir: &Path) -> Result<Opened, Error> {
+pub fn open(engine: &Arc<Engine>, dir: &Path, unsaved: Unsaved) -> Result<Opened, Error> {
     if !dir.join(FILE_NAME).is_file() {
         return Err(Error::new(format!(
             "{} holds no {FILE_NAME}; project.new makes a project there",
             dir.display()
         )));
     }
-    switch(engine, dir, &Content::default())
+    switch(engine, dir, &Content::default(), unsaved)
 }
 
 /// Makes an empty project in `dir` (created if missing; other files there stay) and opens it.
-pub fn create(engine: &Arc<Engine>, dir: &Path) -> Result<Opened, Error> {
+pub fn create(engine: &Arc<Engine>, dir: &Path, unsaved: Unsaved) -> Result<Opened, Error> {
     if dir.join(FILE_NAME).exists() {
         return Err(Error::new(format!("{} is a project already; project.open opens it", dir.display())));
     }
     if dir.is_file() {
         return Err(Error::new(format!("{} is a file, not a directory", dir.display())));
     }
-    switch(engine, dir, &Content::default())
+    switch(engine, dir, &Content::default(), unsaved)
 }
 
 /// Switches to `dir` after `fill` made it afresh (and returned the template for its project
 /// file). That happens once the open project is closed, so the open project may be `dir`
-/// itself; its closing state snapshot is skipped then, since the folder is replaced anyway.
-pub(crate) fn open_fresh<F>(engine: &Arc<Engine>, dir: &Path, fill: F) -> Result<Opened, Error>
+/// itself; its closing state snapshot is skipped then, and changes that cannot be written do
+/// not hold it up, since the folder is replaced anyway.
+pub(crate) fn open_fresh<F>(
+    engine: &Arc<Engine>,
+    dir: &Path,
+    unsaved: Unsaved,
+    fill: F,
+) -> Result<Opened, Error>
 where
     F: FnOnce(&Path) -> Result<Content, Error>,
 {
@@ -403,7 +414,8 @@ where
     let shown = target.display().to_string();
     let reopen = same_dir(engine.session().dir(), &target);
     let types = engine.types().clone();
-    engine.replace_project(!reopen, move || {
+    let unsaved = if reopen { Unsaved::Discard } else { unsaved };
+    engine.replace_project(!reopen, unsaved, move || {
         let template = fill(&target)?;
         Ok(Arc::new(Session::open(&target, types, &template)?))
     })?;
@@ -412,28 +424,30 @@ where
 }
 
 /// Opens the demo project, made afresh (also when it is open: then it starts over).
-pub fn open_demo(engine: &Arc<Engine>) -> Result<Opened, Error> {
+pub fn open_demo(engine: &Arc<Engine>, unsaved: Unsaved) -> Result<Opened, Error> {
     let dir = demo_dir()?;
     let types = engine.types().clone();
-    open_fresh(engine, &dir, move |d| fresh_demo(d, &types))
+    open_fresh(engine, &dir, unsaved, move |d| fresh_demo(d, &types))
 }
 
 /// Opens the shipped example `name` from a fresh copy in the user's data directory (also when
 /// it is open: then it starts over).
-pub fn open_example(engine: &Arc<Engine>, name: &str) -> Result<Opened, Error> {
+pub fn open_example(engine: &Arc<Engine>, name: &str, unsaved: Unsaved) -> Result<Opened, Error> {
     let source = examples_source().ok_or_else(|| Error::new("no examples folder beside penumbra"))?;
     let copies = examples_copy_dir()?;
     let dir = example_copy(&source, name, &copies)?;
-    open_fresh(engine, &dir, |_| copy_example(&source, name, &copies).map(|_| Content::default()))
+    open_fresh(engine, &dir, unsaved, |_| copy_example(&source, name, &copies).map(|_| Content::default()))
 }
 
 /// Writes the open project into `dir` (new, or an empty folder) and switches to the copy, a
 /// project like any other. Everything in the project folder goes along (shaders, scripts,
 /// media, the layout) except the state folder, of which only the latest snapshot is taken, so
-/// feedback loops and locked nodes go on where they were.
+/// feedback loops and locked nodes go on where they were. Changes the open project cannot write
+/// (its disk is full) go into the copy only.
 pub fn save_copy(engine: &Arc<Engine>, dir: &Path) -> Result<Opened, Error> {
     let target = absolute(dir);
-    let current = absolute(engine.session().dir());
+    let project = engine.session();
+    let current = absolute(project.dir());
     if target.is_file() {
         return Err(Error::new(format!("{} is a file, not a folder", target.display())));
     }
@@ -446,26 +460,43 @@ pub fn save_copy(engine: &Arc<Engine>, dir: &Path) -> Result<Opened, Error> {
     }
     let shown = target.display().to_string();
     let types = engine.types().clone();
-    engine.replace_project(true, move || {
-        // The old project is closed by now: its changes and its state are on disk.
-        copy_tree(&current, &target, &[crate::state::DIR])?;
-        let latest = crate::state::dir_of(&current).join(crate::state::LATEST);
-        if latest.is_file() {
-            let to = crate::state::dir_of(&target);
-            std::fs::create_dir_all(&to).map_err(|e| Error::new(format!("{}: {e}", to.display())))?;
-            std::fs::copy(&latest, to.join(crate::state::LATEST))
-                .map_err(|e| Error::new(format!("{}: {e}", latest.display())))?;
-        }
+    engine.replace_project(true, Unsaved::Discard, move || {
+        // The old project is closed by now: its state is on disk, and its changes are unless
+        // they could not be written.
+        copy_project(&project, &current, &target).inspect_err(|_| {
+            // Half a copy looks like a project, and it takes up room; the folder was empty.
+            if let Err(e) = clear_dir(&target) {
+                log::warn!("the unfinished copy stays: {e}");
+            }
+        })?;
         Ok(Arc::new(Session::open(&target, types, &Content::default())?))
     })?;
     log::info!("project (copy): {shown}");
     Ok(Opened { dir: shown, switched: true })
 }
 
+/// Copies the closed `project` in `current` to `target`, for [`save_copy`].
+fn copy_project(project: &Session, current: &Path, target: &Path) -> Result<(), Error> {
+    copy_tree(current, target, &[crate::state::DIR, TEMP_NAME])?;
+    if project.has_changes() {
+        project.write_copy(target)?;
+    }
+    let latest = crate::state::dir_of(current).join(crate::state::LATEST);
+    if latest.is_file() {
+        let to = crate::state::dir_of(target);
+        std::fs::create_dir_all(&to).map_err(|e| Error::new(format!("{}: {e}", to.display())))?;
+        std::fs::copy(&latest, to.join(crate::state::LATEST))
+            .map_err(|e| Error::new(format!("{}: {e}", latest.display())))?;
+    }
+    Ok(())
+}
+
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 struct NameArg {
     name: String,
+    #[serde(default)]
+    discard: bool,
 }
 
 #[derive(Deserialize)]
@@ -474,10 +505,39 @@ struct DirArg {
     dir: PathBuf,
 }
 
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct OpenArg {
+    dir: PathBuf,
+    #[serde(default)]
+    discard: bool,
+}
+
+#[derive(Default, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct DiscardArg {
+    #[serde(default)]
+    discard: bool,
+}
+
+/// What `discard` of a command that opens a project asks for.
+fn unsaved(discard: bool) -> Unsaved {
+    if discard { Unsaved::Discard } else { Unsaved::Refuse }
+}
+
 /// The reply of the commands that open a project; with the nodes that loaded under a new kind
 /// name and what the project opened without, when there are any.
 fn reply(e: &Engine, r: Result<Opened, Error>) -> Result<Json, CommandError> {
-    let opened = r?;
+    let opened = r.map_err(|err| {
+        if err.0.starts_with(NOT_SAVED) {
+            CommandError(format!(
+                "{err}. Clear the cause, or keep them in a copy elsewhere with project.save_as; discard: true \
+                 opens the other project without them"
+            ))
+        } else {
+            err.into()
+        }
+    })?;
     let mut out = json!({"dir": opened.dir, "switched": opened.switched});
     let status = e.session().status(std::time::Instant::now());
     let mut notes = Vec::new();
@@ -508,28 +568,34 @@ pub fn register(registry: &mut Registry, engine: &Arc<Engine>) {
     let e = Arc::clone(engine);
     registry.register(FnCommand::new(
         "project.open",
-        "Close this project (state saved, changes written) and open the one in dir; {dir}",
-        move |p| reply(&e, open(&e, &args::<DirArg>(p)?.dir)),
+        "Close this project (state saved, changes written) and open the one in dir. Refused when the changes cannot be written; discard: true goes on without them; {dir, discard?}",
+        move |p| {
+            let a: OpenArg = args(p)?;
+            reply(&e, open(&e, &a.dir, unsaved(a.discard)))
+        },
     ));
     let e = Arc::clone(engine);
     registry.register(FnCommand::new(
         "project.new",
-        "Make an empty project in dir (created if missing, must hold no project.ron) and open it; {dir}",
-        move |p| reply(&e, create(&e, &args::<DirArg>(p)?.dir)),
+        "Make an empty project in dir (created if missing, must hold no project.ron) and open it; discard as in project.open; {dir, discard?}",
+        move |p| {
+            let a: OpenArg = args(p)?;
+            reply(&e, create(&e, &a.dir, unsaved(a.discard)))
+        },
     ));
     let e = Arc::clone(engine);
     registry.register(FnCommand::new(
         "project.save_as",
-        "Copy the open project (its files and the latest state snapshot) into dir (new or empty) and open the copy, a project of its own; {dir}",
+        "Copy the open project (its files and the latest state snapshot) into dir (new or empty) and open the copy, a project of its own. Changes this project cannot write (a full disk) go into the copy; {dir}",
         move |p| reply(&e, save_copy(&e, &args::<DirArg>(p)?.dir)),
     ));
     let e = Arc::clone(engine);
     registry.register(FnCommand::new(
         "project.demo",
-        "Open the demo project, made afresh: changes, state and layout from before are gone",
+        "Open the demo project, made afresh: changes, state and layout from before are gone; discard as in project.open; {discard?}",
         move |p| {
-            args::<crate::commands::Empty>(p)?;
-            reply(&e, open_demo(&e))
+            let a: DiscardArg = args(p)?;
+            reply(&e, open_demo(&e, unsaved(a.discard)))
         },
     ));
     registry.register(FnCommand::new(
@@ -546,8 +612,11 @@ pub fn register(registry: &mut Registry, engine: &Arc<Engine>) {
     registry.register(FnCommand::new(
         "project.example",
         "Open a shipped example from a fresh copy in the user's data folder (the shipped one stays \
-         as it is). Changes last until the example is opened again; project.save_as keeps them; {name}",
-        move |p| reply(&e, open_example(&e, &args::<NameArg>(p)?.name)),
+         as it is). Changes last until the example is opened again; project.save_as keeps them; discard as in project.open; {name, discard?}",
+        move |p| {
+            let a: NameArg = args(p)?;
+            reply(&e, open_example(&e, &a.name, unsaved(a.discard)))
+        },
     ));
     let e = Arc::clone(engine);
     registry.register(FnCommand::new(

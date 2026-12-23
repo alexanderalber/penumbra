@@ -268,15 +268,15 @@ Every command of the running app, as `penumbra-cli ctl <command>` or a control-c
 
 | command | |
 |---|---|
-| `project.demo` | Open the demo project, made afresh: changes, state and layout from before are gone |
-| `project.example` | Open a shipped example from a fresh copy in the user's data folder (the shipped one stays as it is). Changes last until the example is opened again; project.save_as keeps them; {name} |
+| `project.demo` | Open the demo project, made afresh: changes, state and layout from before are gone; discard as in project.open; {discard?} |
+| `project.example` | Open a shipped example from a fresh copy in the user's data folder (the shipped one stays as it is). Changes last until the example is opened again; project.save_as keeps them; discard as in project.open; {name, discard?} |
 | `project.examples` | The examples shipped with penumbra, by name, and where they lie |
 | `project.info` | Project directory, unsaved changes, file errors, nodes that did not load (broken), wires and bindings left out as loops (left_out; left_out_backup names the copy that holds them once project.ron is written without them), who is editing |
-| `project.new` | Make an empty project in dir (created if missing, must hold no project.ron) and open it; {dir} |
-| `project.open` | Close this project (state saved, changes written) and open the one in dir; {dir} |
+| `project.new` | Make an empty project in dir (created if missing, must hold no project.ron) and open it; discard as in project.open; {dir, discard?} |
+| `project.open` | Close this project (state saved, changes written) and open the one in dir. Refused when the changes cannot be written; discard: true goes on without them; {dir, discard?} |
 | `project.recent` | Recently opened projects, newest first (the demo is not listed), and the open one |
 | `project.save` | Write project.ron now, also over a file that failed to merge (copied to project.ron.bak first) |
-| `project.save_as` | Copy the open project (its files and the latest state snapshot) into dir (new or empty) and open the copy, a project of its own; {dir} |
+| `project.save_as` | Copy the open project (its files and the latest state snapshot) into dir (new or empty) and open the copy, a project of its own. Changes this project cannot write (a full disk) go into the copy; {dir} |
 | `project.settings` | Project settings with their values and what they do; {set?: {name: value}}, null resets (one undo step) |
 
 ## projector

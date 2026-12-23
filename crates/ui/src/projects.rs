@@ -7,9 +7,14 @@
 //! take seconds; the folder dialog too. The window keeps drawing meanwhile, and the button is
 //! disabled until it is done.
 //!
+//! A project whose last changes cannot be saved (a full disk) is not left without asking, neither
+//! for another project nor by closing the window: a dialog names the reason and offers a copy
+//! elsewhere, going on without the changes, or staying.
+//!
 //! Automation ids: `button.project`, then in the menu `project.new`, `project.open`,
 //! `project.save_as`, `project.recent.<i>` (newest first), `project.demo`, `project.examples` (a
-//! submenu with `project.example.<name>`), `project.folder`, `project.about`.
+//! submenu with `project.example.<name>`), `project.folder`, `project.about`; in the
+//! dialog `unsaved.copy`, `unsaved.discard` and `unsaved.cancel`.
 
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
@@ -17,8 +22,8 @@ use std::sync::mpsc::{self, Receiver, TryRecvError};
 
 use egui::{RichText, Ui};
 use penumbra_core::Error;
-use penumbra_engine::Engine;
 use penumbra_engine::projects::{self, Opened};
+use penumbra_engine::{Engine, NOT_SAVED, Unsaved};
 use penumbra_project::FILE_NAME;
 
 use crate::automation;
@@ -34,6 +39,7 @@ enum Pick {
 }
 
 /// Which project to open.
+#[derive(Clone)]
 enum Target {
     Open(PathBuf),
     New(PathBuf),
@@ -42,12 +48,27 @@ enum Target {
     Example(String),
 }
 
+/// What the user wanted when the changes could not be saved.
+enum Leaving {
+    /// Open another project, called this.
+    Open(Target, String),
+    /// Close the window.
+    Close,
+}
+
+/// What an opening thread was asked for and how it ended.
+type OpenResult = (Target, Result<Opened, Error>);
+
 #[derive(Default)]
 pub struct ProjectMenu {
     /// A folder dialog that is open.
     dialog: Option<(Pick, Receiver<Option<PathBuf>>)>,
     /// A project being opened, by name.
-    opening: Option<(String, Receiver<Result<Opened, Error>>)>,
+    opening: Option<(String, Receiver<OpenResult>)>,
+    /// The changes cannot be saved: what was wanted, and the reason.
+    asking: Option<(Leaving, String)>,
+    /// The user closes the window without the changes.
+    close_anyway: bool,
     /// The recent projects, listed when the menu opens.
     recent: Option<Vec<PathBuf>>,
     /// The shipped examples, listed when the menu opens.
@@ -200,7 +221,7 @@ impl ProjectMenu {
             }
         });
         if let Some(target) = chosen {
-            message = Some(self.open(engine, target));
+            message = Some(self.open(engine, target, Unsaved::Refuse));
         }
         message
     }
@@ -223,14 +244,16 @@ impl ProjectMenu {
                     message = Some(match (pick, is_project) {
                         (Pick::SaveAs, _) => {
                             save_layout();
-                            self.open(engine, Target::SaveAs(dir))
+                            self.open(engine, Target::SaveAs(dir), Unsaved::Refuse)
                         }
                         (Pick::Open, false) => {
                             format!("{} holds no {FILE_NAME}; New project makes one there", dir.display())
                         }
                         // Picked for a new project, but it is one: open it rather than refuse.
-                        (Pick::Open, true) | (Pick::New, true) => self.open(engine, Target::Open(dir)),
-                        (Pick::New, false) => self.open(engine, Target::New(dir)),
+                        (Pick::Open, true) | (Pick::New, true) => {
+                            self.open(engine, Target::Open(dir), Unsaved::Refuse)
+                        }
+                        (Pick::New, false) => self.open(engine, Target::New(dir), Unsaved::Refuse),
                     });
                 }
             }
@@ -242,17 +265,99 @@ impl ProjectMenu {
                     message = Some(format!("opening {name} failed"));
                     self.opening = None;
                 }
-                Ok(Ok(opened)) => {
+                Ok((_, Ok(opened))) => {
                     message = Some(format!("opened {}", opened.dir));
                     self.opening = None;
                 }
-                Ok(Err(e)) => {
+                Ok((target, Err(e))) if e.0.starts_with(NOT_SAVED) => {
+                    self.asking = Some((Leaving::Open(target, name.clone()), reason(&e)));
+                    self.opening = None;
+                }
+                Ok((_, Err(e))) => {
                     message = Some(format!("cannot open {name}: {e}"));
                     self.opening = None;
                 }
             }
         }
         message
+    }
+
+    /// Whether the window may close now. When the last changes cannot be saved it may not, and
+    /// the dialog asks.
+    pub fn may_close(&mut self, engine: &Engine) -> bool {
+        if self.close_anyway {
+            return true;
+        }
+        match engine.session().save_changes(std::time::Instant::now()) {
+            Ok(()) => true,
+            Err(e) => {
+                self.asking = Some((Leaving::Close, reason(&e)));
+                false
+            }
+        }
+    }
+
+    /// Draws the question what to do about changes that cannot be saved, while it is open.
+    /// Returns a message for the status bar.
+    pub fn ask(
+        &mut self,
+        ctx: &egui::Context,
+        engine: &Arc<Engine>,
+        auto: &mut automation::Registry,
+    ) -> Option<String> {
+        let (leaving, why) = self.asking.as_ref()?;
+        let project = engine.session().dir().to_path_buf();
+        let without = match leaving {
+            Leaving::Open(..) => "Open without saving",
+            Leaving::Close => "Close without saving",
+        };
+        let then = match leaving {
+            Leaving::Open(_, name) => format!("The project stays open, {name} was not opened."),
+            Leaving::Close => "The project stays open.".to_string(),
+        };
+        let (mut copy, mut discard, mut cancel) = (false, false, false);
+        let modal = egui::Modal::new(egui::Id::unique("unsaved_changes")).show(ctx, |ui| {
+            ui.set_width(440.0);
+            ui.label(RichText::new("Changes not saved").heading());
+            ui.label(format!("The last changes in {} cannot be saved. {then}", name_of(&project)));
+            ui.label(RichText::new(why.as_str()).color(theme::ERROR));
+            ui.label("To keep them, save a copy on another disk, or cancel, clear the cause and try again.");
+            ui.add_space(6.0);
+            ui.horizontal(|ui| {
+                let mut button = |id: &str, text: &str, tip: &str| {
+                    let r = ui.button(text).on_hover_text(tip);
+                    auto.add(id, r.rect, text);
+                    r.clicked()
+                };
+                copy = button(
+                    "unsaved.copy",
+                    "Save copy as\u{2026}",
+                    "Copies the project with the changes into a new or empty folder and opens the copy",
+                );
+                discard = button("unsaved.discard", without, "The changes since the last save are lost");
+                cancel = button("unsaved.cancel", "Cancel", "Back to the project");
+            });
+        });
+        if copy {
+            self.asking = None;
+            if self.dialog.is_none() {
+                self.pick(Pick::SaveAs, &project);
+            }
+        } else if discard {
+            match self.asking.take() {
+                Some((Leaving::Open(target, _), _)) if !self.busy() => {
+                    return Some(self.open(engine, target, Unsaved::Discard));
+                }
+                Some((Leaving::Close, _)) => {
+                    self.close_anyway = true;
+                    ctx.send_viewport_cmd_to(egui::ViewportId::ROOT, egui::ViewportCommand::Close);
+                }
+                _ => {}
+            }
+        } else if cancel || modal.should_close() {
+            self.asking = None;
+        }
+        None
     }
 
     /// Opens the folder dialog, starting beside the open project.
@@ -278,7 +383,7 @@ impl ProjectMenu {
     }
 
     /// Starts opening `target` on a thread of its own; returns the message for the status bar.
-    fn open(&mut self, engine: &Arc<Engine>, target: Target) -> String {
+    fn open(&mut self, engine: &Arc<Engine>, target: Target, unsaved: Unsaved) -> String {
         let name = match &target {
             Target::Open(dir) | Target::New(dir) | Target::SaveAs(dir) => name_of(dir),
             Target::Demo => "the demo project".to_string(),
@@ -287,14 +392,14 @@ impl ProjectMenu {
         let (tx, rx) = mpsc::channel();
         let engine = engine.clone();
         let spawned = std::thread::Builder::new().name("project-open".into()).spawn(move || {
-            let result = match target {
-                Target::Open(dir) => projects::open(&engine, &dir),
-                Target::New(dir) => projects::create(&engine, &dir),
-                Target::SaveAs(dir) => projects::save_copy(&engine, &dir),
-                Target::Demo => projects::open_demo(&engine),
-                Target::Example(name) => projects::open_example(&engine, &name),
+            let result = match &target {
+                Target::Open(dir) => projects::open(&engine, dir, unsaved),
+                Target::New(dir) => projects::create(&engine, dir, unsaved),
+                Target::SaveAs(dir) => projects::save_copy(&engine, dir),
+                Target::Demo => projects::open_demo(&engine, unsaved),
+                Target::Example(name) => projects::open_example(&engine, name, unsaved),
             };
-            tx.send(result).ok();
+            tx.send((target, result)).ok();
         });
         match spawned {
             Ok(_) => {
@@ -305,6 +410,11 @@ impl ProjectMenu {
             Err(e) => format!("cannot open {name}: {e}"),
         }
     }
+}
+
+/// Why the changes could not be saved, without what the dialog says itself.
+fn reason(e: &Error) -> String {
+    e.0.strip_prefix(NOT_SAVED).map_or(e.0.as_str(), |rest| rest.trim_start_matches(": ")).to_string()
 }
 
 /// Shows `dir` in the system's file manager (waited for on a thread, so it leaves no zombie).

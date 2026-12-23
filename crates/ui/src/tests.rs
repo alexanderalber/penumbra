@@ -1147,3 +1147,76 @@ fn a_shader_node_shows_the_inputs_it_reads_and_one_more() {
     let ports = |n: usize| reply(&replies, "ui.elements", n)["elements"].as_array().unwrap().len();
     assert_eq!([ports(0), ports(1), ports(2)], [5, 7, 1], "the editor shows what node.info lists");
 }
+
+#[test]
+fn changes_that_cannot_be_saved_are_asked_about_before_another_project_opens() {
+    let dir = ScratchDir::unborn("ui-unsaved");
+    let other = ScratchDir::new("ui-unsaved-other").unwrap();
+    std::fs::write(other.path().join("project.ron"), "(version: 2, nodes: {})").unwrap();
+    let types = Arc::new(penumbra_ops::builtin_types().unwrap());
+    let content = penumbra_project::parse(PROJECT, &types).unwrap();
+    let engine = Engine::start(Arc::new(Session::open(dir.path(), types, &content).unwrap())).unwrap();
+    let recent = dir.path().join("recent.json");
+    penumbra_engine::projects::remember(&recent, other.path()).unwrap();
+    engine.set_recent_file(Some(recent));
+    // Every write of the project file fails, as on a full disk.
+    std::fs::create_dir(dir.path().join(penumbra_project::TEMP_NAME)).unwrap();
+    let shot = std::env::var_os("PENUMBRA_KEEP_SHOTS")
+        .map_or_else(|| dir.path().to_path_buf(), std::path::PathBuf::from)
+        .join("unsaved.png");
+    let call = |method: &str, params: Json| json!({"method": method, "params": params}).to_string();
+    let click = |id: &str| call("ui.click", json!({"id": id}));
+    let wait = || json!({"wait": 1.0}).to_string();
+    let script = [
+        wait(),
+        call("node.create", json!({"path": "/work", "kind": "chan.constant"})),
+        click("button.project"),
+        click("project.recent.0"),
+        wait(),
+        call("ui.elements", json!({"prefix": "unsaved."})),
+        call("ui.screenshot", json!({"file": shot.display().to_string()})),
+        click("unsaved.cancel"),
+        wait(),
+        call("ui.elements", json!({"prefix": "unsaved."})),
+        call("node.info", json!({"path": "/work"})),
+        click("button.project"),
+        click("project.recent.0"),
+        wait(),
+        click("unsaved.discard"),
+        wait(),
+        call("node.list", json!({})),
+    ];
+    let options = headless::Options { size: [1200.0, 800.0], pixels_per_point: 1.0, software: true };
+    let replies = headless::run(engine.clone(), &script.join("\n"), &options).unwrap();
+    let ids = |nth: usize| {
+        let list = reply(&replies, "ui.elements", nth)["elements"].as_array().cloned().unwrap_or_default();
+        list.iter().filter_map(|e| e["id"].as_str().map(str::to_string)).collect::<Vec<_>>()
+    };
+    assert_eq!(ids(0).len(), 3, "{:?}", ids(0));
+    assert!(ids(1).is_empty(), "cancelled: {:?}", ids(1));
+    reply(&replies, "node.info", 0);
+    assert_eq!(reply(&replies, "node.list", 0)["nodes"], json!([]), "the other project is open");
+    assert!(penumbra_engine::projects::same_dir(engine.session().dir(), other.path()));
+}
+
+#[test]
+fn the_window_closes_only_with_the_changes_saved() {
+    let dir = ScratchDir::unborn("ui-close-unsaved");
+    let types = Arc::new(penumbra_ops::builtin_types().unwrap());
+    let content = penumbra_project::parse(PROJECT, &types).unwrap();
+    let engine = Engine::start(Arc::new(Session::open(dir.path(), types, &content).unwrap())).unwrap();
+    let mut menu = crate::projects::ProjectMenu::default();
+    let blocked = dir.path().join(penumbra_project::TEMP_NAME);
+    std::fs::create_dir(&blocked).unwrap();
+    assert!(menu.may_close(&engine), "nothing to lose");
+    let set = penumbra_graph::Op::Set {
+        param: "/c.value0".parse().unwrap(),
+        value: penumbra_core::Value::Float(0.75),
+    };
+    let now = std::time::Instant::now();
+    engine.session().edit(penumbra_project::Actor::User, &[set], None, "", now).unwrap();
+    assert!(!menu.may_close(&engine));
+    std::fs::remove_dir(&blocked).unwrap();
+    assert!(menu.may_close(&engine));
+    assert!(std::fs::read_to_string(dir.path().join("project.ron")).unwrap().contains("0.75"));
+}

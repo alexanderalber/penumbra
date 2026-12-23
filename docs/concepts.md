@@ -957,3 +957,10 @@ penumbra skips the backup if it wrote the current file itself during this sessio
 That preserves any earlier backup of an omitted wire or invalid text. If a required
 backup fails because `project.ron.bak` is locked or read-only, penumbra writes nothing.
 Move the old backup elsewhere or make it writable before retrying.
+
+**When the last changes can't be written.** `project.open`, `project.new`, `project.demo` and
+`project.example` refuse to leave a project whose changes can't reach `project.ron`. The
+disk may be full, or the file holds an external edit that doesn't merge. The error names
+the reason and the project keeps running. `project.save_as` writes the changes into the
+copy, also when the original can't be written. `discard: true` opens the other project and
+drops the changes. While a project is closing, edits to it are refused.

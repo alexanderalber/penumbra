@@ -71,7 +71,9 @@ mod tests;
 use std::sync::Arc;
 
 pub use command::{Command, CommandError, FnCommand, Registry};
-pub use engine::{CookState, Engine, OutputFrame, PassStats, ResetReport, ViewFrame, ViewRequest};
+pub use engine::{
+    CookState, Engine, NOT_SAVED, OutputFrame, PassStats, ResetReport, Unsaved, ViewFrame, ViewRequest,
+};
 pub use penumbra_audio::keep_off_devices;
 
 /// Version of this build, reported by `ping`.
