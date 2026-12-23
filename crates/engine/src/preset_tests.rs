@@ -170,3 +170,32 @@ fn a_bound_preset_writes_its_values_one_frame_later_without_history() {
     assert_eq!(value(&f, "feed"), 0.029, "written while locked");
     f.call("show.unlock", json!({}));
 }
+
+#[test]
+fn a_preset_reaches_its_node_also_after_grouping_and_dissolving() {
+    let f = Fixture::new("presets-group");
+    f.call("node.create", json!({"path": "/sim", "kind": "comp.base", "params": {"params": TEXT}}));
+    f.call("node.create", json!({"path": "/sim/k", "kind": "chan.constant"}));
+    f.call("node.set", json!({"path": "/sim", "params": {"level": 7.0}}));
+    let inner = |path: &str| {
+        let info = f.call("node.info", json!({"path": path}));
+        let rows = info["params"].as_array().cloned().unwrap_or_default();
+        rows.iter().find(|p| p["name"] == "value0").and_then(|p| p["value"].as_f64())
+    };
+    f.call("comp.collapse", json!({"paths": ["/sim/k"], "name": "group"}));
+    assert_eq!(inner("/sim/group/k"), Some(7.0), "grouping keeps the value");
+    f.call("node.set", json!({"path": "/sim", "params": {"preset": "maze"}}));
+    assert_eq!(inner("/sim/group/k"), Some(3.0));
+    f.call("history.undo", json!({}));
+    f.call("history.undo", json!({}));
+    assert_eq!(inner("/sim/k"), Some(7.0));
+    f.call("node.set", json!({"path": "/sim", "params": {"level": 8.0}}));
+    assert_eq!(inner("/sim/k"), Some(8.0), "after the undo the line names the node where it is again");
+    f.call("history.undo", json!({}));
+    f.call("history.redo", json!({}));
+
+    f.call("comp.collapse", json!({"paths": ["/sim/k"], "name": "group"}));
+    f.call("comp.expand", json!({"path": "/sim/group"}));
+    f.call("node.set", json!({"path": "/sim", "params": {"preset": "maze"}}));
+    assert_eq!(inner("/sim/k"), Some(3.0));
+}

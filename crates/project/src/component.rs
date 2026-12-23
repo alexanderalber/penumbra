@@ -8,12 +8,13 @@
 //! A wire that crosses a component's edge runs through one of its input or output nodes
 //! (`tex.in`, `chan.out`, ...; [`PortRole`]). Grouping adds those where wires cross; dissolving
 //! takes them out and joins the wires again. Bindings and node references may cross edges freely;
-//! their paths are rewritten so they keep naming the same nodes.
+//! their paths are rewritten so they keep naming the same nodes, and so are the `@expose` lines
+//! of the components around the moved nodes.
 
 use std::collections::{BTreeMap, BTreeSet};
 
-use penumbra_core::{Error, Name, NodePath, ParamPart, Value};
-use penumbra_graph::{DataKind, NodeTypes, PortRole, follow, natural_cmp, spec_in};
+use penumbra_core::{Error, Name, NodePath, ParamPart, ParamPath, Value};
+use penumbra_graph::{DataKind, NodeTypes, PortRole, declared_in, exposed_of, follow, natural_cmp, spec_in};
 
 use crate::content::{BindRef, Content, NodeContent, PortRef};
 use crate::file;
@@ -133,6 +134,27 @@ pub(crate) fn fix_refs(
             if fixed != text.trim() && (moved.contains_key(&target) || moved.contains_key(old_owner)) {
                 node.params.insert(name, Value::Text(fixed));
             }
+        }
+    }
+}
+
+/// Rewrites the `@expose` lines in `new` (keyed by new paths) whose target `moved` maps to
+/// another place, so the components keep showing the same params.
+fn fix_exposed(
+    types: &NodeTypes,
+    new: &mut Content,
+    back: &BTreeMap<NodePath, NodePath>,
+    moved: impl Fn(&ParamPath) -> Option<ParamPath>,
+) {
+    let Ok(params) = Name::new(penumbra_graph::PARAMS) else { return };
+    for (path, node) in &mut new.nodes {
+        if !types.desc(&node.kind).is_some_and(penumbra_graph::declares) {
+            continue;
+        }
+        let Some(text) = node.params.get(&params).and_then(Value::as_str) else { continue };
+        let fixed = penumbra_graph::move_exposed(back.get(path).unwrap_or(path), path, text, &moved);
+        if let Some(fixed) = fixed {
+            node.params.insert(params.clone(), Value::Text(fixed));
         }
     }
 }
@@ -287,6 +309,9 @@ pub fn collapse(
     }
     let back: BTreeMap<NodePath, NodePath> = moved.iter().map(|(o, n)| (n.clone(), o.clone())).collect();
     fix_refs(types, &mut out, &back, &moved);
+    fix_exposed(types, &mut out, &back, |p| {
+        ParamPath::new(moved.get(p.node())?.clone(), p.param().clone()).ok()
+    });
     Ok(Collapsed { content: out, moved, ports })
 }
 
@@ -416,6 +441,20 @@ pub fn expand(base: &Content, types: &NodeTypes, comp: &NodePath) -> Result<Expa
     }
     let back: BTreeMap<NodePath, NodePath> = moved.iter().map(|(o, n)| (n.clone(), o.clone())).collect();
     fix_refs(types, &mut out, &back, &moved);
+    // A component around it that shows a param the dissolved one showed gets the inner param.
+    let shown = types
+        .desc(&node.kind)
+        .and_then(|desc| declared_in(desc, &node.params))
+        .map(|declared| exposed_of(comp, &declared))
+        .unwrap_or_default();
+    fix_exposed(types, &mut out, &back, |p| {
+        let inner = if p.node() == comp {
+            shown.iter().find(|x| &x.name == p.param())?.target.as_ref().ok()?
+        } else {
+            p
+        };
+        ParamPath::new(moved.get(inner.node())?.clone(), inner.param().clone()).ok()
+    });
     Ok(Expanded { content: out, moved })
 }
 
@@ -634,6 +673,38 @@ mod tests {
 
         let e = expand(&got, &types, &p("/fx")).unwrap();
         assert_eq!(apply(&got, &e.content), base, "expanding gives the original back");
+    }
+
+    #[test]
+    fn grouping_and_dissolving_keep_what_the_component_around_shows() {
+        let types = test_types();
+        let mut base = content(&[
+            ("/fx", "test.comp", &[], &[], false),
+            ("/fx/k", "test.const", &[("value", 1.0)], &[], false),
+            ("/fx/n", "test.const", &[], &[], false),
+        ]);
+        let text = |c: &Content, path: &str| {
+            c.nodes[&p(path)].params.get("params").and_then(Value::as_str).unwrap_or_default().to_string()
+        };
+        let lines = "@expose level = k.value  # main\n@expose n.value";
+        let set = |c: &mut Content, path: &str, text: &str| {
+            let node = c.nodes.get_mut(&p(path)).unwrap();
+            node.params.insert("params".parse().unwrap(), Value::Text(text.into()));
+        };
+        set(&mut base, "/fx", lines);
+        // The new component takes the name of the node it takes in: the line must not end there.
+        let c = collapse(&base, &types, &[p("/fx/k")], &p("/fx/k"), "test.comp").unwrap();
+        assert_eq!(text(&c.content, "/fx"), "@expose level = k/k.value  # main\n@expose n.value");
+        assert_eq!(apply(&base, &c.content), c.content);
+        let e = expand(&c.content, &types, &p("/fx/k")).unwrap();
+        assert_eq!(e.content, base, "dissolving gives the original back");
+
+        // A param shown through two components goes on showing the inner one, under its name.
+        let mut c = c.content;
+        set(&mut c, "/fx/k", "@expose amount = k.value");
+        set(&mut c, "/fx", "@expose k.amount\n@expose level = k.amount");
+        let e = expand(&c, &types, &p("/fx/k")).unwrap();
+        assert_eq!(text(&e.content, "/fx"), "@expose amount = k.value\n@expose level = k.value");
     }
 
     #[test]

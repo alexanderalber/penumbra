@@ -44,8 +44,8 @@ pub fn rename(net: &Network, types: &NodeTypes, path: &NodePath, name: &Name) ->
         let declares = types.desc(&node.kind).is_some_and(crate::declared::declares);
         let params = Name::new(PARAMS)?;
         if let Some(text) = node.params.get(&params).and_then(Value::as_str).filter(|_| declares) {
-            let fixed = rewrite_expose(text, |target| fix_target(&owner, &owner_now, target, &moved));
-            if fixed != text {
+            let moved = |p: &ParamPath| ParamPath::new(moved(p.node())?, p.param().clone()).ok();
+            if let Some(fixed) = move_exposed(&owner, &owner_now, text, moved) {
                 ops.push(Op::Set {
                     param: ParamPath::new(owner_now.clone(), params)?,
                     value: Value::Text(fixed),
@@ -83,21 +83,33 @@ fn fix_ref(
     Some(if text.trim().starts_with('/') { target_now.to_string() } else { level_now.write_ref(&target_now) })
 }
 
+/// The [`PARAMS`] text of the component `comp` (now at `comp_now`) with the target of each
+/// `@expose` line that names a param `moved` maps to another place rewritten; `None` when none
+/// changes. Each line keeps the name it gives the component's param.
+pub fn move_exposed(
+    comp: &NodePath,
+    comp_now: &NodePath,
+    text: &str,
+    moved: impl Fn(&ParamPath) -> Option<ParamPath>,
+) -> Option<String> {
+    let fixed = rewrite_expose(text, |target| fix_target(comp, comp_now, target, &moved));
+    (fixed != text).then_some(fixed)
+}
+
 /// The target `inner/node.param` of an expose line of the component `comp` (now at `comp_now`)
 /// rewritten for the rename, or `None` when it does not change.
 fn fix_target(
     comp: &NodePath,
     comp_now: &NodePath,
     target: &str,
-    moved: &impl Fn(&NodePath) -> Option<NodePath>,
+    moved: &impl Fn(&ParamPath) -> Option<ParamPath>,
 ) -> Option<String> {
     if target.starts_with('/') || target.split('/').any(|n| n == ".." || n == ".") {
         return None;
     }
     let joined = if comp.is_root() { format!("/{target}") } else { format!("{comp}/{target}") };
-    let param = ParamPath::parse(&joined).ok()?;
-    let node_now = moved(param.node())?;
-    let inside = node_now.names().strip_prefix(comp_now.names())?;
+    let param = moved(&ParamPath::parse(&joined).ok()?)?;
+    let inside = param.node().names().strip_prefix(comp_now.names())?;
     let names: Vec<&str> = inside.iter().map(Name::as_str).collect();
     let fixed = format!("{}.{}", names.join("/"), param.param());
     (fixed != target).then_some(fixed)
@@ -129,7 +141,13 @@ fn rewrite_expose(text: &str, fix: impl Fn(&str) -> Option<String>) -> String {
             let from = start + (part.len() - part.trim_start().len());
             let to = from + target.len();
             match fix(target) {
-                Some(new) => {
+                Some(mut new) => {
+                    // A line without a name takes the param's: written out once the param is
+                    // called something else.
+                    let param = |t: &str| t.rsplit('.').next().unwrap_or_default().to_string();
+                    if start == begin && param(&new) != param(target) {
+                        new = format!("{} = {new}", param(target));
+                    }
                     format!("{}{new}{}", line.get(..from).unwrap_or(""), line.get(to..).unwrap_or(""))
                 }
                 None => line.to_string(),
