@@ -2,7 +2,7 @@
 //! first question (a menu, `ndi.sources`, a receiver), kept until the process ends, so a menu
 //! opened later lists at once what is there.
 
-use std::sync::{Arc, Mutex, OnceLock};
+use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
 use penumbra_core::lock;
@@ -18,10 +18,17 @@ struct Directory {
     started: Instant,
 }
 
-static DIRECTORY: OnceLock<Result<Arc<Directory>, String>> = OnceLock::new();
+static DIRECTORY: Mutex<Option<Arc<Directory>>> = Mutex::new(None);
 
-fn directory() -> Result<&'static Arc<Directory>, String> {
-    DIRECTORY.get_or_init(start).as_ref().map_err(Clone::clone)
+/// Starts looking unless that has happened; a start that failed is tried again by the next call.
+fn directory() -> Result<Arc<Directory>, String> {
+    let mut directory = lock(&DIRECTORY);
+    if let Some(d) = &*directory {
+        return Ok(d.clone());
+    }
+    let d = start()?;
+    *directory = Some(d.clone());
+    Ok(d)
 }
 
 fn start() -> Result<Arc<Directory>, String> {

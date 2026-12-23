@@ -2145,6 +2145,7 @@ socket.socket(socket.AF_INET, socket.SOCK_DGRAM).sendto(b&quot;x=0.5 y=0.25\n&qu
 </li>
 </ul>
 <p>The picture stays live while the show is paused, like a camera's.</p>
+<p>If NDI refuses the connection, the node shows the error and tries again after a quarter of a second, then with longer pauses of up to 4 seconds.</p>
 <p>The <code>audio</code> output preserves the source's sample rate and channel count (<code>ch1</code>, <code>ch2</code>, and so on). Each update delivers the samples received since the last update, just like <a class="ref" href="#audio.device_in"><code>audio.device_in</code></a>. For example, connect it to <a class="ref" href="#chan.beat_analysis"><code>chan.beat_analysis</code></a> to drive visuals from a DJ's NDI feed. The node only buffers audio while another node reads the output.</p>
 <p><a class="ref" href="#ndi.sources"><code>ndi.sources</code></a> lists the names and addresses of available sources, including penumbra's own.</p>
 <h3 id="ndi-colour">Colour</h3>

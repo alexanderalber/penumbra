@@ -11,7 +11,7 @@ use penumbra_core::lock;
 
 use crate::convert::Picture;
 use crate::directory;
-use crate::ffi::{self, Bandwidth, Capture, ColorFormat, Recv};
+use crate::ffi::{self, Bandwidth, Capture, ColorFormat, Recv, Source};
 
 /// Most seconds of audio kept for the node; older samples are dropped.
 pub const MAX_AUDIO_SECONDS: f64 = 0.5;
@@ -19,6 +19,9 @@ pub const MAX_AUDIO_SECONDS: f64 = 0.5;
 const AUDIO_WAKE: Duration = Duration::from_millis(15);
 /// How often the thread looks for a source not found yet.
 const LOOK_EVERY: Duration = Duration::from_millis(250);
+/// The longest pause before the thread tries again what the runtime refused. The pauses begin at
+/// [`LOOK_EVERY`] and double.
+const MAX_PAUSE: Duration = Duration::from_secs(4);
 
 /// Audio taken from a receiver: one buffer per channel at `rate`.
 #[derive(Clone, Debug, Default, PartialEq)]
@@ -58,6 +61,20 @@ struct Shared {
     wake: Box<dyn Fn() + Send + Sync>,
 }
 
+impl Shared {
+    fn new(wake: impl Fn() + Send + Sync + 'static) -> Self {
+        Self {
+            stop: AtomicBool::new(false),
+            picture: Mutex::new(None),
+            spare: Mutex::new(Vec::new()),
+            audio: Mutex::new(AudioQueue::default()),
+            want_audio: AtomicBool::new(false),
+            status: Mutex::new(Status::default()),
+            wake: Box::new(wake),
+        }
+    }
+}
+
 /// One receiving node's connection. Dropping it ends the thread (within a tenth of a second,
 /// without waiting for it).
 pub struct Receiver {
@@ -74,15 +91,7 @@ impl Receiver {
         wake: impl Fn() + Send + Sync + 'static,
     ) -> Result<Receiver, String> {
         let ndi = ffi::runtime()?;
-        let shared = Arc::new(Shared {
-            stop: AtomicBool::new(false),
-            picture: Mutex::new(None),
-            spare: Mutex::new(Vec::new()),
-            audio: Mutex::new(AudioQueue::default()),
-            want_audio: AtomicBool::new(false),
-            status: Mutex::new(Status::default()),
-            wake: Box::new(wake),
-        });
+        let shared = Arc::new(Shared::new(wake));
         let thread = shared.clone();
         let (wanted, name) = (wanted.trim().to_string(), name.to_string());
         std::thread::Builder::new()
@@ -136,38 +145,49 @@ fn set_status(shared: &Shared, f: impl FnOnce(&mut Status)) {
     f(&mut lock(&shared.status));
 }
 
-fn run(ndi: &'static ffi::Ndi, shared: &Shared, wanted: &str, bandwidth: Bandwidth, name: &str) {
+/// Finds the source and connects to it, for as long as that takes; `None` when told to stop.
+fn connect<R>(
+    shared: &Shared,
+    wanted: &str,
+    find: impl Fn() -> Result<Option<Source>, String>,
+    create: impl Fn(&Source) -> Result<R, String>,
+) -> Option<R> {
     let label = if wanted.is_empty() { "a source".to_string() } else { format!("`{wanted}`") };
-    let source = loop {
-        if shared.stop.load(Ordering::Acquire) {
-            return;
-        }
-        match directory::find(wanted) {
-            Ok(Some(s)) => break s,
+    let mut pause = LOOK_EVERY;
+    while !shared.stop.load(Ordering::Acquire) {
+        let refused = match find() {
+            Ok(Some(source)) => {
+                set_status(shared, |s| {
+                    s.source = Some(source.name.clone());
+                    s.error = None;
+                });
+                match create(&source) {
+                    Ok(r) => return Some(r),
+                    Err(e) => e,
+                }
+            }
             Ok(None) => {
                 let error = (!directory::settling()).then(|| format!("no NDI source {label} on the network"));
                 set_status(shared, |s| s.error = error);
+                std::thread::sleep(LOOK_EVERY);
+                continue;
             }
-            Err(e) => {
-                set_status(shared, |s| s.error = Some(e));
-                (shared.wake)();
-                return;
-            }
+            Err(e) => e,
+        };
+        set_status(shared, |s| s.error = Some(refused));
+        (shared.wake)();
+        let until = Instant::now() + pause;
+        while !shared.stop.load(Ordering::Acquire) && Instant::now() < until {
+            std::thread::sleep(LOOK_EVERY.min(pause));
         }
-        std::thread::sleep(LOOK_EVERY);
-    };
-    set_status(shared, |s| {
-        s.source = Some(source.name.clone());
-        s.error = None;
-    });
-    let recv = match Recv::new(ndi, &source, bandwidth, ColorFormat::Fastest, name) {
-        Ok(r) => r,
-        Err(e) => {
-            set_status(shared, |s| s.error = Some(e));
-            (shared.wake)();
-            return;
-        }
-    };
+        pause = (pause * 2).min(MAX_PAUSE);
+    }
+    None
+}
+
+fn run(ndi: &'static ffi::Ndi, shared: &Shared, wanted: &str, bandwidth: Bandwidth, name: &str) {
+    let create = |source: &Source| Recv::new(ndi, source, bandwidth, ColorFormat::Fastest, name);
+    let Some(recv) = connect(shared, wanted, || directory::find(wanted), create) else { return };
     (shared.wake)();
     let mut last_audio_wake = Instant::now();
     let mut last_check = Instant::now();
@@ -247,5 +267,56 @@ fn run(ndi: &'static ffi::Ndi, shared: &Shared, wanted: &str, bandwidth: Bandwid
             let connected = recv.connected();
             set_status(shared, |s| s.connected = connected);
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::sync::atomic::AtomicU32;
+
+    use super::*;
+
+    #[test]
+    fn a_receiver_the_runtime_refuses_is_tried_again() {
+        let wakes = Arc::new(AtomicU32::new(0));
+        let woken = wakes.clone();
+        let shared = Arc::new(Shared::new(move || {
+            woken.fetch_add(1, Ordering::Relaxed);
+        }));
+        let (thread, calls) = (shared.clone(), Arc::new((AtomicU32::new(0), AtomicU32::new(0))));
+        let seen = calls.clone();
+        // Looking fails once, then creating the receiver does; the third time works.
+        let connecting = std::thread::spawn(move || {
+            let find = || match seen.0.fetch_add(1, Ordering::Relaxed) {
+                0 => Err("cannot look".to_string()),
+                _ => Ok(Some(Source { name: "A (OBS)".into(), url: String::new() })),
+            };
+            let create = |_: &Source| match seen.1.fetch_add(1, Ordering::Relaxed) {
+                0 => {
+                    assert_eq!(lock(&thread.status).error, None);
+                    Err("cannot connect".to_string())
+                }
+                _ => Ok(()),
+            };
+            connect(&thread, "", find, create)
+        });
+        let start = Instant::now();
+        while !connecting.is_finished() && start.elapsed() < Duration::from_secs(10) {
+            std::thread::sleep(Duration::from_millis(5));
+        }
+        assert!(connecting.is_finished(), "still connecting");
+        assert_eq!(connecting.join().unwrap(), Some(()));
+        assert_eq!((calls.0.load(Ordering::Relaxed), calls.1.load(Ordering::Relaxed)), (3, 2));
+        assert_eq!(wakes.load(Ordering::Relaxed), 2, "the node shows each refusal");
+        let st = lock(&shared.status).clone();
+        assert_eq!((st.source.as_deref(), st.error), (Some("A (OBS)"), None));
+    }
+
+    #[test]
+    fn a_receiver_dropped_while_it_waits_ends() {
+        let shared = Shared::new(|| ());
+        shared.stop.store(true, Ordering::Release);
+        let got = connect(&shared, "", || Err("no".into()), |_| Ok(()));
+        assert_eq!(got, None);
     }
 }
