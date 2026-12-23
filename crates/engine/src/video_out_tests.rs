@@ -43,10 +43,11 @@ fn commands_start_and_stop_a_recording() {
     );
     let file = std::path::PathBuf::from(s["file"].as_str().unwrap());
     let d = penumbra_video::open(&file, &penumbra_video::Limits::default()).unwrap();
-    // Frames the show skipped make the frame before last longer; a reader counts by time.
+    // Frames the show skipped make the frame before last longer. The length tells, not the count:
+    // a file whose frames all last two of the show's reads as one of half the rate.
     let frames =
         s["frames"].as_u64().unwrap() + s["skipped"].as_u64().unwrap() + s["dropped"].as_u64().unwrap();
-    assert_eq!(d.info().frames as u64, frames, "{s}");
+    assert!((d.info().duration() * 60.0 - frames as f64).abs() < 0.1, "{:?} {s}", d.info());
     // Start and stop are edits of `record`, one undo step each.
     let info = f.call("node.info", json!({"path": "/rec"}));
     assert_eq!(info["params"][0], json!({"name": "record", "value": false}), "{info}");
@@ -76,7 +77,8 @@ fn commands_start_and_stop_a_recording() {
     let s = f.engine.record().all()[0].1.clone();
     assert!(s.done && s.error.is_none() && s.frames > 0, "{s:?}");
     let d = penumbra_video::open(std::path::Path::new(&s.file), &penumbra_video::Limits::default()).unwrap();
-    assert_eq!(d.info().frames as u64, s.frames + s.skipped + s.dropped, "{s:?}");
+    let frames = s.frames + s.skipped + s.dropped;
+    assert!((d.info().duration() * 60.0 - frames as f64).abs() < 0.1, "{:?} {s:?}", d.info());
 }
 
 #[test]
