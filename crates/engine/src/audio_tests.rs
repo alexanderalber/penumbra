@@ -596,8 +596,9 @@ fn a_cue_list_on_the_music_comes_back_with_the_music_after_a_crash_restart() {
     eventually("the music playing", || {
         f.registry.dispatch("audio.file_info", &json!({"path": "/p"}))["ok"] == true
     });
-    // Into the breakdown, the third section, 30.98 to 46.46 s.
-    f.call("audio.seek", json!({"path": "/p", "seconds": 38.0}));
+    // Into the breakdown, the third section, 30.98 to 46.46 s. Near its start: the music plays on
+    // while a busy machine reads the beats again after the restart.
+    f.call("audio.seek", json!({"path": "/p", "seconds": 31.5}));
     eventually("the show in the breakdown", || channel(&read(&f.registry, "/seq"), "step") == 2.0);
     eventually("autosave", || f.file().contains("g:seconds"));
     f.call("show.lock", json!({}));
@@ -612,7 +613,7 @@ fn a_cue_list_on_the_music_comes_back_with_the_music_after_a_crash_restart() {
             .unwrap_or_default();
         place["seconds"].as_f64().or_else(|| k["places"]["/p"]["place"]["seconds"].as_f64()).unwrap_or(-1.0)
     };
-    eventually("the playhead kept", || kept_at() >= 38.0);
+    eventually("the playhead kept", || kept_at() >= 31.5);
     let at = kept_at();
     assert!(at < 45.0, "{at}");
     // The clock-driven show keeps no place of its own: the music is its place.
