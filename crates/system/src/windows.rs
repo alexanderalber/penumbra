@@ -363,6 +363,16 @@ pub fn raise_thread_priority() -> bool {
     unsafe { SetThreadPriority(GetCurrentThread(), THREAD_PRIORITY_HIGHEST) != 0 }
 }
 
+/// Raises the calling thread to `THREAD_PRIORITY_ABOVE_NORMAL`; false when Windows refuses.
+pub fn favor_thread() -> bool {
+    use windows_sys::Win32::System::Threading::{
+        GetCurrentThread, SetThreadPriority, THREAD_PRIORITY_ABOVE_NORMAL,
+    };
+
+    // SAFETY: as in `raise_thread_priority`: a pseudo handle for the calling thread, only read.
+    unsafe { SetThreadPriority(GetCurrentThread(), THREAD_PRIORITY_ABOVE_NORMAL) != 0 }
+}
+
 /// Lowers the calling thread to `THREAD_PRIORITY_LOWEST`; false when Windows refuses.
 pub fn lower_thread_priority() -> bool {
     use windows_sys::Win32::System::Threading::{

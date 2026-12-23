@@ -69,6 +69,22 @@ pub fn raise_thread_priority() -> bool {
     }
 }
 
+/// Raises the calling thread's scheduling priority one step above the normal threads' (Windows:
+/// `THREAD_PRIORITY_ABOVE_NORMAL`), for a thread that computes for part of every frame and has a
+/// deadline in it: it goes before other programs' work on a busy machine, and threads that only
+/// have to wake on time ([`raise_thread_priority`]) still go before it. Returns whether it
+/// worked; false on other systems.
+pub fn favor_thread() -> bool {
+    #[cfg(windows)]
+    {
+        crate::windows::favor_thread()
+    }
+    #[cfg(not(windows))]
+    {
+        false
+    }
+}
+
 /// Lowers the calling thread's scheduling priority below the normal threads' (Windows:
 /// `THREAD_PRIORITY_LOWEST`; macOS: utility QoS), for long background work that must not take
 /// time from sound, pictures or input while every core is busy. Returns whether it worked;
@@ -281,6 +297,12 @@ mod tests {
         })
         .join()
         .unwrap();
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn a_thread_can_be_favoured() {
+        std::thread::spawn(|| assert!(super::favor_thread())).join().unwrap();
     }
 
     #[cfg(windows)]
