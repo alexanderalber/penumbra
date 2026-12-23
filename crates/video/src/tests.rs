@@ -427,6 +427,60 @@ fn player_reports_open_errors() {
     }
 }
 
+/// A player of the ramp whose thread `fails` cannot open it.
+fn player_with_one_thread(fails: usize) -> Player {
+    let opener = move |i: usize| {
+        if i == fails {
+            return Err("no decoder left".to_string());
+        }
+        // The one that fails does so first.
+        std::thread::sleep(Duration::from_millis(100));
+        open(&ramp(), &Limits::default())
+    };
+    Player::start(&ramp(), None, std::sync::Arc::new(opener), |_, work| {
+        std::thread::spawn(work);
+        Ok(())
+    })
+    .unwrap()
+}
+
+#[test]
+fn a_thread_that_cannot_open_the_clip_leaves_it_to_the_other() {
+    for fails in [0, 1] {
+        // On through a loop point, then paused somewhere else, back and forth.
+        let mut p = player_with_one_thread(fails);
+        for (t, frame) in [(0.0, 0), (0.05, 1), (0.95, 28), (1.0, 0), (1.5, 15), (0.5, 15), (1.9, 27)] {
+            let Shown::New(f) = wait_for(&mut p, t + 0.01, true) else { panic!("{fails}: no frame at {t}") };
+            assert_eq!(ramp_index(&f), frame, "{fails}: at {t}");
+        }
+        let mut p = player_with_one_thread(fails);
+        for (t, frame) in [(0.5, 15), (0.2, 6), (0.9, 27), (0.1, 3)] {
+            let Shown::New(f) = scrub_to(&mut p, t + 0.01, false) else { panic!("{fails}: no frame at {t}") };
+            assert_eq!(ramp_index(&f), frame, "{fails}: scrubbed to {t}");
+        }
+    }
+}
+
+#[test]
+fn a_player_that_does_not_start_leaves_no_thread() {
+    let (ended_tx, ended) = std::sync::mpsc::channel();
+    let started = Player::start(&ramp(), None, std::sync::Arc::new(|_| open(&ramp(), &Limits::default())), {
+        move |i, work| {
+            if i == 1 {
+                return Err(std::io::Error::other("no threads left"));
+            }
+            let ended = ended_tx.clone();
+            std::thread::spawn(move || {
+                work();
+                ended.send(()).ok();
+            });
+            Ok(())
+        }
+    });
+    assert!(started.is_err_and(|e| e.contains("no threads left")));
+    ended.recv_timeout(Duration::from_secs(10)).expect("the first thread waits for ever");
+}
+
 /// Decode speed of a file named by `PENUMBRA_BENCH_FILE` (manual: `cargo test -p
 /// penumbra-video bench -- --ignored --nocapture`).
 #[test]
