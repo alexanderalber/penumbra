@@ -6,11 +6,16 @@
 // @param pace float = 1 0..4 -- how fast they wander
 // @param glow float = 0.5 0..1 -- brightness of the halo around each core
 // @param look palette = neon -- the spots' colours, one each; empty: white
+
+// The angle a motion of `speed` radians per second has turned by, exact in a show of days too.
+fn turned(speed: f32) -> f32 {
+    return 6.2831853 * pn_cycle(params.pace * speed / 6.2831853);
+}
+
 @fragment
 fn main(v: PnVertex) -> @location(0) vec4f {
     let aspect = pn.resolution.x / pn.resolution.y;
     let p = v.uv * vec2f(aspect, 1.0);
-    let t = pn_time.seconds * params.pace;
 
     // A dark blue-violet ground, a little lighter in the middle.
     let edge = length(v.uv - vec2f(0.5)) * 1.4;
@@ -19,8 +24,8 @@ fn main(v: PnVertex) -> @location(0) vec4f {
     for (var i = 0; i < params.count; i++) {
         let f = f32(i);
         let centre = vec2f(
-            aspect * (0.5 + 0.4 * sin(t * (0.31 + 0.07 * f) + f * 2.1)),
-            0.5 + 0.38 * sin(t * (0.43 + 0.05 * f) + f * 1.3),
+            aspect * (0.5 + 0.4 * sin(turned(0.31 + 0.07 * f) + f * 2.1)),
+            0.5 + 0.38 * sin(turned(0.43 + 0.05 * f) + f * 1.3),
         );
         var hue = vec3f(1.0);
         if params.look.count > 0 {
