@@ -124,6 +124,10 @@ image sizes, timeouts.
 target, the layer check and the third-party notices. Hosted CI builds, lints and tests every pull request
 on Windows, Linux and macOS.
 
+A test that fails now and then: `cargo xtask stress CRATE TEST [RUNS]` runs five copies of it at
+once on two cores, for about a minute or `RUNS` times. The output of every failed run stays in
+`target/stress/`. `TEST` may leave out the modules in front.
+
 ## Threads, in one place
 
 | Thread | Crate | Does |

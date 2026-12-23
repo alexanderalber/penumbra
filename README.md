@@ -317,6 +317,7 @@ as long, delaying the first frame of a new node by seconds.
 |---|---|
 | `cargo xtask ci` | Run before each commit. Checks formatting, runs Clippy and tests, runs Clippy for Linux and checks dependency rules and third-party notices. |
 | `cargo xtask slow` | Run before a release. The `chan.beat_grid` tests that run the neural network and the long liquid simulations on a software GPU take several minutes. |
+| `cargo xtask stress engine TEST` | Run one test many times on two busy cores to find out whether it fails now and then. Takes about a minute, or add a number of runs. |
 | `cargo xtask docs` | Regenerate the reference from the node and command definitions. |
 | `cargo xtask bless` | Update the reference images after an intentional change to rendering. |
 | `cargo xtask dist` | Build the release zip. |
