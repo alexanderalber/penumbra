@@ -444,6 +444,9 @@ impl Outputs {
         }
         for w in &self.windows {
             w.set_nodes(wanted.get(&w.display).cloned().unwrap_or_default());
+            if let Some(hz) = infos.iter().find(|d| d.id == w.display).and_then(|d| d.refresh_hz) {
+                w.set_refresh(hz);
+            }
         }
         self.keep_places(&desks, &rects, now);
         let outputs: BTreeMap<String, Option<Instant>> = wanted
