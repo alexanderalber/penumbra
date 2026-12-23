@@ -15,6 +15,7 @@ pub mod command;
 pub mod commands;
 pub mod components;
 pub mod control;
+pub mod copying;
 pub mod crash;
 pub mod dmx;
 pub mod engine;

@@ -23,11 +23,12 @@ use std::sync::Arc;
 
 use penumbra_core::Error;
 use penumbra_graph::NodeTypes;
-use penumbra_project::{Content, FILE_NAME, Session, TEMP_NAME};
+use penumbra_project::{BACKUP_NAME, Content, FILE_NAME, Session, TEMP_NAME};
 use serde::Deserialize;
 use serde_json::{Value as Json, json};
 
 use crate::command::{CommandError, FnCommand, Registry, args};
+use crate::copying::{Copying, refuse_occupied};
 use crate::engine::{Engine, NOT_SAVED, Unsaved};
 
 /// How many recent projects are kept.
@@ -170,34 +171,15 @@ fn example_copy(source: &Path, name: &str, copies: &Path) -> Result<PathBuf, Err
 pub fn copy_example(source: &Path, name: &str, copies: &Path) -> Result<PathBuf, Error> {
     let to = example_copy(source, name, copies)?;
     clear_dir(&to)?;
-    copy_tree(&source.join(name), &to, &[])?;
+    let mut copy = Copying::new(&to);
+    copy.begin()?;
+    copy.tree(&source.join(name), Path::new(""), &[])?;
     Ok(to)
 }
 
-/// Copies the files and directories below `from` into `to`, except the entries of `from`
-/// itself named in `skip`; links are skipped.
-fn copy_tree(from: &Path, to: &Path, skip: &[&str]) -> Result<(), Error> {
-    let fail = |p: &Path, e: std::io::Error| Error::new(format!("{}: {e}", p.display()));
-    std::fs::create_dir_all(to).map_err(|e| fail(to, e))?;
-    for entry in std::fs::read_dir(from).map_err(|e| fail(from, e))? {
-        let entry = entry.map_err(|e| fail(from, e))?;
-        if entry.file_name().to_str().is_some_and(|n| skip.contains(&n)) {
-            continue;
-        }
-        let path = entry.path();
-        let kind = entry.file_type().map_err(|e| fail(&path, e))?;
-        let target = to.join(entry.file_name());
-        if kind.is_dir() {
-            copy_tree(&path, &target, &[])?;
-        } else if kind.is_file() {
-            std::fs::copy(&path, &target).map_err(|e| fail(&path, e))?;
-        }
-    }
-    Ok(())
-}
-
 /// Deletes everything inside `dir` (missing is fine). The directory itself stays, since a
-/// file watcher may still hold it open.
+/// file watcher may still hold it open. Only for the demo and the examples' copies in
+/// [`data_dir`]: a folder the user picked may hold anything ([`crate::copying`]).
 fn clear_dir(dir: &Path) -> Result<(), Error> {
     let fail = |p: &Path, e: std::io::Error| Error::new(format!("cannot delete {}: {e}", p.display()));
     let entries = match std::fs::read_dir(dir) {
@@ -441,6 +423,24 @@ pub fn open_example(engine: &Arc<Engine>, name: &str, unsaved: Unsaved) -> Resul
     open_fresh(engine, &dir, unsaved, |_| copy_example(&source, name, &copies).map(|_| Content::default()))
 }
 
+/// Whether a copy of the project in `current` may go to `target`.
+fn check_target(target: &Path, current: &Path) -> Result<(), Error> {
+    if target.is_file() {
+        return Err(Error::new(format!("{} is a file, not a folder", target.display())));
+    }
+    if starts_fresh(target) {
+        return Err(Error::new(format!(
+            "{} belongs to the demo and the examples, which are made afresh on every open; pick another folder",
+            target.display()
+        )));
+    }
+    refuse_occupied(target)?;
+    if within(target, current) {
+        return Err(Error::new("the copy cannot go inside the project itself"));
+    }
+    Ok(())
+}
+
 /// Writes the open project into `dir` (new, or an empty folder) and switches to the copy, a
 /// project like any other. Everything in the project folder goes along (shaders, scripts,
 /// media, the layout) except the state folder, of which only the latest snapshot is taken, so
@@ -450,48 +450,57 @@ pub fn save_copy(engine: &Arc<Engine>, dir: &Path) -> Result<Opened, Error> {
     let target = absolute(dir);
     let project = engine.session();
     let current = absolute(project.dir());
-    if target.is_file() {
-        return Err(Error::new(format!("{} is a file, not a folder", target.display())));
-    }
-    let occupied = std::fs::read_dir(&target).map(|mut d| d.next().is_some()).unwrap_or(false);
-    if occupied {
-        return Err(Error::new(format!("{} is not empty; pick a new or empty folder", target.display())));
-    }
-    if within(&target, &current) {
-        return Err(Error::new("the copy cannot go inside the project itself"));
-    }
+    check_target(&target, &current)?;
     let shown = target.display().to_string();
     let types = engine.types().clone();
     let old = project.clone();
     engine.replace_project(&old, true, Unsaved::Discard, move || {
         // The old project is closed by now: its state is on disk, and its changes are unless
         // they could not be written.
-        copy_project(&project, &current, &target).inspect_err(|_| {
-            // Half a copy looks like a project, and it takes up room; the folder was empty.
-            if let Err(e) = clear_dir(&target) {
-                log::warn!("the unfinished copy stays: {e}");
-            }
-        })?;
+        let mut copy = Copying::new(&target);
+        if let Err(e) = copy_project(&project, &current, &mut copy) {
+            // It takes up room.
+            return Err(match copy.undo() {
+                Ok(()) => e,
+                Err(left) => Error::new(format!("{e}; of the unfinished copy, this stays: {left}")),
+            });
+        }
         Ok(Arc::new(Session::open(&target, types, &Content::default())?))
     })?;
     log::info!("project (copy): {shown}");
     Ok(Opened { dir: shown, switched: true })
 }
 
-/// Copies the closed `project` in `current` to `target`, for [`save_copy`].
-fn copy_project(project: &Session, current: &Path, target: &Path) -> Result<(), Error> {
-    copy_tree(current, target, &[crate::state::DIR, TEMP_NAME])?;
-    if project.has_changes() {
-        project.write_copy(target)?;
+/// Copies the closed `project` in `current`, for [`save_copy`].
+fn copy_project(project: &Session, current: &Path, copy: &mut Copying) -> Result<(), Error> {
+    copy.begin()?;
+    // The document, when the file does not hold all of it.
+    let changes = if project.has_changes() { Some(project.copy_text()?) } else { None };
+    let file = current.join(FILE_NAME);
+    let there = std::fs::symlink_metadata(&file).is_ok_and(|m| m.is_file());
+    let backup = there && changes.as_ref().is_some_and(|c| c.keep_file);
+    let mut skip = vec![crate::state::DIR, TEMP_NAME, FILE_NAME];
+    if backup {
+        skip.push(BACKUP_NAME);
     }
+    copy.tree(current, Path::new(""), &skip)?;
+    let state = Path::new(crate::state::DIR);
     let latest = crate::state::dir_of(current).join(crate::state::LATEST);
     if latest.is_file() {
-        let to = crate::state::dir_of(target);
-        std::fs::create_dir_all(&to).map_err(|e| Error::new(format!("{}: {e}", to.display())))?;
-        std::fs::copy(&latest, to.join(crate::state::LATEST))
-            .map_err(|e| Error::new(format!("{}: {e}", latest.display())))?;
+        copy.dir(state)?;
+        copy.file(&latest, &state.join(crate::state::LATEST))?;
     }
-    Ok(())
+    // Last: a copy that is not whole does not look like a project.
+    match changes {
+        Some(changes) => {
+            if backup {
+                copy.file(&file, Path::new(BACKUP_NAME))?;
+            }
+            copy.text(Path::new(FILE_NAME), &changes.text)
+        }
+        None if there => copy.file(&file, Path::new(FILE_NAME)),
+        None => Ok(()),
+    }
 }
 
 #[derive(Deserialize)]
@@ -690,6 +699,17 @@ mod tests {
         remember(&file, &p).unwrap();
         std::fs::remove_file(p.join(FILE_NAME)).unwrap();
         assert_eq!(read_last(&file), None);
+    }
+
+    /// Such a copy would be emptied when the demo or an example opens next.
+    #[test]
+    fn no_copy_goes_where_the_demo_and_the_examples_are_made_afresh() {
+        let current = temp("current");
+        let free = current.with_file_name("penumbra-projects-free");
+        check_target(&free, &current).unwrap();
+        for lost in [demo_dir().unwrap(), examples_copy_dir().unwrap().join("x")] {
+            assert!(check_target(&lost, &current).unwrap_err().0.contains("made afresh"));
+        }
     }
 
     #[test]

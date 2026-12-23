@@ -418,6 +418,14 @@ fn write_atomic(path: &Path, text: &str) -> Result<(), Error> {
     std::fs::rename(&tmp, path).map_err(fail)
 }
 
+/// What [`Session::copy_text`] says to write.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct CopyText {
+    pub text: String,
+    /// The present file holds what the document does not: the copy keeps it as [`BACKUP_NAME`].
+    pub keep_file: bool,
+}
+
 impl Session {
     /// Opens the project in `dir`, creating the directory and, if there is no project file yet,
     /// writing `template` as its content. A project file that cannot be read or does not load
@@ -830,26 +838,18 @@ impl Session {
             || !Network::same(&self.doc.snapshot(), &state.written)
     }
 
-    /// Writes the document as the project file of `dir`, a fresh copy of this project's folder
-    /// ("save copy as" when the project itself cannot be written). A copied file that holds
-    /// what the document does not is kept there as [`BACKUP_NAME`].
-    pub fn write_copy(&self, dir: &Path) -> Result<(), Error> {
+    /// The project file for a copy of this project's folder ("save copy as"), with the changes the
+    /// project itself cannot write.
+    pub fn copy_text(&self) -> Result<CopyText, Error> {
         let content = Content::from_network(&self.doc.snapshot())?;
         let text = print(&content, self.doc.types())?;
         check_size(&text, MAX_FILE_BYTES)?;
-        let to = dir.join(FILE_NAME);
-        let keep = {
-            let state = lock(&self.state);
-            state.backup_due()
-                || state.waiting.is_some()
-                || state.file_error.is_some()
-                || state.read_error.is_some()
-        };
-        if keep && to.is_file() {
-            std::fs::rename(&to, dir.join(BACKUP_NAME))
-                .map_err(|e| Error::new(format!("cannot rename {}: {e}", to.display())))?;
-        }
-        write_atomic(&to, &text)
+        let state = lock(&self.state);
+        let keep_file = state.backup_due()
+            || state.waiting.is_some()
+            || state.file_error.is_some()
+            || state.read_error.is_some();
+        Ok(CopyText { text, keep_file })
     }
 
     /// The document differs from the file, or the file must be written again for its old kind
@@ -1324,18 +1324,17 @@ mod tests {
     }
 
     #[test]
-    fn a_copy_gets_the_changes_and_keeps_a_file_that_did_not_merge() {
-        let (dir, to) = (ScratchDir::unborn("test-copy"), ScratchDir::new("test-copy-to").unwrap());
+    fn the_text_for_a_copy_has_the_changes_and_says_when_the_file_did_not_merge() {
+        let dir = ScratchDir::unborn("test-copy");
         let s = open(&dir);
         let t0 = Instant::now();
         s.edit(Actor::User, &[set(2.0)], None, "", t0).unwrap();
+        assert!(!s.copy_text().unwrap().keep_file);
         std::fs::write(s.file(), "broken").unwrap();
         s.poll(t0 + 5 * S);
         assert!(s.has_changes());
-        std::fs::copy(s.file(), to.path().join(FILE_NAME)).unwrap();
-        s.write_copy(to.path()).unwrap();
-        assert_eq!(value(&open(&to)), Some(Value::Float(2.0)));
-        assert_eq!(std::fs::read_to_string(to.path().join(BACKUP_NAME)).unwrap(), "broken");
+        let copy = s.copy_text().unwrap();
+        assert!(copy.text.contains("2.0") && copy.keep_file, "{copy:?}");
     }
 
     #[test]

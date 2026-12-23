@@ -73,6 +73,49 @@ fn held_up(f: &Fixture, call: impl FnOnce() -> String + Send, meanwhile: impl Fn
 }
 
 #[test]
+fn a_copy_that_fails_deletes_nothing_of_others() {
+    let f = Fixture::new("copy-others");
+    let target = ScratchDir::new("copy-others-to").unwrap();
+    std::fs::write(f.engine.session().dir().join("look.wgsl"), "// a shader").unwrap();
+    // Files arrive in the empty folder while the project closes; one is in the way of the copy.
+    let e = held_up(
+        &f,
+        || f.fail("project.save_as", json!({"dir": target.path()})),
+        || {
+            std::fs::create_dir_all(target.join("look.wgsl")).unwrap();
+            std::fs::write(target.join("look.wgsl/photo.jpg"), "mine").unwrap();
+            std::fs::write(target.join("diary.txt"), "mine").unwrap();
+        },
+    );
+    assert!(e.contains("not empty"), "{e}");
+    for file in ["look.wgsl/photo.jpg", "diary.txt"] {
+        assert_eq!(std::fs::read_to_string(target.join(file)).unwrap(), "mine", "{file}");
+    }
+    assert_eq!(std::fs::read_dir(target.path()).unwrap().count(), 2, "and nothing was added");
+    f.call("node.create", json!({"path": "/goes_on", "kind": "chan.constant"}));
+}
+
+/// Windows refuses to read a file another program holds for itself: the copy fails halfway.
+#[cfg(windows)]
+#[test]
+fn a_copy_that_fails_halfway_goes_again() {
+    use std::os::windows::fs::OpenOptionsExt;
+    let f = Fixture::new("copy-half");
+    let root = ScratchDir::new("copy-half-to").unwrap();
+    let dir = f.engine.session().dir().to_path_buf();
+    std::fs::create_dir(dir.join("media")).unwrap();
+    std::fs::write(dir.join("a.wgsl"), "// a shader").unwrap();
+    std::fs::write(dir.join("media/held.mp4"), "film").unwrap();
+    let held = std::fs::OpenOptions::new().read(true).share_mode(0).open(dir.join("media/held.mp4")).unwrap();
+    let e = f.fail("project.save_as", json!({"dir": root.join("new")}));
+    assert!(e.contains("held.mp4") && !e.contains("stays"), "{e}");
+    assert!(!root.join("new").exists());
+    drop(held);
+    f.call("project.save_as", json!({"dir": root.join("new")}));
+    assert_eq!(std::fs::read_to_string(root.join("new/media/held.mp4")).unwrap(), "film");
+}
+
+#[test]
 fn only_the_project_the_caller_means_closes_without_its_changes() {
     let f = Fixture::new("switch-mixed");
     let (b, target) = (ScratchDir::unborn("switch-mixed-b"), ScratchDir::unborn("switch-mixed-to"));
