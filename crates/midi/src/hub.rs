@@ -16,8 +16,8 @@
 //!   addresses busy when learn was armed passed over, as for OSC.
 //! - **Hostile input:** a device is trusted no more than the network: the reader checks every
 //!   byte, and each device may send at most [`MAX_RATE`] messages a second; more are dropped
-//!   and counted, except the few that end something: start, stop, continue, song position and
-//!   the release of a note that is held.
+//!   and counted. The release of a note that is held is taken in all the same. Start, stop,
+//!   continue and song position still move the clock, but show up nowhere else.
 //! - **Out:** [`Hub::send`] queues bytes for an output (at most [`MAX_QUEUED`]); the thread
 //!   sends them, with no lock held while the driver has them. An output is opened while a want
 //!   names it. One that fails to send is closed and opened again by the next poll, with a new
@@ -568,16 +568,26 @@ fn input_of(inner: &Inner, name: &str) -> Arc<Input> {
     input
 }
 
-/// Whether a message over [`MAX_RATE`] is taken in all the same: lost, it would leave the clock
-/// playing or a note held for good. Bounded, since a release counts only for a note that is held
-/// and presses over the rate are dropped.
-fn ends_something(e: &Event, store: &Store) -> bool {
+/// What happens to a message over [`MAX_RATE`].
+enum Over {
+    Drop,
+    /// Lost, it would leave a note held for good. Bounded, since it counts only for a note that is
+    /// held and presses over the rate are dropped.
+    Take,
+    /// Lost, it would leave the clock playing or in the wrong place. Nothing bounds how many come,
+    /// so the clock is all they reach.
+    ClockOnly,
+}
+
+fn over_the_rate(e: &Event, store: &Store) -> Over {
     match *e {
-        Event::Start | Event::Continue | Event::Stop | Event::SongPosition(_) => true,
-        Event::NoteOff { channel, note } => {
-            store.get(&Control::Note { channel, note }).is_some_and(|held| held.value > 0.0)
+        Event::Start | Event::Continue | Event::Stop | Event::SongPosition(_) => Over::ClockOnly,
+        Event::NoteOff { channel, note }
+            if store.get(&Control::Note { channel, note }).is_some_and(|held| held.value > 0.0) =>
+        {
+            Over::Take
         }
-        _ => false,
+        _ => Over::Drop,
     }
 }
 
@@ -589,6 +599,7 @@ fn take(inner: &Inner, input: &Input, stamp: u64, bytes: &[u8]) {
     let mut events = Vec::new();
     let mut learn: Vec<Message> = Vec::new();
     let busy;
+    let mut clock_moved = false;
     {
         let mut st = lock(&input.state);
         if learning && st.busy.0 != generation {
@@ -612,12 +623,22 @@ fn take(inner: &Inner, input: &Input, stamp: u64, bytes: &[u8]) {
         let mut room = MAX_RATE.saturating_sub(st.window.1);
         st.status.skipped = st.reader.skipped;
         events.retain(|e| {
+            let mut keep = true;
             if room > 0 {
                 room -= 1;
                 st.window.1 += 1;
-            } else if !ends_something(e, &st.store) {
-                st.status.dropped += 1;
-                return false;
+            } else {
+                match over_the_rate(e, &st.store) {
+                    Over::Drop => {
+                        st.status.dropped += 1;
+                        return false;
+                    }
+                    Over::Take => {}
+                    Over::ClockOnly => {
+                        keep = false;
+                        clock_moved = true;
+                    }
+                }
             }
             st.status.messages += 1;
             match *e {
@@ -643,11 +664,14 @@ fn take(inner: &Inner, input: &Input, stamp: u64, bytes: &[u8]) {
                     }
                 }
             }
-            true
+            keep
         });
         busy = st.busy.clone();
     }
     if events.is_empty() {
+        if clock_moved {
+            wake(inner);
+        }
         return;
     }
     {
@@ -1235,5 +1259,31 @@ mod tests {
         send_all(&hub, &mut open, &[[0xB0, 7, 1]]);
         open_outputs(&hub.inner, &mut open, &wanted, connect);
         assert_eq!(lock(&got).len(), 2);
+    }
+
+    #[test]
+    fn transport_over_the_rate_only_moves_the_clock() {
+        let hub = Hub::new(OscHub::new());
+        let mut bytes: Vec<u8> = (0..MAX_RATE).flat_map(|i| [0xB0, 1, (i % 128) as u8]).collect();
+        hub.inject("Flood", &bytes, None);
+        let woke = Arc::new(AtomicU64::new(0));
+        let w = woke.clone();
+        let _watch = hub.watch(Arc::new(move || {
+            w.fetch_add(1, Ordering::Relaxed);
+        }));
+        // A sender that goes mad with transport messages: every one still counts for the clock.
+        bytes = [0xFA, 0xFC, 0xF2, 16, 0, 0xFB].repeat(10_000);
+        hub.inject("Flood", &bytes, None);
+        let input = hub.inputs("flood").pop().unwrap();
+        assert_eq!(woke.load(Ordering::Relaxed), 1);
+        assert_eq!(input.clock.beats, 95.0 / 24.0, "the last song position counts");
+        let st = hub.status();
+        assert!(
+            st.recent.iter().all(|r| matches!(r.event, Event::Control { .. })),
+            "transport over the rate goes the whole way: {:?}",
+            st.recent.first()
+        );
+        let i = st.inputs.first().unwrap();
+        assert_eq!((i.messages, i.dropped), (MAX_RATE + 40_000, 0));
     }
 }
