@@ -595,14 +595,7 @@ mod tests {
     impl Fixture {
         fn new(name: &str) -> Option<Self> {
             // Geometry is cooked, and cooking it needs a device.
-            let gpu = match penumbra_gpu::Gpu::headless(penumbra_gpu::AdapterChoice::Software) {
-                Ok(gpu) => gpu,
-                Err(e) if cfg!(windows) => panic!("WARP must exist on Windows: {e}"),
-                Err(e) => {
-                    eprintln!("skipping calibration GPU tests: {e}");
-                    return None;
-                }
-            };
+            let gpu = crate::testing::gpu()?;
             let dir = ScratchDir::unborn(&format!("calib-points-{name}"));
             let types = Arc::new(penumbra_ops::builtin_types().unwrap());
             let session = Arc::new(Session::open(dir.path(), types, &Content::default()).unwrap());

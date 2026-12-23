@@ -816,7 +816,7 @@ fn scan_run_from_tex_scan_nodes_with_a_simulated_camera() {
     }
 
     // The node holds the maps: projector size, the weight between 0 and 1.
-    if let Ok(gpu) = penumbra_gpu::Gpu::headless(penumbra_gpu::AdapterChoice::Software) {
+    if let Some(gpu) = crate::testing::gpu() {
         f.engine.attach_gpu(gpu).unwrap();
         let mut shot = serde_json::Value::Null;
         super::eventually("the scan node's weight", || {

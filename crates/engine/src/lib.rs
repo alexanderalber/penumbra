@@ -67,6 +67,8 @@ pub mod video_in;
 pub mod video_out;
 
 #[cfg(test)]
+mod testing;
+#[cfg(test)]
 mod tests;
 
 use std::sync::Arc;

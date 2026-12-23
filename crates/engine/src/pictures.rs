@@ -88,11 +88,7 @@ mod tests {
 
     #[test]
     fn pictures_follow_the_geometry_at_most_every_few_passes() {
-        let gpu = match Gpu::headless(penumbra_gpu::AdapterChoice::Software) {
-            Ok(g) => g,
-            Err(e) if cfg!(windows) => panic!("WARP must exist on Windows: {e}"),
-            Err(_) => return,
-        };
+        let Some(gpu) = crate::testing::gpu() else { return };
         let cube = penumbra_mesh::prim::cuboid([1.0; 3]).unwrap();
         let model = Arc::new(Model::upload(&gpu, cube, "cube").unwrap().0);
         let geo = |at: f64| {
@@ -133,11 +129,7 @@ mod tests {
 
     #[test]
     fn pictures_share_one_set_of_attachments() {
-        let gpu = match Gpu::headless(penumbra_gpu::AdapterChoice::Software) {
-            Ok(g) => g,
-            Err(e) if cfg!(windows) => panic!("WARP must exist on Windows: {e}"),
-            Err(_) => return,
-        };
+        let Some((_turn, gpu)) = crate::testing::own_gpu() else { return };
         let cube = penumbra_mesh::prim::cuboid([1.0; 3]).unwrap();
         let model = Arc::new(Model::upload(&gpu, cube, "cube").unwrap().0);
         let geo = || Data::new(DataKind::Geo, Geo::single(model.clone()));
