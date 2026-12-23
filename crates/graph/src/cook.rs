@@ -23,6 +23,10 @@
 //! the last working frame while the error is shown in the editor. A panicking operator is caught,
 //! reported, and replaced by a fresh one the next time it cooks.
 //!
+//! What a show puts out comes first: [`Cooker::begin`] cooks the outputs alone, the caller hands
+//! them on, and [`Cooker::finish`] cooks what only the editor looks at in the same pass. The
+//! order is that of [`Cooker::cook_showing`], which does both in one call.
+//!
 //! Thumbnails: a thumbnail of a node that cooked for an output this frame costs nothing extra.
 //! Otherwise it is cooked only when dirty, at most once every [`ThumbnailPolicy::min_interval`]
 //! cook passes per node, and only while the frame has time left: until the pass has used
@@ -633,6 +637,34 @@ impl CookReport {
     }
 }
 
+/// What a pass cooks once the outputs are out ([`Cooker::begin`]), in this order.
+#[derive(Clone, Copy, Debug, Default)]
+pub struct Later<'a> {
+    /// Cooked every pass, like outputs, but nothing in the show waits for them (viewers).
+    pub viewers: &'a [NodeId],
+    /// Outputs someone looks at: they count as read, their nodes cook as the viewers do.
+    pub shown: &'a [Port],
+    pub thumbnails: &'a [NodeId],
+}
+
+/// A pass whose outputs are cooked and whose rest is not; [`Cooker::finish`] ends it.
+#[must_use = "the pass ends with Cooker::finish"]
+pub struct Begun<'a> {
+    time: FrameTime,
+    later: Later<'a>,
+    start: Instant,
+    /// How long the outputs took, with what comes before them.
+    took: Duration,
+    report: CookReport,
+}
+
+impl Begun<'_> {
+    /// The number of the pass, as its [`CookReport::pass`] will say.
+    pub fn pass(&self) -> u64 {
+        self.report.pass
+    }
+}
+
 /// What a state snapshot keeps of one node ([`Cooker::kept`], [`Cooker::restore`]).
 #[derive(Clone, Debug)]
 pub enum Kept {
@@ -1114,8 +1146,23 @@ impl Cooker {
         thumbnails: &[NodeId],
         shown: &[Port],
     ) -> CookReport {
+        let begun = self.begin(net, time, outputs, Later { viewers: &[], shown, thumbnails });
+        self.finish(begun)
+    }
+
+    /// The first half of a pass that is a frame: cooks `outputs` and what they depend on, so the
+    /// caller can hand them on before the pass spends time on what `later` names. Between the two
+    /// halves [`Cooker::outputs`] has the outputs' results of this pass. Call
+    /// [`Cooker::finish`] next, before any other pass.
+    pub fn begin<'a>(
+        &mut self,
+        net: &Arc<Network>,
+        time: FrameTime,
+        outputs: &[NodeId],
+        later: Later<'a>,
+    ) -> Begun<'a> {
         self.frame += 1;
-        self.run_pass(net, time, outputs, thumbnails, shown)
+        self.start_pass(net, time, outputs, later)
     }
 
     /// Cooks `outputs` and `shown` on demand between two frames, at the time of the last one:
@@ -1128,17 +1175,17 @@ impl Cooker {
         outputs: &[NodeId],
         shown: &[Port],
     ) -> CookReport {
-        self.run_pass(net, time, outputs, &[], shown)
+        let begun = self.start_pass(net, time, outputs, Later { shown, ..Later::default() });
+        self.finish(begun)
     }
 
-    fn run_pass(
+    fn start_pass<'a>(
         &mut self,
         net: &Arc<Network>,
         time: FrameTime,
         outputs: &[NodeId],
-        thumbnails: &[NodeId],
-        shown: &[Port],
-    ) -> CookReport {
+        later: Later<'a>,
+    ) -> Begun<'a> {
         let start = Instant::now();
         self.pass += 1;
         let mut report = CookReport { pass: self.pass, ..CookReport::default() };
@@ -1151,7 +1198,7 @@ impl Cooker {
         }
         let synced = Instant::now();
         self.set_aside.clear();
-        self.find_reads(outputs, thumbnails, shown);
+        self.find_reads(outputs, &later);
         let found = Instant::now();
         // A component that starts over does so before its nodes cook, so the picture of this
         // pass already starts from the new values.
@@ -1160,7 +1207,23 @@ impl Cooker {
                 self.evaluate(id, time, &mut report);
             }
         }
-        for &id in outputs.iter().chain(shown.iter().map(|p| &p.node)) {
+        for &id in outputs {
+            self.evaluate(id, time, &mut report);
+        }
+        let end = Instant::now();
+        let spent = &mut self.spent;
+        spent.sync += synced - start;
+        spent.reads += found - synced;
+        spent.outputs += end - found;
+        Begun { time, later, start, took: end - start, report }
+    }
+
+    /// The second half of a pass ([`Cooker::begin`]): viewers, nodes that cook in every pass,
+    /// the ends of feedback loops, then thumbnails while the frame has time left.
+    pub fn finish(&mut self, begun: Begun<'_>) -> CookReport {
+        let Begun { time, later, start, took, mut report } = begun;
+        let resumed = Instant::now();
+        for &id in later.viewers.iter().chain(later.shown.iter().map(|p| &p.node)) {
             self.evaluate(id, time, &mut report);
         }
         for id in self.eager.clone() {
@@ -1169,7 +1232,7 @@ impl Cooker {
         self.evaluate_fed_back(time, &mut report);
         let evaluated = Instant::now();
         self.for_thumbnails = true;
-        self.cook_thumbnails(thumbnails, time, start, &mut report);
+        self.cook_thumbnails(later.thumbnails, time, start, &mut report);
         // A picture that cooks only for its thumbnail has loops as well.
         self.evaluate_fed_back(time, &mut report);
         self.for_thumbnails = false;
@@ -1184,12 +1247,10 @@ impl Cooker {
         let end = Instant::now();
         let spent = &mut self.spent;
         spent.passes += 1;
-        spent.sync += synced - start;
-        spent.reads += found - synced;
-        spent.outputs += evaluated - found;
+        spent.outputs += evaluated - resumed;
         spent.thumbnails += thumbs - evaluated;
         spent.trim += end - thumbs;
-        report.elapsed = end - start;
+        report.elapsed = took + (end - resumed);
         report
     }
 
@@ -1788,18 +1849,19 @@ impl Cooker {
     /// Works out which ports this pass reads ([`Cooker::read`]): everything wired into a node
     /// upstream of the roots, plus what is shown. Choosers are not asked (their choice depends
     /// on bound values not cooked yet), so this may count a branch they skip as read.
-    fn find_reads(&mut self, outputs: &[NodeId], thumbnails: &[NodeId], shown: &[Port]) {
+    fn find_reads(&mut self, outputs: &[NodeId], later: &Later<'_>) {
         self.read.clear();
         self.read_all.clear();
         if !self.lazy {
             return;
         }
-        let mut read: BTreeSet<Port> = shown.iter().copied().collect();
+        let mut read: BTreeSet<Port> = later.shown.iter().copied().collect();
         let mut read_all = BTreeSet::new();
+        let shown = later.shown.iter().map(|p| &p.node);
         let mut stack: Vec<NodeId> =
-            outputs.iter().chain(shown.iter().map(|p| &p.node)).chain(&self.eager).copied().collect();
+            outputs.iter().chain(later.viewers).chain(shown).chain(&self.eager).copied().collect();
         if self.thumbs.mode == ThumbnailMode::Always {
-            stack.extend(thumbnails.iter().copied());
+            stack.extend(later.thumbnails.iter().copied());
         }
         let mut seen = BTreeSet::new();
         while let Some(id) = stack.pop() {
@@ -3903,6 +3965,23 @@ mod tests {
             seen.extend(cooked);
         }
         assert_eq!(seen.len(), 4, "every thumbnail got a turn: {seen:?}");
+    }
+
+    #[test]
+    fn the_outputs_are_there_before_viewers_and_thumbnails_cook() {
+        let mut f = sum_network();
+        f.edit(&[create("/look", "test.slowcook"), create("/thumb", "test.slowcook")]);
+        let (sum, look, thumb) = (f.id("/sum"), f.id("/look"), f.id("/thumb"));
+        let later = Later { viewers: &[look], shown: &[], thumbnails: &[thumb] };
+        let begun = f.cooker.begin(&f.net, f.clock.now(), &[sum], later);
+        let pass = begun.pass();
+        assert!(f.cooker.outputs(sum).is_some(), "the output is cooked");
+        assert!(f.cooker.outputs(look).is_none() && f.cooker.outputs(thumb).is_none());
+        let report = f.cooker.finish(begun);
+        assert_eq!(report.pass, pass);
+        assert!(f.cooker.outputs(look).is_some() && f.cooker.outputs(thumb).is_some());
+        assert_eq!(report.cooked.iter().rev().take(2).copied().collect::<Vec<_>>(), [thumb, look]);
+        assert_eq!(report.thumbnails, [thumb]);
     }
 
     #[test]
