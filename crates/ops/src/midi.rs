@@ -164,6 +164,9 @@ struct MidiIn {
     /// The whole beat at the last frame, for `tick`, and the `tick` it gave.
     last_beat: Option<i64>,
     tick: bool,
+    /// The last cook was a read between two frames, which repeats `tick`: the next frame has to
+    /// cook, even when nothing came since, or the tick would stay up.
+    repeated: bool,
     /// The clock's device, `playing` and `clock` at the last cook: a stop or the clocks falling
     /// silent change them without a new message.
     last_clock: Option<(String, bool, bool)>,
@@ -237,6 +240,7 @@ impl Operator for MidiIn {
         if !cx.params_changed()
             && !cx.first_cook()
             && !pulsing
+            && !self.repeated
             && clock.is_none_or(|c| !c.playing)
             && clock_now == self.last_clock
             && self.seen.as_ref() == Some(&seen)
@@ -286,7 +290,8 @@ impl Operator for MidiIn {
             taken.insert(name, maker);
             made.channels.push(Channel { name: n, samples });
         };
-        let mut again = false;
+        self.repeated = cx.frames_since_visit() == Some(0);
+        let mut again = self.repeated;
         for input in &inputs {
             for e in &input.store.entries {
                 let name = e.control.channel();
