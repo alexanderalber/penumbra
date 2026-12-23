@@ -865,7 +865,8 @@ impl PenumbraApp {
         if self.unlock_armed.is_some_and(|t| now.saturating_duration_since(t) > UNLOCK_CONFIRM) {
             self.unlock_armed = None;
         }
-        let any = penumbra_engine::buttons::any_on_show_screen(net, session.types());
+        let any = penumbra_engine::buttons::any_on_show_screen(net, session.types())
+            || !penumbra_engine::buttons::show_recorders(net).is_empty();
         egui::CentralPanel::default().show(ui, |ui| {
             ui.add_space(ui.available_height() * if any { 0.12 } else { 0.25 });
             ui.vertical_centered(|ui| {
@@ -912,6 +913,11 @@ impl PenumbraApp {
                 };
                 egui::ScrollArea::vertical().show(ui, |ui| {
                     crate::show_screen::controls(ui, &input, &mut self.show_press, &mut self.auto, actions);
+                    ui.add_space(24.0);
+                    ui.vertical_centered(|ui| {
+                        let hub = self.engine.record();
+                        crate::show_screen::recorders(ui, net, hub, &mut self.auto, actions);
+                    });
                 });
             }
         });
