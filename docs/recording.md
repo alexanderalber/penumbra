@@ -52,8 +52,12 @@ file. While the binding is active, the button is disabled and the commands retur
 error. Otherwise both the button and the commands edit `record` like any other
 parameter. Undoing a start stops the recording.
 
-Projects always open with `record` off, regardless of the saved value. If recording can't start,
-or has given up, the node displays the reason. Switch `record` off and on to retry.
+Projects always open with `record` off, regardless of the saved value. A bound `record` follows
+its channel from the first frame. If the picture isn't ready yet, the recorder waits for it, and
+after a second the node says so.
+
+If recording can't start, or has given up, the node displays the reason. Switch `record` off and
+on to retry.
 
 **In show mode.** [Show mode](getting-started.md#show-mode) refuses `video_out.start` and
 `video_out.stop`, because both change the project. The show screen also hides the parameter panel
@@ -67,8 +71,9 @@ The button appears on the show screen. The first press starts a new file and the
 finishes it. `penumbra-cli ctl chan.press path=/button1` does the same from outside.
 `video_out.status` still works in show mode and tells you whether the recording runs.
 
-If penumbra restarts while the button is on, the button stays on but the recording may not start
-again. Check `video_out.status`, then turn the button off and on.
+If penumbra restarts while the button is on, the button stays on. The recording goes on in a new
+file as soon as the first picture is there. If the clock is paused after a crash, the new
+file gets its frames once the clock runs again. The file from before the crash can be unplayable.
 
 **Between recordings.** While `record` is off, the node doesn't request video frames.
 A branch used only for recording, such as a separate view of the room, stays idle until

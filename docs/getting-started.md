@@ -33,6 +33,10 @@ the window, penumbra asks first. **Save copy as** puts the project with your cha
 folder on another disk. **Open without saving** or **Close without saving** drops the changes
 since the last save. **Cancel** keeps the project open, so you can free some space.
 
+**When a copy can't be finished.** The other disk may be full too. penumbra then deletes the
+files it copied, and the project stays open. Files that other programs put into the folder stay.
+A copied file that was changed meanwhile stays as well, and the message names it.
+
 With no arguments, penumbra reopens your last project. If the project is missing or
 can't be opened, penumbra opens the demo. On Windows the demo is in
 `%LOCALAPPDATA%\penumbra\demo`. Elsewhere it is in `$XDG_DATA_HOME/penumbra/demo`
