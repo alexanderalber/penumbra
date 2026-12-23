@@ -68,8 +68,9 @@ fn commands_start_and_stop_a_recording() {
         (json!(true), s["file"].clone()),
         "no-op"
     );
+    // A reader takes the frame rate from the frames: two of them, one long, do not tell it.
     eventually("frames in it", || {
-        f.call("video_out.status", json!({"path": "/rec"}))["frames"].as_u64() > Some(0)
+        f.call("video_out.status", json!({"path": "/rec"}))["frames"].as_u64() >= Some(10)
     });
     f.engine.shutdown();
     let s = f.engine.record().all()[0].1.clone();
