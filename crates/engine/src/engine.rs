@@ -2113,8 +2113,12 @@ fn run_frame(session: &Session, state: &mut CookState, due: u64, tick: Instant) 
 /// when passes take longer than a frame, several are waiting; a pass for each would let the
 /// queue grow without end and keep tasks waiting behind it. The newest one alone tells the
 /// pacer how many frames passed. Without one, the pacer's own time counts. `false` means stop.
+///
+/// The time that passed before a task started, moved or changed the clock is not the new run's:
+/// after a long pass the show goes on from where the task put it.
 fn handle(msgs: impl Iterator<Item = CookMsg>, session: &Session, state: &mut CookState) -> bool {
     let (mut real, mut tick) = (None, None);
+    let clock = state.clock.clone();
     for msg in msgs {
         match msg {
             CookMsg::Run(task) => {
@@ -2141,6 +2145,7 @@ fn handle(msgs: impl Iterator<Item = CookMsg>, session: &Session, state: &mut Co
         return true;
     }
     if let Some((due, at)) = state.pacer.answer(real, tick, Instant::now()) {
+        let due = if state.clock == clock { due } else { due.min(1) };
         run_frame(session, state, due, at);
     }
     true
