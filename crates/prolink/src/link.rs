@@ -774,6 +774,8 @@ fn simulate(inner: &Inner, players: u8, bpm: f64, pitch: f64, stop: &AtomicBool)
 
 #[cfg(test)]
 mod tests {
+    use penumbra_core::scratch::eventually;
+
     use super::*;
     use crate::follow::{Why, choose, follow};
     use crate::packet::make;
@@ -802,13 +804,14 @@ mod tests {
         let link = Link::offline();
         link.simulate(2, 120.0, 0.0).unwrap();
         // The listeners start with the reader; the simulation runs without them too.
-        std::thread::sleep(Duration::from_millis(700));
-        let st = link.status();
-        assert_eq!(st.simulated, 2);
-        let devices: Vec<_> = {
-            let s = lock(&link.inner.state);
-            s.devices.values().map(Entry::seen).collect()
-        };
+        let seen = || -> Vec<_> { lock(&link.inner.state).devices.values().map(Entry::seen).collect() };
+        eventually("a beat of the master", || {
+            let now = Instant::now();
+            let devices = seen();
+            choose(&devices, 0, now) == Some((1, Why::Master)) && follow(&devices, 1, now, 0.0).beats >= 1.0
+        });
+        assert_eq!(link.status().simulated, 2);
+        let devices = seen();
         let now = Instant::now();
         assert_eq!(choose(&devices, 0, now), Some((1, Why::Master)));
         let f = follow(&devices, 1, now, 0.0);
@@ -851,7 +854,10 @@ mod tests {
         // program holds them.
         let link = Link::on(Some(Ipv4Addr::LOCALHOST));
         let reader = link.reader("test", Some(9), quiet()).unwrap();
-        std::thread::sleep(Duration::from_millis(300));
+        eventually("the ports", || {
+            let ports = link.status().ports;
+            !ports.is_empty() && ports.iter().all(|p| p.open || p.error.is_some())
+        });
         let st = link.status();
         if st.ports.iter().any(|p| !p.open) {
             eprintln!("skipped: {:?}", st.ports);

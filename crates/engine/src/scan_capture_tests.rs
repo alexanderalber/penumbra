@@ -838,7 +838,10 @@ fn scan_run_from_tex_scan_nodes_with_a_simulated_camera() {
     let r = f.call("scan.run", json!({"nodes": ["/scan_a"]}));
     assert_eq!(r["started"], true, "{r}");
     assert!(f.fail("scan.run", json!({"nodes": ["/scan_b"]})).contains("already running"));
-    std::thread::sleep(Duration::from_millis(100));
+    super::eventually("its first pattern", || {
+        let board = f.engine.board().state();
+        !board.stripes.is_empty() || !board.flat.is_empty()
+    });
     assert_eq!(f.call("scan.cancel", json!({}))["cancelled"], true);
     super::eventually("the scan to stop", || f.call("scan.status", json!({}))["running"] == false);
     let status = f.call("scan.status", json!({}));

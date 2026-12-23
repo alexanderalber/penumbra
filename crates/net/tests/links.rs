@@ -8,20 +8,10 @@ use std::net::{SocketAddr, TcpListener, TcpStream, UdpSocket};
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::mpsc::{Sender, channel};
 use std::sync::{Arc, Mutex};
-use std::time::{Duration, Instant};
+use std::time::Duration;
 
+use penumbra_core::scratch::eventually;
 use penumbra_net::{Decode, Endpoint, Format, Hub, Reader};
-
-fn eventually(what: &str, mut f: impl FnMut() -> bool) {
-    let until = Instant::now() + Duration::from_secs(10);
-    while Instant::now() < until {
-        if f() {
-            return;
-        }
-        std::thread::sleep(Duration::from_millis(5));
-    }
-    panic!("timed out waiting for {what}");
-}
 
 fn wakes() -> (Arc<AtomicU64>, Arc<dyn Fn() + Send + Sync>) {
     let n = Arc::new(AtomicU64::new(0));

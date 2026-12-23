@@ -1,6 +1,24 @@
-//! A scratch directory that removes itself, for tests that need real files.
+//! For tests: a scratch directory that removes itself, and the wait for something another thread
+//! does.
 
 use std::path::{Path, PathBuf};
+use std::time::{Duration, Instant};
+
+/// How long [`eventually`] waits. Far above what anything in the tests takes, since a busy machine
+/// may leave a thread waiting for seconds; a test that passes never waits this long.
+const PATIENCE: Duration = Duration::from_secs(30);
+
+/// Waits until `check` says yes, and fails the test when it does not within 30 s. In place of a
+/// fixed sleep, which is too short on a busy machine and too long on any other. A sleep is right
+/// only where a test shows that something does *not* happen.
+#[track_caller]
+pub fn eventually(what: &str, mut check: impl FnMut() -> bool) {
+    let start = Instant::now();
+    while !check() {
+        assert!(start.elapsed() < PATIENCE, "timed out waiting for {what}");
+        std::thread::sleep(Duration::from_millis(5));
+    }
+}
 
 /// `<temp>/penumbra-<name>-<pid>`, created empty and removed again on drop, so a test leaves
 /// nothing behind even when it fails or panics. Declare it before anything that keeps files in

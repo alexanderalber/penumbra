@@ -2,7 +2,6 @@
 //! finished when the app shuts down mid-recording.
 
 use std::path::Path;
-use std::time::Duration;
 
 use penumbra_record::wav;
 use serde_json::json;
@@ -76,7 +75,7 @@ fn commands_start_and_stop_a_sound_recording() {
         (json!(true), s["file"].clone()),
         "no-op"
     );
-    std::thread::sleep(Duration::from_millis(300));
+    eventually("samples in it", || f.engine.record().all_sound()[0].1.samples > 0);
     f.engine.shutdown();
     let s = f.engine.record().all_sound()[0].1.clone();
     assert!(s.done && s.error.is_none() && s.samples > 0, "{s:?}");

@@ -1127,6 +1127,8 @@ fn remember(inner: &Inner, port: u16, from: SocketAddr, msg: &Message, now: Inst
 
 #[cfg(test)]
 mod tests {
+    use penumbra_core::scratch::eventually as until;
+
     use super::*;
     use crate::codec::{Message, message_packet, packets};
 
@@ -1192,14 +1194,6 @@ mod tests {
                 return (hub, port);
             }
             assert!(Instant::now() < deadline, "listener did not bind");
-            std::thread::sleep(Duration::from_millis(5));
-        }
-    }
-
-    fn until(what: &str, mut f: impl FnMut() -> bool) {
-        let deadline = Instant::now() + Duration::from_secs(5);
-        while !f() {
-            assert!(Instant::now() < deadline, "timed out waiting for {what}");
             std::thread::sleep(Duration::from_millis(5));
         }
     }

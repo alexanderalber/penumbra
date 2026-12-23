@@ -8,6 +8,8 @@ use std::time::{Duration, Instant};
 
 use symphonia::core::io::MediaSource;
 
+use penumbra_core::scratch::eventually;
+
 use super::file::{Frame, MEMORY_BYTES, Opener, SoundFile, Status, WavFormat, decode_each_on, wav_bytes};
 
 pub(crate) fn fixture(name: &str) -> PathBuf {
@@ -556,14 +558,6 @@ impl Flaky {
             }
             Ok(Box::new(FlakyFile { file: std::fs::File::open(path)?, at: 0, bad, disk: disk.clone() }))
         })
-    }
-}
-
-fn eventually(what: &str, mut done: impl FnMut() -> bool) {
-    let t = Instant::now();
-    while !done() {
-        assert!(t.elapsed() < Duration::from_secs(60), "timed out waiting for {what}");
-        std::thread::sleep(Duration::from_millis(5));
     }
 }
 

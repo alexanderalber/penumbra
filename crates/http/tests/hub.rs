@@ -9,17 +9,10 @@ use std::net::TcpStream;
 use std::time::{Duration, Instant};
 
 use penumbra_core::scratch::ScratchDir;
+use penumbra_core::scratch::eventually as until;
 use penumbra_http::hub::{Config, Hub, Params, Want};
 use penumbra_osc::hub::Via;
 use serde_json::{Value as Json, json};
-
-fn until(what: &str, mut f: impl FnMut() -> bool) {
-    let deadline = Instant::now() + Duration::from_secs(5);
-    while !f() {
-        assert!(Instant::now() < deadline, "timed out waiting for {what}");
-        std::thread::sleep(Duration::from_millis(5));
-    }
-}
 
 fn want(params: Params) -> Want {
     Want { port: 0, lan: false, params, interval_ms: 20 }
@@ -245,8 +238,7 @@ fn a_websocket_round_trip_with_published_channels_and_controls() {
     }
     until("the socket to be gone", || hub.listener(0).unwrap().websockets.is_empty());
     drop(publisher);
-    std::thread::sleep(Duration::from_millis(20));
-    assert_eq!(hub.state(0).unwrap()["chans"], json!({}));
+    until("the channels to go", || hub.state(0).unwrap()["chans"] == json!({}));
     hub.shutdown();
 }
 
