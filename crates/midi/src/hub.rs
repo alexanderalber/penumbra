@@ -21,7 +21,9 @@
 //! - **Out:** [`Hub::send`] queues bytes for an output (at most [`MAX_QUEUED`]); the thread
 //!   sends them, with no lock held while the driver has them. An output is opened while a want
 //!   names it. One that fails to send is closed and opened again by the next poll, with a new
-//!   [`OutputStatus::generation`], so the sender sends again what was lost.
+//!   [`OutputStatus::generation`], so the sender sends again what was lost. The hub releases every
+//!   note that output had held first: the lost message may be a release that no sender knows of
+//!   any more, and a note cut short is better than one that sounds on.
 
 use std::collections::{BTreeMap, BTreeSet, VecDeque};
 use std::net::{Ipv4Addr, SocketAddr};
@@ -703,11 +705,44 @@ struct Open {
     /// When an output last failed to send. One that fails for days is opened again every second,
     /// which the log says once.
     failed: BTreeMap<String, Instant>,
+    /// Per output the notes that may sound on it, as status byte and note. Kept while it is closed.
+    held: BTreeMap<String, BTreeSet<(u8, u8)>>,
 }
 
 impl Open {
     fn failed_lately(&self, name: &str) -> bool {
         self.failed.get(name).is_some_and(|at| at.elapsed() < QUIET)
+    }
+
+    /// Notes what `bytes` did to the notes of the output `name`. A press counts also when it failed
+    /// to send, since the device may have got it, and a release only when it was sent.
+    fn track(&mut self, name: &str, bytes: &[u8], sent: bool) {
+        let [status, note, velocity] = *bytes else { return };
+        let on = 0x90 | (status & 0x0F);
+        match status & 0xF0 {
+            0x90 if velocity > 0 => {
+                self.held.entry(name.to_string()).or_default().insert((on, note));
+            }
+            0x80 | 0x90 if sent => {
+                if let Some(held) = self.held.get_mut(name) {
+                    held.remove(&(on, note));
+                }
+            }
+            _ => {}
+        }
+    }
+
+    /// Releases the notes that `sink`, just opened as `name`, may still hold from before. How many
+    /// were released. After an error the rest stay for the next opening.
+    fn release(&mut self, name: &str, sink: &mut dyn Sink) -> Result<u64, String> {
+        let Some(held) = self.held.get_mut(name) else { return Ok(0) };
+        let mut released = 0;
+        while let Some(&(on, note)) = held.first() {
+            sink.send(&[on, note, 0])?;
+            held.pop_first();
+            released += 1;
+        }
+        Ok(released)
     }
 }
 
@@ -754,6 +789,9 @@ fn send_one(inner: &Inner, open: &mut Open, (name, bytes): Outgoing) {
     // No lock while the driver has the bytes: it may take its time, and the cook reads the
     // status of the outputs.
     let result = open.outputs.get_mut(&name).map(|c| c.send(&bytes));
+    if let Some(r) = &result {
+        open.track(&name, &bytes, r.is_ok());
+    }
     if let Some(Err(_)) = &result {
         // What was lost may be a note's release, and the sender thinks it sent. Closed here, the
         // output is opened again by the next poll, and the sender then sends everything.
@@ -878,15 +916,22 @@ fn open_outputs(
         if open.outputs.contains_key(name) {
             continue;
         }
-        let result = connect(name);
+        // As with every send, no lock while the driver has the bytes.
+        let result = connect(name).and_then(|mut sink| {
+            let released = open
+                .release(name, sink.as_mut())
+                .map_err(|e| format!("releasing the notes it held failed ({e})"))?;
+            Ok((sink, released))
+        });
         let mut outputs = lock(&inner.outputs);
         let status = outputs
             .entry(name.clone())
             .or_insert_with(|| OutputStatus { name: name.clone(), ..Default::default() });
         match result {
-            Ok(c) => {
-                open.outputs.insert(name.clone(), c);
+            Ok((sink, released)) => {
+                open.outputs.insert(name.clone(), sink);
                 status.connected = true;
+                status.sent += released;
                 status.error = None;
                 status.generation += 1;
                 if !open.failed_lately(name) {
@@ -1135,9 +1180,60 @@ mod tests {
         let st = hub.output("Pads").unwrap();
         assert_eq!((st.connected, st.generation, st.error), (true, 2, None));
         send_one(&hub.inner, &mut open, off.clone());
-        assert_eq!(*lock(&got), vec![on.1, off.1]);
+        // The hub had released the note already: a sender may not name it any more.
+        assert_eq!(*lock(&got), vec![on.1, off.1.clone(), off.1]);
         // Unplugged: closed, with no error that says it is opened again.
         open_outputs(&hub.inner, &mut open, &BTreeSet::new(), connect);
         assert!(hub.output("Pads").is_some_and(|s| !s.connected && s.error.is_none()));
+    }
+
+    /// Hands `bytes` to the output `Pads`, one message at a time.
+    fn send_all(hub: &Hub, open: &mut Open, messages: &[[u8; 3]]) {
+        for m in messages {
+            send_one(&hub.inner, open, ("Pads".to_string(), m.to_vec()));
+        }
+    }
+
+    #[test]
+    fn a_release_lost_behind_a_failed_send_is_made_up_for() {
+        let hub = Hub::new(OscHub::new());
+        let mut open = Open::default();
+        let wanted = BTreeSet::from(["Pads".to_string()]);
+        // The driver refuses control change 7 while `bad`, and the note 41 while `worse`.
+        let got = Arc::new(Mutex::new(Vec::new()));
+        let (bad, worse) = (Arc::new(AtomicBool::new(true)), Arc::new(AtomicBool::new(true)));
+        let connect = |_: &str| -> Result<Box<dyn Sink>, String> {
+            let (got, bad, worse) = (got.clone(), bad.clone(), worse.clone());
+            Ok(Box::new(Fake(move |b: &[u8]| {
+                if (bad.load(Ordering::Relaxed) && b[..2] == [0xB0, 7])
+                    || (worse.load(Ordering::Relaxed) && b == [0x91, 41, 0])
+                {
+                    return Err("busy".to_string());
+                }
+                lock(&got).push(b.to_vec());
+                Ok(())
+            })))
+        };
+        open_outputs(&hub.inner, &mut open, &wanted, connect);
+        // Three notes on, one of them off again; then a control change fails, and the releases
+        // that wait behind it find the output closed.
+        send_all(&hub, &mut open, &[[0x90, 36, 100], [0x90, 40, 100], [0x91, 41, 100], [0x80, 40, 0]]);
+        lock(&got).clear();
+        send_all(&hub, &mut open, &[[0xB0, 7, 1], [0x90, 36, 0], [0x91, 41, 0], [0x90, 50, 100]]);
+        assert!(lock(&got).is_empty());
+        // Opened again, the output takes one release and fails at the other: not open yet.
+        open_outputs(&hub.inner, &mut open, &wanted, connect);
+        let st = hub.output("Pads").unwrap();
+        assert!(!st.connected && st.generation == 1, "{st:?}");
+        assert!(st.error.is_some_and(|e| e.contains("busy")));
+        // The next poll releases the rest, before a sender sends anything.
+        worse.store(false, Ordering::Relaxed);
+        open_outputs(&hub.inner, &mut open, &wanted, connect);
+        assert_eq!(hub.output("Pads").map(|s| (s.connected, s.generation)), Some((true, 2)));
+        assert_eq!(*lock(&got), vec![vec![0x90, 36, 0], vec![0x91, 41, 0]]);
+        // Nothing is held now: another opening releases nothing.
+        send_all(&hub, &mut open, &[[0xB0, 7, 1]]);
+        open_outputs(&hub.inner, &mut open, &wanted, connect);
+        assert_eq!(lock(&got).len(), 2);
     }
 }
