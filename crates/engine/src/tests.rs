@@ -318,8 +318,8 @@ fn thumbnail_switch() {
 
 #[test]
 fn a_lost_gpu_stops_the_passes_records_the_crash_and_saves_no_state() {
+    let Some((_turn, gpu)) = crate::testing::own_gpu() else { return };
     let f = Fixture::new("lost");
-    let Ok(gpu) = penumbra_gpu::Gpu::headless(penumbra_gpu::AdapterChoice::Software) else { return };
     let marker = f.engine.session().dir().join("marker").join(crate::crash::FILE);
     f.engine.set_crash_marker(Some(marker.clone()));
     f.engine.attach_gpu(gpu).unwrap();
@@ -349,17 +349,9 @@ fn snapshot_of_a_texture_node() {
     let f = Fixture::new("snapshot");
     assert!(f.fail("node.snapshot", json!({"path": "/n"})).contains("no GPU"));
     assert_eq!(f.call("gpu.info", json!({}))["attached"], false);
-    let gpu = match penumbra_gpu::Gpu::headless(penumbra_gpu::AdapterChoice::Software) {
-        Ok(g) => g,
-        Err(e) if cfg!(windows) => panic!("WARP must exist on Windows: {e}"),
-        Err(_) => return,
-    };
-    f.engine.attach_gpu(gpu).unwrap();
-    assert!(
-        f.engine
-            .attach_gpu(penumbra_gpu::Gpu::headless(penumbra_gpu::AdapterChoice::Software).unwrap())
-            .is_err()
-    );
+    let Some(gpu) = crate::testing::gpu() else { return };
+    f.engine.attach_gpu(gpu.clone()).unwrap();
+    assert!(f.engine.attach_gpu(gpu).is_err());
     f.call("node.create", json!({"path": "/n", "kind": "tex.noise", "params": {"width": 32, "height": 16}}));
     f.call("node.create", json!({"path": "/l", "kind": "chan.lfo"}));
     let out = f.engine.session().dir().join("shots").join("n.png");
@@ -666,11 +658,7 @@ fn the_view_cooks_viewers_and_thumbnails_and_publishes_them() {
 #[test]
 fn resolution_analysis_and_optimisation_through_commands() {
     let f = Fixture::new("res");
-    let gpu = match penumbra_gpu::Gpu::headless(penumbra_gpu::AdapterChoice::Software) {
-        Ok(g) => g,
-        Err(e) if cfg!(windows) => panic!("WARP must exist on Windows: {e}"),
-        Err(_) => return,
-    };
+    let Some(gpu) = crate::testing::gpu() else { return };
     f.engine.attach_gpu(gpu).unwrap();
     f.call(
         "node.batch",
@@ -1130,11 +1118,7 @@ fn components_group_save_load_and_dissolve() {
 #[test]
 fn grouping_across_geo_mat_light_and_view_wires() {
     let f = Fixture::new("comp-render");
-    let gpu = match penumbra_gpu::Gpu::headless(penumbra_gpu::AdapterChoice::Software) {
-        Ok(g) => g,
-        Err(e) if cfg!(windows) => panic!("WARP must exist on Windows: {e}"),
-        Err(_) => return,
-    };
+    let Some(gpu) = crate::testing::gpu() else { return };
     f.engine.attach_gpu(gpu).unwrap();
     f.call(
         "node.batch",
@@ -1198,11 +1182,7 @@ fn grouping_across_geo_mat_light_and_view_wires() {
 #[test]
 fn geometry_through_commands() {
     let f = Fixture::new("geo");
-    let gpu = match penumbra_gpu::Gpu::headless(penumbra_gpu::AdapterChoice::Software) {
-        Ok(g) => g,
-        Err(e) if cfg!(windows) => panic!("WARP must exist on Windows: {e}"),
-        Err(_) => return,
-    };
+    let Some(gpu) = crate::testing::gpu() else { return };
     f.engine.attach_gpu(gpu).unwrap();
     f.call("node.create", json!({"path": "/box", "kind": "geo.primitive", "params": {"size": [2, 1, 1]}}));
     f.call("node.create", json!({"path": "/ball", "kind": "geo.primitive", "params": {"shape": "sphere"}}));
@@ -1332,11 +1312,7 @@ fn ok(registry: &Registry, method: &str, params: Json) -> Json {
 }
 
 fn warp() -> Option<penumbra_gpu::Gpu> {
-    match penumbra_gpu::Gpu::headless(penumbra_gpu::AdapterChoice::Software) {
-        Ok(g) => Some(g),
-        Err(e) if cfg!(windows) => panic!("WARP must exist on Windows: {e}"),
-        Err(_) => None,
-    }
+    crate::testing::gpu()
 }
 
 /// A project file that does not load gives an empty document. Its nodes hold nothing, and a
@@ -1754,12 +1730,8 @@ fn nothing_is_saved_before_the_saved_state_was_read() {
 
 #[test]
 fn cook_profile_times_the_gpu_per_node_while_asked() {
+    let Some((_turn, gpu)) = crate::testing::own_gpu() else { return };
     let f = Fixture::new("gpu-profile");
-    let gpu = match penumbra_gpu::Gpu::headless(penumbra_gpu::AdapterChoice::Software) {
-        Ok(g) => g,
-        Err(e) if cfg!(windows) => panic!("WARP must exist on Windows: {e}"),
-        Err(_) => return,
-    };
     let supported = gpu.timing_state() != penumbra_gpu::TimingState::Unsupported;
     f.engine.attach_gpu(gpu).unwrap();
     f.call(
@@ -1807,12 +1779,8 @@ fn cook_profile_times_the_gpu_per_node_while_asked() {
 
 #[test]
 fn cook_meter_shows_gpu_time_only_while_asked() {
+    let Some((_turn, gpu)) = crate::testing::own_gpu() else { return };
     let f = Fixture::new("gpu-meter");
-    let gpu = match penumbra_gpu::Gpu::headless(penumbra_gpu::AdapterChoice::Software) {
-        Ok(g) => g,
-        Err(e) if cfg!(windows) => panic!("WARP must exist on Windows: {e}"),
-        Err(_) => return,
-    };
     let supported = gpu.timing_state() != penumbra_gpu::TimingState::Unsupported;
     f.engine.attach_gpu(gpu).unwrap();
     f.call(
@@ -2336,11 +2304,7 @@ fn save_a_copy_and_reopen_a_project_afresh() {
 #[test]
 fn trace_a_mask_into_shapes() {
     let f = Fixture::new("trace");
-    let gpu = match penumbra_gpu::Gpu::headless(penumbra_gpu::AdapterChoice::Software) {
-        Ok(g) => g,
-        Err(e) if cfg!(windows) => panic!("WARP must exist on Windows: {e}"),
-        Err(_) => return,
-    };
+    let Some(gpu) = crate::testing::gpu() else { return };
     f.engine.attach_gpu(gpu).unwrap();
     // The mask of a rectangle and an ellipse, traced into a second node of the same size.
     f.call(
@@ -2416,12 +2380,7 @@ fn traced_rows(f: &Fixture, path: &str, tag: &str) -> Option<usize> {
 
 #[test]
 fn live_traced_shapes_survive_a_rewritten_project_file_and_a_restart() {
-    let gpu = || match penumbra_gpu::Gpu::headless(penumbra_gpu::AdapterChoice::Software) {
-        Ok(g) => Some(g),
-        Err(e) if cfg!(windows) => panic!("WARP must exist on Windows: {e}"),
-        Err(_) => None,
-    };
-    let Some(first) = gpu() else { return };
+    let Some(first) = warp() else { return };
     let f = Fixture::new("trace_live");
     f.engine.attach_gpu(first).unwrap();
     f.call(
@@ -2479,7 +2438,7 @@ fn live_traced_shapes_survive_a_rewritten_project_file_and_a_restart() {
     let types = Arc::new(penumbra_ops::builtin_types().unwrap());
     let session = Arc::new(Session::open(f._dir.path(), types, &Content::default()).unwrap());
     let engine = Engine::start(session).unwrap();
-    let Some(second) = gpu() else { return };
+    let Some(second) = warp() else { return };
     engine.attach_gpu(second).unwrap();
     let again = Fixture {
         registry: crate::engine_registry(&engine),
@@ -3628,11 +3587,7 @@ fn a_stepping_clock_moves_only_by_steps() {
 #[test]
 fn reading_a_component_reads_its_output_nodes() {
     let f = Fixture::new("read-component");
-    let gpu = match penumbra_gpu::Gpu::headless(penumbra_gpu::AdapterChoice::Software) {
-        Ok(g) => g,
-        Err(e) if cfg!(windows) => panic!("WARP must exist on Windows: {e}"),
-        Err(_) => return,
-    };
+    let Some(gpu) = crate::testing::gpu() else { return };
     f.engine.attach_gpu(gpu).unwrap();
     f.call("node.create", json!({"path": "/c", "kind": "comp.base"}));
     f.call("node.create", json!({"path": "/c/k", "kind": "chan.constant", "params": {"value0": 3.0}}));

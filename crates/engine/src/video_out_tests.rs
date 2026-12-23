@@ -8,7 +8,7 @@ use serde_json::json;
 use super::{Fixture, eventually};
 
 fn with_gpu(name: &str) -> Option<Fixture> {
-    let gpu = penumbra_gpu::Gpu::headless(penumbra_gpu::AdapterChoice::Software).ok()?;
+    let gpu = crate::testing::gpu()?;
     let f = Fixture::new(name);
     f.engine.attach_gpu(gpu).unwrap();
     Some(f)
@@ -216,7 +216,7 @@ fn a_recording_with_loop_set_is_looped_when_it_stops() {
 /// recording starts with the first picture. Without anything wired, the node says so.
 #[test]
 fn a_recording_that_is_on_at_the_start_waits_for_its_picture() {
-    let Ok(gpu) = penumbra_gpu::Gpu::headless(penumbra_gpu::AdapterChoice::Software) else { return };
+    let Some(gpu) = crate::testing::gpu() else { return };
     let f = Fixture::new("video_out_waits");
     f.call("node.create", json!({"path": "/n", "kind": "tex.noise", "params": {"width": 64, "height": 32}}));
     f.call("node.create", json!({"path": "/on", "kind": "chan.constant", "params": {"value0": 1}}));
