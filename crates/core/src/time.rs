@@ -8,11 +8,11 @@
 //!
 //! The [`ShowClock`] counts frames at the project's [`Rate`]; time is derived from the frame
 //! number, never from wall-clock deltas, so animation is deterministic. What drives the clock
-//! (projector vsync, or a [`TimerPacer`] when no output is open) lives elsewhere and only tells
-//! the clock how many frame periods are due.
+//! (projector vsync, or a timer when no output is open) is the [`Pacer`](crate::Pacer), which only
+//! tells the clock how many frame periods are due.
 
 use std::fmt;
-use std::time::{Duration, Instant};
+use std::time::Duration;
 
 use serde::{Deserialize, Serialize};
 
@@ -150,13 +150,6 @@ impl Rate {
     pub fn frame_at(self, t: Tick) -> i64 {
         t.0.div_euclid(self.frame_ticks().max(1))
     }
-
-    /// Whole frame periods in `elapsed`, floored.
-    pub fn frames_in(self, elapsed: Duration) -> i64 {
-        let frames = elapsed.as_nanos().saturating_mul(u128::from(self.num))
-            / (1_000_000_000u128 * u128::from(self.den.max(1)));
-        i64::try_from(frames).unwrap_or(i64::MAX)
-    }
 }
 
 impl fmt::Display for Rate {
@@ -269,123 +262,6 @@ impl ShowClock {
     }
 }
 
-/// Timer fallback for pacing when no projector output is open: counts the frame periods of
-/// `rate` that have elapsed since the start.
-#[derive(Clone, Debug)]
-pub struct TimerPacer {
-    start: Instant,
-    rate: Rate,
-    counted: i64,
-}
-
-impl TimerPacer {
-    pub fn new(rate: Rate, start: Instant) -> Self {
-        Self { start, rate, counted: 0 }
-    }
-
-    /// Frame periods elapsed between the previous call and `now`, for [`ShowClock::advance`].
-    pub fn due(&mut self, now: Instant) -> u64 {
-        let total = self.rate.frames_in(now.saturating_duration_since(self.start));
-        let due = total.saturating_sub(self.counted).max(0);
-        self.counted = self.counted.max(total);
-        u64::try_from(due).unwrap_or(0)
-    }
-
-    /// When the next frame period starts, for sleeping until then.
-    pub fn next_deadline(&self) -> Instant {
-        let next = self.counted.saturating_add(1);
-        let nanos =
-            i128::from(next) * 1_000_000_000 * i128::from(self.rate.den) / i128::from(self.rate.num.max(1));
-        let nanos = u64::try_from(nanos).unwrap_or(u64::MAX);
-        self.start.checked_add(Duration::from_nanos(nanos)).unwrap_or(self.start)
-    }
-}
-
-/// What drives the show clock at the moment ([`Pacer::source`]).
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
-#[serde(rename_all = "snake_case")]
-pub enum PaceSource {
-    /// A projector output's vsync.
-    Vsync,
-    /// A timer: no output paces, or its vsync stopped arriving.
-    Timer,
-}
-
-/// Paces the show clock from a projector output's vsync, falling back to a [`TimerPacer`] when no
-/// vsync has arrived for [`Pacer::FALLBACK_PERIODS`] frame periods (no output open, window hidden,
-/// display unplugged).
-///
-/// A precise timer thread may stand in for the output, feeding [`Pacer::vsync`] at the show
-/// rate; the [`TimerPacer`] then only takes over if its ticks stop too.
-///
-/// One vsync is one frame; a gap of several periods (a stall) counts as that many, so the
-/// `realtime` policy still skips ahead. A display whose refresh differs slightly from the show
-/// rate (59.94 Hz for 60 fps) therefore runs show time at the display's pace, as in
-/// TouchDesigner; only outputs within a percent of the show rate may pace (the output crate
-/// decides).
-#[derive(Clone, Debug)]
-pub struct Pacer {
-    rate: Rate,
-    timer: TimerPacer,
-    last_vsync: Option<Instant>,
-}
-
-impl Pacer {
-    pub const FALLBACK_PERIODS: u32 = 3;
-
-    pub fn new(rate: Rate, start: Instant) -> Self {
-        Self { rate, timer: TimerPacer::new(rate, start), last_vsync: None }
-    }
-
-    fn fallback(&self) -> Duration {
-        self.rate.period().saturating_mul(Self::FALLBACK_PERIODS)
-    }
-
-    fn vsync_active(&self, now: Instant) -> bool {
-        self.last_vsync.is_some_and(|v| now.saturating_duration_since(v) < self.fallback())
-    }
-
-    pub fn source(&self, now: Instant) -> PaceSource {
-        if self.vsync_active(now) { PaceSource::Vsync } else { PaceSource::Timer }
-    }
-
-    /// The pacing output presented at `at`: frame periods due, at least 1.
-    pub fn vsync(&mut self, at: Instant) -> u64 {
-        let due = match self.last_vsync {
-            Some(prev) if at > prev => {
-                let period = self.rate.period().as_secs_f64().max(1e-6);
-                let periods = at.saturating_duration_since(prev).as_secs_f64() / period;
-                // `as` saturates; a gap of 1.4 periods is one frame, 1.6 are two.
-                (periods.round() as u64).max(1)
-            }
-            _ => 1,
-        };
-        self.last_vsync = Some(at.max(self.last_vsync.unwrap_or(at)));
-        due
-    }
-
-    /// Frame periods due by the timer; 0 while vsync paces. When vsync stops, the timer counts
-    /// from the last vsync, so the frames missed in between are due at once (and skipped under
-    /// `realtime`).
-    pub fn due(&mut self, now: Instant) -> u64 {
-        if self.vsync_active(now) {
-            return 0;
-        }
-        if let Some(last) = self.last_vsync.take() {
-            self.timer = TimerPacer::new(self.rate, last);
-        }
-        self.timer.due(now)
-    }
-
-    /// When to look again: the timer's next period, or the moment vsync would count as stopped.
-    pub fn next_deadline(&self) -> Instant {
-        match self.last_vsync {
-            Some(v) => v.checked_add(self.fallback()).unwrap_or(v),
-            None => self.timer.next_deadline(),
-        }
-    }
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -431,16 +307,6 @@ mod tests {
     }
 
     #[test]
-    fn frames_in_wall_time() {
-        let r = Rate::FPS_60;
-        assert_eq!(r.frames_in(Duration::from_millis(999)), 59);
-        assert_eq!(r.frames_in(Duration::from_secs(1)), 60);
-        let ntsc = Rate::new(30000, 1001).unwrap();
-        assert_eq!(ntsc.frames_in(Duration::from_secs(1001)), 30000);
-        assert_eq!(r.frames_in(Duration::MAX), i64::MAX);
-    }
-
-    #[test]
     fn realtime_skips_every_frame_does_not() {
         let mut c = ShowClock::new(Rate::FPS_60, LatePolicy::Realtime);
         assert_eq!(c.advance(1), Advance { advanced: 1, skipped: 0 });
@@ -472,47 +338,6 @@ mod tests {
         c.set_rate(Rate::fps(30).unwrap());
         assert_eq!(c.now().frame, 60);
         assert_eq!(c.now().seconds(), 2.0);
-    }
-
-    #[test]
-    fn timer_pacer_counts_periods() {
-        let start = Instant::now();
-        let mut p = TimerPacer::new(Rate::FPS_60, start);
-        assert_eq!(p.due(start), 0);
-        assert_eq!(p.due(start + Duration::from_millis(17)), 1);
-        assert_eq!(p.due(start + Duration::from_millis(20)), 0);
-        assert_eq!(p.due(start + Duration::from_millis(100)), 5);
-        // Time going backwards (a clock glitch) is not negative.
-        assert_eq!(p.due(start), 0);
-        assert!(p.next_deadline() > start + Duration::from_millis(100));
-    }
-
-    #[test]
-    fn vsync_paces_and_the_timer_takes_over() {
-        let start = Instant::now();
-        let ms = |n: u64| start + Duration::from_millis(n);
-        let mut p = Pacer::new(Rate::FPS_60, start);
-        assert_eq!(p.source(start), PaceSource::Timer);
-        assert_eq!(p.due(ms(17)), 1);
-        assert_eq!(p.vsync(ms(20)), 1);
-        assert_eq!(p.source(ms(21)), PaceSource::Vsync);
-        // The timer is silent while vsync paces.
-        assert_eq!(p.due(ms(36)), 0);
-        assert_eq!(p.vsync(ms(37)), 1);
-        // A 59.94 Hz display is one frame per vsync.
-        assert_eq!(p.vsync(ms(54)), 1);
-        // A stall of about three periods counts as three.
-        assert_eq!(p.vsync(ms(104)), 3);
-        assert_eq!(p.next_deadline(), ms(104) + Rate::FPS_60.period() * 3);
-        // Vsync stops: after three periods the timer counts from the last vsync.
-        assert_eq!(p.due(ms(140)), 0);
-        assert_eq!(p.due(ms(160)), 3);
-        assert_eq!(p.source(ms(160)), PaceSource::Timer);
-        assert_eq!(p.due(ms(177)), 1);
-        // A vsync from the past (threads racing) is still one frame and does not go back.
-        assert_eq!(p.vsync(ms(180)), 1);
-        assert_eq!(p.vsync(ms(179)), 1);
-        assert_eq!(p.source(ms(200)), PaceSource::Vsync);
     }
 
     #[test]

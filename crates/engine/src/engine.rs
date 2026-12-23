@@ -358,8 +358,6 @@ pub struct CookState {
     free_views: Vec<freeview::FreeView>,
     /// Pictures of the geometry the UI shows.
     pictures: GeoPictures,
-    /// When a real output's vsync last arrived; the ticker's are ignored while it is recent.
-    real_vsync: Option<Instant>,
     /// The ticker, parked while real vsyncs arrive ([`CookState::pace_ticker`]).
     ticker: Arc<Ticker>,
     /// The resolution overlay is on (`res.overlay`).
@@ -428,7 +426,7 @@ impl CookState {
 
     /// What drives the show clock now.
     pub fn pace(&self) -> PaceSource {
-        self.pace_at(Instant::now())
+        self.pacer.source(Instant::now())
     }
 
     /// What the projectors need of every node they show, after the last pass.
@@ -696,26 +694,12 @@ impl CookState {
         out
     }
 
-    /// What paces the show clock: a vsync is a real output's while one arrived recently, else
-    /// the ticker's, which is the timer.
-    fn pace_at(&self, now: Instant) -> PaceSource {
-        match self.pacer.source(now) {
-            PaceSource::Vsync if !self.real_vsync_recent(now) => PaceSource::Timer,
-            s => s,
-        }
-    }
-
-    fn real_vsync_recent(&self, now: Instant) -> bool {
-        let fallback = self.clock.now().rate.period().saturating_mul(Pacer::FALLBACK_PERIODS);
-        self.real_vsync.is_some_and(|v| now.saturating_duration_since(v) < fallback)
-    }
-
     /// Parks the ticker while a real output's vsyncs pace (its ticks would only be dropped) and
     /// runs it at the show rate otherwise. The cook loop calls this on every message and on
     /// the pacer's own deadline, which comes a few periods after the last real vsync, so the
     /// ticker resumes when an output stops presenting.
     fn pace_ticker(&self, now: Instant) {
-        let period = (!self.real_vsync_recent(now)).then(|| self.clock.now().rate.period());
+        let period = (!self.pacer.vsync_recent(now)).then(|| self.clock.now().rate.period());
         self.ticker.set(period);
     }
 
@@ -738,7 +722,7 @@ impl CookState {
             pass: self.pass_base + self.last.pass,
             time: Some(self.clock.now()),
             playing: self.clock.is_playing(),
-            pace: Some(self.pace_at(wall)),
+            pace: Some(self.pacer.source(wall)),
             thumbnails: self.cooker.thumbnail_policy().mode,
             thumbnail_every: self.cooker.thumbnail_policy().min_interval,
             elapsed: self.last.elapsed,
@@ -1000,7 +984,6 @@ impl Engine {
             renders,
             free_views: Vec::new(),
             pictures: GeoPictures::default(),
-            real_vsync: None,
             ticker: self.ticker.clone(),
             overlay: false,
             resolution: None,
@@ -2100,23 +2083,15 @@ fn cook_loop(session: &Session, mut state: CookState, rx: &Receiver<CookMsg>) {
         let now = Instant::now();
         state.pace_ticker(now);
         let deadline = state.pacer.next_deadline();
-        if now >= deadline {
-            let due = state.pacer.due(now);
-            run_frame(session, &mut state, due, now);
-            // Tasks run between frames even when every frame is late.
-            if !handle(rx.try_iter(), session, &mut state) {
-                return;
-            }
-            continue;
-        }
-        match rx.recv_timeout(deadline.saturating_duration_since(now)) {
-            Ok(msg) => {
-                if !handle(std::iter::once(msg).chain(rx.try_iter()), session, &mut state) {
-                    return;
-                }
-            }
+        // Past the deadline this still takes what waits first: after a pass of many periods the
+        // ticks that came meanwhile say how much time passed.
+        let first = match rx.recv_timeout(deadline.saturating_duration_since(now)) {
+            Ok(msg) => Some(msg),
             Err(RecvTimeoutError::Disconnected) => return,
-            Err(RecvTimeoutError::Timeout) => {}
+            Err(RecvTimeoutError::Timeout) => None,
+        };
+        if !handle(first.into_iter().chain(rx.try_iter()), session, &mut state) {
+            return;
         }
     }
 }
@@ -2128,11 +2103,11 @@ fn run_frame(session: &Session, state: &mut CookState, due: u64, tick: Instant) 
     }
 }
 
-/// Runs the messages waiting for the cook thread: the tasks in order, then one pass for the
-/// newest vsync among them. Outputs and the ticker keep sending vsyncs while a pass runs, so
+/// Runs the messages waiting for the cook thread: the tasks in order, then one pass if one is
+/// due ([`Pacer::answer`]), for the newest vsync or tick among them. Outputs and the ticker keep sending vsyncs while a pass runs, so
 /// when passes take longer than a frame, several are waiting; a pass for each would let the
 /// queue grow without end and keep tasks waiting behind it. The newest one alone tells the
-/// pacer how many frames passed. `false` means stop.
+/// pacer how many frames passed. Without one, the pacer's own time counts. `false` means stop.
 fn handle(msgs: impl Iterator<Item = CookMsg>, session: &Session, state: &mut CookState) -> bool {
     let (mut real, mut tick) = (None, None);
     for msg in msgs {
@@ -2160,14 +2135,7 @@ fn handle(msgs: impl Iterator<Item = CookMsg>, session: &Session, state: &mut Co
     if state.stepping {
         return true;
     }
-    if let Some(at) = real {
-        state.real_vsync = Some(at);
-        let due = state.pacer.vsync(at);
-        run_frame(session, state, due, at);
-    } else if let Some(at) = tick
-        && !state.real_vsync_recent(at)
-    {
-        let due = state.pacer.vsync(at);
+    if let Some((due, at)) = state.pacer.answer(real, tick, Instant::now()) {
         run_frame(session, state, due, at);
     }
     true
