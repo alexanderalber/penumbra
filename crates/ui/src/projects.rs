@@ -57,7 +57,8 @@ enum Leaving {
 }
 
 /// What an opening thread was asked for and how it ended.
-type OpenResult = (Target, Result<Opened, Error>);
+/// With the [`Engine::generation`] that was open before.
+type OpenResult = (Target, Result<Opened, Error>, u64);
 
 #[derive(Default)]
 pub struct ProjectMenu {
@@ -65,8 +66,9 @@ pub struct ProjectMenu {
     dialog: Option<(Pick, Receiver<Option<PathBuf>>)>,
     /// A project being opened, by name.
     opening: Option<(String, Receiver<OpenResult>)>,
-    /// The changes cannot be saved: what was wanted, and the reason.
-    asking: Option<(Leaving, String)>,
+    /// The changes cannot be saved: what was wanted, the reason, and the [`Engine::generation`] of
+    /// the project that has them.
+    asking: Option<(Leaving, String, u64)>,
     /// The user closes the window without the changes.
     close_anyway: bool,
     /// The recent projects, listed when the menu opens.
@@ -265,15 +267,15 @@ impl ProjectMenu {
                     message = Some(format!("opening {name} failed"));
                     self.opening = None;
                 }
-                Ok((_, Ok(opened))) => {
+                Ok((_, Ok(opened), _)) => {
                     message = Some(format!("opened {}", opened.dir));
                     self.opening = None;
                 }
-                Ok((target, Err(e))) if e.0.starts_with(NOT_SAVED) => {
-                    self.asking = Some((Leaving::Open(target, name.clone()), reason(&e)));
+                Ok((target, Err(e), generation)) if e.0.starts_with(NOT_SAVED) => {
+                    self.asking = Some((Leaving::Open(target, name.clone()), reason(&e), generation));
                     self.opening = None;
                 }
-                Ok((_, Err(e))) => {
+                Ok((_, Err(e), _)) => {
                     message = Some(format!("cannot open {name}: {e}"));
                     self.opening = None;
                 }
@@ -288,10 +290,11 @@ impl ProjectMenu {
         if self.close_anyway {
             return true;
         }
-        match engine.session().save_changes(std::time::Instant::now()) {
+        let (session, generation) = engine.current();
+        match session.save_changes(std::time::Instant::now()) {
             Ok(()) => true,
             Err(e) => {
-                self.asking = Some((Leaving::Close, reason(&e)));
+                self.asking = Some((Leaving::Close, reason(&e), generation));
                 false
             }
         }
@@ -305,7 +308,11 @@ impl ProjectMenu {
         engine: &Arc<Engine>,
         auto: &mut automation::Registry,
     ) -> Option<String> {
-        let (leaving, why) = self.asking.as_ref()?;
+        if self.asking.as_ref().is_some_and(|(_, _, generation)| *generation != engine.generation()) {
+            // Another project opened over the control channel: the question was about the one before.
+            self.asking = None;
+        }
+        let (leaving, why, _) = self.asking.as_ref()?;
         let project = engine.session().dir().to_path_buf();
         let without = match leaving {
             Leaving::Open(..) => "Open without saving",
@@ -345,10 +352,10 @@ impl ProjectMenu {
             }
         } else if discard {
             match self.asking.take() {
-                Some((Leaving::Open(target, _), _)) if !self.busy() => {
+                Some((Leaving::Open(target, _), ..)) if !self.busy() => {
                     return Some(self.open(engine, target, Unsaved::Discard));
                 }
-                Some((Leaving::Close, _)) => {
+                Some((Leaving::Close, ..)) => {
                     self.close_anyway = true;
                     ctx.send_viewport_cmd_to(egui::ViewportId::ROOT, egui::ViewportCommand::Close);
                 }
@@ -392,6 +399,7 @@ impl ProjectMenu {
         let (tx, rx) = mpsc::channel();
         let engine = engine.clone();
         let spawned = std::thread::Builder::new().name("project-open".into()).spawn(move || {
+            let generation = engine.generation();
             let result = match &target {
                 Target::Open(dir) => projects::open(&engine, dir, unsaved),
                 Target::New(dir) => projects::create(&engine, dir, unsaved),
@@ -399,7 +407,7 @@ impl ProjectMenu {
                 Target::Demo => projects::open_demo(&engine, unsaved),
                 Target::Example(name) => projects::open_example(&engine, name, unsaved),
             };
-            tx.send((target, result)).ok();
+            tx.send((target, result, generation)).ok();
         });
         match spawned {
             Ok(_) => {

@@ -1,10 +1,12 @@
 //! Opening another project never loses the work in the open one: changes that cannot be written
 //! keep it open, and it goes on when the other one does not start.
 
+use std::sync::Arc;
 use std::sync::atomic::Ordering;
+use std::time::Duration;
 
 use penumbra_core::scratch::ScratchDir;
-use penumbra_project::{Actor, CLOSED, TEMP_NAME};
+use penumbra_project::{Actor, CLOSED, Content, Session, TEMP_NAME};
 use serde_json::json;
 
 use super::{Fixture, eventually};
@@ -55,6 +57,62 @@ fn a_copy_takes_the_changes_the_project_cannot_write() {
     assert!(has(&f, "/work"), "the copy opened with the changes");
     let copy = std::fs::read_to_string(target.path().join("project.ron")).unwrap();
     assert!(copy.contains("/work"), "{copy}");
+}
+
+/// Runs `call` on a thread of its own, held up just before the open project closes, and `meanwhile`
+/// before it goes on.
+fn held_up(f: &Fixture, call: impl FnOnce() -> String + Send, meanwhile: impl FnOnce()) -> String {
+    std::thread::scope(|s| {
+        let switching = f.engine.switching.lock().unwrap();
+        let call = s.spawn(call);
+        std::thread::sleep(Duration::from_millis(500));
+        meanwhile();
+        drop(switching);
+        call.join().unwrap()
+    })
+}
+
+#[test]
+fn only_the_project_the_caller_means_closes_without_its_changes() {
+    let f = Fixture::new("switch-mixed");
+    let (b, target) = (ScratchDir::unborn("switch-mixed-b"), ScratchDir::unborn("switch-mixed-to"));
+    let empty = ScratchDir::new("switch-mixed-c").unwrap();
+    std::fs::write(empty.join("project.ron"), "(version: 2, nodes: {})").unwrap();
+    let a = f.engine.session();
+    let other = Arc::new(Session::open(b.path(), f.engine.types().clone(), &Content::default()).unwrap());
+    // Another project opens while the call waits, and its changes cannot be written.
+    let opens = || {
+        std::fs::create_dir_all(b.join(TEMP_NAME)).unwrap();
+        f.engine.show_session(&other);
+        if !has(&f, "/work") {
+            f.call("node.create", json!({"path": "/work", "kind": "chan.constant"}));
+        }
+    };
+    let (dir_a, dir_c) = (a.dir().to_path_buf(), empty.path().to_path_buf());
+    type Call<'a> = Box<dyn FnOnce() -> String + Send + 'a>;
+    let calls: [(&str, Call<'_>); 3] = [
+        ("save_as", Box::new(|| f.fail("project.save_as", json!({"dir": target.path()})))),
+        ("open", Box::new(|| f.fail("project.open", json!({"dir": dir_c, "discard": true})))),
+        // Reopened afresh, a project's own changes go without a word.
+        (
+            "fresh",
+            Box::new(|| {
+                let fill = |_: &std::path::Path| Ok(Content::default());
+                crate::projects::open_fresh(&f.engine, &dir_a, crate::engine::Unsaved::Refuse, fill)
+                    .unwrap_err()
+                    .0
+            }),
+        ),
+    ];
+    for (name, call) in calls {
+        f.engine.show_session(&a);
+        let e = held_up(&f, call, opens);
+        assert!(e.contains("opened meanwhile"), "{name}: {e}");
+        assert!(Arc::ptr_eq(&f.engine.session(), &other), "{name}: it stays open");
+        f.call("node.set", json!({"path": "/work", "params": {"value0": 0.5}}));
+    }
+    assert!(!target.path().exists(), "nothing is copied");
+    std::fs::remove_dir(b.join(TEMP_NAME)).unwrap();
 }
 
 #[test]
