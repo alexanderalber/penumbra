@@ -11,6 +11,9 @@
 //!   run the beat network, and the ones in a module `slow` of `penumbra-ops` and `penumbra-gpu`
 //!   (simulations that run for many frames on the software GPU). Not part of `ci`; run before a
 //!   release.
+//! - `stress CRATE TEST [RUNS]`: one test many times, five copies at once on two cores, to find
+//!   one that fails now and then. Without `RUNS` it goes on for about a minute. Fails when a run
+//!   failed, and keeps the output of those in `target/stress/`.
 //! - `linux`: clippy for `x86_64-unknown-linux-gnu` from Windows, so Windows-only code cannot
 //!   creep in. Clippy includes `cargo check`.
 //! - `layers`: lower crates must not depend on GPU or UI crates.
@@ -45,6 +48,7 @@ use std::time::Instant;
 
 #[cfg(windows)]
 mod dxc;
+mod stress;
 
 const LINUX_TARGET: &str = "x86_64-unknown-linux-gnu";
 
@@ -105,6 +109,7 @@ fn main() -> ExitCode {
         "clippy" => clippy(),
         "test" => test(),
         "slow" => slow(),
+        "stress" => root().and_then(|root| stress::run(root, args.get(1..).unwrap_or_default())),
         "linux" => linux(),
         "layers" => layers(),
         "bless" => bless(),
@@ -115,7 +120,7 @@ fn main() -> ExitCode {
         #[cfg(windows)]
         "dxc" => root().and_then(dxc::install),
         other => Err(format!(
-            "unknown task `{other}`; tasks: ci, fmt, clippy, test, slow, linux, layers, bless, docs, notices, dist, mcp, dxc"
+            "unknown task `{other}`; tasks: ci, fmt, clippy, test, slow, stress, linux, layers, bless, docs, notices, dist, mcp, dxc"
         )),
     };
     match result {
@@ -212,10 +217,19 @@ fn test_ui() -> Result<(), String> {
 
 /// Builds the test program of `penumbra-ui` and says where it is.
 fn ui_test_exe() -> Result<PathBuf, String> {
-    let args = ["test", "-p", "penumbra-ui", "--lib", "--no-run", "--message-format=json"];
+    test_exes("penumbra-ui", &["--lib"])?
+        .into_iter()
+        .next()
+        .ok_or_else(|| "cargo named no test program of penumbra-ui".to_string())
+}
+
+/// Builds the test programs of `package` (those `which` picks) and says where they are.
+fn test_exes(package: &str, which: &[&str]) -> Result<Vec<PathBuf>, String> {
+    let mut args = vec!["test", "-p", package, "--no-run", "--message-format=json"];
+    args.extend(which);
     eprintln!("xtask: cargo {}", args.join(" "));
     let built = cargo_command()
-        .args(args)
+        .args(&args)
         .current_dir(root()?)
         .stderr(Stdio::inherit())
         .output()
@@ -224,14 +238,16 @@ fn ui_test_exe() -> Result<PathBuf, String> {
         return Err(format!("`cargo {}` failed ({})", args.join(" "), built.status));
     }
     let text = String::from_utf8_lossy(&built.stdout);
-    text.lines()
+    Ok(text
+        .lines()
+        // Not the crate's own programs, which cargo builds beside the tests.
+        .filter(|line| line.contains("\"test\":true}"))
         .filter_map(|line| {
             let (_, rest) = line.split_once("\"executable\":\"")?;
             let (path, _) = rest.split_once('"')?;
             Some(PathBuf::from(path.replace("\\\\", "\\")))
         })
-        .find(|p| p.file_name().is_some_and(|n| n.to_string_lossy().starts_with("penumbra_ui-")))
-        .ok_or_else(|| "cargo named no test program of penumbra-ui".to_string())
+        .collect())
 }
 
 fn slow() -> Result<(), String> {
