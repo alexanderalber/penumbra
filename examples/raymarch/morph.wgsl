@@ -7,7 +7,7 @@
 // @param hue float = 0 0..1 -- moves the shapes along the palette.
 // @param colours palette = ff2e63 08d9d6 ff9a00 7c3aed -- colours of the shapes. With no palette, a built-in rainbow.
 // @param speed float = 1 0..4 -- speed of the drift. Changing it makes the shapes jump, so set it once and bind `phase` instead.
-// @param phase float = 0 0..1000 -- seconds added to the drift. Bind a channel that only grows.
+// @param phase float = 0 0..6283 -- seconds added to the drift. Bind a chan.integrator that loops from 0 to 6283.1853: the motion repeats after 6283.1853.
 // @group shape
 // @param shapes int = 5 2..6 -- number of shapes.
 // @param spread float = 1.6 0..2 -- how far the shapes move from the centre.
@@ -25,6 +25,10 @@
 // @param background color = [0.012, 0.014, 0.03, 1] -- colour of the empty space around the shapes.
 
 const TAU: f32 = 6.2831853;
+// The motion repeats exactly after this many seconds, 1 h 45 min. Every speed below is a multiple
+// of 1 / 1000 radian per second, so the time can start again there without a jump. The show time
+// itself would get too coarse for smooth motion within a day or two.
+const LAP: f32 = 6283.1853;
 const SLOTS: i32 = 6;
 const MAX_STEPS: i32 = 200;   // upper limit whatever `steps` says, for a bounded cost
 const SHADOW_STEPS: i32 = 18;
@@ -103,7 +107,8 @@ fn slot_distance(i: i32, p: vec3f) -> f32 {
     let q = rot_y(t * 0.4 + f) * rot_x(t * 0.33 + 2.1 * f) * (p - pos);
     let r = (0.5 + 0.12 * sin(t * 0.7 + f * 1.7)) * slot_swell;
     // Each shape holds its form, then changes to the next one over its last 30 %.
-    let cycle = t / 7.0 + f * 0.37;
+    // Seven seconds each, less 0.3 %: 900 changes fit into LAP, and the five forms come round.
+    let cycle = t * (900.0 / LAP) + f * 0.37;
     let n = floor(cycle);
     let solid = mix(shape(i32(n + f) % 5, q, r), shape(i32(n + f + 1.0) % 5, q, r), smoothstep(0.7, 1.0, cycle - n));
     return mix(length(q) - r, solid, form_amount);
@@ -180,7 +185,7 @@ fn room(rd: vec3f) -> vec3f {
 
 @fragment
 fn main(v: PnVertex) -> @location(0) vec4f {
-    let t = pn_time.seconds * params.speed + params.phase;
+    let t = LAP * fract(pn_cycle(params.speed / LAP) + params.phase / LAP);
     time_now = t;
     slot_count = clamp(params.shapes, 2, SLOTS);
     soft = max(params.blend, 0.02);
@@ -203,7 +208,11 @@ fn main(v: PnVertex) -> @location(0) vec4f {
     let aspect = pn.resolution.x / pn.resolution.y;
     let ndc = vec2f((v.uv.x - 0.5) * 2.0 * aspect, (0.5 - v.uv.y) * 2.0);
 
-    let angle = t * clamp(params.orbit, -4.0, 4.0) + radians(params.orbit_angle);
+    // The orbit's speed is free, so the show time turns the camera on its own. `phase` turns it at
+    // that speed rounded to 1 / 1000, which closes the circle where `phase` starts again.
+    let orbit = clamp(params.orbit, -4.0, 4.0);
+    let angle = TAU * pn_cycle(params.speed * orbit / TAU) + params.phase * round(orbit * 1000.0) / 1000.0
+        + radians(params.orbit_angle);
     let offset = rot_y(angle) * (params.camera - params.aim);
     let ro = params.aim + offset;
     let ww = normalize(params.aim - ro);

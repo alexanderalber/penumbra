@@ -2,13 +2,13 @@
 // camera flies through them. It animates with nothing wired in.
 //
 // `energy`, `flash` and `hue` can follow the music directly. For flight that follows the music,
-// bind `travel` to a channel that only grows (a chan.integrator of the level).
+// bind `travel` to a chan.integrator of the level.
 // @param energy float = 0.4 0..1 -- brightness of the lights and of the glow around them. Good for the music's level.
 // @param flash float = 0 0..1 -- extra light on every ring at once. Good for a beat.
 // @param hue float = 0 0..1 -- moves the lights along the palette.
 // @param colours palette = neon -- colours of the lights. With no palette, a built-in rainbow.
 // @param speed float = 1.2 0..8 -- rings passed per second. Changing it makes the camera jump, so set it once and bind `travel` instead.
-// @param travel float = 0 0..1000 -- rings added to the flight. Bind a channel that only grows.
+// @param travel float = 0 0..120 -- rings added to the flight. Bind a chan.integrator that loops from 0 to 120: the corridor repeats after 120 rings.
 // @group shape
 // @param sides int = 8 3..16 -- walls around the corridor. 4 is a square shaft.
 // @param bend float = 1 0..3 -- how far the path winds. 0 is straight.
@@ -35,7 +35,8 @@ const MAX_STEPS: i32 = 240;      // upper limit whatever `steps` says, for a bou
 const MIRROR_STEPS: i32 = 16;
 
 // Values that hold for the whole pixel, worked out once in `main`.
-var<private> anim: f32;
+var<private> gate_turn: f32;   // how far the gates have turned, in radians
+var<private> chase_step: f32;  // where the wave of light is, in waves
 var<private> gain: f32;
 var<private> sides: f32;
 var<private> gate_open: f32;
@@ -110,7 +111,7 @@ fn parts(p: vec3f) -> Parts {
     let gz = wrap(p.z, 2.0 * CELL) - CELL;
     s.gate_id = wrap(floor(p.z / (2.0 * CELL)), CELLS * 0.5);
     let dir = select(-1.0, 1.0, wrap(s.gate_id, 2.0) < 1.0);
-    let g = rot(q, s.gate_id * 0.7 + anim * 0.35 * dir);
+    let g = rot(q, s.gate_id * 0.7 + gate_turn * dir);
     let square = max(abs(g.x), abs(g.y));
     let frame = abs(vec2f(square - gate_open - 0.13, gz)) - vec2f(0.13, 0.11);
     s.gate = length(max(frame, vec2f(0.0))) + min(max(frame.x, frame.y), 0.0);
@@ -148,7 +149,7 @@ fn pick(t: f32) -> vec3f {
 
 // A wave of light runs along the corridor, ring by ring.
 fn chase(id: f32) -> f32 {
-    let w = 0.5 + 0.5 * cos(TAU * (id / 8.0 - anim * 0.45));
+    let w = 0.5 + 0.5 * cos(TAU * (id / 8.0 - chase_step));
     return 0.3 + 0.7 * w * w * w;
 }
 
@@ -201,7 +202,7 @@ fn shade(p: vec3f, rd: vec3f, t: f32, ro: vec3f, lamp: vec3f) -> vec3f {
         let panel = 1.0 - smoothstep(0.018, 0.05, abs(abs(s.z_cell) - 0.95));
         albedo *= 1.0 + 3.0 * panel;
         if hash11(seed + 2.1) > 0.72 {
-            let flicker = 0.5 + 0.5 * sin(anim * (1.5 + 5.0 * hash11(seed + 4.2)) + seed);
+            let flicker = 0.5 + 0.5 * sin(TAU * pn_cycle((1.5 + 5.0 * hash11(seed + 4.2)) / TAU) + seed);
             let strip = (1.0 - smoothstep(0.02, 0.04, abs(s.along)))
                 * (1.0 - smoothstep(0.55, 0.62, abs(s.z_cell)));
             emit = pick(params.hue + hash11(seed + 7.7)) * strip * flicker * gain * 1.8;
@@ -233,7 +234,9 @@ fn shade(p: vec3f, rd: vec3f, t: f32, ro: vec3f, lamp: vec3f) -> vec3f {
 
 @fragment
 fn main(v: PnVertex) -> @location(0) vec4f {
-    anim = pn_time.seconds;
+    // pn_cycle keeps every motion exact in a show of days, which the plain show time does not.
+    gate_turn = TAU * pn_cycle(0.35 / TAU);
+    chase_step = pn_cycle(0.45);
     gain = 0.5 + 1.0 * clamp(params.energy, 0.0, 2.0) + 1.2 * clamp(params.flash, 0.0, 2.0);
     sides = f32(clamp(params.sides, 3, 16));
     gate_open = clamp(params.gate, 1.05, 1.9);
@@ -243,7 +246,7 @@ fn main(v: PnVertex) -> @location(0) vec4f {
     let aspect = pn.resolution.x / pn.resolution.y;
     let ndc = vec2f((v.uv.x - 0.5) * 2.0 * aspect, (0.5 - v.uv.y) * 2.0);
 
-    let fly = wrap(pn_time.seconds * params.speed + params.travel, CELLS);
+    let fly = CELLS * fract(pn_cycle(params.speed / CELLS) + params.travel / CELLS);
     let z = fly * CELL + params.camera.z;
     let ro = vec3f(path(z) + params.camera.xy, z);
     let ahead = z + max(params.aim.z, 0.5);

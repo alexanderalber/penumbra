@@ -21,8 +21,11 @@ more channels.
 - `/hit` is each kick with a 0.22 s fade.
 - `/slow_level` is the loudness over several seconds.
 - `/soft` is `/slow_level` plus 0.45: how softly the morph melts.
-- `/flight` adds up the level, so it only grows. `/rate` scales the level first. A channel that
-  only grows moves the camera forward without a jump.
+- `/flight` adds up the level, for the tunnel's `travel`. `/rate` scales the level first. The sum
+  starts again at 0 after 120 rings. The corridor repeats after 120 rings, so the camera does not
+  jump there.
+- `/drift` adds up the same level for `phase` on the morph and the fractal. It starts again after
+  6283.1853 seconds (2000 pi), where their motions repeat.
 - `/orbit` adds up the level into degrees, from -180 to 180.
 - `/hue` and `/julia` are slow `chan.lfo` swings.
 
@@ -33,7 +36,8 @@ more channels.
 | `/level` | `energy` | `energy` | `energy` |
 | `/hit` | `flash` | `kick` | `kick` |
 | `/hue` | `hue` | `hue` | `hue` |
-| `/flight` | `travel` | `phase` | `phase` |
+| `/flight` | `travel` | | |
+| `/drift` | | `phase` | `phase` |
 | `/orbit` | | `orbit_angle` | `orbit_angle` |
 | `/soft` | | `blend` | |
 | `/slow_level` | | | `morph` |

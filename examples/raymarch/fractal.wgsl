@@ -6,7 +6,7 @@
 // @param hue float = 0 0..1 -- moves the surface along the palette.
 // @param colours palette = plasma -- colours of the surface. With no palette, a built-in rainbow.
 // @param speed float = 1 0..4 -- speed of the wandering. Changing it makes the form jump, so set it once and bind `phase` instead.
-// @param phase float = 0 0..1000 -- seconds added to the wandering. Bind a channel that only grows.
+// @param phase float = 0 0..6283 -- seconds added to the wandering. Bind a chan.integrator that loops from 0 to 6283.1853: the motion repeats after 628.31853.
 // @group form
 // @param detail int = 8 4..14 -- detail of the fractal. Each one costs more on every step.
 // @param power float = 8 3..12 -- the bulbs' symmetry: 8 is the classic form, lower is rounder. Whole numbers have no seam; between them a line can show on the surface.
@@ -25,6 +25,10 @@
 // @param background color = [0.006, 0.006, 0.015, 1] -- colour of the empty space around the fractal.
 
 const TAU: f32 = 6.2831853;
+// The motion repeats exactly after this many seconds. Every speed below is a multiple of 1 / 100
+// radian per second, so the time can start again there without a jump. The show time itself would
+// get too coarse for smooth motion within a day or two.
+const LAP: f32 = 628.31853;
 const MAX_STEPS: i32 = 220;      // upper limit whatever `steps` says, for a bounded cost
 const MAX_ITERATIONS: i32 = 16;  // upper limit whatever `detail` says
 const SHADOW_STEPS: i32 = 16;
@@ -116,7 +120,7 @@ fn bound_hit(ro: vec3f, rd: vec3f) -> vec2f {
 
 @fragment
 fn main(v: PnVertex) -> @location(0) vec4f {
-    let t = pn_time.seconds * params.speed + params.phase;
+    let t = LAP * fract(pn_cycle(params.speed / LAP) + params.phase / LAP);
     let energy = clamp(params.energy, 0.0, 2.0);
     let kick = clamp(params.kick, 0.0, 2.0);
 
@@ -132,7 +136,11 @@ fn main(v: PnVertex) -> @location(0) vec4f {
     let aspect = pn.resolution.x / pn.resolution.y;
     let ndc = vec2f((v.uv.x - 0.5) * 2.0 * aspect, (0.5 - v.uv.y) * 2.0);
 
-    let angle = t * clamp(params.orbit, -4.0, 4.0) + radians(params.orbit_angle);
+    // The orbit's speed is free, so the show time turns the camera on its own. `phase` turns it at
+    // that speed rounded to 1 / 1000, which closes the circle where `phase` starts again.
+    let orbit = clamp(params.orbit, -4.0, 4.0);
+    let angle = TAU * pn_cycle(params.speed * orbit / TAU) + params.phase * round(orbit * 1000.0) / 1000.0
+        + radians(params.orbit_angle);
     let ro = params.aim + rot_y(angle) * (params.camera - params.aim);
     let ww = normalize(params.aim - ro);
     let uu = normalize(cross(vec3f(0.0, 1.0, 0.0), ww));
