@@ -151,6 +151,22 @@ fn a_button_let_go_and_held_again_within_a_frame_falls_in_between() {
     assert_eq!(frames(&f, "value", 1), [0.0]);
 }
 
+#[test]
+fn a_node_unlocked_after_a_while_plays_no_old_presses() {
+    let f = recorded("pulse_locked", "chan.button", json!({}));
+    stepping(&f);
+    for _ in 0..4 {
+        f.call("chan.press", json!({"path": "/in"}));
+    }
+    f.call("cook.step", json!({}));
+    assert_eq!(frames(&f, "value", 1), [1.0], "the first of four");
+    f.call("node.lock", json!({"path": "/in", "locked": true}));
+    f.call("cook.step", json!({"frames": 5}));
+    f.call("node.lock", json!({"path": "/in", "locked": false}));
+    f.call("cook.step", json!({"frames": 6}));
+    assert_eq!(frames(&f, "value", 6), [0.0; 6]);
+}
+
 /// Every frame in which `beats` passes a whole number has `tick` at 1, and no other.
 fn every_beat_ticks(f: &Fixture, clock: &dyn Fn()) {
     f.call("cook.stepping", json!({}));

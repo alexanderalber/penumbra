@@ -10,6 +10,9 @@
 //!   come out one after the other, with a frame at 0 between them.
 //! - A cook between two frames (a read over the control channel) gives what the frame before
 //!   gave and takes nothing away ([`CookContext::frames_since_visit`]).
+//! - Presses that still wait when the node is no longer read (locked, its scene not shown) are
+//!   dropped. Those that come meanwhile show as one when it is read again. `chan.osc_in` keeps
+//!   both, since every GO of a cue list counts.
 //!
 //! [`CookContext::frames_since_visit`]: penumbra_graph::CookContext::frames_since_visit
 
@@ -47,8 +50,14 @@ impl Pulse {
                 // A count that started over (the device was opened anew) goes on from there.
                 let new = u32::try_from(presses.saturating_sub(seen)).unwrap_or(u32::MAX);
                 // What was pressed while nothing read the node is over: it shows once, and no
-                // burst comes out when the node is read again.
-                let new = if visit.is_some_and(|frames| frames > 1) { new.min(1) } else { new };
+                // burst comes out when the node is read again. Presses that waited since before
+                // are older still.
+                let new = if visit.is_some_and(|frames| frames > 1) {
+                    self.queued = 0;
+                    new.min(1)
+                } else {
+                    new
+                };
                 self.seen = Some(presses);
                 self.queued = self.queued.saturating_add(new).min(MAX_QUEUED);
                 if self.high && self.queued > 0 {
@@ -124,6 +133,19 @@ mod tests {
     fn presses_while_nothing_read_the_node_come_out_once() {
         let mut p = Pulse::after(0);
         assert_eq!([Some(500), NEXT, NEXT].map(|v| p.step(5, false, v)), [1.0, 0.0, 0.0]);
+        assert!(!p.waiting());
+    }
+
+    #[test]
+    fn presses_that_waited_are_dropped_when_the_node_was_away() {
+        let mut p = Pulse::after(0);
+        assert_eq!([p.step(4, false, NEXT), p.step(4, false, NEXT)], [1.0, 0.0]);
+        assert!(p.waiting(), "three wait");
+        assert_eq!([Some(500), NEXT, NEXT].map(|v| p.step(4, false, v)), [0.0; 3]);
+        assert!(!p.waiting());
+        // One that came while the node was away still shows, and only that one.
+        p.step(8, false, NEXT);
+        assert_eq!([Some(500), NEXT, NEXT].map(|v| p.step(9, false, v)), [0.0, 1.0, 0.0]);
         assert!(!p.waiting());
     }
 }
