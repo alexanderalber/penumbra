@@ -174,6 +174,10 @@ struct State {
     /// The file names old kinds: it is written again even though the document is the one it
     /// holds.
     rewrite: bool,
+    /// An edit of the file merged since the last write, so `written` is older than the file:
+    /// an undo of the merge brings the document back to `written`, yet the file still holds
+    /// the edit.
+    merged: bool,
 }
 
 impl State {
@@ -481,6 +485,7 @@ impl Session {
                 write_error: None,
                 dirty_since: None,
                 rewrite: !loaded.renamed.is_empty(),
+                merged: false,
                 renamed: loaded.renamed,
                 left_out: loaded.left_out,
                 left_out_backup: None,
@@ -665,7 +670,7 @@ impl Session {
         SessionStatus {
             dir: self.dir.display().to_string(),
             nodes: current.len(),
-            unsaved: state.file_text.is_none() || state.rewrite || !same,
+            unsaved: state.file_text.is_none() || state.rewrite || state.merged || !same,
             merge_waiting: state.waiting.is_some(),
             file_error: state.read_error.clone().or_else(|| state.file_error.clone()),
             write_error: state.write_error.clone(),
@@ -745,7 +750,10 @@ impl Session {
     /// The document differs from the file, or the file must be written again for its old kind
     /// names.
     fn unsaved(&self, state: &State) -> bool {
-        state.file_text.is_none() || state.rewrite || !Network::same(&self.doc.snapshot(), &state.written)
+        state.file_text.is_none()
+            || state.rewrite
+            || state.merged
+            || !Network::same(&self.doc.snapshot(), &state.written)
     }
 
     /// Writes the document now, also over a file that failed to merge or an edit still waiting
@@ -881,10 +889,11 @@ impl Session {
                     &format!("edit of {FILE_NAME}"),
                 )?;
             }
-            Ok((theirs, renamed))
+            Ok((theirs, renamed, !ops.is_empty()))
         });
         match merged {
-            Ok((theirs, renamed)) => {
+            Ok((theirs, renamed, changed)) => {
+                state.merged |= changed;
                 state.rewrite = !renamed.is_empty();
                 state.renamed = renamed;
                 // The file merged whole, so it holds nothing the document left out. Parts
@@ -926,6 +935,7 @@ impl Session {
                 state.written = loaded.written.unwrap_or_else(|| self.doc.snapshot());
                 state.base = loaded.base;
                 state.rewrite = !loaded.renamed.is_empty();
+                state.merged = false;
                 state.renamed = loaded.renamed;
                 state.left_out = loaded.left_out;
                 state.left_out_backup = None;
@@ -1015,6 +1025,7 @@ impl Session {
         state.dirty_since = None;
         state.write_error = None;
         state.rewrite = false;
+        state.merged = false;
         Ok(changed)
     }
 }
@@ -1114,6 +1125,34 @@ mod tests {
         assert_eq!(s.doc().snapshot().len(), 2);
         s.poll(t0 + 10 * S);
         assert!(file(&s).contains("4.0") && file(&s).contains(r#""/b""#), "{}", file(&s));
+    }
+
+    #[test]
+    fn an_undone_edit_of_the_file_is_written_out_of_it() {
+        for closing in [false, true] {
+            let dir = ScratchDir::unborn("test-undo-merge");
+            let s = open(&dir);
+            let t0 = Instant::now();
+            s.edit(Actor::User, &[set(1.0)], None, "", t0).unwrap();
+            s.flush(t0);
+            // Another program changes the file; the edit merges and is undone before autosave.
+            let t1 = t0 + 10 * S;
+            std::fs::write(s.file(), file(&s).replace("1.0", "7.0")).unwrap();
+            s.poll(t1);
+            assert_eq!(value(&s), Some(Value::Float(7.0)));
+            s.undo(Actor::User, t1).unwrap();
+            assert_eq!(value(&s), Some(Value::Float(1.0)));
+            assert!(s.status(t1).unsaved, "the file still holds the undone edit");
+            if closing {
+                s.flush(t1);
+            } else {
+                s.poll(t1);
+                s.poll(t1 + 2 * S);
+            }
+            assert!(!s.status(t1 + 2 * S).unsaved);
+            drop(s);
+            assert_eq!(value(&open(&dir)), Some(Value::Float(1.0)), "closing: {closing}");
+        }
     }
 
     #[test]
