@@ -28,7 +28,7 @@ use serde::Deserialize;
 use serde_json::{Value as Json, json};
 
 use crate::command::{CommandError, FnCommand, Registry, args};
-use crate::copying::{Copying, refuse_occupied};
+use crate::copying::{self, refuse_occupied};
 use crate::engine::{Engine, NOT_SAVED, Unsaved};
 
 /// How many recent projects are kept.
@@ -171,9 +171,8 @@ fn example_copy(source: &Path, name: &str, copies: &Path) -> Result<PathBuf, Err
 pub fn copy_example(source: &Path, name: &str, copies: &Path) -> Result<PathBuf, Error> {
     let to = example_copy(source, name, copies)?;
     clear_dir(&to)?;
-    let mut copy = Copying::new(&to);
-    copy.begin()?;
-    copy.tree(&source.join(name), Path::new(""), &[])?;
+    copying::begin(&to)?;
+    copying::tree(&source.join(name), &to, &[])?;
     Ok(to)
 }
 
@@ -478,7 +477,8 @@ fn check_target(target: &Path, current: &Path) -> Result<(), Error> {
 /// project like any other. Everything in the project folder goes along (shaders, scripts,
 /// media, the layout) except the state folder, of which only the latest snapshot is taken, so
 /// feedback loops and locked nodes go on where they were. Changes the open project cannot write
-/// (its disk is full) go into the copy only.
+/// (its disk is full) go into the copy only. When it fails, nothing is deleted: what is copied by
+/// then stays, and the error names the folder.
 pub fn save_copy(engine: &Arc<Engine>, dir: &Path) -> Result<Opened, Error> {
     let target = absolute(dir);
     let project = engine.session();
@@ -487,26 +487,27 @@ pub fn save_copy(engine: &Arc<Engine>, dir: &Path) -> Result<Opened, Error> {
     let shown = target.display().to_string();
     let types = engine.types().clone();
     let old = project.clone();
-    engine.replace_project(&old, true, Unsaved::Discard, move || {
+    let mut copied = false;
+    let opened = engine.replace_project(&old, true, Unsaved::Discard, || {
         // The old project is closed by now: its state is on disk, and its changes are unless
         // they could not be written.
-        let mut copy = Copying::new(&target);
-        if let Err(e) = copy_project(&project, &current, &mut copy) {
-            // It takes up room.
-            return Err(match copy.undo() {
-                Ok(()) => e,
-                Err(left) => Error::new(format!("{e}; of the unfinished copy, this stays: {left}")),
-            });
-        }
+        copying::begin(&target)?;
+        copy_project(&project, &current, &target)
+            .map_err(|e| Error::new(format!("{e}. An unfinished copy stays in {shown}")))?;
+        copied = true;
         Ok(Arc::new(Session::open(&target, types, &Content::default())?))
-    })?;
+    });
+    if copied {
+        opened.map_err(|e| Error::new(format!("{e}. The copy in {shown} is finished but did not open")))?;
+    } else {
+        opened?;
+    }
     log::info!("project (copy): {shown}");
     Ok(Opened { dir: shown, switched: true })
 }
 
-/// Copies the closed `project` in `current`, for [`save_copy`].
-fn copy_project(project: &Session, current: &Path, copy: &mut Copying) -> Result<(), Error> {
-    copy.begin()?;
+/// Copies the closed `project` in `current` to `target`, for [`save_copy`].
+fn copy_project(project: &Session, current: &Path, target: &Path) -> Result<(), Error> {
     // The document, when the file does not hold all of it.
     let changes = if project.has_changes() { Some(project.copy_text()?) } else { None };
     let file = current.join(FILE_NAME);
@@ -516,22 +517,23 @@ fn copy_project(project: &Session, current: &Path, copy: &mut Copying) -> Result
     if backup {
         skip.push(BACKUP_NAME);
     }
-    copy.tree(current, Path::new(""), &skip)?;
-    let state = Path::new(crate::state::DIR);
+    copying::tree(current, target, &skip)?;
     let latest = crate::state::dir_of(current).join(crate::state::LATEST);
     if latest.is_file() {
-        copy.dir(state)?;
-        copy.file(&latest, &state.join(crate::state::LATEST))?;
+        let state = target.join(crate::state::DIR);
+        copying::dir(&state)?;
+        copying::file(&latest, &state.join(crate::state::LATEST))?;
+    }
+    if backup {
+        copying::file(&file, &target.join(BACKUP_NAME))?;
     }
     // Last: a copy that is not whole does not look like a project.
     match changes {
-        Some(changes) => {
-            if backup {
-                copy.file(&file, Path::new(BACKUP_NAME))?;
-            }
-            copy.text(Path::new(FILE_NAME), &changes.text)
+        Some(changes) => copying::project_file(target, changes.text.as_bytes()),
+        None if there => {
+            let open = std::fs::File::open(&file);
+            copying::project_file(target, open.map_err(|e| Error::new(format!("{}: {e}", file.display())))?)
         }
-        None if there => copy.file(&file, Path::new(FILE_NAME)),
         None => Ok(()),
     }
 }
