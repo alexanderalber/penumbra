@@ -38,6 +38,8 @@ to find a node, a command or a topic.
   DDP and receiving Art-Net or sACN from a lighting desk.
 - [Serial, UDP and TCP](serial-udp-tcp.md) shows how to exchange data with sensors,
   microcontrollers and other programs.
+- [Data from the web](web-data.md) explains how to turn JSON, CSV or text from a web address
+  into a table.
 
 ## Capturing, sharing and recording
 

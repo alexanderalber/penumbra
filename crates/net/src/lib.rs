@@ -12,6 +12,8 @@
 //!   port and one writing to it use one open port. Links reconnect with backoff; nothing here
 //!   blocks the caller.
 //!
+//! - [`web`]: a URL asked again and again, its JSON, CSV or text as a table.
+//!
 //! No GPU, no UI, no graph: the node types live in `penumbra-ops`, the commands in
 //! `penumbra-engine`.
 
@@ -19,6 +21,7 @@ pub mod encode;
 pub mod frame;
 pub mod hub;
 pub mod parse;
+pub mod web;
 
 pub use hub::{Endpoint, Hub, Reader, Status, Writer};
 pub use parse::{Decode, Format, Split, Store};

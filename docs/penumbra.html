@@ -104,6 +104,8 @@ details.target { outline: 2px solid var(--accent); }
 </li>
 <li><a href="#serial-udp-tcp">Serial, UDP and TCP</a> shows how to exchange data with sensors, microcontrollers and other programs.
 </li>
+<li><a href="#web-data">Data from the web</a> explains how to turn JSON, CSV or text from a web address into a table.
+</li>
 </ul>
 <h2 id="intro-capturing-sharing-and-recording">Capturing, sharing and recording</h2>
 <ul>
@@ -143,7 +145,7 @@ details.target { outline: 2px solid var(--accent); }
 <p>Both references are generated from the code.</p>
 </section>
 <nav class="toc">
-<p><b>Guides</b> <a href="#getting-started">Getting started</a> <a href="#concepts">Concepts</a> <a href="#glossary">Glossary</a> <a href="#navigation">Looking around in 3D</a> <a href="#helpers">The Helpers window</a> <a href="#mapping-without-camera">Mapping without a camera</a> <a href="#scanning">Scanning</a> <a href="#camera">Camera</a> <a href="#tracking">Tracking</a> <a href="#audio">Audio</a> <a href="#dj-link">DJ gear</a> <a href="#dmx">DMX</a> <a href="#serial-udp-tcp">Serial, UDP and TCP</a> <a href="#screen">Screen and window capture</a> <a href="#spout">Spout</a> <a href="#ndi">NDI</a> <a href="#recording">Recording</a> <a href="#points">Points</a> <a href="#simulations">Simulations</a> <a href="#shaders">Shaders</a> <a href="#scripts">Scripts</a> <a href="#control">Control</a></p>
+<p><b>Guides</b> <a href="#getting-started">Getting started</a> <a href="#concepts">Concepts</a> <a href="#glossary">Glossary</a> <a href="#navigation">Looking around in 3D</a> <a href="#helpers">The Helpers window</a> <a href="#mapping-without-camera">Mapping without a camera</a> <a href="#scanning">Scanning</a> <a href="#camera">Camera</a> <a href="#tracking">Tracking</a> <a href="#audio">Audio</a> <a href="#dj-link">DJ gear</a> <a href="#dmx">DMX</a> <a href="#serial-udp-tcp">Serial, UDP and TCP</a> <a href="#web-data">Data from the web</a> <a href="#screen">Screen and window capture</a> <a href="#spout">Spout</a> <a href="#ndi">NDI</a> <a href="#recording">Recording</a> <a href="#points">Points</a> <a href="#simulations">Simulations</a> <a href="#shaders">Shaders</a> <a href="#scripts">Scripts</a> <a href="#control">Control</a></p>
 <p><b><a href="#nodes">Nodes</a></b> <a href="#family-tex">tex</a> <a href="#family-chan">chan</a> <a href="#family-audio">audio</a> <a href="#family-table">table</a> <a href="#family-pts">pts</a> <a href="#family-geo">geo</a> <a href="#family-mat">mat</a> <a href="#family-light">light</a> <a href="#family-view">view</a> <a href="#family-vol">vol</a> <a href="#family-physics">physics</a> <a href="#family-script">script</a> <a href="#family-out">out</a> <a href="#family-comp">comp</a> <a href="#family-node">node</a> <a href="#family-ui">ui</a> <a href="#family-component-ports">Component ports</a></p>
 <p><b><a href="#commands">Commands</a></b> <a href="#group-general">general</a> <a href="#group-app">app</a> <a href="#group-audio">audio</a> <a href="#group-audio_file_out">audio_file_out</a> <a href="#group-beats">beats</a> <a href="#group-blob_track">blob_track</a> <a href="#group-calib">calib</a> <a href="#group-camera">camera</a> <a href="#group-chan">chan</a> <a href="#group-comp">comp</a> <a href="#group-cook">cook</a> <a href="#group-dmx">dmx</a> <a href="#group-edit">edit</a> <a href="#group-geo">geo</a> <a href="#group-gpu">gpu</a> <a href="#group-help">help</a> <a href="#group-history">history</a> <a href="#group-http">http</a> <a href="#group-job">job</a> <a href="#group-keyboard">keyboard</a> <a href="#group-mesh_out">mesh_out</a> <a href="#group-midi">midi</a> <a href="#group-mouse">mouse</a> <a href="#group-ndi">ndi</a> <a href="#group-net">net</a> <a href="#group-node">node</a> <a href="#group-osc">osc</a> <a href="#group-output">output</a> <a href="#group-palette">palette</a> <a href="#group-project">project</a> <a href="#group-projector">projector</a> <a href="#group-prolink">prolink</a> <a href="#group-render">render</a> <a href="#group-res">res</a> <a href="#group-scan">scan</a> <a href="#group-screen">screen</a> <a href="#group-script">script</a> <a href="#group-shapes">shapes</a> <a href="#group-show">show</a> <a href="#group-spacenav">spacenav</a> <a href="#group-spout">spout</a> <a href="#group-state">state</a> <a href="#group-system">system</a> <a href="#group-table">table</a> <a href="#group-table_out">table_out</a> <a href="#group-text">text</a> <a href="#group-ui">ui</a> <a href="#group-video">video</a> <a href="#group-video_file">video_file</a> <a href="#group-video_in">video_in</a> <a href="#group-video_out">video_out</a> <a href="#group-view">view</a></p>
 </nav>
@@ -394,7 +396,7 @@ details.target { outline: 2px solid var(--accent); }
 </li>
 </ul>
 <p><strong>Sound (<code>audio</code>).</strong> Capture a device, play a file, generate a test tone, mix sources or play instruments and drones. <a class="ref" href="#chan.beat_analysis"><code>chan.beat_analysis</code></a> converts sound into control channels. See <a href="#audio">Audio</a>.</p>
-<p><strong>Tables (<code>table</code>).</strong> Enter text directly or use <a class="ref" href="#table.file"><code>table.file</code></a> to read CSV, TSV or plain text. The node reloads the file when it changes. Tables can supply data to scripts and OSC.</p>
+<p><strong>Tables (<code>table</code>).</strong> Enter text directly or use <a class="ref" href="#table.file"><code>table.file</code></a> to read CSV, TSV or plain text. The node reloads the file when it changes. <a class="ref" href="#table.web"><code>table.web</code></a> reads JSON, CSV or text from a web address (<a href="#web-data">Data from the web</a>). Tables can supply data to scripts and OSC.</p>
 <ul>
 <li><a class="ref" href="#chan.from_table"><code>chan.from_table</code></a> converts each column or row into a channel named after its first cell. A bound parameter follows the last numeric value in the column or row.
 </li>
@@ -2055,6 +2057,80 @@ water      15
 socket.socket(socket.AF_INET, socket.SOCK_DGRAM).sendto(b&quot;x=0.5 y=0.25\n&quot;, (&quot;127.0.0.1&quot;, 7000))
 </code></pre>
 <p>The node then has channels <code>x</code> and <code>y</code>. An Arduino sketch that prints <code>Serial.println(analogRead(A0));</code> at <code>Serial.begin(9600)</code> gives <code>chan0</code> with <code>transport</code> <code>serial</code>.</p>
+</div></details>
+<details class="entry guide" id="web-data"><summary><span class="name">Data from the web</span></summary>
+<div class="body">
+<p>Use <a class="ref" href="#table.web"><code>table.web</code></a> (Tab &gt; table &gt; web) to show departures, weather, a schedule or scores from a web address. The node asks for the address again and again and turns the answer into a table. The show does not wait for it.</p>
+<h3 id="web-data-a-first-table">A first table</h3>
+<ol>
+<li>Add <a class="ref" href="#table.web"><code>table.web</code></a> and enter the address in <code>url</code>. It has to start with <code>https://</code> or <code>http://</code> and lead to the data itself: JSON, CSV or plain text. A web page made for a browser arrives as its HTML source. To show such a page, see <a href="#screen-a-web-page-as-a-picture">A web page as a picture</a>.
+</li>
+<li>Set <code>every</code> to the seconds between two requests. Many services ask for a minute or more. 0 asks once.
+</li>
+<li>Look at the table in the viewer. For JSON, set <code>path</code> and <code>columns</code> as described below.
+</li>
+</ol>
+<h3 id="web-data-rows-and-columns-from-json">Rows and columns from JSON</h3>
+<p>The table has a row of names, then a row per item of a list. Suppose the answer is:</p>
+<pre><code class="lang-json">{&quot;stop&quot;: &quot;Central&quot;, &quot;departures&quot;: [
+  {&quot;min&quot;: 3, &quot;line&quot;: {&quot;name&quot;: &quot;U1&quot;}},
+  {&quot;min&quot;: 7, &quot;line&quot;: {&quot;name&quot;: &quot;S2&quot;}}
+]}
+</code></pre>
+<ul>
+<li><strong><code>path</code></strong> says where the list is: <code>departures</code>. Keys are joined by dots. A number picks a place in a list, counted from 0: <code>departures.0.line</code>. An empty <code>path</code> takes the whole answer.
+</li>
+<li><strong><code>columns</code></strong> picks the columns and their order: <code>line.name min</code>. Separate them by spaces, or by commas when a name holds a space. Leave it empty to get every value there is.
+</li>
+</ul>
+<p>With these two settings the table is:</p>
+<table>
+<thead><tr><th>line.name</th><th>min</th></tr></thead>
+<tbody>
+<tr><td>U1</td><td>3</td></tr>
+<tr><td>S2</td><td>7</td></tr>
+</tbody>
+</table>
+<p><code>true</code> and <code>false</code> become 1 and 0. A missing value is an empty cell. When <code>path</code> is wrong, the error names the keys that are there.</p>
+<h3 id="web-data-showing-it">Showing it</h3>
+<ul>
+<li><p><strong>Text.</strong> Bind <code>text</code> of a <a class="ref" href="#tex.text"><code>tex.text</code></a> to a cell. Rows and columns count from 0, so the first line's name is row 1, column 0:</p>
+<p>penumbra-cli ctl node.bind '{&quot;param&quot;: &quot;/text1.text&quot;, &quot;from&quot;: &quot;/web1&quot;, &quot;cell&quot;: {&quot;row&quot;: 1, &quot;col&quot;: 0}}'</p>
+</li>
+<li><p><strong>Numbers.</strong> Connect the table to <a class="ref" href="#chan.from_table"><code>chan.from_table</code></a>. Each column of numbers becomes a channel that can drive any parameter.</p>
+</li>
+<li><p><strong>Everything else.</strong> Connect the table to a <a class="ref" href="#script.python"><code>script.python</code></a> to sort, filter or join it.</p>
+</li>
+</ul>
+<h3 id="web-data-when-the-web-is-away">When the web is away</h3>
+<p>The table keeps the last answer, and the node shows a warning with the reason. It asks again within 30 seconds. The output <code>state</code> has two channels:</p>
+<ul>
+<li><code>ok</code> is 1 while the last request worked, else 0. Bind the <code>index</code> of a <a class="ref" href="#tex.switch"><code>tex.switch</code></a> to it to show another picture meanwhile.
+</li>
+<li><code>rows</code> is the number of rows, the names included.
+</li>
+</ul>
+<p>After a restart of penumbra the table is empty until the first answer arrives.</p>
+<h3 id="web-data-keys-and-buttons">Keys and buttons</h3>
+<ul>
+<li><strong>A service that wants a key.</strong> Enter it in <code>headers</code>, one <code>Name: value</code> per line, such as <code>Authorization: Bearer abc</code>. The project file stores the key as readable text, so take it out before you share the project. With headers set, the node follows no redirect, so that no key reaches another server. The error names the address it was sent on to.
+</li>
+<li><strong>Ask at once.</strong> Bind <code>trigger</code> to a <a class="ref" href="#chan.button"><code>chan.button</code></a>. Every press asks once more.
+</li>
+</ul>
+<h3 id="web-data-limits">Limits</h3>
+<ul>
+<li>An answer may have 8 MB. JSON gives up to 4096 rows and 256 columns, and about a million cells in all.
+</li>
+<li><code>timeout</code> ends a request after 15 seconds. You can raise it to 120.
+</li>
+<li>The node only reads. It cannot send a form or log in on a page.
+</li>
+<li>It asks from the moment something first uses its table until you delete or change the node.
+</li>
+<li>The requests are made by the program <code>curl</code>. Windows 10, Windows 11 and macOS include it. On Linux install the package <code>curl</code> if the node says it is missing.
+</li>
+</ul>
 </div></details>
 <details class="entry guide" id="screen"><summary><span class="name">Screen and window capture</span></summary>
 <div class="body">
@@ -5291,7 +5367,7 @@ claude mcp add penumbra -- C:\penumbra\penumbra-cli.exe --port 9881 mcp
 <h5 id="tex.switch-example">Example</h5>
 <p>Scenes on the number keys: wire four scenes into <code>in0</code> to <code>in3</code>, add a <a class="ref" href="#chan.keyboard_in"><code>chan.keyboard_in</code></a> (its <code>keys</code> are <code>1 2 3 4</code> by default) and bind <code>index</code> to its <code>last</code> channel. Key 1 shows <code>in0</code>, key 2 <code>in1</code>, and so on. With <code>inactive: skip</code>, only the scene on screen costs anything.</p>
 </div>
-<p class="mentions">Mentioned in: <a href="#concepts-inputs-and-nodes-that-cook-differently">Concepts › Inputs and nodes that cook differently</a>, <a href="#concepts-nodes-families-and-data-kinds">Concepts › Nodes, families and data kinds</a>, <a href="#concepts-a-clock-per-piece">Concepts › A clock per piece</a>, <a href="#concepts-video-clips-on-cue">Concepts › Video clips on cue</a>, <a href="#concepts-what-the-editor-shows">Concepts › What the editor shows</a>, <a href="#glossary">Glossary</a>, <a href="#tracking-looking-under-an-even-light-mode-capture">Tracking › Looking under an even light: mode capture</a>, <a href="#audio-beats-of-a-sound-file">Audio › Beats of a sound file</a>, <a href="#shaders-precision-8-16f-or-32f">Shaders › Precision: 8, 16f or 32f</a></p>
+<p class="mentions">Mentioned in: <a href="#concepts-inputs-and-nodes-that-cook-differently">Concepts › Inputs and nodes that cook differently</a>, <a href="#concepts-nodes-families-and-data-kinds">Concepts › Nodes, families and data kinds</a>, <a href="#concepts-a-clock-per-piece">Concepts › A clock per piece</a>, <a href="#concepts-video-clips-on-cue">Concepts › Video clips on cue</a>, <a href="#concepts-what-the-editor-shows">Concepts › What the editor shows</a>, <a href="#glossary">Glossary</a>, <a href="#tracking-looking-under-an-even-light-mode-capture">Tracking › Looking under an even light: mode capture</a>, <a href="#audio-beats-of-a-sound-file">Audio › Beats of a sound file</a>, <a href="#web-data-when-the-web-is-away">Data from the web › When the web is away</a>, <a href="#shaders-precision-8-16f-or-32f">Shaders › Precision: 8, 16f or 32f</a></p>
 </div></details>
 <details class="entry node" id="tex.text"><summary><code class="name">tex.text</code><span class="sum">Writes text into a picture, in an installed font or a bundled one</span></summary>
 <div class="body">
@@ -5320,7 +5396,7 @@ claude mcp add penumbra -- C:\penumbra\penumbra-cli.exe --port 9881 mcp
 <tr><td><code>format</code></td><td>8 | 16f | 32f</td><td><code>&quot;16f&quot;</code></td><td></td><td>Number format of the output, TouchDesigner's Pixel Format. 16f suits most pictures. 8 takes half the memory and clips values to 0 to 1. 32f takes twice the memory<ul><li><code>8</code>: 8 bits per channel, sRGB-encoded so dark tones keep fine steps. Values below 0 and above 1 are clipped: brighter than white, negative values and data such as positions or displacement maps get lost</li><li><code>16f</code>: half floats, about 3 decimal digits, like every other picture</li><li><code>32f</code>: 32-bit floats, about 7 decimal digits. A GPU that cannot filter 32-bit floats gets 16f and a warning</li></ul></td></tr>
 </tbody>
 </table>
-<p class="mentions">Mentioned in: <a href="#shaders-precision-8-16f-or-32f">Shaders › Precision: 8, 16f or 32f</a></p>
+<p class="mentions">Mentioned in: <a href="#web-data-showing-it">Data from the web › Showing it</a>, <a href="#shaders-precision-8-16f-or-32f">Shaders › Precision: 8, 16f or 32f</a></p>
 </div></details>
 <details class="entry node" id="tex.threshold"><summary><code class="name">tex.threshold</code><span class="sum">A mask from brightness: white where a channel is above a value, black or transparent elsewhere</span></summary>
 <div class="body">
@@ -5656,7 +5732,7 @@ claude mcp add penumbra -- C:\penumbra\penumbra-cli.exe --port 9881 mcp
 <tr><td><code>name</code></td><td>text</td><td><code>&quot;value&quot;</code></td><td></td><td>Name of the channel it makes, as bindings and other nodes see it</td></tr>
 </tbody>
 </table>
-<p class="mentions">Mentioned in: <a href="#getting-started-show-mode">Getting started › Show mode</a>, <a href="#concepts-buttons-sliders-and-dropdowns-on-the-node">Concepts › Buttons, sliders and dropdowns on the node</a>, <a href="#concepts-a-control-page-in-the-browser">Concepts › A control page in the browser</a>, <a href="#recording-recording-1">Recording › Recording</a></p>
+<p class="mentions">Mentioned in: <a href="#getting-started-show-mode">Getting started › Show mode</a>, <a href="#concepts-buttons-sliders-and-dropdowns-on-the-node">Concepts › Buttons, sliders and dropdowns on the node</a>, <a href="#concepts-a-control-page-in-the-browser">Concepts › A control page in the browser</a>, <a href="#web-data-keys-and-buttons">Data from the web › Keys and buttons</a>, <a href="#recording-recording-1">Recording › Recording</a></p>
 </div></details>
 <details class="entry node" id="chan.clock"><summary><code class="name">chan.clock</code><span class="sum">A stopwatch: counts seconds from when <code>run</code> turns on, once, looping or on and on. Gives each piece of a show a clock that starts with it</span></summary>
 <div class="body">
@@ -5987,7 +6063,7 @@ claude mcp add penumbra -- C:\penumbra\penumbra-cli.exe --port 9881 mcp
 </code></pre>
 <p>The same by command: <a class="ref" href="#node.bind"><code>node.bind {param: &quot;/growth/look_values.key&quot;, from: &quot;parent.look&quot;}</code></a>. Outside a component, bind <code>key</code> to a <a class="ref" href="#chan.dropdown"><code>chan.dropdown</code></a>: a text param bound to a dropdown takes the entry's name.</p>
 </div>
-<p class="mentions">Mentioned in: <a href="#concepts-nodes-families-and-data-kinds">Concepts › Nodes, families and data kinds</a>, <a href="#concepts-text-and-choices">Concepts › Text and choices</a></p>
+<p class="mentions">Mentioned in: <a href="#concepts-nodes-families-and-data-kinds">Concepts › Nodes, families and data kinds</a>, <a href="#concepts-text-and-choices">Concepts › Text and choices</a>, <a href="#web-data-showing-it">Data from the web › Showing it</a></p>
 </div></details>
 <details class="entry node" id="chan.from_tex"><summary><code class="name">chan.from_tex</code><span class="sum">Turns a picture into numbers: its average colour, the sum, smallest or largest value, or how much of it is lit, as channels to drive things with. Also per area, or each texel of a small picture as a named channel</span></summary>
 <div class="body">
@@ -6729,7 +6805,7 @@ claude mcp add penumbra -- C:\penumbra\penumbra-cli.exe --port 9881 mcp
 </div>
 <div class="group" id="family-table">
 <h3>table</h3>
-<p class="kinds"><a href="#table.file">table.file</a> <a href="#table.from_chan">table.from_chan</a> <a href="#table.from_pts">table.from_pts</a> <a href="#table.null">table.null</a> <a href="#table.text">table.text</a></p>
+<p class="kinds"><a href="#table.file">table.file</a> <a href="#table.from_chan">table.from_chan</a> <a href="#table.from_pts">table.from_pts</a> <a href="#table.null">table.null</a> <a href="#table.text">table.text</a> <a href="#table.web">table.web</a></p>
 <details class="entry node" id="table.file"><summary><code class="name">table.file</code><span class="sum">A table from a text, TSV or CSV file; updates when the file changes</span></summary>
 <div class="body">
 <p>A table from a text, TSV or CSV file; updates when the file changes</p>
@@ -6853,6 +6929,33 @@ claude mcp add penumbra -- C:\penumbra\penumbra-cli.exe --port 9881 mcp
 </tbody>
 </table>
 <p class="mentions">Mentioned in: <a href="#audio-beats-of-a-sound-file">Audio › Beats of a sound file</a></p>
+</div></details>
+<details class="entry node" id="table.web"><summary><code class="name">table.web</code><span class="sum">A table from a web address: JSON, CSV or text, asked for again and again while the show runs on</span></summary>
+<div class="body">
+<p>A table from a web address: JSON, CSV or text, asked for again and again while the show runs on</p>
+<h4>Inputs</h4>
+<p>none</p>
+<h4>Outputs</h4>
+<ul>
+<li><code>out</code> <span class="kind">table</span>: The last answer that could be read. It stays while the web cannot be reached</li>
+<li><code>state</code> <span class="kind">chan</span>: ok: 1 while the last request worked, else 0. rows: how many rows <code>out</code> has</li>
+</ul>
+<h4>Params</h4>
+<table class="params">
+<thead><tr><th>param</th><th>type</th><th>default</th><th>range</th><th>meaning</th></tr></thead>
+<tbody>
+<tr><td><code>url</code></td><td>text</td><td></td><td></td><td>The address, starting with https:// or http://. A key in it is saved in the project as it is typed here</td></tr>
+<tr><td><code>every</code></td><td>float</td><td><code>60</code></td><td>0 to 600 s (soft, held within 0 to 86400 s)</td><td>Seconds from one answer to the next request, at least 1. 0 asks once. After a fault, or an answer it cannot read, it asks again within 30 seconds<ul><li>0: once</li></ul></td></tr>
+<tr><td><code>trigger</code></td><td>float</td><td><code>0</code></td><td>0 to 1 (soft)</td><td>Each time it rises past 0.5 the node asks at once: bind a button</td></tr>
+<tr><td><code>format</code></td><td>auto | json | csv | tsv | lines</td><td><code>&quot;auto&quot;</code></td><td></td><td>What the answer is<ul><li><code>auto</code>: JSON when it starts with { or [, else by the ending of the address: csv, tsv, else lines</li><li><code>json</code>: JSON: a row per item of the list at <code>path</code>, under a row of names</li><li><code>csv</code>: cells split at commas; &quot;a, b&quot; in quotes is one cell, &quot;&quot; a quote</li><li><code>tsv</code>: cells split at tabs</li><li><code>lines</code>: one cell per line</li></ul></td></tr>
+<tr><td><code>path</code></td><td>text</td><td></td><td></td><td>Where in the JSON the rows are: keys joined by dots, and numbers from 0 for places in a list, such as <code>data.departures</code>. Empty: the whole answer</td></tr>
+<tr><td><code>columns</code></td><td>text</td><td></td><td></td><td>The columns to take from the JSON, in this order, separated by spaces, or by commas where a name holds a space: <code>line.name min</code>. A dot leads into a value. Empty: every value that is there</td></tr>
+<tr class="section"><th colspan="5">more</th></tr>
+<tr><td><code>headers</code></td><td>text</td><td></td><td></td><td>Sent along with the request, one <code>Name: value</code> per line. A key in it is saved in the project as it is typed here. With headers the node follows no redirect to another address</td></tr>
+<tr><td><code>timeout</code></td><td>float</td><td><code>15</code></td><td>1 to 60 s (soft, held within 1 to 120 s)</td><td>How long one request may take. The show does not wait for it</td></tr>
+</tbody>
+</table>
+<p class="mentions">Mentioned in: <a href="#concepts-nodes-families-and-data-kinds">Concepts › Nodes, families and data kinds</a>, <a href="#web-data">Data from the web</a>, <a href="#web-data-a-first-table">Data from the web › A first table</a></p>
 </div></details>
 </div>
 <div class="group" id="family-pts">
@@ -8927,7 +9030,7 @@ rope,1,1,0,6,0.5,-0.5,-0.5,,,,1.8
 </ol>
 <p>For balls that fall down the wall, set <code>gravity</code> to 0 -9.81 0.</p>
 <p>With these settings a ball keeps its speed, slow balls included. Ball against ball, the balls lose a little: about 2 % of their energy in a minute.</p>
-<p><strong>Tracking position and size.</strong> Each box follows its Post-it's position. The tracker doesn't measure rotation, so the boxes stay aligned with the image axes even if you turn the Post-its. With <code>body_width</code> at 0 each box has the area of its blob. The box is always square, so an oblong note gets a square of the same area.</p>
+<p><strong>Tracking position, size and angle.</strong> Each box follows its Post-it. With <code>body_width</code> at 0 it also takes the two sides and the angle of the blob, so an oblong, crooked note makes an oblong, crooked box. Turn <code>turned</code> off for upright squares of the same area.</p>
 <h5 id="physics.rigid_bodies-time">Time</h5>
 <p>The bodies move one step per show frame, as long as something shows the node's result. <code>speed</code> slows time down or holds it at 0. A frame that takes longer than a twentieth of a second counts as a twentieth, so the bodies slow down instead of jumping.</p>
 <p>While time stands (<code>speed</code> at 0, or a show clock on hold), driven bodies and obstacles still go where they are put, and push nothing. A <code>kick</code> whose <code>trigger</code> rises in that time is lost. It is not saved up for later.</p>
@@ -8984,7 +9087,7 @@ rope,1,1,0,6,0.5,-0.5,-0.5,,,,1.8
 <tr><td><code>values</code></td><td>color | data</td><td><code>&quot;color&quot;</code></td><td></td><td>How the numbers in <code>cx.picture</code> and <code>cx.pictures</code> relate to the colours<ul><li><code>color</code>: a picture: uint8 is sRGB (0 to 255), float is linear (0 to 1), alpha straight; inputs come as linear floats with straight alpha</li><li><code>data</code>: every channel as stored, for maps, positions and masks: no sRGB, no alpha applied</li></ul></td></tr>
 </tbody>
 </table>
-<p class="mentions">Mentioned in: <a href="#concepts-text-and-choices">Concepts › Text and choices</a>, <a href="#scripts">Scripts</a></p>
+<p class="mentions">Mentioned in: <a href="#concepts-text-and-choices">Concepts › Text and choices</a>, <a href="#web-data-showing-it">Data from the web › Showing it</a>, <a href="#scripts">Scripts</a></p>
 </div></details>
 </div>
 <div class="group" id="family-out">

@@ -224,10 +224,9 @@ For balls that fall down the wall, set `gravity` to 0 -9.81 0.
 With these settings a ball keeps its speed, slow balls included. Ball against ball, the balls
 lose a little: about 2 % of their energy in a minute.
 
-**Tracking position and size.** Each box follows its Post-it's position. The tracker
-doesn't measure rotation, so the boxes stay aligned with the image axes even if you
-turn the Post-its. With `body_width` at 0 each box has the area of its blob. The box is
-always square, so an oblong note gets a square of the same area.
+**Tracking position, size and angle.** Each box follows its Post-it. With `body_width` at 0 it
+also takes the two sides and the angle of the blob, so an oblong, crooked note makes an oblong,
+crooked box. Turn `turned` off for upright squares of the same area.
 
 ## Time
 

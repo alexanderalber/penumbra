@@ -1857,6 +1857,8 @@ mod mouse_tests;
 
 #[path = "net_tests.rs"]
 mod net_tests;
+#[path = "web_tests.rs"]
+mod web_tests;
 
 #[path = "dmx_tests.rs"]
 mod dmx_tests;

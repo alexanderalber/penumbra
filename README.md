@@ -201,6 +201,7 @@ formats, devices and protocols.
 | 3D mouse | Yes | | A 3Dconnexion SpaceNavigator also controls the 3D viewer. No vendor driver is required. |
 | Control channel | Yes | Yes | All app commands are available as newline-delimited JSON over TCP on localhost. |
 | MIDI | Yes | Yes | Select a device by name. Each control has its own channel. MIDI learn binds a parameter to the next control you move. MIDI clock supplies the tempo. penumbra reconnects automatically when you plug the device back in. |
+| Web addresses | Yes | | `table.web` turns JSON, CSV or text into a table and asks again at an interval. |
 | TCP, UDP, serial ports | Yes | Yes | `chan.data_in` reads numbers and text. `out.data` sends channels and table rows as lines, JSON or bytes. |
 | Pro DJ Link | Yes | | Reads tempo, beat and bar from Pioneer and AlphaTheta players and mixers. |
 | Depth cameras | No | No | Kinect, RealSense and ZED are unsupported. |

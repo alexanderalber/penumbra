@@ -2241,7 +2241,7 @@ Outputs: `out` (audio).
 
 ## table
 
-[table.file](#tablefile), [table.from_chan](#tablefrom_chan), [table.from_pts](#tablefrom_pts), [table.null](#tablenull), [table.text](#tabletext)
+[table.file](#tablefile), [table.from_chan](#tablefrom_chan), [table.from_pts](#tablefrom_pts), [table.null](#tablenull), [table.text](#tabletext), [table.web](#tableweb)
 
 ### table.file
 
@@ -2313,6 +2313,28 @@ Outputs: `out` (table).
 |---|---|---|---|---|
 | `text` | text |  |  | The table as text: one row per line, cells split as format says |
 | `format` | lines \| tsv \| csv | `"lines"` |  | How a line is split into cells; lines: not at all: one cell per row; tsv: at tabs; csv: at commas; "a, b" in quotes is one cell, "" a quote |
+
+### table.web
+
+A table from a web address: JSON, CSV or text, asked for again and again while the show runs on
+
+Inputs: none.
+
+Outputs:
+
+- `out` (table): The last answer that could be read. It stays while the web cannot be reached
+- `state` (chan): ok: 1 while the last request worked, else 0. rows: how many rows `out` has
+
+| param | type | default | range | meaning |
+|---|---|---|---|---|
+| `url` | text |  |  | The address, starting with https:// or http://. A key in it is saved in the project as it is typed here |
+| `every` | float | `60` | 0 to 600 s (soft, held within 0 to 86400 s) | Seconds from one answer to the next request, at least 1. 0 asks once. After a fault, or an answer it cannot read, it asks again within 30 seconds; 0: once |
+| `trigger` | float | `0` | 0 to 1 (soft) | Each time it rises past 0.5 the node asks at once: bind a button |
+| `format` | auto \| json \| csv \| tsv \| lines | `"auto"` |  | What the answer is; auto: JSON when it starts with { or [, else by the ending of the address: csv, tsv, else lines; json: JSON: a row per item of the list at `path`, under a row of names; csv: cells split at commas; "a, b" in quotes is one cell, "" a quote; tsv: cells split at tabs; lines: one cell per line |
+| `path` | text |  |  | Where in the JSON the rows are: keys joined by dots, and numbers from 0 for places in a list, such as `data.departures`. Empty: the whole answer |
+| `columns` | text |  |  | The columns to take from the JSON, in this order, separated by spaces, or by commas where a name holds a space: `line.name min`. A dot leads into a value. Empty: every value that is there |
+| `headers` *(more)* | text |  |  | Sent along with the request, one `Name: value` per line. A key in it is saved in the project as it is typed here. With headers the node follows no redirect to another address |
+| `timeout` *(more)* | float | `15` | 1 to 60 s (soft, held within 1 to 120 s) | How long one request may take. The show does not wait for it |
 
 ## pts
 

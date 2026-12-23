@@ -75,7 +75,12 @@ pub struct Data {
 
 impl Data {
     pub fn new<T: Any + Send + Sync>(kind: DataKind, value: T) -> Self {
-        Self { kind, value: Arc::new(value) }
+        Self::shared(kind, Arc::new(value))
+    }
+
+    /// A value another thread made ready, without a copy.
+    pub fn shared<T: Any + Send + Sync>(kind: DataKind, value: Arc<T>) -> Self {
+        Self { kind, value }
     }
 
     pub fn kind(&self) -> DataKind {
