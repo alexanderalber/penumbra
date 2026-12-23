@@ -24,7 +24,7 @@
 //! per projector. Like `projector.match`, the command runs on the caller's thread and only waits
 //! there: the cook thread keeps cooking and the outputs keep presenting.
 
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::{Duration, Instant};
@@ -665,9 +665,7 @@ fn scan_projector(
     let size = patterns.size();
     if let Some(dir) = &frames {
         // Frames of an earlier scan would mix with these in scan.decode.
-        if dir.exists() {
-            std::fs::remove_dir_all(dir).map_err(|err| format!("{}: {err}", dir.display()))?;
-        }
+        remove_frames(dir).map_err(|err| format!("{}: {err}", dir.display()))?;
         std::fs::create_dir_all(dir).map_err(|err| format!("{}: {err}", dir.display()))?;
         write_coding(dir, &CodingRecord::new(s.coding, Some(s.gamma), size))?;
     }
@@ -808,6 +806,27 @@ struct Pass {
     level: f32,
     scanned: Scanned,
     margins: [Vec<Option<f64>>; 2],
+}
+
+/// Deletes the camera frames an earlier scan kept in `dir`, those files only: `out` may be any
+/// folder, and `dir` may hold something else.
+fn remove_frames(dir: &Path) -> std::io::Result<()> {
+    let entries = match std::fs::read_dir(dir) {
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(()),
+        entries => entries?,
+    };
+    for entry in entries {
+        let entry = entry?;
+        let name = entry.file_name();
+        let frame = name
+            .to_str()
+            .and_then(|n| n.strip_suffix(".png"))
+            .is_some_and(|n| n.len() >= 2 && n.bytes().all(|b| b.is_ascii_digit()));
+        if (frame || name == crate::scan::CODING_FILE) && entry.file_type()?.is_file() {
+            std::fs::remove_file(entry.path())?;
+        }
+    }
+    Ok(())
 }
 
 /// The folder of the camera frames kept of the pass at level `l` (0 the first).
@@ -1219,5 +1238,22 @@ mod tests {
         );
         assert_eq!(largest([].into_iter()), None);
         assert_eq!(seconds(Duration::from_micros(1_234_567)), 1.235);
+    }
+
+    #[test]
+    fn a_new_scan_deletes_the_old_frames_only() {
+        let dir = penumbra_core::scratch::ScratchDir::new("scan-frames").unwrap();
+        for file in ["00.png", "17.png", "120.png", "coding.json", "photo.png", "3.png", "notes.txt"] {
+            std::fs::write(dir.join(file), "x").unwrap();
+        }
+        std::fs::create_dir(dir.join("18.png")).unwrap();
+        remove_frames(&dir).unwrap();
+        let mut left: Vec<_> = std::fs::read_dir(&*dir)
+            .unwrap()
+            .map(|e| e.unwrap().file_name().into_string().unwrap())
+            .collect();
+        left.sort();
+        assert_eq!(left, ["18.png", "3.png", "notes.txt", "photo.png"]);
+        remove_frames(&dir.join("none")).unwrap();
     }
 }
