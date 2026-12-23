@@ -139,7 +139,8 @@ or play instruments and drones. `chan.beat_analysis` converts sound into control
 channels. See [Audio](audio.md).
 
 **Tables (`table`).** Enter text directly or use `table.file` to read CSV, TSV or plain
-text. The node reloads the file when it changes. Tables can supply data to scripts and OSC.
+text. The node reloads the file when it changes. `table.web` reads JSON, CSV or text from a
+web address ([Data from the web](web-data.md)). Tables can supply data to scripts and OSC.
 
 - `chan.from_table` converts each column or row into a channel named after its first cell.
   A bound parameter follows the last numeric value in the column or row.

@@ -143,6 +143,7 @@ counterpart" below.
 | Audio Spectrum CHOP, Audio Analysis component, Envelope CHOP | `chan.audio_spectrum`, `chan.beat_analysis`, `chan.audio_envelope` | |
 | DAT to CHOP | `chan.from_table` | |
 | Table, File In DAT | `table.text`, `table.file` | |
+| Web Client DAT | `table.web` | reads only (GET), JSON as rows and columns |
 | Execute, CHOP Execute, DAT Execute DAT | `script.python` | step 6 below |
 | Box, Sphere, Grid, Rectangle SOP | `geo.primitive` (`box`, `sphere`, `plane` with `cells`) | the plane stands upright facing -y |
 | File In SOP | `geo.file` | |

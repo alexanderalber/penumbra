@@ -39,6 +39,7 @@ pub mod tex;
 pub mod trace;
 pub mod view;
 pub mod vol;
+pub mod web;
 
 use std::any::Any;
 
@@ -76,6 +77,7 @@ pub fn register(types: &mut NodeTypes) -> Result<(), Error> {
     tex::register(types)?;
     view::register(types)?;
     vol::register(types)?;
+    web::register(types)?;
     for (old, new) in RENAMED_KINDS {
         types.renamed_kind(old, new)?;
     }
@@ -215,6 +217,10 @@ pub const TAGS: &[(&str, &[&str])] = &[
     ("chan.spacemouse_in", &["joystick"]),
     ("audio.file", &["audio file in"]),
     ("table.file", &["file in"]),
+    (
+        "table.web",
+        &["web client", "url", "http", "https", "internet", "json", "api", "rest", "download", "fetch"],
+    ),
     ("table.from_chan", &["chop to dat", "chop to", "chan to table", "channels to table"]),
     ("table.from_pts", &["pop to dat", "points to table", "attributes", "spreadsheet", "inspect"]),
     ("geo.assign_material", &["material"]),

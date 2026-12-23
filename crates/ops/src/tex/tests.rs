@@ -689,6 +689,17 @@ fn pn_surface(s: PnSurfaceIn) -> PnSurface {
     let dmx_in_port = std::net::UdpSocket::bind("127.0.0.1:0").unwrap().local_addr().unwrap().port();
     // A free port for chan.data_in, which warns until a line arrived.
     let data_in_port = std::net::UdpSocket::bind("127.0.0.1:0").unwrap().local_addr().unwrap().port();
+    // A web server for table.web, with the same answer for everyone.
+    let web = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    let web_url = format!("http://{}/", web.local_addr().unwrap());
+    std::thread::spawn(move || {
+        for conn in web.incoming() {
+            let Ok(mut conn) = conn else { return };
+            std::io::Read::read(&mut conn, &mut [0; 4096]).ok();
+            let reply = b"HTTP/1.1 200 OK\r\nContent-Length: 10\r\nConnection: close\r\n\r\n[{\"a\": 1}]";
+            std::io::Write::write_all(&mut conn, reply).ok();
+        }
+    });
     // tex.spout_in receives what out.spout sends (it cooks first, `out` sorts before `tex`).
     let spout = format!("penumbra test registry {}", std::process::id());
     // The component ports sit in a component: the top level has no sockets for them.
@@ -729,6 +740,7 @@ fn pn_surface(s: PnSurfaceIn) -> PnSurface {
                 ("count", Value::Int(4)),
             ]),
             "chan.data_in" => params.push(("port", Value::Int(i64::from(data_in_port)))),
+            "table.web" => params.push(("url", web_url.as_str().into())),
             "out.data" => params.push(("host", dmx_host.as_str().into())),
             "tex.video_in" => params.push(("device", "test".into())),
             "chan.midi_in" | "out.midi" => params.push(("device", "test".into())),
