@@ -2062,6 +2062,11 @@ impl Engine {
 }
 
 fn cook_loop(session: &Session, mut state: CookState, rx: &Receiver<CookMsg>) {
+    // Every core may be busy with an encoder, a compile or software rendering. The pictures go
+    // first; it is one thread, so input, sound and the control channel keep the other cores.
+    if !penumbra_system::process::favor_thread() {
+        log::debug!("the cook thread runs at normal priority");
+    }
     loop {
         if state.stepping {
             // No pass of its own: only tasks and steps, so the ticker's ticks are dropped too.

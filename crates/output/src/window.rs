@@ -134,6 +134,11 @@ impl OutputWindow {
         let thread = std::thread::Builder::new()
             .name(format!("output {display}"))
             .spawn(move || {
+                // It has to wake at the vsync and present before the next one, however busy
+                // the machine is. It sleeps for nearly all of the frame.
+                if !penumbra_system::process::favor_thread() {
+                    log::debug!("output {label}: the thread runs at normal priority");
+                }
                 let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
                     present_loop(&surface, &gpu, &engine, &thread_shared)
                 }));
