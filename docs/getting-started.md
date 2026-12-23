@@ -339,6 +339,12 @@ It opens the project the show was running and restores its node state, whatever
 After three restarts in ten minutes, penumbra stops trying. Use `show.status` to check
 whether show mode is active and how many restarts remain.
 
+If you start penumbra yourself after a crash, for example after the third restart, the project
+opens with the clock paused, also in show mode. Animations, videos and cues stand still, and Play
+is disabled. Fix the cause of the crash first. Then run `penumbra-cli ctl cook.play` to start the
+clock and stay in show mode. You can also click **Unlock** twice, press Play and turn show mode on
+again.
+
 If the editor window doesn't open because the GPU isn't ready, penumbra keeps trying. It
 waits 2 seconds before the second start and doubles the wait each time, up to a minute.
 These attempts don't count toward the three restarts. A message shows the wait. Click **OK**
