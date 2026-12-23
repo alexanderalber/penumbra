@@ -25,7 +25,7 @@ use windows::Win32::System::Com::{COINIT_MULTITHREADED, CoInitializeEx, CoTaskMe
 use windows::core::{GUID, Interface, PWSTR};
 
 use crate::frame::{Matrix, PixelFormat, Planes, rearrange};
-use crate::mode::{DeviceInfo, Mode, Wanted, choose, sort};
+use crate::mode::{DeviceInfo, Mode, Wanted, choose, pick, sort};
 
 const VIDEO: u32 = MF_SOURCE_READER_FIRST_VIDEO_STREAM.0 as u32;
 const ALL: u32 = MF_SOURCE_READER_ALL_STREAMS.0 as u32;
@@ -86,6 +86,12 @@ fn string(attrs: &IMFAttributes, key: &GUID) -> Option<String> {
         CoTaskMemFree(Some(p.0 as *const c_void));
         s
     }
+}
+
+/// The names of the cameras, without opening any.
+pub(crate) fn names() -> Result<Vec<String>, String> {
+    let _runtime = Runtime::start()?;
+    Ok(enumerate()?.into_iter().map(|f| f.name).collect())
 }
 
 fn enumerate() -> Result<Vec<Found>, String> {
@@ -255,15 +261,8 @@ impl Capture {
         if found.is_empty() {
             return Err("this machine has no camera".into());
         }
-        let lower = pattern.to_lowercase();
-        let pick = if pattern.is_empty() {
-            Some(0)
-        } else {
-            found
-                .iter()
-                .position(|f| f.name.eq_ignore_ascii_case(pattern))
-                .or_else(|| found.iter().position(|f| f.name.to_lowercase().contains(&lower)))
-        };
+        let names: Vec<&str> = found.iter().map(|f| f.name.as_str()).collect();
+        let pick = pick(&names, pattern);
         let Some(f) = pick.and_then(|i| found.into_iter().nth(i)) else {
             let names: Vec<String> = enumerate()?.into_iter().map(|f| f.name).collect();
             return Err(format!("no camera matches `{pattern}`; cameras: {}", names.join(", ")));
