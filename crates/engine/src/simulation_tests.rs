@@ -214,6 +214,32 @@ fn a_simulation_nothing_shows_rests() {
     }
 }
 
+/// The example `simulations`: each entry of its dropdown shows the simulation of that name.
+#[test]
+fn the_simulations_example_shows_what_its_dropdown_says() {
+    let types = penumbra_ops::builtin_types().unwrap();
+    let text = std::fs::read_to_string(repo().join("examples/simulations/project.ron")).unwrap();
+    let ops = penumbra_project::diff(
+        &penumbra_project::Content::default(),
+        &penumbra_project::parse(&text, &types).unwrap(),
+    );
+    let net = penumbra_graph::Network::new()
+        .apply_with(&types, &ops, penumbra_graph::Params::Keep)
+        .unwrap()
+        .network;
+    let node = |path: &str| net.node(net.resolve(&path.parse().unwrap()).unwrap()).unwrap();
+    let entries = node("/simulation").params.get("entries").unwrap().as_str().unwrap().to_string();
+    let shown: Vec<String> = node("/show")
+        .inputs
+        .iter()
+        .flatten()
+        .map(|port| net.path_of(port.node).unwrap().to_string())
+        .collect();
+    let named: Vec<String> = entries.lines().map(|name| format!("/{name}/out")).collect();
+    assert_eq!(shown, named);
+    assert_eq!(named.len(), RUNS.len() - 1, "every simulation but chladni, which has its own example");
+}
+
 /// An example that carries a simulation's files (`library/<name>/` beside its project, as
 /// `comp.load` copies them) carries the library's own: a fix in the library reaches the example.
 #[test]

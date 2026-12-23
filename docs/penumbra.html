@@ -2588,9 +2588,10 @@ socket.socket(socket.AF_INET, socket.SOCK_DGRAM).sendto(b&quot;x=0.5 y=0.25\n&qu
 </li>
 </ol>
 <p><strong>Restarting.</strong> Changing presets normally restarts the simulation. Physarum, reaction-diffusion and lenia have the switch <code>morph</code>: with it on, the new preset continues from the current state. <code>morph</code> is on by default in physarum and off in the other two. To restart manually, bind <code>reset</code> to a key. Holding the key keeps the simulation in its initial state.</p>
+<p><strong>Trying them.</strong> The <a href="../examples/simulations/README.md">simulations example</a> holds all of them except chladni in one project. A dropdown chooses the one you see, and only that one runs. <a href="../examples/chladni/README.md">chladni</a> has an example of its own, with sound.</p>
 <h3 id="simulations-sand">sand</h3>
 <p><img src="../assets/simulations/sand-scenes.jpg" alt="The ten scenes of sand, each after a few seconds to half a minute"></p>
-<p>Grains of sand fall, slide down slopes and pile up against walls. Movement preserves the number of grains. Only sources, drains, open edges and <code>in_wall</code> set to <code>delete</code> can change the count. In the <a href="../examples/sand/README.md">sand example</a>, the letters of a word act as walls and two moving dots release sand.</p>
+<p>Grains of sand fall, slide down slopes and pile up against walls. Movement preserves the number of grains. Only sources, drains, open edges and <code>in_wall</code> set to <code>delete</code> can change the count. In the <a href="../examples/simulations/README.md">simulations example</a>, the letters of a word act as walls. In scene <code>blob</code>, two moving dots release sand.</p>
 <p><strong>Scenes.</strong> Use <code>scene</code> to choose the walls, starting conditions, sources, edge behaviour and palette together.</p>
 <table>
 <thead><tr><th>scene</th><th>what you see</th></tr></thead>
@@ -2624,7 +2625,7 @@ socket.socket(socket.AF_INET, socket.SOCK_DGRAM).sendto(b&quot;x=0.5 y=0.25\n&qu
 <li>Colonies of lichen, mould or rust spread and die.
 </li>
 </ul>
-<p>Growth can start along a mask's edges, at bright points or spontaneously. The <a href="../examples/growth/README.md">growth example</a> uses a word as the mask, a moving blob with soft edges to represent a person, and seven dots.</p>
+<p>Growth can start along a mask's edges, at bright points or spontaneously. The <a href="../examples/simulations/README.md">simulations example</a> uses a word as the mask, a moving blob with soft edges to represent a person, and seven dots.</p>
 <p><strong>Presets.</strong> Each <code>preset</code> selects a <code>model</code> and its settings, the <code>area</code> where growth is allowed, the initial state, steps per frame, whether to restart when full, the visibility of each input and the colours.</p>
 <table>
 <thead><tr><th>preset</th><th>what you see</th></tr></thead>
@@ -2675,7 +2676,7 @@ socket.socket(socket.AF_INET, socket.SOCK_DGRAM).sendto(b&quot;x=0.5 y=0.25\n&qu
 <h3 id="simulations-waves">waves</h3>
 <p><img src="../assets/simulations/waves-scenes.jpg" alt="The eight scenes of waves, and double_slit and plane in the energy view"></p>
 <p>The <code>waves</code> component uses the wave equation to simulate ripples on water. You can add rain, trigger individual drops on a beat or use continuous sources to produce straight or circular waves. Waves reflect off walls, bend around objects and interfere with each other. A moving person can displace the water. Each drop lifts as much water as it pushes down, so the average water level stays constant.</p>
-<p>The <a href="../examples/waves/README.md">waves example</a> uses a word as a mask, a moving blob to represent a person and a metronome for the beat.</p>
+<p>For <code>waves</code>, the <a href="../examples/simulations/README.md">simulations example</a> uses a word as a mask, a moving blob to represent a person and a metronome for the beat.</p>
 <p><strong>Scenes.</strong> Each <code>scene</code> sets the walls, sources, drops, initial state, edge behaviour, response to people and appearance.</p>
 <table>
 <thead><tr><th>scene</th><th>what you see</th></tr></thead>
@@ -2699,7 +2700,7 @@ socket.socket(socket.AF_INET, socket.SOCK_DGRAM).sendto(b&quot;x=0.5 y=0.25\n&qu
 <h3 id="simulations-reaction-diffusion">reaction-diffusion</h3>
 <p><img src="../assets/simulations/reaction-diffusion-presets.jpg" alt="The eleven presets of reaction_diffusion, each after 6 to 60 seconds, and maze gliding into solitons"></p>
 <p>In the Gray–Scott model, two chemicals react and diffuse across a surface. A few initial spots can develop into Turing patterns such as branching coral, mazes, dividing spots (mitosis), worms or stationary dots. Two rates determine the pattern. <code>feed</code> controls how quickly the first chemical enters the system and <code>kill</code> controls how quickly the second leaves it.</p>
-<p>Use a mask to give an object and its surroundings different patterns. In the <a href="../examples/reaction-diffusion/README.md">reaction-diffusion example</a>, the <code>reaction_diffusion</code> component uses a word as a mask. A moving blob represents a person.</p>
+<p>Use a mask to give an object and its surroundings different patterns. In the <a href="../examples/simulations/README.md">simulations example</a>, the <code>reaction_diffusion</code> component uses a word as a mask. A moving blob represents a person.</p>
 <p><strong>Presets.</strong> Each <code>preset</code> sets the rates, steps per frame, starting conditions, response to people, thresholds for automatic resets, colours and pattern outside the mask.</p>
 <table>
 <thead><tr><th>preset</th><th>what you see</th></tr></thead>
@@ -2728,7 +2729,7 @@ socket.socket(socket.AF_INET, socket.SOCK_DGRAM).sendto(b&quot;x=0.5 y=0.25\n&qu
 <h3 id="simulations-physarum">physarum</h3>
 <p><img src="../assets/simulations/physarum-presets.jpg" alt="The eleven presets of physarum, each after 15 to 30 seconds, and lace turning into foam"></p>
 <p>The <code>physarum</code> component models slime mould with many moving agents. Each agent samples the trail strength at three points ahead, turns towards the strongest signal and deposits more trail as it moves. The trail spreads and fades. Where many agents take the same path, a bright line forms.</p>
-<p>The resulting patterns can resemble fine lace, smooth veins, soap foam, dots, spirals, fire or worms. Supply points as food to grow a network of veins between them. The <a href="../examples/physarum/README.md">physarum example</a> uses a word as a mask, a moving blob to represent a person and twelve dots as food.</p>
+<p>The resulting patterns can resemble fine lace, smooth veins, soap foam, dots, spirals, fire or worms. Supply points as food to grow a network of veins between them. The <a href="../examples/simulations/README.md">simulations example</a> uses a word as a mask, a moving blob to represent a person and twelve dots as food.</p>
 <p><strong>Presets.</strong> Each <code>preset</code> configures the sensors, turning, step size, trails, birth and death of agents, starting conditions, response to the mask and people, food rate, brightness and visibility of the inputs.</p>
 <table>
 <thead><tr><th>preset</th><th>what you see</th></tr></thead>
@@ -2756,7 +2757,7 @@ socket.socket(socket.AF_INET, socket.SOCK_DGRAM).sendto(b&quot;x=0.5 y=0.25\n&qu
 <h3 id="simulations-lenia">lenia</h3>
 <p><img src="../assets/simulations/lenia-presets.jpg" alt="The nine presets of lenia, each after 20 to 40 seconds, and swarm turning into trio with morph on"></p>
 <p>Lenia is a continuous cellular automaton related to Conway's Game of Life. Each cell has a value between 0 and 1. At each step, the simulation computes a weighted average over a ring of neighbouring cells (the kernel). The cell's value increases when the average is close to a target value and decreases otherwise.</p>
-<p>The <code>lenia</code> component can produce gliders, swarms, spiky tissue, mazes of worms, SmoothLife rings or three competing species. The <a href="../examples/lenia/README.md">lenia example</a> uses a word as the mask and a moving blob to represent a person.</p>
+<p>The <code>lenia</code> component can produce gliders, swarms, spiky tissue, mazes of worms, SmoothLife rings or three competing species. The <a href="../examples/simulations/README.md">simulations example</a> uses the word LENIA as the mask and a moving blob to represent a person.</p>
 <p>The presets come from a parameter search in penumbra. The glider and ring used to start or repopulate the simulation also come from those runs. No published Lenia species or creature patterns are included.</p>
 <p><strong>Presets.</strong> Each <code>preset</code> sets the kernel, growth rules, steps per frame, initial state and creature, response to the mask and people, thresholds for automatic recovery and appearance.</p>
 <table>
