@@ -210,12 +210,21 @@ fn accept_loop(listener: TcpListener, handler: Arc<Handler>) {
 /// the client first sees the end of the replies, and what it still sends is read and dropped until
 /// it closes, for [`LINGER`] at most.
 fn close_after_reply(mut stream: TcpStream) {
-    if stream.shutdown(Shutdown::Write).is_err() || stream.set_read_timeout(Some(LINGER)).is_err() {
+    if stream.shutdown(Shutdown::Write).is_err() {
         return;
     }
     let until = Instant::now() + LINGER;
     let mut chunk = [0u8; 4096];
-    while Instant::now() < until && stream.read(&mut chunk).is_ok_and(|n| n > 0) {}
+    loop {
+        // Each read waits for what is left of the time, so that no late byte prolongs it.
+        let left = until.saturating_duration_since(Instant::now());
+        if left.is_zero()
+            || stream.set_read_timeout(Some(left)).is_err()
+            || !stream.read(&mut chunk).is_ok_and(|n| n > 0)
+        {
+            return;
+        }
+    }
 }
 
 /// One parsed request line.
@@ -434,6 +443,25 @@ mod tests {
         assert_eq!(read_bounded_line(&mut &input[..], &mut buf, 10), Ok(true));
         assert_eq!(buf, vec![b'a'; 10]);
         assert!(read_bounded_line(&mut &[b'a'; 11][..], &mut buf, 10).is_err());
+    }
+
+    #[test]
+    fn a_refused_client_that_goes_on_sending_holds_the_connection_one_second() {
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let mut client = TcpStream::connect(listener.local_addr().unwrap()).unwrap();
+        let (server, _) = listener.accept().unwrap();
+        let sender = std::thread::spawn(move || {
+            std::thread::sleep(LINGER * 4 / 5);
+            let _ = client.write_all(b"x");
+            // Open until the server has given up.
+            let _ = client.read_to_end(&mut Vec::new());
+            client
+        });
+        let start = Instant::now();
+        close_after_reply(server);
+        let took = start.elapsed();
+        drop(sender.join().unwrap());
+        assert!(took < LINGER * 3 / 2, "{took:?}");
     }
 
     #[test]
