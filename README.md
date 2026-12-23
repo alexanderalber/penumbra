@@ -380,6 +380,9 @@ One exception: the song in `examples/music-synthwave/song.mp3` is by Krzna, used
 permission, and not under these licenses. See
 [its license note](examples/music-synthwave/MUSIC-LICENSE.md).
 
+The people in `examples/silhouette-wake` and `examples/projection-people` come from Microsoft's
+Rocketbox library, under the MIT license. Its text is beside the files in each folder.
+
 ## Disclaimer
 
 penumbra is an independent project, not affiliated with, endorsed by or connected to
