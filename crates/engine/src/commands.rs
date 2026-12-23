@@ -1293,10 +1293,11 @@ fn cook_step(e: &Engine, p: &Json) -> Result<Json> {
     if !e.on_cook(|st| st.stepping)? {
         return Err(CommandError("the clock is not stepping; call cook.stepping first".into()));
     }
-    // A slow pass may take a while; a few seconds per frame at most.
+    // A slow pass may take a while, a few seconds per frame at most. A single one may wait for a
+    // slow readback besides.
     let timeout = Duration::from_secs(5)
         .saturating_mul(u32::try_from(a.frames).unwrap_or(u32::MAX))
-        .min(Duration::from_secs(600));
+        .clamp(Duration::from_secs(30), Duration::from_secs(600));
     let pass = e.step(a.frames, timeout)?;
     let frame = e.on_cook(|st| st.clock.now().frame)?;
     Ok(json!({"frame": frame, "pass": pass}))
