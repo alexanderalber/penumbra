@@ -709,12 +709,12 @@ impl BeatFiles {
         }))
     }
 
-    /// The analysis of `file`: the one running or finished, else a new one. A finished or
-    /// failed one is begun anew when the file changed on disk since.
+    /// The analysis of `file`: the one running or finished, else a new one. When the file changed
+    /// on disk since it began, it is retired and a new one begins.
     pub fn want(&self, file: &Path) -> Arc<Analysis> {
         let mut files = lock(&self.0.files);
         if let Some(a) = files.get(file).and_then(Weak::upgrade)
-            && !(a.ended() && a.stamp != stamp(file))
+            && a.stamp == stamp(file)
         {
             return a;
         }
@@ -776,8 +776,9 @@ impl BeatFiles {
 
     fn begin(&self, files: &mut BTreeMap<PathBuf, Weak<Analysis>>, file: &Path) -> Arc<Analysis> {
         if let Some(old) = files.get(file).and_then(Weak::upgrade) {
-            // The file changed on disk since it ended.
+            // The file changed on disk since it began.
             old.replaced.store(true, Ordering::Relaxed);
+            old.cancel();
             lock(&self.0.held).retain(|h| !Arc::ptr_eq(h, &old));
         }
         files.retain(|_, w| w.strong_count() > 0);
@@ -894,10 +895,12 @@ impl Inner {
         Ok(m)
     }
 
-    /// A finished analysis stays for the next node; a command's hold ends with it.
+    /// After one of the two threads: a finished analysis stays for the next node, and a
+    /// command's hold ends with it. While the other thread runs, nothing changes, since dropping
+    /// the last handle would stop it.
     fn keep(&self, file: &Path, shared: &Arc<Shared>) {
         let Some(a) = lock(&self.files).get(file).and_then(Weak::upgrade) else { return };
-        if !Arc::ptr_eq(&a.shared, shared) {
+        if !Arc::ptr_eq(&a.shared, shared) || !a.ended() {
             return;
         }
         let mut held = lock(&self.held);
@@ -1390,4 +1393,69 @@ impl Operator for GridNode {
 /// A size param in pixels.
 fn pixels(cx: &CookContext<'_>, name: &str) -> Result<u32, CookError> {
     u32::try_from(cx.int(name)?).map_err(|_| CookError::failed(format!("`{name}` must be positive")))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// An analysis of `file` whose two threads are played by the test.
+    fn running(files: &BeatFiles, file: &Path) -> Arc<Analysis> {
+        let a = Arc::new(Analysis {
+            file: file.to_path_buf(),
+            stamp: stamp(file),
+            cancel: Arc::new(AtomicBool::new(false)),
+            shared: Arc::new(Shared {
+                state: Mutex::new(State { running: true, envelopes_running: true, ..State::default() }),
+                wakers: Mutex::new(BTreeMap::new()),
+                started: Instant::now(),
+            }),
+            replaced: AtomicBool::new(false),
+        });
+        lock(&files.0.files).insert(file.to_path_buf(), Arc::downgrade(&a));
+        a
+    }
+
+    fn cancelled(a: &AtomicBool) -> bool {
+        a.load(Ordering::Relaxed)
+    }
+
+    /// A file replaced while it is analysed: the running analysis is of the old one.
+    #[test]
+    fn a_file_replaced_while_it_is_analysed_is_analysed_anew() {
+        let dir = penumbra_core::scratch::ScratchDir::new("beat-grid-replaced").unwrap();
+        let file = dir.join("mix.wav");
+        std::fs::write(&file, b"the first mix").unwrap();
+        let files = BeatFiles::new(None);
+        let first = running(&files, &file);
+        assert!(Arc::ptr_eq(&files.want(&file), &first), "the running one is shared");
+        std::fs::write(&file, b"the second, longer mix").unwrap();
+        let second = files.want(&file);
+        assert!(!Arc::ptr_eq(&second, &first), "still the analysis of the old file");
+        assert!(first.replaced() && cancelled(&first.cancel), "the old one stops");
+        assert!(!second.replaced() && !cancelled(&second.cancel));
+        // A node lets go of the old one, which leaves the new one alone.
+        drop(first);
+        assert!(files.get(&file).is_some_and(|a| Arc::ptr_eq(&a, &second)));
+    }
+
+    /// `beats.analyze` without a node holds the only handle. The thread that ends first must not
+    /// drop it, since that stops the other one.
+    #[test]
+    fn an_analysis_held_by_a_command_runs_until_both_threads_ended() {
+        let file = Path::new("no such file.wav");
+        let files = BeatFiles::new(None);
+        let a = running(&files, file);
+        assert!(Arc::ptr_eq(&files.hold(file), &a));
+        let (shared, cancel) = (a.shared.clone(), a.cancel.clone());
+        drop(a);
+        shared.update(|s| s.envelopes_running = false);
+        files.0.keep(file, &shared);
+        assert!(!cancelled(&cancel), "the envelopes ended and stopped the network");
+        assert!(files.get(file).is_some());
+        // The network ends without a grid: nothing is worth keeping.
+        shared.update(|s| s.running = false);
+        files.0.keep(file, &shared);
+        assert!(files.get(file).is_none(), "held for good");
+    }
 }
