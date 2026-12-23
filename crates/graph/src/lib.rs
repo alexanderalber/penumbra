@@ -42,6 +42,6 @@ pub use node::{
     WarmUp, name_found, reads, search_form, writes,
 };
 pub use preset::PresetStatus;
-pub use rename::rename;
+pub use rename::{move_exposed, rename};
 pub use replace::{Replacement, replace};
 pub use watch::FileWatch;
