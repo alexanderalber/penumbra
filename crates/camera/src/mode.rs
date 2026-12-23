@@ -151,6 +151,19 @@ pub fn sort(modes: &mut [Mode]) {
     });
 }
 
+/// The camera of `names` that `pattern` names: the first for an empty one, else the one of exactly
+/// that name, else the first with it in its name; upper and lower case count the same.
+pub(crate) fn pick<S: AsRef<str>>(names: &[S], pattern: &str) -> Option<usize> {
+    if pattern.is_empty() {
+        return (!names.is_empty()).then_some(0);
+    }
+    let lower = pattern.to_lowercase();
+    names
+        .iter()
+        .position(|n| n.as_ref().eq_ignore_ascii_case(pattern))
+        .or_else(|| names.iter().position(|n| n.as_ref().to_lowercase().contains(&lower)))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

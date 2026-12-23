@@ -26,7 +26,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::backend::{self, Capture, Opened, Sample};
 use crate::frame::CameraFrame;
-use crate::mode::{DeviceInfo, Mode, ModeInfo, Wanted};
+use crate::mode::{DeviceInfo, Mode, ModeInfo, Wanted, pick};
 
 /// How long a stream waits before it tries a camera again.
 pub const RETRY: Duration = Duration::from_secs(2);
@@ -148,6 +148,8 @@ impl Camera for Capture {
 }
 
 type Open = dyn Fn(&str, &Wanted) -> Result<(Box<dyn Camera>, Opened), String> + Send + Sync;
+/// Lists the cameras' names, in the system's order.
+type Names = dyn Fn() -> Result<Vec<String>, String> + Send + Sync;
 
 struct Stream {
     key: Key,
@@ -242,16 +244,21 @@ struct Reader {
 impl Reader {
     /// Whether this one, which nobody waits for any more, is in the driver of the camera `s` wants.
     /// A camera is known by its name once it was open, and before that by what was asked for.
-    fn in_the_way_of(&self, s: &Stream) -> bool {
+    /// `means` is the name of the camera `s` would open now, when that was looked up.
+    fn in_the_way_of(&self, s: &Stream, means: Option<&str>) -> bool {
         let Some(stream) = self.stream.upgrade() else { return false };
         if !self.given_up.load(Ordering::Acquire) && !stream.stop.load(Ordering::Acquire) {
             return false;
         }
         let (mine, wanted) = (stream.key.device.to_lowercase(), s.key.device.to_lowercase());
+        let device = lock(&stream.status).device.clone();
+        if let (Some(device), Some(means)) = (&device, means) {
+            return device == means;
+        }
         if mine == wanted {
             return true;
         }
-        let Some(device) = lock(&stream.status).device.clone() else { return false };
+        let Some(device) = device else { return false };
         let other = lock(&s.status).device.clone();
         match other {
             Some(other) => other == device,
@@ -272,6 +279,7 @@ struct Inner {
     watches: Mutex<Vec<Watcher>>,
     next_id: AtomicU64,
     open: Arc<Open>,
+    names: Arc<Names>,
     /// Every reader that has not ended, also of streams that are gone.
     readers: Arc<Mutex<Vec<Reader>>>,
 }
@@ -335,14 +343,15 @@ pub fn devices() -> Result<Vec<DeviceInfo>, String> {
 
 impl Hub {
     pub fn new() -> Self {
-        Self::opening(Arc::new(|device, wanted| {
+        let open = Arc::new(|device: &str, wanted: &Wanted| {
             let (camera, opened) = Capture::open(device, wanted)?;
-            Ok((Box::new(camera), opened))
-        }))
+            Ok((Box::new(camera) as Box<dyn Camera>, opened))
+        });
+        Self::opening(open, Arc::new(backend::names))
     }
 
-    /// A hub whose cameras `open` opens.
-    fn opening(open: Arc<Open>) -> Self {
+    /// A hub whose cameras `open` opens and `names` lists.
+    fn opening(open: Arc<Open>, names: Arc<Names>) -> Self {
         Self {
             inner: Arc::new(Inner {
                 config: Mutex::new(Config::default()),
@@ -351,6 +360,7 @@ impl Hub {
                 watches: Mutex::new(Vec::new()),
                 next_id: AtomicU64::new(1),
                 open,
+                names,
                 readers: Arc::default(),
             }),
         }
@@ -406,10 +416,11 @@ impl Hub {
             }
             let s = Arc::new(Stream::new(&key, false));
             let (inner, stream) = (Arc::downgrade(&self.inner), s.clone());
-            let (open, readers) = (self.inner.open.clone(), self.inner.readers.clone());
+            let (open, names) = (self.inner.open.clone(), self.inner.names.clone());
+            let readers = self.inner.readers.clone();
             let thread = std::thread::Builder::new()
                 .name(format!("camera {}", key.label()))
-                .spawn(move || run(&inner, &stream, &open, &readers));
+                .spawn(move || run(&inner, &stream, &open, &*names, &readers));
             let thread = match thread {
                 Ok(t) => Some(t),
                 Err(e) => {
@@ -582,7 +593,7 @@ fn watch_stalls(inner: &Weak<Inner>, s: &Stream) {
 }
 
 /// The stream thread: has the camera opened and read, again after trouble.
-fn run(inner: &Weak<Inner>, s: &Arc<Stream>, open: &Arc<Open>, readers: &Mutex<Vec<Reader>>) {
+fn run(inner: &Weak<Inner>, s: &Arc<Stream>, open: &Arc<Open>, names: &Names, readers: &Mutex<Vec<Reader>>) {
     let stopped = || s.stop.load(Ordering::Acquire);
     let (hub, stream) = (inner.clone(), s.clone());
     let watching =
@@ -591,7 +602,7 @@ fn run(inner: &Weak<Inner>, s: &Arc<Stream>, open: &Arc<Open>, readers: &Mutex<V
         log::warn!("camera `{}`: a camera that stops may go unnoticed: {e}", s.key.label());
     }
     while !stopped() {
-        let trouble = supervise(inner, s, open, readers);
+        let trouble = supervise(inner, s, open, names, readers);
         {
             let mut st = lock(&s.status);
             st.open = false;
@@ -618,18 +629,27 @@ fn supervise(
     inner: &Weak<Inner>,
     s: &Arc<Stream>,
     open: &Arc<Open>,
+    names: &Names,
     readers: &Mutex<Vec<Reader>>,
 ) -> Option<String> {
     let given_up = Arc::new(AtomicBool::new(false));
     let (done, ended) = channel();
     let asked = Instant::now();
+    let mut means: Option<Option<String>> = None;
     let mut readers = loop {
         let mut all = lock(readers);
         all.retain(|r| !r.thread.is_finished());
-        if all.iter().filter(|r| r.in_the_way_of(s)).count() < MAX_STUCK {
+        let named = means.as_ref().and_then(Option::as_deref);
+        if all.iter().filter(|r| r.in_the_way_of(s, named)).count() < MAX_STUCK {
             break all;
         }
         drop(all);
+        if means.is_none() {
+            // Part of a name may stand for several cameras: which one would be opened?
+            let list = names().unwrap_or_default();
+            means = Some(pick(&list, &s.key.device).and_then(|i| list.get(i).cloned()));
+            continue;
+        }
         // Readers of a camera that works are done after their next frame.
         if asked.elapsed() > RETRY {
             return Some("the camera's driver no longer answers; restart penumbra".to_string());
@@ -843,16 +863,29 @@ mod tests {
 
     /// A hub of such cameras, how often one was opened, and what lets the stuck ones go.
     fn unplugged(stuck: u64) -> (Hub, Arc<AtomicU64>, std::sync::mpsc::Sender<()>) {
+        cameras(&["cam"], "", stuck)
+    }
+
+    /// [`unplugged`] with the cameras `names`, of which only the one called `dead` gets stuck (empty:
+    /// each).
+    fn cameras(
+        names: &'static [&'static str],
+        dead: &'static str,
+        stuck: u64,
+    ) -> (Hub, Arc<AtomicU64>, std::sync::mpsc::Sender<()>) {
         let (hold, release) = channel();
         let release = Arc::new(Mutex::new(release));
         let opens = Arc::new(AtomicU64::new(0));
         let count = opens.clone();
-        let hub = Hub::opening(Arc::new(move |_: &str, _: &Wanted| {
-            let stuck = count.fetch_add(1, Ordering::Relaxed) < stuck;
+        let open = move |pattern: &str, _: &Wanted| {
+            let device = pick(names, pattern).and_then(|i| names.get(i)).unwrap_or(&"cam");
+            let stuck = (dead.is_empty() || dead == *device) && count.fetch_add(1, Ordering::Relaxed) < stuck;
             let mode = Mode { index: 0, width: 4, height: 2, rate: (30, 1), format: PixelFormat::Nv12 };
-            let opened = Opened { device: "cam".into(), mode, modes: vec![mode] };
+            let opened = Opened { device: device.to_string(), mode, modes: vec![mode] };
             Ok((Box::new(Unplugged { stuck, release: release.clone() }) as Box<dyn Camera>, opened))
-        }));
+        };
+        let list = move || Ok(names.iter().map(|n| n.to_string()).collect());
+        let hub = Hub::opening(Arc::new(open), Arc::new(list));
         (hub, opens, hold)
     }
 
@@ -942,6 +975,29 @@ mod tests {
         // A driver that comes back frees the way.
         drop(hold);
         until("frames", || hub.latest(&other).is_some());
+        hub.shutdown();
+    }
+
+    #[test]
+    fn a_stuck_camera_does_not_hold_up_one_whose_name_is_part_of_its_name() {
+        let (hub, opens, hold) = cameras(&["USB Camera Pro", "USB Camera"], "USB Camera Pro", u64::MAX);
+        let pro = Key::new("camera pro", "");
+        hub.set_wanted(std::slice::from_ref(&pro));
+        for n in 1..=MAX_STUCK as u64 {
+            until("an opening", || hub.stream_status(&pro).is_some_and(|s| s.open && s.opens == n));
+            age(&hub, &pro);
+            until("the reader to be given up", || !hub.stream_status(&pro).unwrap().open);
+        }
+        let plain = Key::new("usb camera", "");
+        // Means the stuck one: the first with it in its name.
+        let part = Key::new("USB", "");
+        hub.set_wanted(&[pro, plain.clone(), part.clone()]);
+        until("the other camera", || hub.latest(&plain).is_some());
+        until("the reason", || {
+            hub.stream_status(&part).and_then(|s| s.error).is_some_and(|e| e.contains("driver"))
+        });
+        assert_eq!(opens.load(Ordering::Relaxed), MAX_STUCK as u64, "the stuck one is not opened again");
+        drop(hold);
         hub.shutdown();
     }
 

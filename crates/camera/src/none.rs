@@ -10,6 +10,10 @@ pub(crate) fn devices() -> Result<Vec<DeviceInfo>, String> {
     Err(MISSING.into())
 }
 
+pub(crate) fn names() -> Result<Vec<String>, String> {
+    Err(MISSING.into())
+}
+
 pub(crate) struct Opened {
     pub device: String,
     pub mode: Mode,
