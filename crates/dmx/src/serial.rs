@@ -10,7 +10,8 @@
 //! the gap until the first data byte leaves, again at least one USB frame. A break must not
 //! start before the previous frame has left the chip, or it cuts the last slots short; so after
 //! writing, [`Line::send`] waits for the driver to drain and in any case until the frame's time on
-//! the wire has passed. A driver that never drains is an error after [`WRITE_TIMEOUT`].
+//! the wire has passed. A driver that never drains is an error after [`WRITE_TIMEOUT`]. One that
+//! never says how much is left can only be flushed, which has no time limit.
 
 use std::io::Write;
 use std::time::{Duration, Instant};
@@ -101,6 +102,8 @@ pub struct Timing {
 pub struct Line {
     port: Box<dyn SerialPort>,
     name: String,
+    /// The driver has said how much it still has to send.
+    tells: bool,
 }
 
 impl Line {
@@ -118,7 +121,7 @@ impl Line {
         // revision, but low is the documented state.
         port.write_request_to_send(false).ok();
         port.clear(ClearBuffer::All).ok();
-        Ok(Line { port, name: name.to_string() })
+        Ok(Line { port, name: name.to_string(), tells: false })
     }
 
     pub fn name(&self) -> &str {
@@ -150,10 +153,20 @@ impl Line {
     }
 
     /// Waits until the driver has sent what was written. A flush alone has no time limit, so it
-    /// comes only once the queue is empty.
+    /// comes only once the queue is empty, or when this driver never said how much is in it. One
+    /// that did and no longer does is in trouble.
     fn drain(&mut self) -> std::io::Result<()> {
         let start = Instant::now();
-        while self.port.bytes_to_write()? > 0 {
+        loop {
+            match self.port.bytes_to_write() {
+                Ok(0) => {
+                    self.tells = true;
+                    break;
+                }
+                Ok(_) => self.tells = true,
+                Err(e) if self.tells => return Err(e.into()),
+                Err(_) => break,
+            }
             if start.elapsed() >= WRITE_TIMEOUT {
                 // Closing the port must not wait for it either.
                 self.port.clear(ClearBuffer::Output).ok();
@@ -188,6 +201,8 @@ mod tests {
         queued: Arc<AtomicU32>,
         flushes: Arc<AtomicU64>,
         per_ask: u32,
+        /// How often the driver answers that question before it refuses.
+        answers: AtomicU32,
     }
 
     impl Read for Fake {
@@ -204,6 +219,9 @@ mod tests {
 
         /// The real one waits here for as long as it takes.
         fn flush(&mut self) -> io::Result<()> {
+            if self.answers.load(Ordering::Relaxed) == 0 {
+                self.queued.store(0, Ordering::Relaxed);
+            }
             assert_eq!(self.queued.load(Ordering::Relaxed), 0, "this flush would never return");
             self.flushes.fetch_add(1, Ordering::Relaxed);
             Ok(())
@@ -272,6 +290,11 @@ mod tests {
             Ok(0)
         }
         fn bytes_to_write(&self) -> Result<u32> {
+            let answers = self.answers.load(Ordering::Relaxed);
+            if answers == 0 {
+                return Err(serialport::Error::new(serialport::ErrorKind::Unknown, "not supported"));
+            }
+            self.answers.store(answers - 1, Ordering::Relaxed);
             let left = self.queued.load(Ordering::Relaxed).saturating_sub(self.per_ask);
             self.queued.store(left, Ordering::Relaxed);
             Ok(left)
@@ -291,15 +314,16 @@ mod tests {
         }
     }
 
-    fn line(per_ask: u32) -> (Line, Arc<AtomicU32>, Arc<AtomicU64>) {
+    fn line(per_ask: u32, answers: u32) -> (Line, Arc<AtomicU32>, Arc<AtomicU64>) {
         let (queued, flushes) = (Arc::new(AtomicU32::new(0)), Arc::new(AtomicU64::new(0)));
-        let port = Fake { queued: queued.clone(), flushes: flushes.clone(), per_ask };
-        (Line { port: Box::new(port), name: "fake".into() }, queued, flushes)
+        let port =
+            Fake { queued: queued.clone(), flushes: flushes.clone(), per_ask, answers: answers.into() };
+        (Line { port: Box::new(port), name: "fake".into(), tells: false }, queued, flushes)
     }
 
     #[test]
     fn a_frame_waits_for_the_driver_to_drain() {
-        let (mut l, queued, flushes) = line(200);
+        let (mut l, queued, flushes) = line(200, u32::MAX);
         let t = l.send(&[1; SLOTS]).unwrap();
         assert_eq!((queued.load(Ordering::Relaxed), flushes.load(Ordering::Relaxed)), (0, 1));
         assert!(t.write < WRITE_TIMEOUT, "{t:?}");
@@ -307,12 +331,31 @@ mod tests {
 
     #[test]
     fn a_driver_that_never_drains_is_an_error() {
-        let (mut l, queued, flushes) = line(0);
+        let (mut l, queued, flushes) = line(0, u32::MAX);
         let start = Instant::now();
         let e = l.send(&[1; SLOTS]).unwrap_err();
         assert!(e.contains("does not send"), "{e}");
         assert!(start.elapsed() >= WRITE_TIMEOUT);
         // Nothing is left for closing the port to wait for.
         assert_eq!((queued.load(Ordering::Relaxed), flushes.load(Ordering::Relaxed)), (0, 0));
+    }
+
+    #[test]
+    fn a_driver_that_does_not_say_how_much_is_left_still_sends() {
+        let (mut l, queued, flushes) = line(200, 0);
+        for n in 1..=3 {
+            l.send(&[1; SLOTS]).unwrap();
+            assert_eq!((queued.load(Ordering::Relaxed), flushes.load(Ordering::Relaxed)), (0, n));
+        }
+    }
+
+    #[test]
+    fn a_driver_that_stops_answering_is_an_error() {
+        // One frame takes three questions.
+        let (mut l, _, flushes) = line(200, 3);
+        l.send(&[1; SLOTS]).unwrap();
+        let e = l.send(&[1; SLOTS]).unwrap_err();
+        assert!(e.contains("not supported"), "{e}");
+        assert_eq!(flushes.load(Ordering::Relaxed), 1);
     }
 }
