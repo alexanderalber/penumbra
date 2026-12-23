@@ -337,6 +337,91 @@ fn take_expose(nodes: &mut BTreeMap<NodePath, NodeRepr>, types: &NodeTypes, what
     }
 }
 
+/// A switch of a shipped component that got a new name with the opposite meaning. A component in
+/// a project carries its own declarations, so the lines tell it; `lines` holds each as it was
+/// shipped and as it is now.
+struct TurnedSwitch {
+    old: &'static str,
+    new: &'static str,
+    lines: &'static [(&'static str, &'static str)],
+    /// Said about the old name in another line's help.
+    gone: &'static str,
+}
+
+/// The turned switches. A row stays as long as files with the old name may be around.
+const TURNED_SWITCHES: &[TurnedSwitch] = &[
+    // physarum's `fresh` (on: a new preset starts over) is `morph` (on: it carries on), as in
+    // reaction_diffusion and lenia.
+    TurnedSwitch {
+        old: "fresh",
+        new: "morph",
+        lines: &[
+            (
+                "@param fresh bool = false -- a new preset starts over from its own start instead of the \
+                 agents changing their ways",
+                "@param morph bool = true -- a new preset carries on from the network that is there: the \
+                 agents change their ways; off: it starts over from its own start",
+            ),
+            ("@reset preset if fresh", "@reset preset unless morph"),
+        ],
+        gone: "; a new preset carries on from the network that is there, unless fresh is on",
+    },
+];
+
+/// Gives the components of `nodes` that have a switch of [`TURNED_SWITCHES`] its new name and the
+/// opposite value, so they do what they did. A component whose switch is bound, or followed or
+/// named by another node, keeps the old one: it works as before, and a channel cannot be turned
+/// around here.
+fn turn_switches(nodes: &mut BTreeMap<NodePath, NodeRepr>, what: &str) {
+    let Ok(params) = Name::new(penumbra_graph::PARAMS) else { return };
+    for switch in TURNED_SWITCHES {
+        let (Ok(old), Ok(new)) = (Name::new(switch.old), Name::new(switch.new)) else { continue };
+        let turn = |node: &NodeRepr| -> Option<String> {
+            let mut lines: Vec<&str> = node.params.get(&params)?.as_str()?.lines().collect();
+            for (from, to) in switch.lines {
+                let line = lines.iter_mut().find(|l| l.trim() == *from)?;
+                *line = to;
+            }
+            let bound = node.binds.keys().any(|k| k.param == old);
+            let text = lines.join("\n").replace(switch.gone, "");
+            let taken = text.lines().filter(|l| l.contains(&format!("@param {new} "))).count() > 1;
+            (!bound && !taken).then_some(text)
+        };
+        let turned: Vec<(NodePath, String)> =
+            nodes.iter().filter_map(|(path, node)| Some((path.clone(), turn(node)?))).collect();
+        if turned.is_empty() {
+            continue;
+        }
+        if nodes.values().any(|n| names_param(n, switch.old)) {
+            log::info!("{what}: a node reads a param `{old}`, so no `{old}` becomes `{new}`");
+            continue;
+        }
+        let list: Vec<String> = turned.iter().map(|(path, _)| path.to_string()).collect();
+        for (path, text) in turned {
+            let Some(node) = nodes.get_mut(&path) else { continue };
+            node.params.insert(params.clone(), Value::Text(text));
+            if let Some(value) = node.params.remove(&old) {
+                // A value that is no bool keeps its place, and is refused under the new name.
+                let value = value.as_bool().map_or(value, |on| Value::Bool(!on));
+                node.params.insert(new.clone(), value);
+            }
+        }
+        log::info!("{what}: `{old}` became `{new}`, turned around, on {}", list.join(", "));
+    }
+}
+
+/// Whether `node` follows a param `name` of any node, or a text of it says `<node>.<name>`.
+fn names_param(node: &NodeRepr, name: &str) -> bool {
+    let named = |text: &str| {
+        text.match_indices(name).any(|(at, _)| {
+            let after = text[at + name.len()..].chars().next();
+            text[..at].ends_with('.') && !after.is_some_and(|c| c.is_alphanumeric() || c == '_')
+        })
+    };
+    node.binds.values().any(|b| b.follows().is_some_and(|(_, param)| param == name))
+        || node.params.values().filter_map(Value::as_str).any(named)
+}
+
 fn read(
     text: &str,
     types: &NodeTypes,
@@ -347,6 +432,7 @@ fn read(
     let mut repr: FileRepr = ron::from_str(text).map_err(|e| Error::new(format!("{what}: {e}")))?;
     let renamed = rename_kinds(&mut repr.nodes, types, what);
     take_expose(&mut repr.nodes, types, what);
+    turn_switches(&mut repr.nodes, what);
     if repr.version == 0 || repr.version > FORMAT_VERSION {
         return Err(Error::new(format!(
             "{what}: format version {} is not supported; this build reads version {FORMAT_VERSION}",
@@ -1004,6 +1090,55 @@ mod tests {
         assert_eq!(c.nodes[&"/a".parse::<NodePath>().unwrap()].params["value"], Value::Int(2));
         assert_eq!(c.nodes[&"/v".parse::<NodePath>().unwrap()].params["value"], Value::Vec2([1.0, 2.0]));
         assert!(parse("(version: 1)", &types).unwrap().nodes.is_empty());
+    }
+
+    /// physarum's `fresh` is `morph` now, with the opposite meaning: the switch turns with it.
+    #[test]
+    fn a_turned_switch_keeps_what_it_did() {
+        const OLD: &str = "@param preset choice(a|b) = a -- one; a new preset carries on from the \
+            network that is there, unless fresh is on\\n@param fresh bool = false -- a new preset \
+            starts over from its own start instead of the agents changing their ways\\n@reset preset \
+            if fresh";
+        let load = |rest: &str| {
+            let text = format!(
+                r#"(version: 1, nodes: {{
+                    "/k": (kind: "test.const"),
+                    "/plain": (kind: "test.comp", params: {{"params": "{OLD}"}}),
+                    "/on": (kind: "test.comp", params: {{"params": "{OLD}", "fresh": true}}),
+                    "/off": (kind: "test.comp", params: {{"params": "{OLD}", "fresh": false}}),
+                    "/own": (kind: "test.comp", params: {{"params": "@param fresh bool = false", "fresh": true}}),
+                    {rest}
+                }})"#
+            );
+            parse(&text, &test_types()).unwrap()
+        };
+        let param = |c: &Content, path: &str, name: &str| {
+            let node = c.nodes.get(&path.parse::<NodePath>().unwrap()).unwrap();
+            node.params.get(&Name::new(name).unwrap()).cloned()
+        };
+        let c = load("");
+        for path in ["/plain", "/on", "/off"] {
+            let Some(Value::Text(text)) = param(&c, path, "params") else { panic!("{path}") };
+            assert!(text.contains("\n@param morph bool = true -- "), "{text}");
+            assert!(text.contains("\n@reset preset unless morph"), "{text}");
+            assert!(!text.contains("fresh"), "{text}");
+            assert_eq!(param(&c, path, "fresh"), None);
+        }
+        assert_eq!(param(&c, "/plain", "morph"), None, "the default says it");
+        assert_eq!(param(&c, "/on", "morph"), Some(Value::Bool(false)));
+        assert_eq!(param(&c, "/off", "morph"), Some(Value::Bool(true)));
+        // A component of the user's own with such a name is not meant.
+        assert_eq!(param(&c, "/own", "fresh"), Some(Value::Bool(true)));
+
+        // Bound, that one keeps the old switch. Followed, all do.
+        let c = load(&format!(
+            r#""/bound": (kind: "test.comp", params: {{"params": "{OLD}"}}, binds: {{"fresh": "k"}}),"#
+        ));
+        assert!(matches!(param(&c, "/bound", "params"), Some(Value::Text(t)) if t.contains("@param fresh")));
+        assert_eq!(param(&c, "/on", "morph"), Some(Value::Bool(false)));
+        let c = load(r#""/outer": (kind: "test.comp", params: {"params": "@expose f = on.fresh"}),"#);
+        assert_eq!(param(&c, "/on", "fresh"), Some(Value::Bool(true)));
+        assert_eq!(param(&c, "/on", "morph"), None);
     }
 
     #[test]

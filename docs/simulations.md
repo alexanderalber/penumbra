@@ -23,10 +23,11 @@ image for the projectors and a few channels. `blob_bodies` on the same tab makes
    Each cell corresponds to a pixel in the simulation's own image (a texel). The component
    samples input images at this resolution, so they can be any size.
 
-**Restarting.** Changing presets normally restarts the simulation. Physarum continues from
-the current state unless `fresh` is on. Reaction-diffusion and lenia continue if `morph` is
-on. To restart manually, bind `reset` to a key. Holding the key keeps the simulation in its
-initial state.
+**Restarting.** Changing presets normally restarts the simulation. Physarum,
+reaction-diffusion and lenia have the switch `morph`: with it on, the new preset continues
+from the current state. `morph` is on by default in physarum and off in the other two. To
+restart manually, bind `reset` to a key. Holding the key keeps the simulation in its initial
+state.
 
 ## sand
 
@@ -412,7 +413,7 @@ brightness and visibility of the inputs.
 | `heading` | Veins coloured by the direction the agents travel. |
 
 **From one preset to the next.** A new preset carries on from the network that is there: the
-agents change their ways, and the network reshapes within a second or two. With `fresh` on, a
+agents change their ways, and the network reshapes within a second or two. With `morph` off, a
 new preset starts over from its own start instead. Key 0 on `reset` starts over in either case.
 
 **Inputs.** `mask`: the object, white where it is. `mask_mode` says what it does: `attract`
