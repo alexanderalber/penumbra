@@ -16,7 +16,8 @@
 //! off, the node is deleted, its project closed or the app quit; stopping finishes the file.
 //! `record` opens off whatever the project file says, so opening a project never starts a
 //! recording by itself. A recording that could not start is not tried again until `record` turns
-//! off and on. One that ended by itself (a fault) goes on in the next numbered file, made as the
+//! off and on; one whose picture is not ready yet, as in the first frames of a project, waits for
+//! it. One that ended by itself (a fault) goes on in the next numbered file, made as the
 //! first was, unless the disk is full or the faults do not end ([`super::series`]).
 //!
 //! Sound comes by `audio`, fixed when a recording starts. With `all` the file gets what every
@@ -387,6 +388,8 @@ struct VideoOut {
     setup: Option<Setup>,
     /// A recording ended by itself and its file is being finished.
     ending: bool,
+    /// Since when a start waits for the picture.
+    waiting: Option<Instant>,
     /// Why the last start failed, shown while `record` stays on.
     failed: Option<String>,
     /// Tells a new block of the sound input from the same one again.
@@ -440,9 +443,12 @@ impl VideoOut {
                 let side = |v: i64| u32::try_from(v.clamp(16, 8192)).unwrap_or(16);
                 (side(cx.int("width")?), side(cx.int("height")?))
             }
-            _ => {
-                tex.map(Tex::size).ok_or_else(|| CookError::failed("nothing to record: connect a picture"))?
-            }
+            _ => match tex {
+                Some(t) => t.size(),
+                None => {
+                    return Err(super::nothing_yet(cx, 0, "nothing to record: connect a picture"));
+                }
+            },
         };
         let (w, h) = (w & !1, h & !1);
         let fps = fps_of(cx.float("rate")?, cx.rate())?;
@@ -711,12 +717,14 @@ impl Operator for VideoOut {
                 }
             }
             self.tried = false;
+            self.waiting = None;
             self.failed = None;
             self.series = Series::default();
             self.setup = None;
             self.ending = false;
         } else if !self.tried || self.series.due(clock) {
             self.tried = true;
+            let waited = self.waiting.take();
             match self.start(cx, hub, node, now) {
                 Ok(()) => self.series.started(clock),
                 Err(CookError::Failed(why)) if self.series.why().is_some() => {
@@ -724,13 +732,19 @@ impl Operator for VideoOut {
                     self.series.ended(clock, Ended { files, why, ready: false, disk_full: false });
                 }
                 Err(CookError::Failed(e)) => self.failed = Some(e),
-                Err(CookError::Pending) => self.tried = false,
+                Err(CookError::Pending) => {
+                    self.tried = false;
+                    self.waiting = waited.or(Some(clock));
+                }
             }
         }
         if let Some(e) = &self.failed {
             return Err(CookError::failed(format!(
                 "not recording: {e}; turn record off and on to try again"
             )));
+        }
+        if super::waits_long(self.waiting, clock) {
+            cx.warn("not recording yet: the picture is not ready");
         }
         if let Some(take) = self.take.as_mut() {
             let gpu = crate::gpu(cx)?;
@@ -745,7 +759,7 @@ impl Operator for VideoOut {
         }
         // The last recording's error and drops count while `record` is on; once off, the status
         // line of the panel and video_out.status still tell.
-        if let Some(s) = hub.status(node).filter(|_| record) {
+        if let Some(s) = hub.status(node).filter(|_| record && self.waiting.is_none()) {
             if let Some(e) = &s.error
                 && self.series.waits(clock).is_none()
             {
