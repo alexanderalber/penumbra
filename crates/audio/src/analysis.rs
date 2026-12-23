@@ -65,6 +65,7 @@
 //! silence: they do not enter the window, and the outputs read 0.
 
 use std::collections::VecDeque;
+use std::sync::Arc;
 
 use crate::fft::{Complex, Fft};
 use crate::spectrum::{Offset, band_bins, band_power, bin_power, hann, magnitudes};
@@ -449,12 +450,13 @@ fn same_folded(a: f64, b: f64) -> bool {
     (octaves - octaves.round()).abs() < (1.0 + TEMPO_SAME).log2() && octaves.round().abs() <= 2.0
 }
 
-/// The analysis state for one signal at one sample rate.
+/// The analysis state for one signal at one sample rate. A clone goes on from the same moment.
+#[derive(Clone)]
 pub struct Analyzer {
     rate: f64,
     hop: usize,
-    fft: Fft,
-    window: Vec<f32>,
+    fft: Arc<Fft>,
+    window: Arc<[f32]>,
     /// The last frame's samples, a ring written at `pos`.
     ring: Vec<f32>,
     pos: usize,
@@ -519,8 +521,8 @@ impl Analyzer {
         // `as`: rate over ~94 hops per second, rounded to a power of two (64 to 8192).
         let hop = 1usize << ((rate / 93.75).log2().round().clamp(6.0, 13.0) as u32);
         let size = hop * 4;
-        let fft = Fft::new(size)?;
-        let window = hann(size);
+        let fft = Arc::new(Fft::new(size)?);
+        let window = Arc::from(hann(size));
         let fps = rate / hop as f64;
         // The comb of the beat phase reaches furthest back: COMB_BEATS of the slowest tempo, and a
         // few hops for rounding and interpolation.
