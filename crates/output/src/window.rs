@@ -71,9 +71,23 @@ struct Shared {
     paces: AtomicBool,
     /// Physical size as `w << 32 | h`, from `Resized`.
     size: AtomicU64,
+    /// The display's refresh period in nanoseconds. It changes under an open window when someone
+    /// gives the display another mode of the same size.
+    refresh: AtomicU64,
     /// The projector nodes shown in this window.
     nodes: Mutex<Vec<NodeId>>,
     stats: Mutex<Stats>,
+}
+
+impl Shared {
+    fn refresh(&self) -> Duration {
+        Duration::from_nanos(self.refresh.load(Ordering::Relaxed))
+    }
+}
+
+/// The refresh period of a display, in nanoseconds.
+fn refresh_ns(hz: f64) -> u64 {
+    (1e9 / hz.clamp(1.0, 1000.0)).round() as u64
 }
 
 fn pack(w: u32, h: u32) -> u64 {
@@ -111,17 +125,17 @@ impl OutputWindow {
             stop: AtomicBool::new(false),
             paces: AtomicBool::new(false),
             size: AtomicU64::new(pack(s.width, s.height)),
+            refresh: AtomicU64::new(refresh_ns(refresh_hz)),
             nodes: Mutex::new(Vec::new()),
             stats: Mutex::new(Stats::default()),
         });
-        let refresh = Duration::from_secs_f64(1.0 / refresh_hz.clamp(1.0, 1000.0));
         let thread_shared = Arc::clone(&shared);
         let label = display.clone();
         let thread = std::thread::Builder::new()
             .name(format!("output {display}"))
             .spawn(move || {
                 let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
-                    present_loop(&surface, &gpu, &engine, &thread_shared, refresh)
+                    present_loop(&surface, &gpu, &engine, &thread_shared)
                 }));
                 let error = match result {
                     Ok(Ok(())) => None,
@@ -139,6 +153,11 @@ impl OutputWindow {
 
     pub fn resized(&self, width: u32, height: u32) {
         self.shared.size.store(pack(width, height), Ordering::Relaxed);
+    }
+
+    /// The display's refresh rate, as the system says it now.
+    pub fn set_refresh(&self, hz: f64) {
+        self.shared.refresh.store(refresh_ns(hz), Ordering::Relaxed);
     }
 
     pub fn set_nodes(&self, nodes: Vec<NodeId>) {
@@ -208,7 +227,6 @@ fn present_loop(
     gpu: &Gpu,
     engine: &Engine,
     shared: &Shared,
-    refresh: Duration,
 ) -> Result<(), String> {
     let caps = surface.get_capabilities(gpu.adapter());
     let format = caps
@@ -300,6 +318,7 @@ fn present_loop(
             }
         };
         let now = Instant::now();
+        let refresh = shared.refresh();
         let missed = {
             let mut stats = lock(&shared.stats);
             stats.frame(now, refresh);
@@ -359,6 +378,12 @@ fn present_loop(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_refresh_period_follows_the_rate() {
+        assert_eq!((refresh_ns(60.0), refresh_ns(165.0)), (16_666_667, 6_060_606));
+        assert_eq!((refresh_ns(0.0), refresh_ns(f64::INFINITY)), (1_000_000_000, 1_000_000));
+    }
 
     #[test]
     fn stats_count_missed_frames() {
