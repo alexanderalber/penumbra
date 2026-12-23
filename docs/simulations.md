@@ -29,14 +29,18 @@ from the current state. `morph` is on by default in physarum and off in the othe
 restart manually, bind `reset` to a key. Holding the key keeps the simulation in its initial
 state.
 
+**Trying them.** The [simulations example](../examples/simulations/README.md) holds all of them
+except chladni in one project. A dropdown chooses the one you see, and only that one runs.
+[chladni](../examples/chladni/README.md) has an example of its own, with sound.
+
 ## sand
 
 ![The ten scenes of sand, each after a few seconds to half a minute](../assets/simulations/sand-scenes.jpg)
 
 Grains of sand fall, slide down slopes and pile up against walls. Movement preserves the
 number of grains. Only sources, drains, open edges and `in_wall` set to `delete` can change
-the count. In the [sand example](../examples/sand/README.md), the letters of a word act
-as walls and two moving dots release sand.
+the count. In the [simulations example](../examples/simulations/README.md), the letters of a word
+act as walls. In scene `blob`, two moving dots release sand.
 
 **Scenes.** Use `scene` to choose the walls, starting conditions, sources, edge behaviour
 and palette together.
@@ -96,7 +100,7 @@ The `growth` component simulates three kinds of growth.
 - Colonies of lichen, mould or rust spread and die.
 
 Growth can start along a mask's edges, at bright points or spontaneously. The
-[growth example](../examples/growth/README.md) uses a word as the mask, a moving blob
+[simulations example](../examples/simulations/README.md) uses a word as the mask, a moving blob
 with soft edges to represent a person, and seven dots.
 
 **Presets.** Each `preset` selects a `model` and its settings, the `area` where growth is
@@ -235,8 +239,8 @@ circular waves. Waves reflect off walls, bend around objects and interfere with 
 A moving person can displace the water. Each drop lifts as much water as it pushes down,
 so the average water level stays constant.
 
-The [waves example](../examples/waves/README.md) uses a word as a mask, a moving blob to
-represent a person and a metronome for the beat.
+For `waves`, the [simulations example](../examples/simulations/README.md) uses a word as a mask,
+a moving blob to represent a person and a metronome for the beat.
 
 **Scenes.** Each `scene` sets the walls, sources, drops, initial state, edge behaviour,
 response to people and appearance.
@@ -306,7 +310,7 @@ quickly the first chemical enters the system and `kill` controls how quickly the
 leaves it.
 
 Use a mask to give an object and its surroundings different patterns. In the
-[reaction-diffusion example](../examples/reaction-diffusion/README.md), the
+[simulations example](../examples/simulations/README.md), the
 `reaction_diffusion` component uses a word as a mask. A moving blob represents a person.
 
 **Presets.** Each `preset` sets the rates, steps per frame, starting conditions, response
@@ -391,7 +395,7 @@ a bright line forms.
 
 The resulting patterns can resemble fine lace, smooth veins, soap foam, dots, spirals,
 fire or worms. Supply points as food to grow a network of veins between them. The
-[physarum example](../examples/physarum/README.md) uses a word as a mask, a moving blob
+[simulations example](../examples/simulations/README.md) uses a word as a mask, a moving blob
 to represent a person and twelve dots as food.
 
 **Presets.** Each `preset` configures the sensors, turning, step size, trails, birth and
@@ -480,8 +484,9 @@ ring of neighbouring cells (the kernel). The cell's value increases when the ave
 close to a target value and decreases otherwise.
 
 The `lenia` component can produce gliders, swarms, spiky tissue, mazes of worms,
-SmoothLife rings or three competing species. The [lenia example](../examples/lenia/README.md)
-uses a word as the mask and a moving blob to represent a person.
+SmoothLife rings or three competing species. The
+[simulations example](../examples/simulations/README.md) uses the word LENIA as the mask and
+a moving blob to represent a person.
 
 The presets come from a parameter search in penumbra. The glider and ring used to start
 or repopulate the simulation also come from those runs. No published Lenia species or

@@ -301,7 +301,7 @@ scenes, such as rain on a word, an hourglass, bowls that overflow and a board of
 - Params: `scene`, `seed`, `steps`, `amount`, `gravity`, `pause`, `colors`; the setup a scene
   writes (`shape`, `object`, `neck`, `slope`, the rain, `blobs`, `pour`, `edges`, `drain`, the
   start); how grains move; the look; `width` and `height` of the simulation (640 x 360).
-- Example: [sand](../examples/sand/README.md).
+- Example: [simulations](../examples/simulations/README.md), `sand` in its dropdown.
 
 ### growth
 
@@ -320,7 +320,7 @@ snowflake, coral around a mask and a Lichtenberg figure.
   (`auto_restart`, `full`, `hold`); the setup a preset writes (`model`, `area`, the start,
   `steps`, where new growth starts); the frost settings; the branch and lichen settings; the
   look; `width` and `height` of the simulation (960 x 540).
-- Example: [growth](../examples/growth/README.md).
+- Example: [simulations](../examples/simulations/README.md), `growth` in its dropdown.
 
 ### chladni
 
@@ -354,7 +354,7 @@ scenes, chosen on one param.
 - Params: `scene`, `speed`, `push_strength`, `damping`, `pause`; the setup a scene writes (the
   walls, the wave sources, the drops and the start, the wave speed, `push` and the edges); the
   look and the light of the water view; `width` and `height` of the simulation (1280 x 720).
-- Example: [waves](../examples/waves/README.md).
+- Example: [simulations](../examples/simulations/README.md), `waves` in its dropdown.
 
 ### reaction_diffusion
 
@@ -373,7 +373,7 @@ preset grows out of the other.
   and steps a preset writes (`feed`, `kill`, `map`, `steps`); the start; the guards that revive
   a dead pattern and stir a still one; the look; the diffusion; `width` and `height` of the
   simulation (960 x 540).
-- Example: [reaction-diffusion](../examples/reaction-diffusion/README.md).
+- Example: [simulations](../examples/simulations/README.md), `reaction_diffusion` in its dropdown.
 
 ### physarum
 
@@ -391,7 +391,7 @@ one carries on from the network that is there.
 - Params: `preset`, `morph`, `seed`, `speed`, `mask_mode`, `people_mode`, `strength`, `pause`;
   the organism a preset writes (sensors, turn, step, trail); how agents die, are born and start;
   the inputs; the look; `agents`, `width` and `height` (262 144 agents on 960 x 540 cells).
-- Example: [physarum](../examples/physarum/README.md).
+- Example: [simulations](../examples/simulations/README.md), `physarum` in its dropdown.
 
 ### lenia
 
@@ -410,7 +410,7 @@ published Lenia species is included.
 - Params: `preset`, `morph`, `seed`, `speed`, `scale`, `people_mode`, `strength`, `mask_mode`,
   `pause`; the rules a preset writes (`rule`, `radius`, rings, growth, `steps`); the start; the
   guards that restart, refill and stir the world; the look; `width` and `height` (512 x 288).
-- Example: [lenia](../examples/lenia/README.md).
+- Example: [simulations](../examples/simulations/README.md), `lenia` in its dropdown.
 
 ### blob_bodies
 
