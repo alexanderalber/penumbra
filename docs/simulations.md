@@ -399,7 +399,7 @@ brightness and visibility of the inputs.
 
 | preset | what you see |
 |---|---|
-| `lace` | Fine polygon lace with bright knots. It moves slowly. |
+| `lace` | Fine polygon lace with bright knots. It moves slowly. `renew` 0.002 keeps the mesh fine for as long as it runs. At 0 it thins out to a few thick strands within minutes. |
 | `veins` | Long, smooth, branching veins with faint side veins. |
 | `foam` | Round cells like soap foam. People push it away. |
 | `dots` | A dense field of glowing dots. People push them away. Over minutes the dots grow fewer and larger. |
@@ -407,7 +407,7 @@ brightness and visibility of the inputs.
 | `fire` | A restless field of filaments. It never settles. |
 | `worms` | Wriggling closed worms that keep changing shape. |
 | `word` | Foam that writes the mask's shape in single strokes and links it to the cells around it. |
-| `walls` | Lace that flows around the mask. The mask shows as a grey ground. |
+| `walls` | Lace that flows around the mask, with the same `renew`. The mask shows as a grey ground. |
 | `network` | Veins link the food input's bright points. Agents are born on the food, and 2 % of them die each step. |
 | `heading` | Veins coloured by the direction the agents travel. |
 
