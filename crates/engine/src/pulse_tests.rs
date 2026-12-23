@@ -210,6 +210,39 @@ fn a_read_takes_no_beat_from_a_midi_clock() {
     every_beat_ticks(&f, &|| send(0xF8));
 }
 
+/// Steps until a frame has `tick` at 1; `clock` runs before each.
+fn until_a_beat_ticks(f: &Fixture, clock: &dyn Fn()) {
+    f.call("cook.stepping", json!({}));
+    let end = std::time::Instant::now() + Duration::from_secs(20);
+    while std::time::Instant::now() < end {
+        std::thread::sleep(Duration::from_millis(10));
+        clock();
+        f.call("cook.step", json!({}));
+        if frames(f, "tick", 1) == [1.0] {
+            return;
+        }
+    }
+    panic!("no beat ticked");
+}
+
+#[test]
+fn a_tick_falls_although_the_midi_clock_stopped_before_a_read() {
+    let f = recorded("pulse_midi_stop", "chan.midi_in", json!({"device": "test pads"}));
+    let send = |byte: u8| {
+        f.call("midi.inject", json!({"device": "Test Pads", "bytes": [byte]}));
+    };
+    send(0xFA);
+    eventually("the clock to run", || {
+        send(0xF8);
+        frames(&f, "playing", 1) == [1.0]
+    });
+    until_a_beat_ticks(&f, &|| send(0xF8));
+    send(0xFC);
+    assert_eq!(read(&f, "playing"), 0.0, "the read sees the stop");
+    f.call("cook.step", json!({}));
+    assert_eq!(frames(&f, "tick", 2), [1.0, 0.0]);
+}
+
 #[test]
 fn a_read_takes_no_sound_from_the_frames() {
     let f = Fixture::new("pulse_audio");
