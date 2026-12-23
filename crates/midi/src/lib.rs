@@ -18,7 +18,7 @@ pub mod store;
 
 pub use clock::{Clock, ClockState};
 pub use hub::{
-    Config, Hub, Ports, Snapshot, Status, Want, Watch, address, device_key, matches, parse_address,
+    Config, Holder, Hub, Ports, Snapshot, Status, Want, Watch, address, device_key, matches, parse_address,
 };
 pub use message::{Event, Reader, encode};
 pub use store::{Control, Entry, Store};

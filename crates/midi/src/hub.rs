@@ -227,6 +227,8 @@ struct Inner {
     ports: Mutex<Ports>,
     watches: Mutex<Vec<WatchEntry>>,
     recent: Mutex<VecDeque<Recent>>,
+    /// Who holds which note: output, MIDI channel and note, with the [`Holder`]s' ids.
+    holds: Mutex<BTreeMap<(String, u8, u8), BTreeSet<u64>>>,
     queue: Mutex<Option<SyncSender<Outgoing>>>,
     queued_dropped: AtomicU64,
     thread: Mutex<Option<JoinHandle<()>>>,
@@ -262,6 +264,52 @@ impl Drop for Watch {
     }
 }
 
+/// One of the senders that keep notes on. Several may send to one output, and a note of theirs is
+/// to go off only once none of them holds it any more. Dropping it lets go of all its notes.
+pub struct Holder {
+    id: u64,
+    hub: Weak<Inner>,
+}
+
+impl Holder {
+    /// Notes that this sender has the note on.
+    pub fn hold(&self, output: &str, channel: u8, note: u8) {
+        if let Some(inner) = self.hub.upgrade() {
+            lock(&inner.holds).entry((output.to_string(), channel, note)).or_default().insert(self.id);
+        }
+    }
+
+    /// Notes that this sender has it on no more; whether nobody else has.
+    pub fn let_go(&self, output: &str, channel: u8, note: u8) -> bool {
+        let Some(inner) = self.hub.upgrade() else { return true };
+        let mut holds = lock(&inner.holds);
+        let key = (output.to_string(), channel, note);
+        let Some(ids) = holds.get_mut(&key) else { return true };
+        ids.remove(&self.id);
+        let free = ids.is_empty();
+        if free {
+            holds.remove(&key);
+        }
+        free
+    }
+
+    /// Lets go of every note, as after the output was opened anew.
+    pub fn clear(&self) {
+        if let Some(inner) = self.hub.upgrade() {
+            lock(&inner.holds).retain(|_, ids| {
+                ids.remove(&self.id);
+                !ids.is_empty()
+            });
+        }
+    }
+}
+
+impl Drop for Holder {
+    fn drop(&mut self) {
+        self.clear();
+    }
+}
+
 fn wake(inner: &Inner) {
     let watches: Vec<_> = lock(&inner.watches)
         .iter()
@@ -288,6 +336,7 @@ impl Hub {
                 ports: Mutex::new(Ports::default()),
                 watches: Mutex::new(Vec::new()),
                 recent: Mutex::new(VecDeque::new()),
+                holds: Mutex::new(BTreeMap::new()),
                 queue: Mutex::new(None),
                 queued_dropped: AtomicU64::new(0),
                 thread: Mutex::new(None),
@@ -414,6 +463,11 @@ impl Hub {
 
     pub fn output(&self, name: &str) -> Option<OutputStatus> {
         lock(&self.inner.outputs).get(name).cloned()
+    }
+
+    /// A sender of notes, to tell its notes from those of others.
+    pub fn holder(&self) -> Holder {
+        Holder { id: self.inner.next_id.fetch_add(1, Ordering::Relaxed), hub: Arc::downgrade(&self.inner) }
     }
 
     /// Queues `bytes` for the output `name`; `false` when the queue is full or nothing runs.
