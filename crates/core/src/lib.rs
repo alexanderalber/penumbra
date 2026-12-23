@@ -12,6 +12,7 @@ pub mod declare;
 pub mod error;
 pub mod files;
 pub mod id;
+pub mod pace;
 pub mod palette;
 pub mod param;
 pub mod path;
@@ -27,6 +28,7 @@ pub use bind::{Cell, Index, NumberFormat};
 pub use chan::{Channel, Chans, SampleAxis};
 pub use error::Error;
 pub use id::{GroupId, NodeId};
+pub use pace::{PaceSource, Pacer};
 pub use param::{
     BindTarget, ChoiceDoc, ChoiceHelp, Condition, Curve, MORE, ParamHelp, ParamKind, ParamSpec, Range,
     Resolves, Special, Unit,
@@ -34,7 +36,5 @@ pub use param::{
 pub use path::{Name, NodePath, ParamPart, ParamPath};
 pub use sync::lock;
 pub use table::Table;
-pub use time::{
-    Advance, FrameTime, LatePolicy, PaceSource, Pacer, Rate, ShowClock, TICKS_PER_SECOND, Tick, TimerPacer,
-};
+pub use time::{Advance, FrameTime, LatePolicy, Rate, ShowClock, TICKS_PER_SECOND, Tick};
 pub use value::Value;

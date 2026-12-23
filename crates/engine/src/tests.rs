@@ -2267,6 +2267,39 @@ fn the_outputs_get_their_picture_before_a_slow_thumbnail_or_viewer_cooks() {
     }
 }
 
+/// A node whose cook takes more than four frame periods.
+struct Heavy;
+
+impl penumbra_graph::Operator for Heavy {
+    fn cook(
+        &mut self,
+        _cx: &penumbra_graph::CookContext<'_>,
+    ) -> Result<penumbra_graph::Cooked, penumbra_graph::CookError> {
+        std::thread::sleep(Duration::from_millis(70));
+        Ok(penumbra_graph::Cooked::Unchanged)
+    }
+}
+
+#[test]
+fn the_show_clock_keeps_wall_time_while_every_pass_is_far_too_long() {
+    let mut types = penumbra_ops::builtin_types().unwrap();
+    let desc = penumbra_graph::NodeDesc::new("test.heavy", "Takes 70 ms").time_dependent();
+    let desc = desc.output("out", penumbra_graph::DataKind::Chan);
+    types.register(penumbra_graph::FnNodeType::new(desc, || Box::new(Heavy) as _)).unwrap();
+    let f = Fixture::with_types("late-clock", types);
+    f.call("node.create", json!({"path": "/heavy", "kind": "test.heavy"}));
+    f.call("node.watch", json!({"path": "/heavy"}));
+    // Between two passes, with everything that has arrived answered.
+    let clock = || f.engine.on_cook(|st| (st.clock.now().frame, Instant::now())).unwrap();
+    std::thread::sleep(Duration::from_millis(200));
+    let (frame, at) = clock();
+    std::thread::sleep(Duration::from_secs(2));
+    let (later, then) = clock();
+    let (counted, passed) = ((later - frame) as f64, then.duration_since(at).as_secs_f64() * 60.0);
+    // Either reading is behind by the pass before it at most.
+    assert!((counted - passed).abs() < 15.0, "{counted} frames in {passed:.1} periods");
+}
+
 #[test]
 fn the_ticker_rests_while_real_vsyncs_arrive() {
     let f = Fixture::new("ticker-park");
