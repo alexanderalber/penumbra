@@ -503,7 +503,8 @@ velocity, or the value of `note_1_36_vel` when that channel comes too) and a not
 node's `channel` is used. This lights pads and moves motor faders on controllers that take it,
 or drives another program. It sends only what changed, and everything again when the device
 is opened anew. A note that is on goes off when its channel disappears from the input or the wire
-is pulled. Faders and the other controls stay where they were. If sending fails, penumbra opens
+is pulled. When another `out.midi` holds the same note on that device, the note stays on until
+both have let go. Faders and the other controls stay where they were. If sending fails, penumbra opens
 the device again within a second. Every note that was on goes off then, and the notes that
 should be on are sent again.
 
