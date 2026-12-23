@@ -13,12 +13,12 @@
 //! - **`out.midi`** sends its input's channels to a device, named as `chan.midi_in` makes
 //!   them (`cc_1_7`, `note_1_36`; `cc_7` and `note_36` on the node's `channel`): pad lights,
 //!   motor faders, another program. Only what changed is sent, and everything again when the
-//!   device is opened anew.
+//!   device is opened anew. A note whose channel is gone from the input goes off.
 //!
 //! The devices belong to the engine's [`Hub`], which opens what [`wants`] lists after every
 //! change of the network.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::sync::Arc;
 use std::time::Instant;
 
@@ -429,6 +429,27 @@ struct MidiOut {
     last: Option<f64>,
     /// What was sent last, per control.
     sent: BTreeMap<Control, Vec<u8>>,
+    /// The notes sent as on and not yet as off.
+    on: BTreeSet<Control>,
+}
+
+impl MidiOut {
+    /// Sends a note off for every note that is on and not in `there`: its channel is gone, so
+    /// nothing else would. `false` when the queue is full; the rest go at the next cook.
+    fn let_go(&mut self, hub: &Hub, there: &BTreeSet<Control>) -> bool {
+        let gone: Vec<Control> = self.on.difference(there).copied().collect();
+        for control in gone {
+            if let Control::Note { channel, note } = control
+                && let Some(bytes) = encode(&Event::NoteOn { channel, note, velocity: 0 })
+                && !hub.send(&target_name(&self.target), bytes)
+            {
+                return false;
+            }
+            self.on.remove(&control);
+            self.sent.remove(&control);
+        }
+        true
+    }
 }
 
 impl Operator for MidiOut {
@@ -447,12 +468,21 @@ impl Operator for MidiOut {
             });
         };
         let target = (name.clone(), status.generation);
-        if self.target.as_ref() != Some(&target) || cx.params_changed() {
+        if self.target.as_ref() != Some(&target) {
             // A device opened anew forgot what it showed: everything goes again.
             self.sent.clear();
+            self.on.clear();
             self.target = Some(target);
+        } else if cx.params_changed() {
+            self.sent.clear();
         }
-        let Some(chans) = cx.input_as::<Chans>(0) else { return Err(crate::waiting(cx)) };
+        let Some(chans) = cx.input_as::<Chans>(0) else {
+            if !cx.def().inputs.first().is_some_and(Option::is_some) {
+                // The wire was pulled. A wire that brings nothing yet keeps the notes.
+                self.let_go(hub, &BTreeSet::new());
+            }
+            return Err(crate::waiting(cx));
+        };
         let now = cx.time().seconds();
         let period = 1.0 / cx.float("rate")?.max(1.0);
         if let Some(last) = self.last
@@ -466,6 +496,7 @@ impl Operator for MidiOut {
         let default = u8::try_from(cx.int("channel")?.clamp(1, 16)).unwrap_or(1);
         let mut unknown = Vec::new();
         let mut full = false;
+        let mut there = BTreeSet::new();
         // A note held with a velocity channel beside it (as chan.midi_in makes them) goes with
         // that velocity.
         let velocities: BTreeMap<String, f64> = chans
@@ -486,18 +517,27 @@ impl Operator for MidiOut {
                 None => unknown.push(name),
                 Some(None) => {}
                 Some(Some((control, event))) => {
+                    there.insert(control);
                     let Some(bytes) = encode(&event) else { continue };
                     if self.sent.get(&control) == Some(&bytes) {
                         continue;
                     }
                     if hub.send(&target_name(&self.target), bytes.clone()) {
                         self.sent.insert(control, bytes);
+                        if let Event::NoteOn { velocity, .. } = event {
+                            if velocity > 0 {
+                                self.on.insert(control);
+                            } else {
+                                self.on.remove(&control);
+                            }
+                        }
                     } else {
                         full = true;
                     }
                 }
             }
         }
+        full |= !self.let_go(hub, &there);
         let mut warnings = Vec::new();
         if let Some(first) = unknown.first() {
             warnings.push(format!(
