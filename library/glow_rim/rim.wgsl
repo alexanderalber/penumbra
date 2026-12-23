@@ -18,10 +18,25 @@ fn byte(c: f32) -> i32 {
     return i32(round(s * 255.0));
 }
 
-fn flame(t: f32, depth: f32) -> f32 {
-    let n = 0.55 * pn_noise(vec3f(t * 3.1, 0.0, 0.0), 51u) + 0.3 * pn_noise(vec3f(t * 9.0, 1.0, 0.0), 52u)
-        + 0.15 * pn_noise(vec3f(t * 21.0, 2.0, 0.0), 53u);
-    let gutter = smoothstep(0.45, 0.75, pn_noise(vec3f(t * 0.45, 3.0, 0.0), 54u));
+// The way of a motion that runs `rate` times per second: whole steps and the part of a step. Two
+// numbers, as the show time in one float gets too coarse for motion within a day or two.
+fn way(rate: f32) -> PnDrift {
+    if (params.clock < 0.0) {
+        return pn_drift(rate);
+    }
+    let x = params.clock * rate;
+    return PnDrift(i32(floor(x)), x - floor(x));
+}
+
+// Noise along the time, `rate` cells per second; `row` and `seed` tell the uses apart.
+fn wander(rate: f32, row: i32, seed: u32) -> f32 {
+    let w = way(rate);
+    return pn_noise_at(vec3i(w.cell, row, 0), vec3f(w.part, 0.0, 0.0), seed);
+}
+
+fn flame(depth: f32) -> f32 {
+    let n = 0.55 * wander(3.1, 0, 51u) + 0.3 * wander(9.0, 1, 52u) + 0.15 * wander(21.0, 2, 53u);
+    let gutter = smoothstep(0.45, 0.75, wander(0.45, 3, 54u));
     return 1.0 + depth * (0.6 * n - 0.45 * gutter);
 }
 
@@ -49,6 +64,6 @@ fn main(v: PnVertex) -> @location(0) vec4f {
     let across = (v.pos.x - (params.box.x + 0.5 * size.x)) / (0.5 * size.x);
     let w = smoothstep(params.below, params.below + 0.12, down) * exp(-across * across * 1.2)
         * exp(-d / max(params.reach * 0.4, 1.0));
-    let i = params.gain * w * flame(t, params.flicker) * lit(t, params.ignite);
+    let i = params.gain * w * flame(params.flicker) * lit(t, params.ignite);
     return vec4f(params.color.rgb * i, clamp(i, 0.0, 1.0));
 }

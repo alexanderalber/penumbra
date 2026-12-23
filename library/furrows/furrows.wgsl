@@ -26,6 +26,12 @@ fn straight(c: vec4f) -> f32 {
     return dot(c.rgb, vec3f(0.2126, 0.7152, 0.0722)) / max(c.a, 1e-4);
 }
 
+// Noise along the time, `rate` cells per second; `row` and `seed` tell the uses apart.
+fn wander(rate: f32, row: i32, seed: u32) -> f32 {
+    let w = pn_drift(rate);
+    return pn_noise_at(vec3i(w.cell, row, 0), vec3f(w.part, 0.0, 0.0), seed);
+}
+
 @fragment
 fn main(v: PnVertex) -> @location(0) vec4f {
     let p = vec2i(v.pos.xy);
@@ -38,9 +44,8 @@ fn main(v: PnVertex) -> @location(0) vec4f {
     let away = smoothstep(params.rim * 0.5, params.rim, inside);
     let around = mix(1.0, max(straight(wide), 1e-3), params.relative);
     let depth = (straight(wide) - straight(fine)) / around * params.gain * away;
-    let t = pn_time.seconds;
-    let f = 1.0 - params.flicker * (0.5 + 0.5 * (0.6 * pn_noise(vec3f(t * 3.0, 0.0, 0.0), 21u)
-        + 0.4 * pn_noise(vec3f(t * 11.0, 5.0, 0.0), 22u)));
+    let f = 1.0 - params.flicker * (0.5 + 0.5 * (0.6 * wander(3.0, 0, 21u)
+        + 0.4 * wander(11.0, 5, 22u)));
     let g = smoothstep(params.threshold, params.threshold + 0.6, depth) * f;
     let rgb = mix(params.color.rgb, params.core.rgb, g * g * 0.6) * g * 1.2;
     let dark = smoothstep(0.0, 0.5, -depth) * params.crest;

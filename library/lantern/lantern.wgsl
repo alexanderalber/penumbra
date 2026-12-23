@@ -102,6 +102,22 @@ fn window(t: f32, a: f32, b: f32, e: f32) -> f32 {
     return smoothstep(a - e, a, t) * (1.0 - smoothstep(b, b + e, t));
 }
 
+// The way of a motion that runs `rate` times per second: whole steps and the part of a step. Two
+// numbers, as the show time in one float gets too coarse for motion within a day or two.
+fn way(rate: f32) -> PnDrift {
+    if (params.clock < 0.0) {
+        return pn_drift(rate);
+    }
+    let x = params.clock * rate;
+    return PnDrift(i32(floor(x)), x - floor(x));
+}
+
+// Noise along the time, `rate` cells per second; `row` and `seed` tell the uses apart.
+fn wander(rate: f32, row: i32, seed: u32) -> f32 {
+    let w = pn_drift(rate);
+    return pn_noise_at(vec3i(w.cell, row, 0), vec3f(w.part, 0.0, 0.0), seed);
+}
+
 // The loop's state at t seconds: what the face does.
 struct Face {
     level: f32,   // the candle, 0 dark to 1
@@ -114,14 +130,13 @@ struct Face {
 
 fn timeline(t: f32) -> Face {
     var f: Face;
-    let tt = pn_time.seconds;
     // The candle catches between 1 and 4 s: sputters, dropouts that get rarer, then steady. It
     // flares at 24 s and blows out at about 25 s, with a few last sputters.
     let catching = ramp(t, 1.0, 4.2);
-    let drop = smoothstep(0.1, 0.5, pn_noise(vec3f(tt * 9.0, 4.0, 0.0), 41u) + 0.9 * catching - 0.2);
+    let drop = smoothstep(0.1, 0.5, wander(9.0, 4, 41u) + 0.9 * catching - 0.2);
     var level = select(0.0, catching * mix(drop, 1.0, catching * catching), t > 1.0);
     let dying = ramp(t, 24.9, 26.2);
-    let gasp = smoothstep(0.0, 0.4, pn_noise(vec3f(tt * 11.0, 5.0, 0.0), 42u)) * (1.0 - dying);
+    let gasp = smoothstep(0.0, 0.4, wander(11.0, 5, 42u)) * (1.0 - dying);
     level *= mix(1.0, gasp * 0.6, ramp(t, 24.9, 25.1));
     level *= 1.0 - dying;
     level *= 1.0 + 0.5 * window(t, 24.0, 24.6, 0.25);
@@ -145,7 +160,7 @@ fn timeline(t: f32) -> Face {
     var look = -window(t, 6.6, 7.6, 0.25) + window(t, 8.3, 9.3, 0.25);
     look += 0.9 * window(t, 11.0, 13.4, 0.4) - 0.9 * window(t, 13.9, 14.7, 0.2) + 0.6 * window(t, 14.9, 15.4, 0.2);
     let laugh = window(t, 18.6, 23.4, 0.5);
-    look += 0.15 * laugh * pn_noise(vec3f(tt * 6.0, 6.0, 0.0), 43u);
+    look += 0.15 * laugh * wander(6.0, 6, 43u);
     f.look = clamp(look, -1.0, 1.0);
 
     // The mouth: a closed grin, a sly half grin, a wide snarl, and the laugh, a fast open and
@@ -161,9 +176,8 @@ fn timeline(t: f32) -> Face {
 }
 
 // The candle's flicker, about 1 - flicker .. 1.
-fn candle(tt: f32) -> f32 {
-    let n = 0.55 * pn_noise(vec3f(tt * 4.0, 1.0, 0.0), 32u) + 0.3 * pn_noise(vec3f(tt * 13.0, 2.0, 0.0), 33u)
-        + 0.15 * pn_noise(vec3f(tt * 29.0, 3.0, 0.0), 34u);
+fn candle() -> f32 {
+    let n = 0.55 * wander(4.0, 1, 32u) + 0.3 * wander(13.0, 2, 33u) + 0.15 * wander(29.0, 3, 34u);
     return 1.0 - params.flicker * (0.5 + 0.5 * n);
 }
 
@@ -252,16 +266,14 @@ fn mouth_dist(uv: vec2f, f: Face) -> f32 {
 @fragment
 fn main(v: PnVertex) -> @location(0) vec4f {
     let p = vec2i(v.pos.xy);
-    var t = select(pn_time.seconds, params.clock, params.clock >= 0.0) + params.seek;
     let span = max(params.length, 1.0);
-    t = t - floor(t / span) * span;
     // The script's times are for a 28 s loop; another length stretches them.
-    t = t * 28.0 / span;
+    let t = 28.0 * fract(way(1.0 / span).part + params.seek / span);
     let f = timeline(t);
     if (f.level <= 0.0) {
         return vec4f(0.0);
     }
-    let light = f.level * candle(pn_time.seconds);
+    let light = f.level * candle();
     let want_skin = params.part != 1;
     let want_face = params.part != 0;
 

@@ -26,12 +26,27 @@ fn grey(c: vec4f) -> f32 {
     return dot(c.rgb, vec3f(0.2126, 0.7152, 0.0722)) / max(c.a, 1e-4);
 }
 
+// The way of a motion that runs `rate` times per second: whole steps and the part of a step. Two
+// numbers, as the show time in one float gets too coarse for motion within a day or two.
+fn way(rate: f32) -> PnDrift {
+    if (params.clock < 0.0) {
+        return pn_drift(rate);
+    }
+    let x = params.clock * rate;
+    return PnDrift(i32(floor(x)), x - floor(x));
+}
+
+// Noise along the time, `rate` cells per second; `row` and `seed` tell the uses apart.
+fn wander(rate: f32, row: i32, seed: u32) -> f32 {
+    let w = way(rate);
+    return pn_noise_at(vec3i(w.cell, row, 0), vec3f(w.part, 0.0, 0.0), seed);
+}
+
 // The flame's brightness over time, about 0.6 to 1.1 (shared with glow_rim.wgsl: same noises).
-fn flame(t: f32, depth: f32) -> f32 {
-    let n = 0.55 * pn_noise(vec3f(t * 3.1, 0.0, 0.0), 51u) + 0.3 * pn_noise(vec3f(t * 9.0, 1.0, 0.0), 52u)
-        + 0.15 * pn_noise(vec3f(t * 21.0, 2.0, 0.0), 53u);
+fn flame(depth: f32) -> f32 {
+    let n = 0.55 * wander(3.1, 0, 51u) + 0.3 * wander(9.0, 1, 52u) + 0.15 * wander(21.0, 2, 53u);
     // Now and then the flame gutters for a moment.
-    let gutter = smoothstep(0.45, 0.75, pn_noise(vec3f(t * 0.45, 3.0, 0.0), 54u));
+    let gutter = smoothstep(0.45, 0.75, wander(0.45, 3, 54u));
     return 1.0 + depth * (0.6 * n - 0.45 * gutter);
 }
 
@@ -54,7 +69,7 @@ fn main(v: PnVertex) -> @location(0) vec4f {
     let t = select(pn_time.seconds, params.clock, params.clock >= 0.0);
     let lo = params.box.xy;
     let size = max(params.box.zw - params.box.xy, vec2f(1.0));
-    let sway = params.sway * size.x * pn_noise(vec3f(t * 1.1, 6.0, 0.0), 56u);
+    let sway = params.sway * size.x * wander(1.1, 6, 56u);
     let at = lo + params.flame * size + vec2f(sway, 0.0);
     let r = length((v.pos.xy - at) / (0.5 * size * params.spread));
     let body = exp(-r * r);
@@ -68,7 +83,7 @@ fn main(v: PnVertex) -> @location(0) vec4f {
         let dark = (grey(wide) - grey(fine)) / max(grey(wide), 1e-3);
         leak = smoothstep(params.threshold, params.threshold + params.full, dark) * smoothstep(15.0, 35.0, inside);
     }
-    let f = flame(t, params.flicker) * lit(t, params.ignite);
+    let f = flame(params.flicker) * lit(t, params.ignite);
     let i = f * (params.skin * (0.08 + body) * turn + params.furrow * leak * (0.35 + 0.65 * body));
     let c = mix(params.dim.rgb, params.hot.rgb, smoothstep(0.25, 1.1, i)) * i;
     return vec4f(c, clamp(i, 0.0, 1.0));
