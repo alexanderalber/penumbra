@@ -208,8 +208,11 @@ fn the_built_in_page_presses_momentary_buttons_with_the_show_screens_checks() {
     let port = http_port(&f, 0);
 
     // No www folder in the project: / is the built-in page.
-    let page = http(port, &format!("GET / HTTP/1.1\r\nHost: localhost:{port}\r\n\r\n"));
-    assert!(page.starts_with("HTTP/1.1 200") && page.contains("penumbra controls"), "{page}");
+    // The port answers a moment before the node has asked for the page.
+    eventually("the built-in page", || {
+        let page = http(port, &format!("GET / HTTP/1.1\r\nHost: localhost:{port}\r\n\r\n"));
+        page.starts_with("HTTP/1.1 200") && page.contains("penumbra controls")
+    });
 
     // The state lists locked nodes as such.
     let state = f.engine.http().state(0).unwrap();
