@@ -32,6 +32,9 @@ menu lists each sender's resolution and program. Leave `sender` empty to use the
 sender (the last one selected in a Spout program, or the first available sender if none
 was selected). The output follows changes in the sender's resolution.
 
+When the sender ends or crashes, the node shows an error. It continues as soon as a sender of
+that name is back.
+
 Set `alpha` to match the sender (`straight` or `premultiplied`). Choose `opaque` to
 ignore an invalid or unwanted alpha channel. The feed stays live when you pause the show.
 
