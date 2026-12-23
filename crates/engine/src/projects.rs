@@ -388,14 +388,21 @@ pub fn open(engine: &Arc<Engine>, dir: &Path, unsaved: Unsaved) -> Result<Opened
     switch(engine, dir, &Content::default(), unsaved)
 }
 
-/// Makes an empty project in `dir` (created if missing; other files there stay) and opens it.
-pub fn create(engine: &Arc<Engine>, dir: &Path, unsaved: Unsaved) -> Result<Opened, Error> {
+/// Whether a new project may go to `dir`.
+fn check_new(dir: &Path) -> Result<(), Error> {
+    refuse_afresh(dir)?;
     if dir.join(FILE_NAME).exists() {
         return Err(Error::new(format!("{} is a project already; project.open opens it", dir.display())));
     }
     if dir.is_file() {
         return Err(Error::new(format!("{} is a file, not a directory", dir.display())));
     }
+    Ok(())
+}
+
+/// Makes an empty project in `dir` (created if missing; other files there stay) and opens it.
+pub fn create(engine: &Arc<Engine>, dir: &Path, unsaved: Unsaved) -> Result<Opened, Error> {
+    check_new(dir)?;
     switch(engine, dir, &Content::default(), unsaved)
 }
 
@@ -442,17 +449,24 @@ pub fn open_example(engine: &Arc<Engine>, name: &str, unsaved: Unsaved) -> Resul
     open_fresh(engine, &dir, unsaved, |_| copy_example(&source, name, &copies).map(|_| Content::default()))
 }
 
+/// An error for the folders of the demo and the examples and everything in them: opening the demo
+/// or an example deletes what is there.
+fn refuse_afresh(dir: &Path) -> Result<(), Error> {
+    if [demo_dir(), examples_copy_dir()].iter().flatten().any(|afresh| within(dir, afresh)) {
+        return Err(Error::new(format!(
+            "{} belongs to the demo and the examples, which are made afresh on every open; pick another folder",
+            dir.display()
+        )));
+    }
+    Ok(())
+}
+
 /// Whether a copy of the project in `current` may go to `target`.
 fn check_target(target: &Path, current: &Path) -> Result<(), Error> {
     if target.is_file() {
         return Err(Error::new(format!("{} is a file, not a folder", target.display())));
     }
-    if starts_fresh(target) {
-        return Err(Error::new(format!(
-            "{} belongs to the demo and the examples, which are made afresh on every open; pick another folder",
-            target.display()
-        )));
-    }
+    refuse_afresh(target)?;
     refuse_occupied(target)?;
     if within(target, current) {
         return Err(Error::new("the copy cannot go inside the project itself"));
@@ -720,15 +734,20 @@ mod tests {
         assert_eq!(read_last(&file), None);
     }
 
-    /// Such a copy would be emptied when the demo or an example opens next.
+    /// Such a project would be deleted when the demo or an example opens next.
     #[test]
-    fn no_copy_goes_where_the_demo_and_the_examples_are_made_afresh() {
+    fn no_project_goes_where_the_demo_and_the_examples_are_made_afresh() {
         let current = temp("current");
         let free = current.with_file_name("penumbra-projects-free");
         check_target(&free, &current).unwrap();
-        for lost in [demo_dir().unwrap(), examples_copy_dir().unwrap().join("x")] {
-            assert!(check_target(&lost, &current).unwrap_err().0.contains("made afresh"));
+        let (demo, examples) = (demo_dir().unwrap(), examples_copy_dir().unwrap());
+        for lost in [demo.join("rescue"), demo, examples.join("x/deep/er"), examples.join("x"), examples] {
+            let e = check_target(&lost, &current).unwrap_err().0;
+            assert!(e.contains("made afresh"), "{}: {e}", lost.display());
+            let e = check_new(&lost).unwrap_err().0;
+            assert!(e.contains("made afresh"), "{}: {e}", lost.display());
         }
+        check_new(&free).unwrap();
     }
 
     /// Makes `link` lead to the folder `to`.
