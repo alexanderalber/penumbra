@@ -273,10 +273,11 @@ impl Shared {
     /// when it has none and the sender's named mutex guards it instead.
     pub fn lock_keyed(&self, ms: u32) -> Option<Option<KeyedGuard<'_>>> {
         let keyed = self.keyed.as_ref()?;
+        // The guard is made only once the lock is held: dropping it releases.
         // SAFETY: a live keyed mutex. Called through the vtable for the raw HRESULT: a timeout
         // is a success code (WAIT_TIMEOUT), which the wrapper would report as success.
         let hr = unsafe { (Interface::vtable(keyed).AcquireSync)(Interface::as_raw(keyed), 0, ms) };
-        Some((hr.0 == 0).then_some(KeyedGuard { keyed, _thread: PhantomData }))
+        Some((hr.0 == 0).then(|| KeyedGuard { keyed, _thread: PhantomData }))
     }
 }
 
@@ -323,8 +324,7 @@ impl NamedMutex {
     pub fn lock(&self, ms: u32) -> Option<MutexGuard<'_>> {
         // SAFETY: a live mutex handle.
         let r = unsafe { WaitForSingleObject(self.0.0, ms) };
-        (r == WAIT_OBJECT_0 || r == WAIT_ABANDONED)
-            .then_some(MutexGuard { mutex: self, _thread: PhantomData })
+        (r == WAIT_OBJECT_0 || r == WAIT_ABANDONED).then(|| MutexGuard { mutex: self, _thread: PhantomData })
     }
 }
 
@@ -598,5 +598,29 @@ pub mod testing {
             }
             (desc, out)
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use windows::Win32::Foundation::{ERROR_NOT_OWNER, SetLastError, WIN32_ERROR};
+
+    use super::*;
+
+    #[test]
+    fn a_mutex_that_was_not_taken_is_not_released() {
+        let name = format!("penumbra test mutex {}", std::process::id());
+        let mutex = NamedMutex::open_or_create(&name).unwrap();
+        let _held = mutex.lock(0).unwrap();
+        std::thread::spawn(move || {
+            let mutex = NamedMutex::open_or_create(&name).unwrap();
+            // SAFETY: sets this thread's last error, which a release without owning leaves.
+            unsafe { SetLastError(WIN32_ERROR(0)) };
+            assert!(mutex.lock(0).is_none());
+            // SAFETY: reads it back.
+            assert_ne!(unsafe { GetLastError() }, ERROR_NOT_OWNER);
+        })
+        .join()
+        .unwrap();
     }
 }
