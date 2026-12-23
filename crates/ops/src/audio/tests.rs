@@ -207,3 +207,59 @@ fn audio_and_chan_do_not_connect() {
     let ops = [create("/o", "audio.oscillator"), create("/a", "chan.beat_analysis"), connect("/o", "/a", 0)];
     assert!(Network::new().apply(&types, &ops).is_ok());
 }
+
+/// A param that changes while no new sound comes is applied to the last block. The beat and the
+/// tempo go on as if the block had come once.
+#[test]
+fn a_param_change_does_not_play_the_last_block_again() {
+    let rate = 48_000_usize;
+    // 14 s of short hits at 120 beats per minute.
+    let sound: Vec<f32> = (0..14 * rate)
+        .map(|i| {
+            let k = (i % (rate / 2)) as f64 / rate as f64;
+            (0.8 * (-k / 0.05).exp() * (std::f64::consts::TAU * 80.0 * k).sin()) as f32
+        })
+        .collect();
+    // Cooks the sound frame by frame, at one moment with `changes` changes of a param in between;
+    // the channels of every frame after that.
+    let run = |changes: usize| {
+        let mut f = F::new(&[
+            create("/in", "audio.device_in"),
+            set("/in.device", "test"),
+            create("/a", "chan.beat_analysis"),
+            connect("/in", "/a", 0),
+        ]);
+        f.cooker.provide(penumbra_audio::Hub::new());
+        let hub = f.cooker.resource::<penumbra_audio::Hub>().unwrap().clone();
+        let id = f.net.resolve(&"/a".parse().unwrap()).unwrap();
+        let cook = |f: &mut F| {
+            f.clock.advance(1);
+            f.cooker.cook(&f.net, f.clock.now(), &[id], &[]);
+            f.cooker.output(Port { node: id, output: 0 }).and_then(|d| d.get::<Chans>()).cloned()
+        };
+        hub.feed("test", 48_000, 1, &[0.0; 16]).unwrap();
+        cook(&mut f);
+        let mut out = Vec::new();
+        for (i, block) in sound.chunks(rate / 60).enumerate() {
+            hub.feed("test", 48_000, 1, block).unwrap();
+            let c = cook(&mut f).unwrap();
+            if i == 610 {
+                assert_eq!(c.get("locked").unwrap().samples[0], 1.0, "no beat found");
+                for k in 0..changes {
+                    f.edit(&[set("/a.sensitivity", if k % 2 == 0 { 0.9 } else { 0.5 })]);
+                    let again = cook(&mut f).unwrap();
+                    assert_eq!(again.get("beat"), c.get("beat"), "the beat moved at change {k}");
+                }
+            }
+            if i >= 610 {
+                out.push(c);
+            }
+        }
+        out
+    };
+    let (plain, changed) = (run(0), run(100));
+    assert_eq!(plain.len(), changed.len());
+    for (i, (a, b)) in plain.iter().zip(&changed).enumerate() {
+        assert_eq!(a, b, "frame {i} after the changes");
+    }
+}

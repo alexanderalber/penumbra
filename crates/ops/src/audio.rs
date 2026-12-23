@@ -369,6 +369,10 @@ pub(crate) fn mono(audio: &Chans, wanted: &str, mono: &mut Vec<f32>) -> Result<(
 #[derive(Default)]
 struct Analysis {
     analyzer: Option<Analyzer>,
+    /// The state at the start of the last block.
+    start: Option<Analyzer>,
+    /// The last input block.
+    input: Option<Data>,
     names: Vec<Name>,
     spectrum_name: Option<Name>,
     mono: Vec<f32>,
@@ -434,7 +438,10 @@ impl Operator for Analysis {
     }
 
     fn cook(&mut self, cx: &CookContext<'_>) -> Result<Cooked, CookError> {
-        let Some(audio) = cx.input_as::<Chans>(0) else {
+        let Some(data) = cx.input(0) else {
+            return Err(crate::waiting(cx));
+        };
+        let Some(audio) = data.get::<Chans>() else {
             return Err(crate::waiting(cx));
         };
         if !cx.inputs_changed() && !cx.params_changed() && !cx.first_cook() {
@@ -453,9 +460,18 @@ impl Operator for Analysis {
         let rate = audio.rate();
         if self.analyzer.as_ref().is_none_or(|a| a.rate() != rate) {
             self.analyzer = Some(Analyzer::new(rate).map_err(CookError::failed)?);
+            self.start = None;
+            self.input = None;
         }
         mono(audio, cx.text("channel")?, &mut self.mono)?;
         let Some(analyzer) = self.analyzer.as_mut() else { return Err(CookError::Pending) };
+        // A param changed and no new sound came: the same block again, from where it began.
+        let repeat = self.input.as_ref().is_some_and(|i| i.same(data));
+        match &self.start {
+            Some(start) if repeat => *analyzer = start.clone(),
+            _ => self.start = Some(analyzer.clone()),
+        }
+        self.input = Some(data.clone());
         let f = analyzer.process(&self.mono, &settings);
         if self.names.len() != FEATURES.len() {
             self.names = FEATURES.iter().filter_map(|n| Name::new(n).ok()).collect();
@@ -501,7 +517,7 @@ impl Operator for Analysis {
         let spectrum = Chans::new(cx.rate().as_f64(), vec![Channel { name, samples: spectrum }])?
             .with_axis(SampleAxis::Index);
         let (out, spectrum) = (Data::new(DataKind::Chan, out), Data::new(DataKind::Chan, spectrum));
-        let meters = self.meters(cx, &out, &spectrum, true);
+        let meters = self.meters(cx, &out, &spectrum, !repeat);
         self.last = Some((out.clone(), spectrum.clone()));
         Ok(Cooked::Outputs(vec![out, spectrum, meters]))
     }
