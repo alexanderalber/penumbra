@@ -43,6 +43,16 @@ impl Offset {
         }
     }
 
+    /// Another signal comes from here on, with an offset of its own; loud from the start, it would
+    /// never correct this one. Takes the offset out of `ring`, the samples of the signal before.
+    pub fn forget(&mut self, ring: &mut [f32]) {
+        let gone = self.value();
+        for x in ring {
+            *x -= gone;
+        }
+        self.0 = 0.0;
+    }
+
     /// What to take off every sample.
     pub fn value(&self) -> f32 {
         // `as`: a level to the samples' precision.
@@ -222,6 +232,11 @@ impl Spectrum {
         self.ring.len()
     }
 
+    /// The samples from here on are of another signal: its offset is learned anew.
+    pub fn another_signal(&mut self) {
+        self.offset.forget(&mut self.ring);
+    }
+
     /// Takes the next samples; only the newest [`Spectrum::size`] of them count.
     pub fn push(&mut self, samples: &[f32]) {
         let size = self.ring.len();
@@ -311,6 +326,30 @@ mod tests {
         let (plain, moved) = (read(0.1, 0.0), read(0.1, 0.05));
         assert!(plain.iter().zip(&moved).all(|(a, b)| (a - b).abs() < 1e-4), "{plain:?} {moved:?}");
         assert!(plain.iter().copied().fold(0.0, f64::max) > 0.05, "the sine is gone: {plain:?}");
+    }
+
+    /// After a quiet signal with an offset, loud sound without one reads as if it had come first.
+    #[test]
+    fn the_offset_of_the_signal_before_is_no_bass() {
+        let b = Bands { count: 32, low: 1.0, high: 16_000.0, log: true };
+        let size = fft_size(48_000.0, &b);
+        let loud = sine(1000.0, 0.5, 48_000.0, 96_000);
+        let read = |quiet: usize| {
+            let mut s = Spectrum::new(48_000.0, size).unwrap();
+            s.push(&[]);
+            for chunk in vec![0.05; quiet].chunks(800) {
+                s.push(chunk);
+            }
+            s.another_signal();
+            for chunk in loud.chunks(800) {
+                s.push(chunk);
+            }
+            let mut out = Vec::new();
+            s.bands(&b, &mut out);
+            out
+        };
+        let (alone, after) = (read(0), read(240_000));
+        assert!(alone.iter().zip(&after).all(|(a, b)| (a - b).abs() < 1e-4), "{alone:?} {after:?}");
     }
 
     #[test]

@@ -622,6 +622,11 @@ impl Analyzer {
         self.rate / self.size() as f64
     }
 
+    /// The samples from here on are of another signal: its offset is learned anew.
+    pub fn another_signal(&mut self) {
+        self.offset.forget(&mut self.ring);
+    }
+
     /// Analyses the next block of samples (non-finite ones count as 0).
     pub fn process(&mut self, samples: &[f32], s: &Settings) -> Features {
         let mut f = Features::default();

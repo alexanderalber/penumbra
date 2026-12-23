@@ -28,6 +28,7 @@ use penumbra_graph::{
     CookContext, CookError, Cooked, Data, DataKind, FnNodeType, NodeDesc, NodeTypes, Operator,
 };
 
+use super::Signal;
 use super::envelope::{Scale, floor_param, time_param, unit_param};
 
 /// Kind of the spectrum.
@@ -190,8 +191,8 @@ struct SpectrumNode {
     end: Vec<f64>,
     /// The last input block.
     last: Option<Data>,
-    /// The `channel` the last block was read by.
-    channel: String,
+    /// What the last block was read from.
+    signal: Signal,
     /// The bands `start` and `end` are of; other bands start smoothing over.
     layout: Option<Bands>,
     name: Option<Name>,
@@ -261,14 +262,13 @@ impl Operator for SpectrumNode {
         let repeat = self.last.as_ref().is_some_and(|l| l.same(data));
         let channel = cx.text("channel")?;
         super::mono(input, channel, &mut self.mono)?;
-        let mut anew = false;
-        if self.channel != channel {
-            self.channel = channel.to_string();
-            // The transform holds the other channel, and no new sound pushes it out.
-            anew = repeat;
-        }
+        let another = self.signal.changed(cx, channel);
+        // The transform holds the other channel, and no new sound pushes it out.
+        let anew = another && repeat;
         if anew {
             self.spectrum = None;
+        } else if another && let Some(s) = self.spectrum.as_mut() {
+            s.another_signal();
         }
         if self.spectrum.as_ref().is_none_or(|s| s.rate() != rate || s.size() != size) {
             let mut s = Spectrum::new(rate, size).map_err(CookError::failed)?;
