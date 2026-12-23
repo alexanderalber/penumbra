@@ -19,7 +19,8 @@ when you save it.
 **Keeping your changes.** The demo and the bundled examples reset every time you open
 them, including when you restart penumbra. The status bar says `until reopened`.
 To keep your edits, node positions and saved state, click the folder icon at the left
-of the status bar and choose **Save copy as**. Pick a new or empty folder. penumbra
+of the status bar and choose **Save copy as**. Pick a new or empty folder outside the
+project and outside the folders of the demo and the examples. penumbra
 copies the project files and the latest snapshot from `state/`, then opens the copy.
 
 **Your own projects.** Each project has a folder containing `project.ron`. Use **New project** to start in an empty folder or **Open project** to open an existing one.
@@ -33,9 +34,9 @@ the window, penumbra asks first. **Save copy as** puts the project with your cha
 folder on another disk. **Open without saving** or **Close without saving** drops the changes
 since the last save. **Cancel** keeps the project open, so you can free some space.
 
-**When a copy can't be finished.** The other disk may be full too. penumbra then deletes the
-files it copied, and the project stays open. Files that other programs put into the folder stay.
-A copied file that was changed meanwhile stays as well, and the message names it.
+**When a copy can't be finished.** The other disk may be full too. The project then stays open.
+penumbra deletes nothing: the files copied so far stay in the new folder, without a `project.ron`.
+The message names the folder. Delete it yourself, or pick another one for the next try.
 
 With no arguments, penumbra reopens your last project. If the project is missing or
 can't be opened, penumbra opens the demo. On Windows the demo is in
