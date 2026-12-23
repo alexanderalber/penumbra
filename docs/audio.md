@@ -416,7 +416,8 @@ With `normalize` on (the default), a quiet microphone still spans 0 to 1. `level
 and the spectrum are measured against their range over the last 4 seconds. A single knock
 does not squash them: it is too short to set the top of that range. Sound below `floor`
 (-60 dB) counts as silence: the values read 0, no onsets or beats are found in it, and the range stays as it was. If a silent room
-does not read 0, raise `floor` above the room's noise. If quiet sound reads 0, lift it with
+does not read 0, raise `floor` above the room's noise. A constant offset that the
+interface adds is taken off by itself within about 2 seconds of a quiet room. If quiet sound reads 0, lift it with
 `trim` (up to 24 dB), which changes the analysis only.
 
 `level` covers 20 Hz to 16 kHz, the three bands together. `rms` and `peak` are the whole signal
@@ -480,7 +481,8 @@ time shows its characters a frame or two later.
 
 The tempo is found after about four seconds of music and follows a new track within a few
 seconds. It is looked for between `min_bpm` (70) and `max_bpm` (180); keep the two less than
-an octave apart, so half or double the tempo is not taken.
+an octave apart, so half or double the tempo is not taken. With `min_bpm` below about 30 the
+first beat takes 10 seconds or more to find, since four beats of the slowest tempo have to pass.
 
 The beat locks (`locked` reads 1) after about 2 seconds of a clear beat, so 4 to 6 seconds
 after the music starts. It lets go about 4 seconds after the music stops or falls below

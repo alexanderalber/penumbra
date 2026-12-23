@@ -2653,7 +2653,7 @@ Inputs:
 
 Outputs:
 
-- `out` (pts): The particles, oldest first, with id, age, life, velocity, force (0), and the source's attributes. Their number is on the GPU: the viewer shows it a frame late, chan.from_pts makes it a channel
+- `out` (pts): The particles, oldest first, with id, age, life, velocity, force (0), and the source's attributes. The ids start over after 4.3 billion births: 60 hours at 20,000 a second. Their number is on the GPU: the viewer shows it a frame late, chan.from_pts makes it a channel
 
 | param | type | default | range | meaning |
 |---|---|---|---|---|
@@ -2661,7 +2661,7 @@ Outputs:
 | `rate` | float | `100` | 0 to 1000 (soft, held within 0 to 1000000000) | Births a second. Below one a frame works too: a birth comes every few frames |
 | `burst` | int | `0` | 0 to 10000 (soft, held within 0 to 1000000000) | Particles born at once each time `fire` turns on, as well as the `rate`. With per_point, that many from every source point |
 | `fire` | bool | `false` |  | Turning it on gives birth to `burst` particles. Bind it to a key or a beat |
-| `life` | float | `2` | 0 to 20 (soft, held within 0 to 1000000) | How long a particle lives, in seconds. Its `age` counts up from 0; it dies when the age reaches its `life` |
+| `life` | float | `2` | 0 to 20 (soft, held within 0 to 1000000) | How long a particle lives, in seconds. Its `age` counts up from 0; it dies when the age reaches its `life`. An age stops counting after a few days (6 at 60 frames a second), so a longer life never ends |
 | `life_variance` | float | `0` | 0 to 10 (soft, held within 0 to 1000000) | Each particle lives up to this many seconds more or less than `life`, at random |
 | `velocity` | vec3 | `[0, 0, 0]` | -5 to 5 (soft) | The speed a particle starts with, in metres a second along x, y, z. z is up |
 | `along_normal` | float | `0` | -5 to 5 (soft) | Adds this speed along the source point's `normal`, in metres a second: particles leave a sphere outwards. Without normals it points up (+z) |
