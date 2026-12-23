@@ -48,11 +48,13 @@ the start, not the drops of the tracks.
 `/synthwave/bus` stands in for the song's `chan.beat_grid` and gives the elements its channels:
 
 - `travelled` adds up the tempo, so the world moves one grid cell per beat. It moves on evenly
-  when the DJ changes the master deck.
+  when the DJ changes the master deck. After 64 rounds of the table, about 9 hours, it starts again
+  at 0, and the world jumps once. Without that the motion would stutter from the second day on.
 - `beat` and `bar` come from `/rhythm`. `beat_index` and `bar_index` count from the start.
 - `seconds` is `travelled` as seconds of the song at 120 BPM, in a loop. It plays the table.
 - `build` rises over the 8 bars before each change, and the light lifts as in the song.
-- `energy_low`, `energy_mid`, `energy_high`, `onset` and `kick` come from the microphone.
+- `energy_low`, `energy_mid`, `energy_high`, `onset` and `kick` come from the microphone. They are 0
+  while there is none.
 - `drop` stays 0 and `section_role` says "main" all the time.
 
 **Status.** `/status` shows where the beat comes from and the tempo. It is not part of `/out`.
@@ -77,7 +79,22 @@ mixer's booth or record output works better than a microphone in a loud room.
 ## Try
 
 - `/synthwave/arrangement/table`: a cell per element and row. `1` shows the element in that row.
-- The recipes in the [music-synthwave README](../music-synthwave/README.md#recipes) work inside
-  `/synthwave` too, for example to swap an element.
 - `offset` on `/dj`: milliseconds to move the beat ahead, for a projector that shows the
   picture late.
+
+**Swap an element.** This puts `floor_pillars` from the [library](../../library/README.md#a-stage-for-music)
+in the place of the palms. It shows in the rows the palms had:
+
+1. `comp.load {file: "floor_pillars", path: "/synthwave/floor_slot/pillars"}` copies it into
+   `library/`.
+2. Wire it: `node.connect {from: "/synthwave/floor_slot/grid_beats_in", to: "/synthwave/floor_slot/pillars", input: "bus"}`
+   and the same from `lane_in` to its `lane`.
+3. `node.connect {from: "/synthwave/floor_slot/pillars", output: "out", to: "/synthwave/floor_slot/floor", input: "in2"}`
+   takes the input of `palms`.
+4. `node.bind {param: "/synthwave/floor_slot/pillars.presence", from: "/synthwave/arrangement/table_mix", channel: "palms"}`
+   lets the `palms` column of the table show and hide it.
+5. `node.delete {path: "/synthwave/floor_slot/palms"}`.
+
+An element with a `warmth` param follows the show's colours when you bind that to the `warmth`
+channel of `table_mix`. The recipe in the music-synthwave README writes the table afresh from the
+song. There is no song here, so it does not work in this project.
