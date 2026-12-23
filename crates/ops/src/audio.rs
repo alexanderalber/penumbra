@@ -283,6 +283,8 @@ struct AudioIn {
     cursor: Cursor,
     /// Channel names made for a channel count.
     names: Vec<Name>,
+    /// A block went out since the watch was made.
+    given: bool,
 }
 
 impl Operator for AudioIn {
@@ -293,6 +295,7 @@ impl Operator for AudioIn {
             let waker = cx.waker();
             self.watch = Some(hub.watch(key, Arc::new(move || waker.wake())));
             self.cursor = Cursor::default();
+            self.given = false;
         }
         if let Some(w) = &self.watch {
             w.ack();
@@ -309,6 +312,12 @@ impl Operator for AudioIn {
             && let Some(e) = status.error
         {
             return Err(CookError::failed(e));
+        }
+        if self.given && cx.frames_since_visit() == Some(0) {
+            // A read over the control channel between two frames: what arrived meanwhile belongs
+            // to the next frame, or the nodes that cook in every frame would miss it.
+            cx.waker().wake();
+            return Ok(Cooked::Unchanged);
         }
         let max = (f64::from(status.rate.max(1)) * MAX_BLOCK_SECONDS) as usize;
         let Some(block) = hub.read(key, &mut self.cursor, max) else {
@@ -335,6 +344,7 @@ impl Operator for AudioIn {
             })
             .collect();
         let chans = Chans::new(f64::from(block.rate), channels)?;
+        self.given = true;
         Ok(Cooked::Outputs(vec![Data::new(DataKind::Audio, chans)]))
     }
 }

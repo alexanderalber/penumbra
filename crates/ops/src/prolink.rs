@@ -65,8 +65,9 @@ pub fn register(types: &mut NodeTypes) -> Result<(), Error> {
 #[derive(Default)]
 struct ProlinkIn {
     reader: Option<Reader>,
-    /// The device followed and its whole beat at the last cook, for `tick`.
+    /// The device followed and its whole beat at the last frame, for `tick`, and the `tick` it gave.
     last_beat: Option<(u8, i64)>,
+    tick: bool,
     /// When the node first saw no device, for the hint.
     since: Option<Instant>,
 }
@@ -142,8 +143,13 @@ impl Operator for ProlinkIn {
         let f = follow(&reading.seen, number, now, offset);
         // `as`: a beat count far below 2^63.
         let whole = f.beats.floor() as i64;
-        let tick = f.beating && self.last_beat.is_some_and(|(n, b)| n == number && whole > b);
-        self.last_beat = Some((number, whole));
+        // A beat that begins between two frames ticks in the next one, also when a read over the
+        // control channel cooks the node before it.
+        if cx.frames_since_visit() != Some(0) || self.last_beat.is_none() {
+            self.tick = f.beating && self.last_beat.is_some_and(|(n, b)| n == number && whole > b);
+            self.last_beat = Some((number, whole));
+        }
+        let tick = self.tick;
         let bar = (f64::from(f.bar_beat) + fract(f.beats)) / PER_BAR;
 
         let mut values: Vec<(String, f64)> = vec![
