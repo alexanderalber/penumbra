@@ -282,7 +282,7 @@ impl PenumbraApp {
         Ok(Outcome::AfterInput)
     }
 
-    fn select(&mut self, p: &Json, now: Instant) -> Result<Json, String> {
+    pub(crate) fn select(&mut self, p: &Json, now: Instant) -> Result<Json, String> {
         let net = self.engine.session().doc().snapshot();
         let paths = p.get("paths").and_then(Json::as_array).ok_or("`paths` must be a list")?;
         let mut set = BTreeSet::new();

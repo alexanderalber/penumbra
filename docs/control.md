@@ -150,8 +150,8 @@ line. You can use any command, including `ui.*`, in the form
 `{"method": ..., "params": {...}}`. Blank lines and lines beginning with `//` are ignored.
 
 - `{"wait": seconds}` lets the show run for the specified time.
-- `{"wait_for": id, "timeout": seconds}` waits for a UI element to appear. The timeout
-  defaults to 30 seconds. Use this before clicking a control that appears only after
+- `{"wait_for": id, "timeout": seconds}` waits until a UI element is on screen and has
+  stopped moving. The timeout defaults to 30 seconds. Use this before clicking a control that appears only after
   processing finishes, such as a viewer handle or an item in the Helpers window.
 - `{"resize": [width, height]}` changes the window size as if you had resized it manually.
 

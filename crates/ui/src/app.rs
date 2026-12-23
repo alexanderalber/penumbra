@@ -335,7 +335,6 @@ impl PenumbraApp {
     }
 
     /// Where the element with automation id `id` was drawn in the last frame.
-    #[cfg(test)]
     pub(crate) fn element(&self, id: &str) -> Option<Rect> {
         self.auto.find(id).map(automation::Element::rect)
     }
