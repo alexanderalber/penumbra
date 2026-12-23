@@ -143,6 +143,8 @@ struct AudioFileOut {
     setup: Option<Setup>,
     /// A recording ended by itself and its file is being finished.
     ending: bool,
+    /// Since when a start waits for the sound.
+    waiting: Option<Instant>,
     /// Why the last start failed, shown while `record` stays on.
     failed: Option<String>,
     clock: BlockClock,
@@ -225,7 +227,8 @@ impl AudioFileOut {
             other => return Err(CookError::failed(format!("unknown source `{other}`"))),
         };
         if !all && cx.input(0).is_none() {
-            return Err(CookError::failed("nothing to record: connect a sound, or set source to all"));
+            let hint = "nothing to record: connect a sound, or set source to all";
+            return Err(super::nothing_yet(cx, 0, hint));
         }
         let name = cx.text("format")?;
         let format =
@@ -328,10 +331,12 @@ impl Operator for AudioFileOut {
             self.failed = None;
             self.series = Series::default();
             self.setup = None;
+            self.waiting = None;
             self.ending = false;
         } else {
             if !self.tried || self.series.due(clock) {
                 self.tried = true;
+                let waited = self.waiting.take();
                 match self.start(cx, hub, node, now) {
                     Ok(()) => self.series.started(clock),
                     Err(CookError::Failed(why)) if self.series.why().is_some() => {
@@ -339,7 +344,10 @@ impl Operator for AudioFileOut {
                         self.series.ended(clock, Ended { files, why, ready: false, disk_full: false });
                     }
                     Err(CookError::Failed(e)) => self.failed = Some(e),
-                    Err(CookError::Pending) => self.tried = false,
+                    Err(CookError::Pending) => {
+                        self.tried = false;
+                        self.waiting = waited.or(Some(clock));
+                    }
                 }
             }
             if let Some(take) = self.take.as_ref().filter(|t| t.tap.is_none())
@@ -353,9 +361,12 @@ impl Operator for AudioFileOut {
                 "not recording: {e}; turn record off and on to try again"
             )));
         }
+        if super::waits_long(self.waiting, clock) {
+            cx.warn("not recording yet: the sound is not ready");
+        }
         // The last recording's error and drops count while `record` is on; once off, the status
         // line of the panel and audio_file_out.status still tell.
-        let Some(s) = hub.sound_status(node).filter(|_| record) else {
+        let Some(s) = hub.sound_status(node).filter(|_| record && self.waiting.is_none()) else {
             return Ok(Cooked::Outputs(Vec::new()));
         };
         if let Some(e) = &s.error

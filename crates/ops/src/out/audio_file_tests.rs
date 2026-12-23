@@ -77,7 +77,29 @@ fn types() -> Arc<NodeTypes> {
             || Box::new(Stereo::default()) as Box<dyn Operator>,
         ))
         .unwrap();
+    // Silent like a device or a file that still opens, then an oscillator's worth of sound.
+    types
+        .register(FnNodeType::new(
+            NodeDesc::new("test.late", "Sound from the fifth cook on")
+                .output("out", DataKind::Audio)
+                .time_dependent(),
+            || Box::new(Late::default()) as Box<dyn Operator>,
+        ))
+        .unwrap();
     Arc::new(types)
+}
+
+#[derive(Default)]
+struct Late {
+    cooks: u32,
+    sound: Stereo,
+}
+
+impl Operator for Late {
+    fn cook(&mut self, cx: &CookContext<'_>) -> Result<Cooked, CookError> {
+        self.cooks += 1;
+        if self.cooks < 5 { Err(CookError::Pending) } else { self.sound.cook(cx) }
+    }
 }
 
 struct Rig {
@@ -351,6 +373,16 @@ fn record_toggles_and_never_overwrites() {
     rig.start();
     rig.frames(2);
     assert!(rig.stop().file.ends_with("raw.sound"));
+}
+
+#[test]
+fn a_recording_that_is_on_at_the_start_waits_for_its_sound() {
+    let on = [create("/late", "test.late", &[]), connect("/late", "/rec"), set("/rec.record", true)];
+    let mut rig = Rig::new("late", "x", &[]);
+    rig.edit(&on);
+    rig.frames(20);
+    let s = rig.stop();
+    assert!(s.samples > 10 * PER_FRAME as u64 && s.error.is_none(), "{s:?}");
 }
 
 #[test]

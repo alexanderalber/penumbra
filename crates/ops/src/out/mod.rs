@@ -52,7 +52,7 @@ mod video_audio_tests;
 
 use std::collections::{BTreeMap, HashMap};
 use std::sync::{Arc, Mutex};
-use std::time::Instant;
+use std::time::{Duration, Instant};
 
 use penumbra_core::{Error, NodeId, ParamSpec, Unit, Value, lock};
 use penumbra_gpu::Tex;
@@ -359,6 +359,23 @@ pub fn raster(board: Option<&BoardState>, node: NodeId, viewport: [f64; 4]) -> (
     let (w, h) = display.unwrap_or(DEFAULT_RASTER);
     let [_, _, vw, vh] = viewport.map(|v| if v.is_finite() { v.clamp(0.0, 1.0) } else { 1.0 });
     (((f64::from(w) * vw).round() as u32).max(1), ((f64::from(h) * vh).round() as u32).max(1))
+}
+
+/// How long a recorder waits for its input before it says so.
+const SAY_WAITING: Duration = Duration::from_secs(1);
+
+/// What a recorder replies that has nothing on `input`: it waits when something is wired there,
+/// since the first frames of a project bring no picture yet, else `hint` is the error.
+fn nothing_yet(cx: &CookContext<'_>, input: usize, hint: &str) -> CookError {
+    match cx.def().inputs.get(input) {
+        Some(Some(_)) => CookError::Pending,
+        _ => CookError::failed(hint),
+    }
+}
+
+/// Whether a recorder that waits `since` is to say so.
+fn waits_long(since: Option<Instant>, now: Instant) -> bool {
+    since.is_some_and(|t| now.saturating_duration_since(t) >= SAY_WAITING)
 }
 
 fn viewport_of(value: Option<&Value>) -> [f64; 4] {

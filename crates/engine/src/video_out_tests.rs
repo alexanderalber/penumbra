@@ -211,3 +211,28 @@ fn a_recording_with_loop_set_is_looped_when_it_stops() {
     assert!(l["out"].as_str().unwrap().ends_with("rec_loop.mov"), "{s}");
     assert!(l["frames_out"].as_u64().unwrap() >= 14, "{s}");
 }
+
+/// `record` bound to a button that is on when the project opens, as after a crash in a show: the
+/// recording starts with the first picture. Without anything wired, the node says so.
+#[test]
+fn a_recording_that_is_on_at_the_start_waits_for_its_picture() {
+    let Ok(gpu) = penumbra_gpu::Gpu::headless(penumbra_gpu::AdapterChoice::Software) else { return };
+    let f = Fixture::new("video_out_waits");
+    f.call("node.create", json!({"path": "/n", "kind": "tex.noise", "params": {"width": 64, "height": 32}}));
+    f.call("node.create", json!({"path": "/on", "kind": "chan.constant", "params": {"value0": 1}}));
+    for path in ["/rec", "/bare"] {
+        f.call("node.create", json!({"path": path, "kind": "out.video", "params": {"codec": "prores_422"}}));
+        f.call("node.bind", json!({"param": format!("{path}.record"), "from": "/on"}));
+    }
+    f.call("node.connect", json!({"from": "/n", "to": "/rec"}));
+    let status = |path: &str| f.call("node.info", json!({"path": path}))["status"].to_string();
+    eventually("the hint", || status("/bare").contains("connect a picture"));
+    // Only after a while does it say what it waits for; it is no error.
+    eventually("the reason", || status("/rec").contains("not recording yet"));
+    assert!(!status("/rec").contains("connect a picture"), "{}", status("/rec"));
+    f.engine.attach_gpu(gpu).unwrap();
+    eventually("the recording", || {
+        f.call("video_out.status", json!({"path": "/rec"}))["frames"].as_u64() >= Some(5)
+    });
+    assert!(status("/bare").contains("connect a picture"));
+}
