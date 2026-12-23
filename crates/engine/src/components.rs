@@ -4,18 +4,17 @@
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
-use std::time::Instant;
 
 use penumbra_core::{Name, NodeId, NodePath};
-use penumbra_graph::{EditOutcome, Network, NodeTypes, Op, Params, PortRole};
+use penumbra_graph::{EditOutcome, Network, NodeTypes, Params, PortRole};
 use penumbra_ops::comp::{ABOUT, COMP_KIND, SHELF};
 use penumbra_project::component::{self, FILE_SUFFIX};
-use penumbra_project::{Actor, Content, diff};
+use penumbra_project::{Actor, Content, Session, diff};
 use serde::Deserialize;
 use serde_json::{Value as Json, json};
 
 use crate::command::{CommandError, Registry, args};
-use crate::commands::{edit, engine_commands, outcome, require};
+use crate::commands::{edit_as, engine_commands, outcome, require};
 use crate::engine::Engine;
 
 type Result<T> = std::result::Result<T, CommandError>;
@@ -280,13 +279,6 @@ fn fresh_child(net: &Network, parent: &NodePath, base: &str) -> Result<NodePath>
     Err(format!("no free name for `{base}` in {parent}").into())
 }
 
-pub(crate) fn edit_as(e: &Engine, actor: Actor, ops: &[Op], label: &str) -> Result<EditOutcome> {
-    if actor == Actor::Claude {
-        return edit(e, ops, label);
-    }
-    Ok(e.session().edit(actor, ops, None, label, Instant::now())?)
-}
-
 /// What grouping did.
 pub struct Grouped {
     pub path: NodePath,
@@ -300,7 +292,8 @@ pub struct Grouped {
 pub fn collapse(e: &Engine, actor: Actor, paths: &[NodePath], name: Option<Name>) -> Result<Grouped> {
     let first = paths.first().ok_or("nothing to group")?;
     let level = first.parent().ok_or("the root cannot be grouped")?;
-    let net = e.session().doc().snapshot();
+    let session = e.session();
+    let net = session.doc().snapshot();
     let at = match name {
         Some(n) => level.child(n)?,
         None => fresh_child(&net, &level, "group")?,
@@ -309,7 +302,7 @@ pub fn collapse(e: &Engine, actor: Actor, paths: &[NodePath], name: Option<Name>
     let types = e.types();
     let c = component::collapse(&base, types, paths, &at, COMP_KIND)?;
     let ops = diff(&base, &c.content);
-    let outcome = edit_as(e, actor, &ops, &format!("group into {at}"))?;
+    let outcome = edit_as(&session, actor, &ops, &format!("group into {at}"))?;
     Ok(Grouped { path: at, moved: c.moved, ports: c.ports, outcome })
 }
 
@@ -319,11 +312,12 @@ pub fn expand(
     actor: Actor,
     path: &NodePath,
 ) -> Result<(BTreeMap<NodePath, NodePath>, EditOutcome)> {
-    let net = e.session().doc().snapshot();
+    let session = e.session();
+    let net = session.doc().snapshot();
     let base = content(&net)?;
     let x = component::expand(&base, e.types(), path)?;
     let ops = diff(&base, &x.content);
-    let out = edit_as(e, actor, &ops, &format!("dissolve {path}"))?;
+    let out = edit_as(&session, actor, &ops, &format!("dissolve {path}"))?;
     Ok((x.moved, out))
 }
 
@@ -482,7 +476,7 @@ pub struct Loaded {
 /// other files of that folder, except its preview picture and notes. Copied into the project's
 /// `library/<name>/` unless already there (a changed copy in the project wins). Returns the
 /// copied and the kept ones, relative to the project.
-fn bring_files(e: &Engine, file: &Path) -> Result<(Vec<String>, Vec<String>)> {
+fn bring_files(session: &Session, file: &Path) -> Result<(Vec<String>, Vec<String>)> {
     let (mut copied, mut kept) = (Vec::new(), Vec::new());
     let Some(dir) = file.parent() else { return Ok((copied, kept)) };
     let Some(name) = file.file_name().and_then(|n| n.to_str()).and_then(|n| n.strip_suffix(FILE_SUFFIX))
@@ -492,7 +486,7 @@ fn bring_files(e: &Engine, file: &Path) -> Result<(Vec<String>, Vec<String>)> {
     if dir.file_name().and_then(|n| n.to_str()) != Some(name) {
         return Ok((copied, kept));
     }
-    let to = e.session().dir().join(FILES_DIR).join(name);
+    let to = session.dir().join(FILES_DIR).join(name);
     let same = |a: &Path, b: &Path| match (a.canonicalize(), b.canonicalize()) {
         (Ok(a), Ok(b)) => a == b,
         _ => false,
@@ -548,6 +542,7 @@ pub fn load(
     path: Option<NodePath>,
     level: &NodePath,
 ) -> Result<Loaded> {
+    let session = e.session();
     let file = find_component(e, file)?;
     let size =
         std::fs::metadata(&file).map_err(|err| format!("cannot read {}: {err}", file.display()))?.len();
@@ -559,7 +554,7 @@ pub fn load(
     let types: &NodeTypes = e.types();
     let comp = component::parse(&text, types).map_err(|err| err.context(file.display().to_string()))?;
     let top = comp.nodes.keys().find(|k| k.names().len() == 1).and_then(|k| k.name()).cloned();
-    let net = e.session().doc().snapshot();
+    let net = session.doc().snapshot();
     let at = match path {
         Some(p) => p,
         None => {
@@ -584,7 +579,7 @@ pub fn load(
     {
         top.pos = None;
     }
-    let (copied, kept) = bring_files(e, &file)?;
+    let (copied, kept) = bring_files(&session, &file)?;
     let mut ops = diff(&base, &next);
     // A wire or binding in the file that would close a loop costs only itself, as in a project
     // file: a trial run finds it, and the edit goes without it. Anything else the edit refuses
@@ -605,7 +600,7 @@ pub fn load(
         1 => format!("add component {at} without a wire that would close a loop"),
         n => format!("add component {at} without {n} wires that would close a loop"),
     };
-    let outcome = edit_as(e, actor, &ops, &label)?;
+    let outcome = edit_as(&session, actor, &ops, &label)?;
     for why in &left_out {
         log::warn!("{} loaded without this part: {why}. The file keeps it", file.display());
     }
@@ -767,7 +762,8 @@ pub fn put_param(
     name: Option<&Name>,
     show: bool,
 ) -> Result<PutDone> {
-    let net = e.session().doc().snapshot();
+    let session = e.session();
+    let net = session.doc().snapshot();
     let types = e.types();
     let planned = if show {
         net.show_param(types, param, name)?
@@ -780,7 +776,7 @@ pub fn put_param(
     } else {
         format!("put {param} on {}", planned.comp)
     };
-    let outcome = edit_as(e, actor, &planned.ops, &label)?;
+    let outcome = edit_as(&session, actor, &planned.ops, &label)?;
     Ok(PutDone { planned, outcome })
 }
 

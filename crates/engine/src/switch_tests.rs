@@ -4,7 +4,7 @@
 use std::sync::atomic::Ordering;
 
 use penumbra_core::scratch::ScratchDir;
-use penumbra_project::TEMP_NAME;
+use penumbra_project::{Actor, CLOSED, TEMP_NAME};
 use serde_json::json;
 
 use super::{Fixture, eventually};
@@ -81,4 +81,22 @@ fn a_thread_that_does_not_start_leaves_the_old_project_running() {
     let other = ScratchDir::unborn("switch-threads-after");
     f.call("project.new", json!({"dir": other.path()}));
     assert!(!has(&f, "/n"), "with threads to spare the switch works again");
+}
+
+#[test]
+fn a_cut_still_running_leaves_the_project_opened_meanwhile_alone() {
+    let f = Fixture::new("switch-cut");
+    let other = ScratchDir::unborn("switch-cut-b");
+    f.call("node.create", json!({"path": "/a", "kind": "chan.constant"}));
+    // The cut took up the project it began in; before it deletes, another one is open.
+    let (session, generation) = f.engine.current();
+    f.call("project.new", json!({"dir": other.path()}));
+    f.call("node.create", json!({"path": "/a", "kind": "chan.constant"}));
+    let paths = ["/a".parse().unwrap()];
+    let cut = crate::clipboard::cut_in(&f.engine, &session, generation, Actor::User, &paths);
+    let e = cut.map(|_| ()).unwrap_err();
+    assert_eq!(e.0, CLOSED);
+    assert!(has(&f, "/a"), "the open project keeps its node");
+    let old = std::fs::read_to_string(session.file()).unwrap();
+    assert!(old.contains("/a"), "so does the closed one: {old}");
 }

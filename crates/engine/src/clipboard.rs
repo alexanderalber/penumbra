@@ -9,13 +9,12 @@ use std::sync::Arc;
 use penumbra_core::{NodeId, NodePath, lock};
 use penumbra_graph::{Data, EditOutcome, Kept, Op};
 use penumbra_project::clipboard;
-use penumbra_project::{Actor, Content, diff};
+use penumbra_project::{Actor, Content, Session, diff};
 use serde::Deserialize;
 use serde_json::{Value as Json, json};
 
 use crate::command::{CommandError, Registry, args};
-use crate::commands::{engine_commands, outcome};
-use crate::components::edit_as;
+use crate::commands::{edit_as, engine_commands, outcome};
 use crate::engine::Engine;
 
 type Result<T> = std::result::Result<T, CommandError>;
@@ -54,7 +53,12 @@ pub struct Copied {
 
 /// Copies `paths` (side by side): the text, which the engine also keeps for [`paste`].
 pub fn copy(e: &Engine, paths: &[NodePath]) -> Result<Copied> {
-    let net = e.session().doc().snapshot();
+    let (session, generation) = e.current();
+    copy_in(e, &session, generation, paths)
+}
+
+fn copy_in(e: &Engine, session: &Session, generation: u64, paths: &[NodePath]) -> Result<Copied> {
+    let net = session.doc().snapshot();
     let base = Content::from_network(&net)?;
     let clip = clipboard::copy(&base, paths)?;
     let text = clipboard::print(&clip, e.types())?;
@@ -69,7 +73,7 @@ pub fn copy(e: &Engine, paths: &[NodePath]) -> Result<Copied> {
         Vec::new()
     } else {
         // Handles, no copies; without a cook thread the copies cook their own outputs.
-        e.on_cook(move |st| {
+        e.on_cook_in(generation, move |st| {
             locked
                 .into_iter()
                 .filter_map(|(path, id)| Some((path, st.cooker.outputs(id)?.to_vec())))
@@ -90,15 +94,27 @@ pub fn copied_text(e: &Engine) -> Option<String> {
     lock(e.clipboard()).as_ref().map(|c| c.text.clone())
 }
 
-/// Copies `paths`, then deletes them as `actor`.
+/// Copies `paths`, then deletes them as `actor`. Copying can wait for the cook thread; when
+/// another project opens meanwhile, its nodes are left alone.
 pub fn cut(e: &Engine, actor: Actor, paths: &[NodePath]) -> Result<(Copied, EditOutcome)> {
-    let copied = copy(e, paths)?;
+    let (session, generation) = e.current();
+    cut_in(e, &session, generation, actor, paths)
+}
+
+pub(crate) fn cut_in(
+    e: &Engine,
+    session: &Session,
+    generation: u64,
+    actor: Actor,
+    paths: &[NodePath],
+) -> Result<(Copied, EditOutcome)> {
+    let copied = copy_in(e, session, generation, paths)?;
     let ops: Vec<Op> = paths.iter().map(|path| Op::Delete { path: path.clone() }).collect();
     let label = match paths {
         [one] => format!("cut {one}"),
         _ => format!("cut {} nodes", paths.len()),
     };
-    let out = edit_as(e, actor, &ops, &label)?;
+    let out = edit_as(session, actor, &ops, &label)?;
     Ok((copied, out))
 }
 
@@ -132,10 +148,7 @@ pub fn paste(e: &Engine, actor: Actor, text: Option<&str>, into: &NodePath) -> R
         [one] => format!("paste {one}"),
         many => format!("paste {} nodes into {into}", many.len()),
     };
-    if e.generation() != generation {
-        return Err("another project was opened meanwhile; nothing was pasted".into());
-    }
-    let outcome = edit_as(e, actor, &ops, &label)?;
+    let outcome = edit_as(&session, actor, &ops, &label)?;
     // The copies of locked nodes hold what the originals held, when this run copied them.
     if let Some(c) = stored.filter(|c| c.text == text && !c.held.is_empty()) {
         let after = outcome.snapshot.clone();
