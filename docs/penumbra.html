@@ -10137,9 +10137,9 @@ node.bind {param: &quot;/sim.reset&quot;, from: &quot;/keys&quot;, channel: &quo
 <p>Where the frame time went since the last reset, in ms per frame: the steps of a frame, the steps of the cook pass, and the nodes under {under?} (default /) summed by its children, by kind and one by one (the {top?} most, default 30). A node's <code>cook_ms</code> is its operator's work, <code>visit_ms</code> adds what the scheduler spends on it, <code>gpu_ms</code> the GPU running its work (timed for a minute after each call unless {gpu?} is false; null where the GPU cannot time); {reset?}</p>
 <p class="mentions">Mentioned in: <a href="#getting-started-when-a-frame-takes-too-long">Getting started › When a frame takes too long</a></p>
 </div></details>
-<details class="entry command" id="cook.stats"><summary><code class="name">cook.stats</code><span class="sum">Cook pass timings since the last reset: passes, slowest pass, longest gap, late frames, stalls</span></summary>
+<details class="entry command" id="cook.stats"><summary><code class="name">cook.stats</code><span class="sum">Cook pass timings since the last reset: passes, slowest pass, longest gap, late frames, stalls, jumps of the show clock by more than a frame, and the time from a tick to its picture handed to the outputs (<code>output_ms</code>, <code>output_late</code> past the deadline)</span></summary>
 <div class="body">
-<p>Cook pass timings since the last reset: passes, slowest pass, longest gap, late frames, stalls; {reset?}</p>
+<p>Cook pass timings since the last reset: passes, slowest pass, longest gap, late frames, stalls, jumps of the show clock by more than a frame, and the time from a tick to its picture handed to the outputs (<code>output_ms</code>, <code>output_late</code> past the deadline); {reset?}</p>
 </div></details>
 <details class="entry command" id="cook.status"><summary><code class="name">cook.status</code><span class="sum">Show clock, last cook pass, watched nodes, thumbnail policy</span></summary>
 <div class="body">
