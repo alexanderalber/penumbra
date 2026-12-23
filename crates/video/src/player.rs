@@ -14,6 +14,9 @@
 //! the *cue* instead: where [`Player::restart`] starts playback over. A restart then is a queue
 //! switch as well. A looping clip whose cue is its start gets the same from the loop's pre-roll.
 //!
+//! A thread that cannot open the clip leaves the work to the other one: the clip plays on, and only
+//! the loop point and a restart then take a seek. The clip has failed when both threads have.
+//!
 //! [`Player::scrub`] serves a position that a channel moves anywhere: the threads then leave the
 //! queues and fill a cache of frames around the position (see the `scrub` module).
 
@@ -102,6 +105,11 @@ impl Shared {
     }
 }
 
+/// Opens the clip for thread 0 or 1.
+type Opener = Arc<dyn Fn(usize) -> Result<Box<dyn Decoder>, String> + Send + Sync>;
+/// What a decoding thread runs.
+type Work = Box<dyn FnOnce() + Send>;
+
 /// Plays one clip. Dropping it stops its threads (each finishes the frame it is decoding).
 pub struct Player {
     path: PathBuf,
@@ -133,6 +141,19 @@ impl Player {
     /// Starts opening `path` on two threads; nothing here blocks. `on_frame` is called from a
     /// decoding thread whenever a frame (or an error) is queued or the clip opened.
     pub fn new(path: &Path, limits: Limits, on_frame: Option<OnFrame>) -> Result<Self, String> {
+        let file = path.to_path_buf();
+        Self::start(path, on_frame, Arc::new(move |_| open(&file, &limits)), |i, work| {
+            std::thread::Builder::new().name(format!("video {i}")).spawn(work).map(drop)
+        })
+    }
+
+    /// [`Player::new`] with the way to open the clip and to start a thread.
+    pub(crate) fn start(
+        path: &Path,
+        on_frame: Option<OnFrame>,
+        opener: Opener,
+        spawn: impl Fn(usize, Work) -> std::io::Result<()>,
+    ) -> Result<Self, String> {
         let cache = Arc::new(Mutex::new(Cache::default()));
         let make = || {
             Arc::new(Shared {
@@ -149,18 +170,9 @@ impl Player {
                 on_frame: on_frame.clone(),
             })
         };
-        let workers = [make(), make()];
-        for (i, w) in workers.iter().enumerate() {
-            let shared = w.clone();
-            let p = path.to_path_buf();
-            std::thread::Builder::new()
-                .name(format!("video {i}"))
-                .spawn(move || work(&shared, &p, &limits))
-                .map_err(|e| format!("cannot start a decoding thread: {e}"))?;
-        }
-        Ok(Self {
+        let player = Self {
             path: path.to_path_buf(),
-            workers,
+            workers: [make(), make()],
             info: None,
             active: None,
             current: None,
@@ -174,7 +186,14 @@ impl Player {
             scrubbing: false,
             cache,
             cache_seeks: 0,
-        })
+        };
+        // Dropped when the second thread does not start, the player ends the first.
+        for (i, w) in player.workers.iter().enumerate() {
+            let (shared, opener) = (w.clone(), opener.clone());
+            spawn(i, Box::new(move || work(&shared, || opener(i))))
+                .map_err(|e| format!("cannot start a decoding thread: {e}"))?;
+        }
+        Ok(player)
     }
 
     /// Worker `i` (0 or 1; anything else is 1).
@@ -183,22 +202,31 @@ impl Player {
         if i == 0 { a } else { b }
     }
 
+    /// Whether worker `i` could not open the clip: nobody serves what it is given.
+    fn failed(&self, i: usize) -> bool {
+        matches!(self.w(i).lock().opened, Some(Err(_)))
+    }
+
     pub fn path(&self) -> &Path {
         &self.path
     }
 
-    /// The clip, once a thread has opened it.
+    /// The clip, once a thread has opened it; an error once neither could.
     pub fn info(&mut self) -> Result<Option<&ClipInfo>, String> {
         if self.info.is_none() {
+            let mut errors = Vec::new();
             for w in &self.workers {
                 match &w.lock().opened {
                     Some(Ok(info)) => {
                         self.info = Some(info.clone());
                         break;
                     }
-                    Some(Err(e)) => return Err(e.clone()),
+                    Some(Err(e)) => errors.push(e.clone()),
                     None => {}
                 }
+            }
+            if self.info.is_none() && errors.len() == self.workers.len() {
+                return Err(errors.swap_remove(0));
             }
         }
         Ok(self.info.as_ref())
@@ -285,6 +313,16 @@ impl Player {
         if !self.scrubbing {
             self.set_scrubbing(true);
         }
+        // The frame at the position is the task of the thread ahead: somebody has to have it.
+        if self.failed(0) {
+            let w = self.w(1);
+            let mut s = w.lock();
+            if s.scrub != Some(Role::Ahead) {
+                s.scrub = Some(Role::Ahead);
+                drop(s);
+                w.wake.notify_all();
+            }
+        }
         let key = self.key(&info, t, looping);
         let (moved, got, seeks) = {
             let mut c = lock(&self.cache);
@@ -353,10 +391,15 @@ impl Player {
         let (iter, index) = key;
         let serving = (0..2).find(|&i| {
             let s = self.w(i).lock();
-            s.run.is_some_and(|r| {
-                let first = s.queue.front().map_or(r.next, |(f, _)| *f);
-                r.iter == iter && index >= first && index < r.end && index <= r.next.saturating_add(catch_up)
-            })
+            let failed = matches!(s.opened, Some(Err(_)));
+            !failed
+                && s.run.is_some_and(|r| {
+                    let first = s.queue.front().map_or(r.next, |(f, _)| *f);
+                    r.iter == iter
+                        && index >= first
+                        && index < r.end
+                        && index <= r.next.saturating_add(catch_up)
+                })
         });
         let Some(w) = serving else {
             // Seek: the thread not active (the active one may be what the loop needs next).
@@ -364,6 +407,7 @@ impl Player {
                 Some(a) => 1 - a.min(1),
                 None => 0,
             };
+            let w = if self.failed(w) { 1 - w } else { w };
             self.assign(w, iter, index, frames);
             if self.current.is_some() {
                 self.stats.seeks += 1;
@@ -418,6 +462,9 @@ impl Player {
     fn preroll(&mut self, iter: u64, start: usize, frames: usize) {
         let Some(a) = self.active else { return };
         let o = 1 - a.min(1);
+        if self.failed(o) {
+            return;
+        }
         let ready = self.w(o).lock().run.is_some_and(|r| r.iter == iter && r.start == start);
         if ready {
             return;
@@ -459,13 +506,13 @@ pub(crate) fn decode(decoder: &mut dyn Decoder, index: usize) -> Result<Frame, S
 
 /// A decoding thread: opens its own decoder, then decodes whatever its run asks for while the
 /// queue has room.
-fn work(shared: &Shared, path: &Path, limits: &Limits) {
+fn work(shared: &Shared, open: impl FnOnce() -> Result<Box<dyn Decoder>, String>) {
     let notify = || {
         if let Some(f) = &shared.on_frame {
             f();
         }
     };
-    let mut decoder: Box<dyn Decoder> = match open(path, limits) {
+    let mut decoder: Box<dyn Decoder> = match open() {
         Ok(d) => d,
         Err(e) => {
             shared.lock().opened = Some(Err(e));
