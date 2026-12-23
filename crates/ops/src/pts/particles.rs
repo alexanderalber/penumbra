@@ -102,7 +102,7 @@ fn desc() -> NodeDesc {
         ParamSpec::float("life", 2.0)
             .clamp(0.0, 1e6)
             .range(0.0, 20.0)
-            .doc("How long a particle lives, in seconds. Its `age` counts up from 0; it dies when the age reaches its `life`"),
+            .doc("How long a particle lives, in seconds. Its `age` counts up from 0; it dies when the age reaches its `life`. An age stops counting after a few days (6 at 60 frames a second), so a longer life never ends"),
     )
     .param(
         ParamSpec::float("life_variance", 0.0)
@@ -183,7 +183,7 @@ fn desc() -> NodeDesc {
     .output("out", DataKind::Pts)
     .describe_output(
         "out",
-        "The particles, oldest first, with id, age, life, velocity, force (0), and the source's attributes. Their number is on the GPU: the viewer shows it a frame late, chan.from_pts makes it a channel",
+        "The particles, oldest first, with id, age, life, velocity, force (0), and the source's attributes. The ids start over after 4.3 billion births: 60 hours at 20,000 a second. Their number is on the GPU: the viewer shows it a frame late, chan.from_pts makes it a channel",
     )
 }
 
@@ -398,9 +398,10 @@ struct Particles {
 /// A warm-up under way: `done` of `steps` steps of `length` seconds.
 struct Warming {
     capacity: u32,
-    /// What the plan was made for: the length of the warm-up (its bits) and the seed. Another
-    /// starts it over; other params apply from the next step on, as they do while the show runs.
-    plan: (u64, u32),
+    /// The length of the warm-up it was planned for, in seconds. Another starts it over; other
+    /// params apply from the next step on, as they do while the show runs. So does the seed: bound
+    /// to something that moves, it would keep the warm-up from ever ending.
+    warm: f64,
     ids: Buffer,
     carry: f64,
     bound: Bound,
@@ -473,8 +474,11 @@ impl Particles {
     /// No particles, in buffers for `capacity` of them with the attributes particles born from
     /// `source` have; their count on the GPU, 0.
     fn empty(&mut self, gpu: &Gpu, source: &Points, capacity: u32) -> Result<Points, Error> {
+        let names = state_attrs(source);
+        // Attributes the source no longer has go with the particles that had them.
+        self.fresh.retain(|(n, _)| names.iter().any(|(name, _)| name == n));
         let mut attrs = Vec::new();
-        for (name, ty) in state_attrs(source) {
+        for (name, ty) in names {
             let b = self.fresh(gpu, &name, u64::from(capacity) * ty.stride())?;
             attrs.push(Attr::new(&name, ty, b)?);
         }
@@ -770,14 +774,13 @@ impl Operator for Particles {
             None => {
                 // A new start: the ids from 0, the warm-up first, in steps of at most MAX_DT.
                 let warm = cx.float("warm_up")?.clamp(0.0, MAX_WARM_UP);
-                let plan = (warm.to_bits(), set.salt);
                 let warming = match self.warming.take() {
-                    Some(w) if w.capacity == capacity && w.plan == plan => w,
+                    Some(w) if w.capacity == capacity && w.warm == warm => w,
                     _ => {
                         let length = period.min(MAX_DT);
                         Warming {
                             capacity,
-                            plan,
+                            warm,
                             ids: Buffer::new(gpu, 16, "pts particle ids")?,
                             carry: 0.0,
                             bound: Bound::default(),

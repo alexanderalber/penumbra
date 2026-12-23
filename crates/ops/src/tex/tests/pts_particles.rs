@@ -761,6 +761,67 @@ fn a_warm_up_goes_on_while_the_show_stands_and_follows_its_length() {
     assert!(live(&rig, &p) <= 2, "a frame of births, no pre-roll: {}", live(&rig, &p));
 }
 
+/// A `seed` bound to something that moves changes every frame: the warm-up still comes to its end.
+#[test]
+fn a_seed_that_changes_every_frame_does_not_hold_the_warm_up() {
+    let ops = [
+        one_point(),
+        create(
+            "/p",
+            KIND,
+            &[("rate", Value::Float(60.0)), ("life", Value::Float(1.0)), ("warm_up", Value::Float(5.0))],
+        ),
+        connect("/src", "/p", 0),
+    ];
+    let Some(mut rig) = rig_of(&ops) else { return };
+    let id = rig.id("/p");
+    let mut frames = 0;
+    loop {
+        rig.edit(&[set("/p.seed", Value::Int(frames % 2))]);
+        rig.clock.advance(1);
+        rig.cook("/p");
+        frames += 1;
+        let s = rig.cooker.status(id).unwrap();
+        if !matches!(s.job, Some(penumbra_graph::JobStatus::Running { .. })) {
+            break;
+        }
+        assert!(frames < 400, "no particles after {frames} frames: {:?}", s.job);
+    }
+    assert!(frames > 2, "a warm-up of 5 s takes more than a frame");
+    assert_eq!(live(&rig, &output(&rig, "/p")), 61);
+}
+
+/// Attributes the source no longer has: a start over lets go of their buffers.
+#[test]
+fn a_reset_lets_go_of_the_buffers_of_attributes_that_are_gone() {
+    let ops = [
+        one_point(),
+        create("/m", "pts.math", &[("expression", "1.0".into()), ("result", "a0".into())]),
+        create("/p", KIND, &[("rate", Value::Float(60.0)), ("max", Value::Int(10_000))]),
+        connect("/src", "/m", 0),
+        connect("/m", "/p", 0),
+    ];
+    let Some(mut rig) = rig_of(&ops) else { return };
+    // Every name is a program of its own: wait for its compile.
+    rig.cooker.set_exact_frames(true);
+    let mut bytes = Vec::new();
+    for k in 0..20 {
+        rig.edit(&[set("/m.result", format!("a{k}").as_str().into()), set("/p.reset", Value::Bool(true))]);
+        rig.cook("/m");
+        let m = rig.cooker.status(rig.id("/m")).unwrap();
+        assert_eq!((m.error, m.warning), (None, None));
+        step(&mut rig, "/p");
+        rig.edit(&[set("/p.reset", Value::Bool(false))]);
+        for _ in 0..3 {
+            let p = step(&mut rig, "/p");
+            assert!(p.attr(&format!("a{k}")).is_some(), "the particles have the source's a{k}");
+        }
+        bytes.push(rig.cooker.status(rig.id("/p")).unwrap().gpu_bytes);
+    }
+    // One attribute at a time, whatever it is called: a number of 4 bytes for each particle.
+    assert!(bytes[19] <= bytes[3] + 3 * 40_000, "{bytes:?}");
+}
+
 /// A node in the loop that fails after the loop ran: the warning says the loop did not run,
 /// not that a node changed the particles' number.
 #[test]
