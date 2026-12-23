@@ -254,3 +254,43 @@ fn midi_out_lets_go_of_a_note_whose_channel_is_gone() {
     std::thread::sleep(Duration::from_millis(200));
     sent("nothing more", &[]);
 }
+
+/// Two nodes hold the same note: it goes off with the second one that lets go.
+#[test]
+fn midi_out_leaves_a_note_on_that_another_node_holds() {
+    let f = Fixture::new("midi_out_shared");
+    f.engine.midi().capture("Test Out");
+    for n in ["1", "2"] {
+        f.call("node.create", json!({"path": format!("/c{n}"), "kind": "chan.constant", "params": {"name0": "note_36", "value0": 1}}));
+        f.call(
+            "node.create",
+            json!({"path": format!("/out{n}"), "kind": "out.midi", "params": {"device": "test out"}}),
+        );
+        f.call("node.connect", json!({"from": format!("/c{n}"), "to": format!("/out{n}")}));
+        f.call("node.watch", json!({"path": format!("/out{n}")}));
+    }
+    let mut got: Vec<Vec<u8>> = Vec::new();
+    eventually("both notes on", || {
+        got.extend(f.engine.midi().captured("Test Out"));
+        got.len() >= 2
+    });
+    assert_eq!(got, [[0x90, 36, 127]; 2]);
+    // The next message tells that the one before was dealt with.
+    let renamed = |node: &str, name: &str, want: &[[u8; 3]]| {
+        f.call("node.set", json!({"path": node, "params": {"name0": name}}));
+        let mut got: Vec<Vec<u8>> = Vec::new();
+        eventually(name, || {
+            got.extend(f.engine.midi().captured("Test Out"));
+            got.len() >= want.len()
+        });
+        std::thread::sleep(Duration::from_millis(200));
+        got.extend(f.engine.midi().captured("Test Out"));
+        assert_eq!(got, want, "{name}");
+    };
+    renamed("/c1", "note_40", &[[0x90, 40, 127]]);
+    renamed("/c2", "note_41", &[[0x90, 41, 127], [0x90, 36, 0]]);
+    // A node that is deleted holds nothing up.
+    renamed("/c1", "note_41", &[[0x90, 41, 127], [0x90, 40, 0]]);
+    f.call("node.delete", json!({"path": "/out1"}));
+    renamed("/c2", "note_42", &[[0x90, 42, 127], [0x90, 41, 0]]);
+}

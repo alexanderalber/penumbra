@@ -27,7 +27,7 @@ use penumbra_core::{Channel, Chans, Error, Name, ParamSpec, Table, Unit, Value};
 use penumbra_graph::{
     CookContext, CookError, Cooked, Data, DataKind, FnNodeType, Network, NodeDesc, NodeTypes, Operator,
 };
-use penumbra_midi::hub::{Hub, Want, Watch, matches};
+use penumbra_midi::hub::{Holder, Hub, Want, Watch, matches};
 use penumbra_midi::{Control, Event, Snapshot, encode};
 
 use crate::osc::Made;
@@ -431,15 +431,19 @@ struct MidiOut {
     sent: BTreeMap<Control, Vec<u8>>,
     /// The notes sent as on and not yet as off.
     on: BTreeSet<Control>,
+    /// Says the same to the other nodes that send to this output.
+    holder: Option<Holder>,
 }
 
 impl MidiOut {
     /// Sends a note off for every note that is on and not in `there`: its channel is gone, so
-    /// nothing else would. `false` when the queue is full; the rest go at the next cook.
+    /// nothing else would. One that another node holds on the same output stays on there. `false`
+    /// when the queue is full; the rest go at the next cook.
     fn let_go(&mut self, hub: &Hub, there: &BTreeSet<Control>) -> bool {
         let gone: Vec<Control> = self.on.difference(there).copied().collect();
         for control in gone {
             if let Control::Note { channel, note } = control
+                && self.let_go_of(channel, note)
                 && let Some(bytes) = encode(&Event::NoteOn { channel, note, velocity: 0 })
                 && !hub.send(&target_name(&self.target), bytes)
             {
@@ -449,6 +453,11 @@ impl MidiOut {
             self.sent.remove(&control);
         }
         true
+    }
+
+    /// Whether no other node holds the note, which this one does no more.
+    fn let_go_of(&self, channel: u8, note: u8) -> bool {
+        self.holder.as_ref().is_none_or(|h| h.let_go(&target_name(&self.target), channel, note))
     }
 }
 
@@ -472,6 +481,7 @@ impl Operator for MidiOut {
             // A device opened anew forgot what it showed: everything goes again.
             self.sent.clear();
             self.on.clear();
+            self.holder.get_or_insert_with(|| hub.holder()).clear();
             self.target = Some(target);
         } else if cx.params_changed() {
             self.sent.clear();
@@ -524,11 +534,15 @@ impl Operator for MidiOut {
                     }
                     if hub.send(&target_name(&self.target), bytes.clone()) {
                         self.sent.insert(control, bytes);
-                        if let Event::NoteOn { velocity, .. } = event {
+                        if let Event::NoteOn { channel, note, velocity } = event {
                             if velocity > 0 {
                                 self.on.insert(control);
+                                if let Some(h) = &self.holder {
+                                    h.hold(&target_name(&self.target), channel, note);
+                                }
                             } else {
                                 self.on.remove(&control);
+                                self.let_go_of(channel, note);
                             }
                         }
                     } else {
