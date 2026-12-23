@@ -31,6 +31,8 @@ pub const MAX_LINE: usize = 4 * 1024 * 1024;
 /// Connections served at once. A further one takes the place of the connection idle longest;
 /// when every connection is in the middle of a request, it gets an error line and is closed.
 pub const MAX_CONNECTIONS: usize = 16;
+/// How long a client that was turned away may still send before its connection closes for good.
+const LINGER: Duration = Duration::from_secs(1);
 /// Longest reply the client accepts.
 pub const MAX_REPLY: usize = 64 * 1024 * 1024;
 
@@ -186,18 +188,34 @@ fn accept_loop(listener: TcpListener, handler: Arc<Handler>) {
             let conns = Arc::clone(&slot.conns);
             let _slot = slot;
             let _ = stream.set_nodelay(true);
-            let Ok(read) = stream.try_clone() else { return };
+            let (Ok(read), Ok(rest)) = (stream.try_clone(), stream.try_clone()) else { return };
             let out = Replies { stream, conns: Arc::clone(&conns), id };
-            serve_lines(read, out, |method: &str, params: &Value| {
+            let rejected = serve_lines(read, out, |method: &str, params: &Value| {
                 // Busy until the reply is flushed: a connection is never closed mid-reply.
                 let open = lock(&conns).begin(id);
                 open.then(|| handler(method, params))
             });
+            if rejected {
+                close_after_reply(rest);
+            }
         });
         if let Err(e) = spawned {
             log::warn!("control channel: cannot start a connection thread: {e}");
         }
     }
+}
+
+/// Closes a connection whose last reply says why, so that the client can read it. Closing a socket
+/// with unread input resets the connection, and a client on Windows then loses the reply too. So
+/// the client first sees the end of the replies, and what it still sends is read and dropped until
+/// it closes, for [`LINGER`] at most.
+fn close_after_reply(mut stream: TcpStream) {
+    if stream.shutdown(Shutdown::Write).is_err() || stream.set_read_timeout(Some(LINGER)).is_err() {
+        return;
+    }
+    let until = Instant::now() + LINGER;
+    let mut chunk = [0u8; 4096];
+    while Instant::now() < until && stream.read(&mut chunk).is_ok_and(|n| n > 0) {}
 }
 
 /// One parsed request line.
@@ -271,17 +289,17 @@ fn read_bounded_line(reader: &mut impl BufRead, buf: &mut Vec<u8>, max: usize) -
 /// Serve requests from `read`, answering on `out`, until the peer closes or sends something that
 /// is not a request. `handle` gets `(method, params)` and returns the reply, or `None` to end
 /// the connection without one; the request's `id` is added here. A panic in `handle` becomes
-/// an error reply.
+/// an error reply. Returns whether it ended with the reply to something that is no request.
 fn serve_lines<R: Read, W: Write>(
     read: R,
     mut out: W,
     mut handle: impl FnMut(&str, &Value) -> Option<Value>,
-) {
+) -> bool {
     let mut reader = BufReader::new(read);
     let mut buf = Vec::new();
     loop {
         let reject = match read_bounded_line(&mut reader, &mut buf, MAX_LINE) {
-            Ok(false) => return,
+            Ok(false) => return false,
             Err(e) => e,
             Ok(true) => match parse_line(&buf) {
                 Line::Blank => continue,
@@ -291,19 +309,19 @@ fn serve_lines<R: Read, W: Write>(
                         log::error!("control channel: {method} panicked");
                         Some(json!({"ok": false, "error": format!("{method} failed unexpectedly (a panic); the app goes on")}))
                     });
-                    let Some(mut reply) = reply else { return };
+                    let Some(mut reply) = reply else { return false };
                     if let Some(obj) = reply.as_object_mut() {
                         obj.insert("id".into(), id);
                     }
                     if writeln!(out, "{reply}").and_then(|()| out.flush()).is_err() {
-                        return;
+                        return false;
                     }
                     continue;
                 }
             },
         };
-        let _ = writeln!(out, "{}", json!({"ok": false, "error": reject})).and_then(|()| out.flush());
-        return;
+        let reply = json!({"ok": false, "error": reject});
+        return writeln!(out, "{reply}").and_then(|()| out.flush()).is_ok();
     }
 }
 
@@ -452,6 +470,24 @@ mod tests {
         assert_eq!(replies[0]["id"], 7);
         assert_eq!(replies[0]["ok"], true);
         assert_eq!(replies[1]["ok"], false);
+    }
+
+    #[test]
+    fn the_reason_reaches_a_client_that_sends_on() {
+        // More than the server reads at once stays unread when it turns the client away.
+        let addr = start_registry();
+        for _ in 0..20 {
+            let mut c = TcpStream::connect(addr).unwrap();
+            c.set_read_timeout(Some(Duration::from_secs(5))).unwrap();
+            let mut body = b"POST / HTTP/1.1\r\n".to_vec();
+            body.resize(64 * 1024, b'x');
+            c.write_all(&body).unwrap();
+            // The client is busy elsewhere before it reads.
+            std::thread::sleep(Duration::from_millis(20));
+            let mut text = String::new();
+            c.read_to_string(&mut text).unwrap();
+            assert!(text.contains("not a control request"), "{text}");
+        }
     }
 
     #[test]
