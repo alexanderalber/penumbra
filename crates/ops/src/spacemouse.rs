@@ -13,6 +13,8 @@ use penumbra_graph::{
 };
 use penumbra_spacenav::{BUTTONS, SpaceNav, State};
 
+use crate::pulse::Pulse;
+
 /// Kind of the 3D mouse input node.
 pub const SPACEMOUSE_IN: &str = "chan.spacemouse_in";
 /// The axes as a flight ([`penumbra_spacenav::Motion::fly`]), in channel order.
@@ -46,32 +48,29 @@ pub fn wanted(net: &Network) -> bool {
 
 #[derive(Default)]
 struct SpaceMouseIn {
-    /// Presses per button at the last cook, so a press shorter than a frame still shows.
-    seen: Option<[u64; BUTTONS]>,
+    /// Every button's gate.
+    pulses: [Pulse; BUTTONS],
     out: Vec<f64>,
 }
 
-/// The channel values: axes, button gates, `connected`.
-fn values(nav: &SpaceNav, seen: &mut Option<[u64; BUTTONS]>) -> (Vec<f64>, bool) {
+/// The channel values: axes, button gates, `connected`; and whether a gate changes at the next
+/// frame by itself. `visit` is the node's `frames_since_visit`.
+fn values(nav: &SpaceNav, pulses: &mut [Pulse; BUTTONS], visit: Option<u64>) -> (Vec<f64>, bool) {
     let motion = nav.motion();
     let fly = motion.fly();
     let counts = nav.press_counts();
-    // A first cook starts from what was counted before: earlier presses are no tap.
-    let before = seen.unwrap_or(counts);
-    *seen = Some(counts);
     let mut v: Vec<f64> = [fly.right, fly.up, fly.forward, fly.pitch, fly.yaw, fly.roll]
         .iter()
         .map(|a| f64::from(*a))
         .collect();
-    let mut tapped = false;
-    for (i, (now, was)) in counts.iter().zip(before).enumerate() {
+    let mut again = false;
+    for (i, (presses, pulse)) in counts.iter().zip(pulses).enumerate() {
         let held = motion.buttons & (1 << i) != 0;
-        let tap = *now != was && !held;
-        tapped |= tap;
-        v.push(if held || tap { 1.0 } else { 0.0 });
+        v.push(pulse.step(*presses, held, visit));
+        again |= pulse.waiting();
     }
     v.push(if nav.status().state == State::Connected { 1.0 } else { 0.0 });
-    (v, tapped)
+    (v, again)
 }
 
 impl Operator for SpaceMouseIn {
@@ -90,9 +89,9 @@ impl Operator for SpaceMouseIn {
             )),
             State::Unsupported => cx.warn("the 3D mouse is read on Windows only"),
         }
-        let (v, tapped) = values(nav, &mut self.seen);
-        if tapped {
-            // Up again at the next frame.
+        let (v, again) = values(nav, &mut self.pulses, cx.frames_since_visit());
+        if again {
+            // A tapped button comes up again at the next frame.
             cx.waker().wake();
         }
         if v == self.out && !cx.params_changed() && !cx.first_cook() {
@@ -130,22 +129,22 @@ mod tests {
     #[test]
     fn axes_and_buttons_as_channels() {
         let nav = SpaceNav::new();
-        let mut seen = None;
-        let (v, tapped) = values(&nav, &mut seen);
+        let mut pulses = <[Pulse; BUTTONS]>::default();
+        let (v, tapped) = values(&nav, &mut pulses, None);
         assert_eq!(v, vec![0.0; 9], "at rest, not connected");
         assert!(!tapped);
         nav.feed(&[1, 0xc2, 0x01, 0, 0, 0, 0]); // tx = 450: slid right
         nav.feed(&[3, 2, 0, 0, 0, 0, 0]); // right button down
-        let (v, _) = values(&nav, &mut seen);
+        let (v, _) = values(&nav, &mut pulses, Some(1));
         assert_eq!(v[0], 1.0, "{v:?}");
         assert_eq!(&v[6..8], &[0.0, 1.0]);
         // A press and release between two cooks shows once.
         nav.feed(&[3, 3, 0, 0, 0, 0, 0]);
         nav.feed(&[3, 0, 0, 0, 0, 0, 0]);
-        let (v, tapped) = values(&nav, &mut seen);
+        let (v, tapped) = values(&nav, &mut pulses, Some(1));
         assert_eq!(&v[6..8], &[1.0, 0.0]);
         assert!(tapped);
-        let (v, _) = values(&nav, &mut seen);
+        let (v, _) = values(&nav, &mut pulses, Some(1));
         assert_eq!(&v[6..8], &[0.0, 0.0]);
         // Taken presses (the viewer's) leave the node's count alone.
         assert_eq!(nav.take_presses(), 3);

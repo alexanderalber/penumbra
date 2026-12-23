@@ -1753,7 +1753,7 @@ impl Engine {
             // Another project's nodes may have the same ids: the state goes only to this one.
             let results = self.on_cook_in(generation, move |st| {
                 // Bring the cooker up to this network first, so new nodes can take state.
-                st.cooker.cook(&net, st.clock.now(), &[], &[]);
+                st.cooker.cook_between(&net, st.clock.now(), &[], &[]);
                 prepared
                     .into_iter()
                     .map(|(id, path, kept)| (path, st.cooker.restore(id, kept)))

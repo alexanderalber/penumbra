@@ -126,7 +126,10 @@ show screen (with `show` ticked). These changes create no undo step. The reply i
   picture then lies on black. A texture whose alpha is 0 everywhere but whose colour is not (a
   simulation's state, say) is written that way by itself, and the reply says `"opaque": true`.
   Without that, its PNG would be fully transparent.
-- `chan.read`, `table.read` and `geo.info` read the other kinds.
+- `chan.read`, `table.read` and `geo.info` read the other kinds. A press or a beat is in a channel
+  for one frame only. Reads between two frames give what the frame before gave, and what is bound
+  to the channel still sees every press and beat. To count them from outside, read
+  something that counts: `beats`, or the `step` of the `chan.sequence` that the press moves on.
 - `ui.screenshot {file?}` saves a PNG of the whole window; the other `ui.*` commands click,
   drag, type and select as a user would, by automation ids that `ui.elements` lists.
 - `ui.window {position?, size?, maximized?}` says where the editor window is and moves it, in

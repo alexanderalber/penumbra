@@ -119,6 +119,7 @@ pub struct CookContext<'a> {
     wanted: &'a [bool],
     wanted_changed: bool,
     since_last_use: Option<f64>,
+    frames_since_visit: Option<u64>,
     exact: bool,
     run: (u32, u32),
     spawner: &'a Spawner,
@@ -228,6 +229,17 @@ impl<'a> CookContext<'a> {
     /// pass that uses the node.
     pub fn since_last_use(&self) -> Option<f64> {
         self.since_last_use
+    }
+
+    /// How many frames ago the cooker last looked at the node, whether it cooked then or not:
+    /// 1 for the frame before, 0 for this frame, `None` at the first look. 0 happens when the
+    /// control channel reads a node between two frames ([`Cooker::cook_between`]).
+    ///
+    /// A node that shows an event for one frame (a press, a beat) goes by this: at 0 it gives
+    /// what it gave before in this frame and leaves what came since to the next frame.
+    /// Otherwise a read takes the event away from the nodes that cook in every frame.
+    pub fn frames_since_visit(&self) -> Option<u64> {
+        self.frames_since_visit
     }
 
     /// Whether output `index` is to be made in this cook: always for an ordinary output; for a
@@ -667,6 +679,9 @@ struct Runtime {
     params_changed: bool,
     notified: bool,
     evaluated_pass: u64,
+    /// The frame in which a pass last came to the node and could cook it
+    /// ([`CookContext::frames_since_visit`]).
+    visited_frame: Option<u64>,
     /// The pass of the last call to the operator's cook, and whether the operator was trimmed
     /// since ([`Operator::trim`]).
     cooked_pass: u64,
@@ -813,6 +828,7 @@ impl Runtime {
             params_changed: false,
             notified: false,
             evaluated_pass: 0,
+            visited_frame: None,
             cooked_pass: 0,
             trimmed: false,
             last_thumb_pass: None,
@@ -935,6 +951,8 @@ pub struct Cooker {
     pending_places: BTreeMap<NodeId, String>,
     last_net: Option<Arc<Network>>,
     pass: u64,
+    /// Counts the passes that are a frame, so not those of [`Cooker::cook_between`].
+    frame: u64,
     next_version: u64,
     thumbs: ThumbnailPolicy,
     thumb_cursor: usize,
@@ -990,6 +1008,7 @@ impl Cooker {
             pending_places: BTreeMap::new(),
             last_net: None,
             pass: 0,
+            frame: 0,
             next_version: 0,
             thumbs: ThumbnailPolicy::default(),
             thumb_cursor: 0,
@@ -1088,6 +1107,31 @@ impl Cooker {
     /// they count as read, so lazy ones among them are made ([`NodeDesc::lazy_output`]). Their
     /// nodes are cooked as `outputs` are.
     pub fn cook_showing(
+        &mut self,
+        net: &Arc<Network>,
+        time: FrameTime,
+        outputs: &[NodeId],
+        thumbnails: &[NodeId],
+        shown: &[Port],
+    ) -> CookReport {
+        self.frame += 1;
+        self.run_pass(net, time, outputs, thumbnails, shown)
+    }
+
+    /// Cooks `outputs` and `shown` on demand between two frames, at the time of the last one:
+    /// the pass belongs to that frame, so a node that shows an event for one frame does not
+    /// move on ([`CookContext::frames_since_visit`]).
+    pub fn cook_between(
+        &mut self,
+        net: &Arc<Network>,
+        time: FrameTime,
+        outputs: &[NodeId],
+        shown: &[Port],
+    ) -> CookReport {
+        self.run_pass(net, time, outputs, &[], shown)
+    }
+
+    fn run_pass(
         &mut self,
         net: &Arc<Network>,
         time: FrameTime,
@@ -2056,6 +2100,8 @@ impl Cooker {
             rt.params_changed |= bound_changed;
             return;
         }
+        let frames_since_visit =
+            rt.visited_frame.replace(self.frame).map(|last| self.frame.saturating_sub(last));
         let Some(ty) = rt.ty.clone() else {
             rt.error = Some(format!("unknown node kind `{}`", rt.def.kind));
             self.log_error(id);
@@ -2135,6 +2181,7 @@ impl Cooker {
             wanted: &wanted,
             wanted_changed,
             since_last_use,
+            frames_since_visit,
             exact: self.exact,
             run: rt.run,
             spawner: &self.spawner,
@@ -3267,6 +3314,34 @@ mod tests {
         f.clock.advance(1);
         f.cook(&["/e"]);
         assert_eq!(f.value("/e"), Some(1.0));
+    }
+
+    #[test]
+    fn a_cook_between_frames_belongs_to_the_frame_before() {
+        let mut f = Fixture::new(&[create("/v", "test.visit")]);
+        let nudge = |f: &mut Fixture, v: f64| {
+            f.edit(&[Op::Set { param: "/v.nudge".parse().unwrap(), value: Value::Float(v) }]);
+        };
+        f.cook(&["/v"]);
+        assert_eq!(f.value("/v"), Some(-1.0), "never before");
+        // Visited in three frames without a cook: only the last one counts.
+        for _ in 0..3 {
+            assert!(f.cook(&["/v"]).is_empty());
+        }
+        nudge(&mut f, 1.0);
+        let id = f.id("/v");
+        f.cooker.cook_between(&f.net, f.clock.now(), &[id], &[]);
+        assert_eq!(f.value("/v"), Some(0.0), "the frame of the last pass");
+        // The clock may stand still: a frame is a pass, not a time.
+        nudge(&mut f, 2.0);
+        f.cook(&["/v"]);
+        assert_eq!(f.value("/v"), Some(1.0));
+        for _ in 0..4 {
+            f.cook(&[]);
+        }
+        nudge(&mut f, 3.0);
+        f.cook(&["/v"]);
+        assert_eq!(f.value("/v"), Some(5.0));
     }
 
     #[test]

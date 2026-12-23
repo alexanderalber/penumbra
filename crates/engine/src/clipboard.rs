@@ -162,7 +162,7 @@ pub fn paste(e: &Engine, actor: Actor, text: Option<&str>, into: &NodePath) -> R
             .collect();
         let results = e.on_cook_in(generation, move |st| {
             // Bring the cooker up to the pasted nodes first, so they can take the outputs.
-            st.cooker.cook(&after, st.clock.now(), &[], &[]);
+            st.cooker.cook_between(&after, st.clock.now(), &[], &[]);
             held.into_iter()
                 .map(|(path, id, outs)| (path, st.cooker.restore(id, Kept::Outputs(outs))))
                 .collect()
