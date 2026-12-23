@@ -244,6 +244,17 @@ fn a_tick_falls_although_the_midi_clock_stopped_before_a_read() {
 }
 
 #[test]
+fn a_read_after_a_change_of_player_gives_no_tick_of_the_old_one() {
+    let f = recorded("pulse_prolink_player", "chan.prolink_in", json!({"join": false, "player": 1}));
+    f.call("prolink.simulate", json!({"players": 2, "bpm": 170}));
+    eventually("the beat to run", || frames(&f, "linked", 1) == [1.0] && frames(&f, "beats", 1)[0] > 0.0);
+    until_a_beat_ticks(&f, &|| ());
+    assert_eq!(read(&f, "tick"), 1.0, "the same player: what the frame gave");
+    f.call("node.set", json!({"path": "/in", "params": {"player": 2}}));
+    assert_eq!([read(&f, "following"), read(&f, "tick")], [2.0, 0.0]);
+}
+
+#[test]
 fn a_read_takes_no_sound_from_the_frames() {
     let f = Fixture::new("pulse_audio");
     let hub = f.engine.audio().clone();

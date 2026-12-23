@@ -144,8 +144,10 @@ impl Operator for ProlinkIn {
         // `as`: a beat count far below 2^63.
         let whole = f.beats.floor() as i64;
         // A beat that begins between two frames ticks in the next one, also when a read over the
-        // control channel cooks the node before it.
-        if cx.frames_since_visit() != Some(0) || self.last_beat.is_none() {
+        // control channel cooks the node before it. Such a read repeats the frame's tick only
+        // while the node follows the same device.
+        let same = self.last_beat.is_some_and(|(n, _)| n == number);
+        if cx.frames_since_visit() != Some(0) || !same {
             self.tick = f.beating && self.last_beat.is_some_and(|(n, b)| n == number && whole > b);
             self.last_beat = Some((number, whole));
         }
