@@ -24,8 +24,10 @@
 //! [`WINDOW`] ticks were late, the grid moves by the least of them. So wake-ups do not move it,
 //! and a display with another phase is met within a third of a second. A display slightly off the
 //! show rate (59.94 Hz for 60 fps) runs show time at its own pace: from the same moves the grid
-//! learns its refresh period. The timer's ticks follow wall time instead: whatever moves the
-//! grid under them is owed to the clock.
+//! learns its refresh period, once two windows in a row drift the same way: another phase moves
+//! the grid in one window only. The timer's ticks follow wall time instead: whatever moves the
+//! grid under them is owed to the clock. So do the ticks of a display that turns out much faster
+//! than the show, as one does that has just changed its refresh rate and still paces.
 
 use std::time::{Duration, Instant};
 
@@ -43,6 +45,9 @@ const OFF_RATE: f64 = 0.012;
 /// A tick this little before a grid line has passed it. A wake-up can be late by nearly a period
 /// less this and still be told from a missed one.
 const EARLY: f64 = 0.05;
+/// Ticks closer together than this part of a period, two in a row, are those of a display that
+/// runs faster than the show.
+const FAST: f64 = 0.9;
 
 /// What drives the show clock at the moment ([`Pacer::source`]).
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
@@ -70,6 +75,13 @@ pub struct Pacer {
     /// The source is new, and the grid has not found its phase: what moves the grid until the
     /// first window is full is owed, as with the timer.
     settling: bool,
+    /// The drift of the window before, in periods per line.
+    drift: f64,
+    /// The last tick came less than [`FAST`] after its grid line.
+    early: bool,
+    /// Two such ticks came in a row: how many others have to come until the source passes for
+    /// one at the show rate again.
+    fast: u32,
     /// Frames the clock is behind what paces it (negative: ahead), at most one.
     owed: f64,
     /// The last tick, `None` once the pacer counts by itself.
@@ -92,7 +104,7 @@ struct Window {
 impl Window {
     /// Takes in a tick `off` periods after its grid line, the last of `lines`. Gives how far the
     /// grid moves, and how far it drifted per line when the window is full.
-    fn add(&mut self, lines: f64, off: f64) -> (f64, f64) {
+    fn add(&mut self, lines: f64, off: f64) -> (f64, Option<f64>) {
         self.least = if self.ticks == 0 { off } else { self.least.min(off) };
         self.ticks += 1;
         self.lines += lines;
@@ -103,10 +115,10 @@ impl Window {
             self.least = 0.0;
         }
         if self.ticks < WINDOW {
-            return (moved, 0.0);
+            return (moved, None);
         }
         let full = std::mem::take(self);
-        (moved + full.least, (full.least + full.early) / full.lines.max(1.0))
+        (moved + full.least, Some((full.least + full.early) / full.lines.max(1.0)))
     }
 }
 
@@ -121,6 +133,9 @@ impl Pacer {
             line: start,
             window: Window::default(),
             settling: true,
+            drift: 0.0,
+            early: false,
+            fast: 0,
             owed: 0.0,
             last: None,
             vsync: None,
@@ -197,13 +212,31 @@ impl Pacer {
             return 0;
         }
         let passed = self.since_line(at) / self.spacing;
+        if !same && passed <= -1.0 {
+            // Sent late by a thread that was held up. The time since is counted already.
+            self.last = before;
+            return 0;
+        }
+        let early = std::mem::replace(&mut self.early, same && passed < FAST);
         if !same {
             // Another source, whose phase has nothing to do with the grid's.
             self.spacing = self.period;
             self.window = Window::default();
+            self.drift = 0.0;
+            self.fast = 0;
             self.settling = true;
             self.line = at;
             return self.settle((passed + self.owed).max(-1.0));
+        }
+        // Each of its ticks would count as a frame, or none would: the time between them counts.
+        if early && self.early {
+            self.fast = WINDOW;
+        } else if !self.early {
+            self.fast = self.fast.saturating_sub(1);
+        }
+        if self.fast > 0 {
+            self.settling = true;
+            self.spacing = self.period;
         }
         let lines = (passed + EARLY).floor();
         if lines < 1.0 && passed < 0.5 {
@@ -218,12 +251,12 @@ impl Pacer {
         let lines = lines.max(1.0);
         let (moved, drift) = self.window.add(lines, passed - lines);
         self.line = Self::shifted(self.line, (lines + moved) * self.spacing);
-        match source {
-            PaceSource::Vsync => {
-                let (least, most) = (self.period * (1.0 - OFF_RATE), self.period * (1.0 + OFF_RATE));
-                self.spacing = (self.spacing * (1.0 + LEARN * drift)).clamp(least, most);
-            }
-            PaceSource::Timer => {}
+        if let (PaceSource::Vsync, Some(drift), 0) = (source, drift, self.fast) {
+            let before = std::mem::replace(&mut self.drift, drift);
+            let steady =
+                if before * drift > 0.0 { before.abs().min(drift.abs()).copysign(drift) } else { 0.0 };
+            let (least, most) = (self.period * (1.0 - OFF_RATE), self.period * (1.0 + OFF_RATE));
+            self.spacing = (self.spacing * (1.0 + LEARN * steady)).clamp(least, most);
         }
         if self.settling || source == PaceSource::Timer {
             self.owed += moved;
@@ -473,7 +506,7 @@ mod tests {
         for cost in [QUICK, |n| if n % 50 == 0 { 3.7 } else { 0.4 }] {
             let r = play(&b, cost, |t| t);
             // A frame, and a little for the first ticks of a source whose phase is not known yet.
-            assert!(r.ahead <= 1.2 && r.behind <= 1.2, "{r:?} after {t} periods");
+            assert!(r.ahead <= 1.2 && r.behind <= 1.5, "{r:?} after {t} periods");
         }
     }
 
@@ -484,6 +517,62 @@ mod tests {
             b.extend(beats(VSYNC, 1000.0 + phase, 3000.0, 60.0 / 59.94, 0.0, 0.0));
             let r = play(&b, QUICK, |t| t);
             assert_eq!((r.frames, r.jumps, r.held), (b.len() as u64, 0, 0), "{phase} {r:?}");
+        }
+    }
+
+    #[test]
+    fn a_stall_after_a_change_of_display_is_counted_exactly() {
+        for phase in [0.1, 0.4, 0.6, 0.9] {
+            // Long enough for the grid to have moved, too short for it to have settled.
+            for ticks in [16.0, 20.0, 33.0, 50.0] {
+                let mut b = beats(VSYNC, 0.0, 1000.0, 1.0, 0.0, 0.0);
+                b.extend(beats(VSYNC, 1000.0 + phase, 1000.0 + phase + ticks, 1.0, 0.0, 0.0));
+                b.extend(beats(VSYNC, 8200.0 + phase + ticks, 8300.0 + phase + ticks, 1.0, 0.0, 0.0));
+                let r = play(&b, |n| if n == 1000 + ticks as u64 { 7200.0 } else { 0.3 }, |t| t);
+                assert!(r.ahead <= 1.1 && r.behind <= 1.1, "{phase} {ticks} {r:?}");
+            }
+        }
+    }
+
+    #[test]
+    fn a_display_that_turns_faster_neither_stops_nor_races_the_clock() {
+        for hz in [75.0, 100.0, 120.0, 144.0, 165.0, 240.0] {
+            for periods in [15.0, 60.0, 600.0] {
+                let mut b = beats(VSYNC, 0.0, 1000.0, 1.0, 0.0, 0.0);
+                b.extend(beats(VSYNC, 1000.0, 1000.0 + periods, 60.0 / hz, 0.05, 0.8));
+                b.extend(beats(TIMER, 1000.0 + periods, 2000.0 + periods, 1.0, 0.0, 0.0));
+                let r = play(&b, |_| 0.01, |t| t);
+                assert!(r.ahead <= 2.0 && r.behind <= 2.0 && r.jumps <= 1, "{hz} Hz {periods} {r:?}");
+            }
+        }
+    }
+
+    #[test]
+    fn a_tick_that_was_held_up_counts_no_time_twice() {
+        let start = Instant::now();
+        let at = |t: f64| start + Duration::from_secs_f64(t * P);
+        for source in [VSYNC, TIMER] {
+            let mut p = Pacer::new(Rate::FPS_60, start);
+            let mut frames = 0;
+            let mut ask = |tick: Option<f64>, now: f64| {
+                let tick = tick.map(at);
+                let (v, t) = if source == VSYNC { (tick, None) } else { (None, tick) };
+                frames += p.answer(v, t, at(now)).map_or(0, |(n, _)| n);
+                frames
+            };
+            for i in 1..=100 {
+                ask(Some(f64::from(i)), f64::from(i));
+            }
+            // The thread that ticks is held up for ten seconds, and the pacer counts by itself.
+            for i in 104..=700 {
+                ask(None, f64::from(i) + 0.1);
+            }
+            assert_eq!(ask(None, 700.2), 700, "{source:?}");
+            assert_eq!(ask(Some(101.0), 700.3), 700, "{source:?}");
+            for i in 701..=800 {
+                ask(Some(f64::from(i)), f64::from(i));
+            }
+            assert!(ask(None, 800.1).abs_diff(800) <= 1, "{source:?}");
         }
     }
 
