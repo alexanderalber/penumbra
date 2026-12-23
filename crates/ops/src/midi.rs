@@ -31,6 +31,7 @@ use penumbra_midi::hub::{Holder, Hub, Want, Watch, matches};
 use penumbra_midi::{Control, Event, Snapshot, encode};
 
 use crate::osc::Made;
+use crate::pulse::Pulse;
 
 /// Kind of the MIDI input node.
 pub const MIDI_IN: &str = "chan.midi_in";
@@ -150,14 +151,6 @@ fn missing(hub: &Hub, pattern: &str, outputs: bool) -> CookError {
     CookError::failed(format!("no MIDI {what} matches `{}`; there are: {}", pattern.trim(), list.join(", ")))
 }
 
-/// A note's presses as the node last saw them, so a tap within one frame still shows.
-#[derive(Clone, Copy, Debug, Default)]
-struct NoteSeen {
-    presses: u64,
-    /// The gate was held up for a tap at the last cook: the next shows the note as it is.
-    pulsed: bool,
-}
-
 /// Per input its store version and whether it was connected; the device and beats per bar.
 type Seen = (Vec<(u64, bool)>, String, i64);
 
@@ -166,9 +159,11 @@ struct MidiIn {
     watch: Option<Watch>,
     /// The store versions, whether each input was connected, and the params of the last cook.
     seen: Option<Seen>,
-    notes: BTreeMap<(String, Control), NoteSeen>,
-    /// The whole beat at the last cook, for `tick`.
+    /// Every note's gate.
+    notes: BTreeMap<(String, Control), Pulse>,
+    /// The whole beat at the last frame, for `tick`, and the `tick` it gave.
     last_beat: Option<i64>,
+    tick: bool,
     /// The clock's device, `playing` and `clock` at the last cook: a stop or the clocks falling
     /// silent change them without a new message.
     last_clock: Option<(String, bool, bool)>,
@@ -236,7 +231,7 @@ impl Operator for MidiIn {
         let last_device = self.last_clock.as_ref().map(|(name, _, _)| name.as_str());
         let ticker = clock_of(&inputs, last_device);
         let clock = ticker.map(|s| s.clock);
-        let pulsing = self.notes.values().any(|n| n.pulsed);
+        let pulsing = self.notes.values().any(Pulse::waiting);
         let seen = (versions, pattern.clone(), per_bar);
         let clock_now = ticker.map(|s| (s.name.clone(), s.clock.playing, s.clock.ticking));
         if !cx.params_changed()
@@ -247,6 +242,12 @@ impl Operator for MidiIn {
             && self.seen.as_ref() == Some(&seen)
         {
             return Ok(Cooked::Unchanged);
+        }
+        // Notes of a device the node did not read before start as they are: what was played
+        // earlier does not come out now.
+        let new_device = cx.first_cook() || self.seen.as_ref().is_some_and(|s| s.1 != pattern);
+        if new_device {
+            self.notes.clear();
         }
         self.seen = Some(seen);
         if self.last_clock.as_ref().map(|c| &c.0) != clock_now.as_ref().map(|c| &c.0) {
@@ -296,17 +297,10 @@ impl Operator for MidiIn {
                     format!("{}", e.value),
                 ]);
                 if let Control::Note { .. } = e.control {
-                    let seen = self.notes.entry((input.name.clone(), e.control)).or_default();
-                    let mut gate = e.value;
-                    if e.presses > seen.presses && !seen.pulsed && gate < 0.5 {
-                        // Pressed and let go since the last cook: up for this frame.
-                        gate = 1.0;
-                        seen.pulsed = true;
-                        again = true;
-                    } else {
-                        seen.pulsed = false;
-                    }
-                    seen.presses = e.presses;
+                    let start = if new_device { Pulse::default() } else { Pulse::after(0) };
+                    let pulse = self.notes.entry((input.name.clone(), e.control)).or_insert(start);
+                    let gate = pulse.step(e.presses, e.value >= 0.5, cx.frames_since_visit());
+                    again |= pulse.waiting();
                     push(name.clone(), gate, &input.name, input.connected, e.at, &mut devices);
                     let vel = format!("{name}_vel");
                     push(vel, e.velocity, &input.name, input.connected, e.at, &mut devices);
@@ -320,8 +314,13 @@ impl Operator for MidiIn {
             let whole = beats.floor();
             // `as`: a beat count far below 2^63.
             let whole_i = whole as i64;
-            let tick = c.playing && self.last_beat.is_some_and(|b| whole_i > b);
-            self.last_beat = Some(whole_i);
+            // A beat that begins between two frames ticks in the next one, also when a read
+            // over the control channel cooks the node before it.
+            if cx.frames_since_visit() != Some(0) || self.last_beat.is_none() {
+                self.tick = c.playing && self.last_beat.is_some_and(|b| whole_i > b);
+                self.last_beat = Some(whole_i);
+            }
+            let tick = self.tick;
             let bars = beats / per_bar as f64;
             let values = [
                 c.bpm,

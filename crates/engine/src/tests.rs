@@ -1811,6 +1811,9 @@ fn cook_meter_shows_gpu_time_only_while_asked() {
     assert_eq!(after["gpu"]["state"], "off", "{after}");
 }
 
+#[path = "pulse_tests.rs"]
+mod pulse_tests;
+
 #[path = "osc_tests.rs"]
 mod osc_tests;
 

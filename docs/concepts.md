@@ -424,7 +424,9 @@ is one undo step. **Dropdown:** a click opens the list of its `entries`, and pic
 The line above the control shows the channel's value: `1` or `0` for a
 button, three decimals for a slider, the entry's place for a dropdown (0 for the first). A
 toggle's state, a slider's value and a dropdown's `value` are params, saved with the project. A momentary press is no edit: it leaves no history
-and works while Claude edits. Bind params to their channel like to any other. From the control
+and works while Claude edits. A press shorter than a frame still shows for one frame. Presses that
+follow each other faster than the frames come out one after the other, with a frame at 0 between
+them. This also holds for keys, MIDI notes and the 3D mouse's buttons. Bind params to their channel like to any other. From the control
 channel: `chan.press {path}` (or `{path, down}` to hold and let go) presses a button,
 `node.set` moves a slider. `chan.pick {path, entry}` picks a dropdown's entry by its name
 (`"maze"`) or its place (`2`); `node.set` on `value` picks by name too. A `value` that names

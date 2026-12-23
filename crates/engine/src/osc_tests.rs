@@ -9,7 +9,7 @@ use serde_json::{Value as Json, json};
 use super::{Fixture, eventually};
 
 /// The port the listener wanted as `wanted` (0 for any) actually bound.
-fn osc_port(f: &Fixture, wanted: u16) -> u16 {
+pub(crate) fn osc_port(f: &Fixture, wanted: u16) -> u16 {
     let mut port = 0;
     eventually("the OSC listener to bind", || {
         let bound = f.engine.osc().hub().listener(wanted).and_then(|s| s.bound);
@@ -301,14 +301,8 @@ fn a_trigger_address_counts_every_press() {
     let f = Fixture::new("osc_trigger");
     cue_list(&f, false);
     let port = osc_port(&f, 0);
-    // One read per frame. A press is up for one cook, and every read cooks: with several reads
-    // within a frame two presses fall on one moment of the cue list, which takes them for one.
-    let step = || {
-        let frame = || f.engine.view().time.map(|t| t.frame);
-        let now = frame();
-        eventually("the next frame", || frame() != now);
-        channel(&f.registry, "/s", "step")
-    };
+    // Reads as often as they come, several per frame too: they take no press away.
+    let step = || channel(&f.registry, "/s", "step");
     eventually("the first cue", || step() == 0.0);
     assert_eq!(channel(&f.registry, "/in", "go"), 0.0, "a trigger written out has its channel at once");
     // A desk that sends only `/go 1` per press moves the show on each time.

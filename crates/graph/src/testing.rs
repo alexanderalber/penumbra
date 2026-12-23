@@ -74,6 +74,16 @@ pub fn test_types() -> NodeTypes {
     );
     simple(
         &mut t,
+        NodeDesc::new("test.visit", "Frames since the cooker last came by, -1 for never")
+            .param(ParamSpec::float("nudge", 0.0))
+            .output("out", DataKind::Chan),
+        |cx| {
+            // `as`: a small count.
+            chan(cx.frames_since_visit().map_or(-1.0, |frames| frames as f64))
+        },
+    );
+    simple(
+        &mut t,
         NodeDesc::new("test.since", "Seconds since last in use, -1 for none")
             .time_dependent()
             .output("out", DataKind::Chan),

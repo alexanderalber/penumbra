@@ -24,6 +24,7 @@ pub mod out;
 pub mod palette;
 pub mod prolink;
 pub mod pts;
+mod pulse;
 pub mod readback;
 pub mod res;
 pub mod rigid;

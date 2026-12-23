@@ -28,6 +28,8 @@ use penumbra_osc::codec::{self, Arg, Message};
 use penumbra_osc::hub::{self, Hub, Sender, Want, Watch};
 use penumbra_osc::{Budget, Pattern, channel_name};
 
+use crate::pulse::Pulse;
+
 /// Kind of the OSC input node.
 pub const OSC_IN: &str = "chan.osc_in";
 /// Kind of the OSC output node.
@@ -231,50 +233,13 @@ fn port_of(cx: &CookContext<'_>) -> Result<u16, CookError> {
     u16::try_from(cx.int("port")?).map_err(|_| CookError::failed("`port` is 0 to 65535"))
 }
 
-/// Presses of one trigger address waiting to come out, at most: a desk's double press is two.
-const MAX_QUEUED_PRESSES: u32 = 8;
-
-/// One trigger address's presses as one-frame pulses.
-#[derive(Clone, Debug, Default)]
-struct Trigger {
-    /// The address's press count in the store when last looked at.
-    seen: u64,
-    /// Presses not yet sent out as a pulse.
-    queued: u32,
-    /// The channel was 1 at the last cook: the next is 0.
-    high: bool,
-}
-
-impl Trigger {
-    /// The channel's value at this cook, from the store's press count now.
-    fn step(&mut self, presses: u64) -> f64 {
-        // A store that started over (the listener moved) counts from there.
-        let new = presses.saturating_sub(self.seen);
-        self.seen = presses;
-        self.queued =
-            self.queued.saturating_add(u32::try_from(new).unwrap_or(u32::MAX)).min(MAX_QUEUED_PRESSES);
-        if self.high {
-            self.high = false;
-        } else if self.queued > 0 {
-            self.queued -= 1;
-            self.high = true;
-        }
-        if self.high { 1.0 } else { 0.0 }
-    }
-
-    /// Whether the node has to cook at the next frame for this trigger.
-    fn busy(&self) -> bool {
-        self.high || self.queued > 0
-    }
-}
-
 #[derive(Default)]
 struct OscIn {
     watch: Option<Watch>,
     /// The store version and filter texts of the last cook.
     seen: Option<(u64, String, String)>,
     /// Per trigger address, its pulses; started anew when `triggers` changes.
-    triggers: BTreeMap<String, Trigger>,
+    triggers: BTreeMap<String, Pulse>,
 }
 
 impl Operator for OscIn {
@@ -302,7 +267,7 @@ impl Operator for OscIn {
         let store = hub.read(port).unwrap_or_default();
         let text = cx.text("addresses")?;
         let trigger_text = cx.text("triggers")?;
-        let busy = self.triggers.values().any(Trigger::busy);
+        let busy = self.triggers.values().any(Pulse::waiting);
         if !cx.params_changed()
             && !cx.first_cook()
             && !busy
@@ -323,9 +288,11 @@ impl Operator for OscIn {
                 .entries
                 .iter()
                 .filter(|e| trigger_filter.admits(&e.address))
-                .map(|e| (e.address.clone(), Trigger { seen: e.presses, ..Trigger::default() }))
+                .map(|e| (e.address.clone(), Pulse::after(e.presses)))
                 .collect();
         }
+        // Every press of a trigger counts, a cue list's GO also while nothing read the node.
+        let visit = cx.frames_since_visit().map(|frames| frames.min(1));
         let mut made = Made::new(MAX_CHANNELS);
         let mut taken: BTreeMap<String, String> = BTreeMap::new();
         let mut clashes = Vec::new();
@@ -354,7 +321,8 @@ impl Operator for OscIn {
             }
             rows.push(row);
             if trigger_filter.admits(&e.address) {
-                let value = self.triggers.entry(e.address.clone()).or_default().step(e.presses);
+                let pulse = self.triggers.entry(e.address.clone()).or_insert(Pulse::after(0));
+                let value = pulse.step(e.presses, false, visit);
                 let Some(name) = channel_name(&e.address) else { continue };
                 if let Some(first) = taken.get(&name) {
                     clashes.push(format!("{} and {first} both make `{name}`", e.address));
@@ -384,7 +352,7 @@ impl Operator for OscIn {
                 made.channels.push(Channel { name: n, samples: vec![if v.is_finite() { *v } else { 0.0 }] });
             }
         }
-        if self.triggers.values().any(Trigger::busy) {
+        if self.triggers.values().any(Pulse::waiting) {
             // The pulse has to fall again (or the next press come out) at the next frame.
             cx.waker().wake();
         }
@@ -535,32 +503,5 @@ impl Operator for OscOut {
             cx.warn(w.clone());
         }
         Ok(Cooked::Outputs(Vec::new()))
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    use super::Trigger;
-
-    #[test]
-    fn presses_become_one_frame_pulses_one_after_the_other() {
-        let mut t = Trigger { seen: 4, ..Trigger::default() };
-        // Nothing new: 0, and nothing to do at the next frame.
-        assert_eq!(t.step(4), 0.0);
-        assert!(!t.busy());
-        // Two presses within one frame: 1, 0, 1, 0.
-        let pulses: Vec<f64> = [6, 6, 6, 6, 6].iter().map(|&p| t.step(p)).collect();
-        assert_eq!(pulses, [1.0, 0.0, 1.0, 0.0, 0.0]);
-        assert!(!t.busy());
-        // A press while the pulse is up comes out after it falls.
-        assert_eq!(t.step(7), 1.0);
-        assert_eq!(t.step(8), 0.0);
-        assert_eq!(t.step(8), 1.0);
-        assert_eq!(t.step(8), 0.0);
-        // A burst is capped; a store that started over counts from its new count.
-        t.step(1000);
-        assert!(t.queued < super::MAX_QUEUED_PRESSES);
-        assert_eq!(t.step(2), 0.0);
-        assert_eq!(t.seen, 2);
     }
 }

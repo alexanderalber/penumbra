@@ -8,7 +8,7 @@
 //!   while the button is held, in the editor, by `chan.press` or on a control page
 //!   (`chan.http_in`); that is live state in the
 //!   [`Buttons`] hub, never an edit, so it works while Claude edits and leaves no history. A
-//!   press shorter than a frame still shows for one cook.
+//!   press shorter than a frame still shows for one frame.
 //! - **`chan.dropdown`** holds a list of `entries`, one per line, and `value`, the name of the
 //!   entry picked. Its channel is the picked entry's place, counted from 0; its table output is
 //!   one cell, the picked entry's name. A text or choice param bound to it reads that name
@@ -26,6 +26,8 @@ use penumbra_graph::{
     CookContext, CookError, Cooked, Data, DataKind, FnNodeType, NodeDesc, NodeTypes, Operator, Waker,
 };
 use serde::Serialize;
+
+use crate::pulse::Pulse;
 
 /// Kind of the button node.
 pub const BUTTON: &str = "chan.button";
@@ -133,7 +135,7 @@ impl Buttons {
         true
     }
 
-    /// A press and a release at once: the button shows 1 for one cook.
+    /// A press and a release at once: the button shows 1 for one frame.
     pub fn tap(&self, node: NodeId, holder: Holder) {
         self.hold(node, holder, true);
         self.hold(node, holder, false);
@@ -316,27 +318,25 @@ fn one_channel(cx: &CookContext<'_>, value: f64) -> Result<Cooked, CookError> {
 
 #[derive(Default)]
 struct Button {
-    /// Presses seen at the last cook, so a tap between two cooks still shows.
-    seen: Option<u64>,
+    pulse: Pulse,
     out: Option<f64>,
 }
 
 impl Operator for Button {
     fn cook(&mut self, cx: &CookContext<'_>) -> Result<Cooked, CookError> {
         let value = if cx.text("mode")? == TOGGLE {
-            self.seen = None;
+            self.pulse = Pulse::default();
             if cx.bool("value")? { 1.0 } else { 0.0 }
         } else {
             // Without the hub (a cooker outside the app) nobody can press it: up.
             let view =
                 cx.resource::<Buttons>().map(|hub| hub.check_in(cx.node(), cx.waker())).unwrap_or_default();
-            let tapped = self.seen.is_some_and(|s| s != view.presses) && !view.held;
-            self.seen = Some(view.presses);
-            if tapped {
-                // Back to 0 at the next frame.
+            let value = self.pulse.step(view.presses, view.held, cx.frames_since_visit());
+            if self.pulse.waiting() {
+                // A tap goes back to 0 at the next frame.
                 cx.waker().wake();
             }
-            if view.held || tapped { 1.0 } else { 0.0 }
+            value
         };
         if self.out == Some(value) && !cx.params_changed() && !cx.first_cook() {
             return Ok(Cooked::Unchanged);

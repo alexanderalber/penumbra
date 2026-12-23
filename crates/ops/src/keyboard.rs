@@ -25,6 +25,8 @@ use penumbra_graph::{
 };
 use serde::Serialize;
 
+use crate::pulse::Pulse;
+
 /// Kind of the keyboard input node.
 pub const KEYBOARD_IN: &str = "chan.keyboard_in";
 /// What `keys` lists unless set: the number keys that switch four show pieces.
@@ -484,8 +486,8 @@ pub fn last_index(views: &[KeyView]) -> usize {
 #[derive(Default)]
 struct KeyboardIn {
     watch: Option<Watch>,
-    /// Presses per key at the last cook, so a tap between two cooks still shows.
-    seen: BTreeMap<Key, u64>,
+    /// Every key's gate.
+    pulses: BTreeMap<Key, Pulse>,
     /// The values of the last cook.
     out: Vec<f64>,
 }
@@ -501,21 +503,20 @@ impl Operator for KeyboardIn {
         let (keys, bad) = parse_keys(cx.text("keys")?);
         let views = hub.view(&keys);
         let mut values = Vec::with_capacity(keys.len() + 1);
-        let mut tapped = false;
-        let mut seen = BTreeMap::new();
+        let mut again = false;
+        let mut pulses = BTreeMap::new();
         for (k, v) in keys.iter().zip(&views) {
             // A key new to the list starts as it is: its earlier presses are no tap.
-            let before = self.seen.get(k).copied().unwrap_or(v.presses);
-            let tap = v.presses != before && !v.held;
-            tapped |= tap;
-            values.push(if v.held || tap { 1.0 } else { 0.0 });
-            seen.insert(*k, v.presses);
+            let mut pulse = self.pulses.get(k).copied().unwrap_or_default();
+            values.push(pulse.step(v.presses, v.held, cx.frames_since_visit()));
+            again |= pulse.waiting();
+            pulses.insert(*k, pulse);
         }
-        self.seen = seen;
+        self.pulses = pulses;
         // `as`: an index below MAX_KEYS is exact as f64.
         values.push(last_index(&views) as f64);
-        if tapped {
-            // Down again at the next frame.
+        if again {
+            // A tap goes down again at the next frame.
             cx.waker().wake();
         }
         if !bad.is_empty() {

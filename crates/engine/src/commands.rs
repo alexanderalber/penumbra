@@ -1356,7 +1356,7 @@ pub(crate) fn cook_now_in(
         let (data, mut status, blame) = e.on_cook_in(generation, move |st| {
             let net = session.doc().snapshot();
             let port = Port { node: id, output };
-            st.cooker.cook_showing(&net, st.clock.now(), &[id], &[], &[port]);
+            st.cooker.cook_between(&net, st.clock.now(), &[id], &[port]);
             let data = st.cooker.output(port).cloned();
             let status = st.cooker.status(id);
             let own_error = status.as_ref().is_some_and(|s| s.error.is_some());
