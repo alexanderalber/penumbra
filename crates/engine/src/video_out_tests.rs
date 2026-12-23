@@ -68,7 +68,9 @@ fn commands_start_and_stop_a_recording() {
         (json!(true), s["file"].clone()),
         "no-op"
     );
-    std::thread::sleep(Duration::from_millis(300));
+    eventually("frames in it", || {
+        f.call("video_out.status", json!({"path": "/rec"}))["frames"].as_u64() > Some(0)
+    });
     f.engine.shutdown();
     let s = f.engine.record().all()[0].1.clone();
     assert!(s.done && s.error.is_none() && s.frames > 0, "{s:?}");

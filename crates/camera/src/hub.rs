@@ -769,6 +769,8 @@ fn capture(inner: &Weak<Inner>, s: &Arc<Stream>, open: &Open, given_up: &AtomicB
 
 #[cfg(test)]
 mod tests {
+    use penumbra_core::scratch::eventually as until;
+
     use super::*;
     use crate::frame::{Matrix, PixelFormat};
 
@@ -887,14 +889,6 @@ mod tests {
         let list = move || Ok(names.iter().map(|n| n.to_string()).collect());
         let hub = Hub::opening(Arc::new(open), Arc::new(list));
         (hub, opens, hold)
-    }
-
-    fn until(what: &str, mut f: impl FnMut() -> bool) {
-        let start = Instant::now();
-        while !f() {
-            assert!(start.elapsed() < Duration::from_secs(20), "waited in vain for {what}");
-            std::thread::sleep(Duration::from_millis(10));
-        }
     }
 
     /// Lets the camera of `key` have waited for its next frame for minutes.

@@ -780,6 +780,8 @@ fn describe(listen: &Listen) -> String {
 
 #[cfg(test)]
 mod tests {
+    use penumbra_core::scratch::eventually as until;
+
     use super::*;
 
     fn free_port() -> u16 {
@@ -799,14 +801,6 @@ mod tests {
                 m.fetch_add(1, Ordering::Relaxed);
             }),
         )
-    }
-
-    fn until(what: &str, mut f: impl FnMut() -> bool) {
-        let start = Instant::now();
-        while !f() {
-            assert!(start.elapsed() < Duration::from_secs(3), "waited in vain for {what}");
-            std::thread::sleep(Duration::from_millis(5));
-        }
     }
 
     fn sender() -> UdpSocket {

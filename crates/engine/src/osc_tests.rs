@@ -149,9 +149,8 @@ fn osc_addresses_set_params_live_outside_the_history() {
     assert_eq!(h["total"].as_u64().unwrap(), before, "{h}");
     // OSC counts as the user editing: Claude has to wait.
     assert!(f.fail("node.set", json!({"path": "/lfo", "params": {"rate": 1}})).contains("user is editing"));
-    std::thread::sleep(Duration::from_millis(3100));
     // Undoing an older edit (the expose) keeps the OSC values.
-    f.call("history.undo", json!({}));
+    eventually("the turn", || f.registry.dispatch("history.undo", &json!({}))["ok"] == true);
     assert_eq!(param_value(&f, "/lfo", "rate"), 4.0);
     assert_eq!(param_value(&f, "/nz", "translate")[1], 0.5);
     assert_eq!(param_value(&f, "/scene/inner", "rate"), 2.0);
@@ -302,7 +301,14 @@ fn a_trigger_address_counts_every_press() {
     let f = Fixture::new("osc_trigger");
     cue_list(&f, false);
     let port = osc_port(&f, 0);
-    let step = || channel(&f.registry, "/s", "step");
+    // One read per frame. A press is up for one cook, and every read cooks: with several reads
+    // within a frame two presses fall on one moment of the cue list, which takes them for one.
+    let step = || {
+        let frame = || f.engine.view().time.map(|t| t.frame);
+        let now = frame();
+        eventually("the next frame", || frame() != now);
+        channel(&f.registry, "/s", "step")
+    };
     eventually("the first cue", || step() == 0.0);
     assert_eq!(channel(&f.registry, "/in", "go"), 0.0, "a trigger written out has its channel at once");
     // A desk that sends only `/go 1` per press moves the show on each time.

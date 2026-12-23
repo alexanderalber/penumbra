@@ -220,8 +220,9 @@ fn a_show_restarted_on_a_damaged_file_goes_on_once_the_file_loads() {
     assert!(g.set_show_file(Some(show_file.clone())));
     let registry = crate::engine_registry(&g);
     std::thread::sleep(std::time::Duration::from_millis(700));
-    let status = registry.dispatch("show.status", &json!({}));
-    assert!(status["result"]["file_error"].is_string(), "reported: {status}");
+    eventually("the report", || {
+        registry.dispatch("show.status", &json!({}))["result"]["file_error"].is_string()
+    });
     assert_eq!(std::fs::read_to_string(&file).unwrap(), damaged, "not written over");
     assert_eq!(std::fs::read_to_string(&kept).unwrap(), values, "the values wait");
     std::fs::write(&file, &good).unwrap();

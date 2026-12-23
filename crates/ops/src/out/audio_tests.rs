@@ -2,10 +2,10 @@
 //! limiter, several nodes on one device, pause, and the buses following the network.
 
 use std::sync::Arc;
-use std::time::Duration;
 
 use penumbra_audio::limiter::{CEILING_DB, db_to_gain};
 use penumbra_audio::{Hub, Outputs};
+use penumbra_core::scratch::eventually;
 use penumbra_core::{Chans, LatePolicy, NodeId, NodePath, ParamPath, Rate, ShowClock, Value};
 use penumbra_graph::{Cooker, JobPool, Network, NodeTypes, Op, Port};
 
@@ -400,9 +400,10 @@ fn a_node_that_stops_feeding_fades_out_and_a_deleted_one_closes_its_device() {
     f.edit(&[set("/out.active", false)]);
     assert!(f.outputs.keys().is_empty(), "an inactive node does not keep its device");
     assert_eq!(f.outputs.closing(), 1);
-    std::thread::sleep(Duration::from_millis(200));
-    f.frames(1);
-    assert_eq!(f.outputs.closing(), 0);
+    eventually("the device closed", || {
+        f.frames(1);
+        f.outputs.closing() == 0
+    });
     f.edit(&[set("/out.active", true), set("/out.device", "x")]);
     assert_eq!(f.outputs.keys(), vec!["x".to_string()]);
     f.edit(&[Op::Delete { path: NodePath::parse("/out").unwrap() }]);

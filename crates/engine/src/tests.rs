@@ -5,7 +5,7 @@ use std::path::PathBuf;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
-use penumbra_core::scratch::ScratchDir;
+use penumbra_core::scratch::{ScratchDir, eventually};
 use penumbra_graph::Op;
 use penumbra_project::{Actor, Content, Session};
 use serde_json::{Value as Json, json};
@@ -48,15 +48,6 @@ impl Fixture {
 impl Drop for Fixture {
     fn drop(&mut self) {
         self.engine.shutdown();
-    }
-}
-
-/// Polls `check` for up to 5 s.
-fn eventually(what: &str, mut check: impl FnMut() -> bool) {
-    let deadline = Instant::now() + Duration::from_secs(5);
-    while !check() {
-        assert!(Instant::now() < deadline, "timed out waiting for {what}");
-        std::thread::sleep(Duration::from_millis(20));
     }
 }
 

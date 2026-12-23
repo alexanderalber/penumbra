@@ -755,6 +755,8 @@ fn source_id() -> [u8; 16] {
 
 #[cfg(test)]
 mod tests {
+    use penumbra_core::scratch::eventually;
+
     use super::*;
 
     fn slice(start: usize, data: &[u8], order: u64) -> Slice {
@@ -958,8 +960,7 @@ mod tests {
             assert!(start.elapsed() < Duration::from_secs(1), "no blackout");
         }
         hub.set_config(Config { enabled: false, blackout: false });
-        std::thread::sleep(Duration::from_millis(100));
-        assert!(!out.status().open);
+        eventually("the output closed", || !out.status().open);
         assert!(out.status().error.unwrap().contains("switched off"));
         hub.shutdown();
     }
@@ -979,13 +980,10 @@ mod tests {
             )
             .unwrap();
         out.set(0, &[255; 512], 30.0);
-        let start = Instant::now();
         // The status shows the error before the link calls the wakers.
-        while (out.status().error.is_none() || woken.load(Ordering::Relaxed) == 0)
-            && start.elapsed() < Duration::from_secs(2)
-        {
-            std::thread::sleep(Duration::from_millis(10));
-        }
+        eventually("the error and the wake", || {
+            out.status().error.is_some() && woken.load(Ordering::Relaxed) > 0
+        });
         let st = out.status();
         assert!(!st.open);
         assert!(st.error.as_deref().unwrap_or("").contains("COM_DOES_NOT_EXIST"), "{st:?}");

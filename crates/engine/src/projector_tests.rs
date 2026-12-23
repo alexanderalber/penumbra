@@ -11,7 +11,7 @@ use penumbra_camera::{CameraFrame, Key, Matrix, PixelFormat};
 use penumbra_core::NodeId;
 use serde_json::json;
 
-use super::Fixture;
+use super::{Fixture, eventually};
 use crate::Engine;
 
 pub(super) const W: usize = 64;
@@ -553,7 +553,7 @@ fn projector_match_runs_as_a_job() {
     // Cancelled before its next picture: nothing applied, the flat signals cleared.
     let before = f.engine.session().doc().snapshot();
     f.call("projector.match", json!({"camera": "/cam", "levels": 8, "settle": 0.05, "wait": false}));
-    std::thread::sleep(Duration::from_millis(100));
+    eventually("its first flat signal", || !f.engine.board().state().flat.is_empty());
     assert_eq!(f.call("job.cancel", json!({}))["cancelled"], true);
     let last = loop {
         let s = f.call("job.status", json!({}));

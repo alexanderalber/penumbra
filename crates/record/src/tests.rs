@@ -3,6 +3,7 @@ use std::time::{Duration, Instant};
 
 use penumbra_core::NodeId;
 use penumbra_core::scratch::ScratchDir;
+use penumbra_core::scratch::eventually;
 use penumbra_video::{Limits, PixelData};
 
 use crate::writer::default_threads;
@@ -226,7 +227,7 @@ fn shutdown_finishes_files() {
     let rec = hub.start(node, settings(&path, Codec::Prores422, 32, 32)).unwrap();
     let layout = rec.layout();
     assert!(rec.push(Frame { index: 0, planes: Box::new(Bytes(flat(&layout, 100, 128, 128))) }).is_ok());
-    std::thread::sleep(Duration::from_millis(100));
+    eventually("the frame written", || hub.status(node).is_some_and(|s| s.frames == 1));
     assert_eq!(hub.shutdown(Duration::from_secs(10)), 0);
     let s = hub.status(node).unwrap();
     assert!(s.done && s.error.is_none() && s.frames == 1, "{s:?}");
