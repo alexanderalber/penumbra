@@ -190,6 +190,8 @@ struct SpectrumNode {
     end: Vec<f64>,
     /// The last input block.
     last: Option<Data>,
+    /// The `channel` the last block was read by.
+    channel: String,
     /// The bands `start` and `end` are of; other bands start smoothing over.
     layout: Option<Bands>,
     name: Option<Name>,
@@ -257,7 +259,17 @@ impl Operator for SpectrumNode {
         }
         let size = fft_size(rate, &bands);
         let repeat = self.last.as_ref().is_some_and(|l| l.same(data));
-        super::mono(input, cx.text("channel")?, &mut self.mono)?;
+        let channel = cx.text("channel")?;
+        super::mono(input, channel, &mut self.mono)?;
+        let mut anew = false;
+        if self.channel != channel {
+            self.channel = channel.to_string();
+            // The transform holds the other channel, and no new sound pushes it out.
+            anew = repeat;
+        }
+        if anew {
+            self.spectrum = None;
+        }
         if self.spectrum.as_ref().is_none_or(|s| s.rate() != rate || s.size() != size) {
             let mut s = Spectrum::new(rate, size).map_err(CookError::failed)?;
             // A new transform has not seen this block yet.
@@ -272,6 +284,10 @@ impl Operator for SpectrumNode {
             self.layout = Some(bands);
             self.start.clear();
             self.end.clear();
+        }
+        if anew {
+            // Nor does the smoothing start from the other channel.
+            self.start = self.raw.clone();
         }
         let mut smooth = if repeat { self.start.clone() } else { self.end.clone() };
         smooth.resize(self.raw.len(), 0.0);
