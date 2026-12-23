@@ -98,7 +98,7 @@ fn a_copy_that_fails_deletes_nothing_of_others() {
 /// Windows refuses to read a file another program holds for itself: the copy fails halfway.
 #[cfg(windows)]
 #[test]
-fn a_copy_that_fails_halfway_goes_again() {
+fn a_copy_that_fails_halfway_stays_and_is_no_project() {
     use std::os::windows::fs::OpenOptionsExt;
     let f = Fixture::new("copy-half");
     let root = ScratchDir::new("copy-half-to").unwrap();
@@ -107,12 +107,17 @@ fn a_copy_that_fails_halfway_goes_again() {
     std::fs::write(dir.join("a.wgsl"), "// a shader").unwrap();
     std::fs::write(dir.join("media/held.mp4"), "film").unwrap();
     let held = std::fs::OpenOptions::new().read(true).share_mode(0).open(dir.join("media/held.mp4")).unwrap();
-    let e = f.fail("project.save_as", json!({"dir": root.join("new")}));
-    assert!(e.contains("held.mp4") && !e.contains("stays"), "{e}");
-    assert!(!root.join("new").exists());
+    let new = root.join("new");
+    let e = f.fail("project.save_as", json!({"dir": new}));
+    assert!(
+        e.contains("held.mp4") && e.contains(&format!("unfinished copy stays in {}", new.display())),
+        "{e}"
+    );
+    assert_eq!(std::fs::read_to_string(new.join("a.wgsl")).unwrap(), "// a shader", "nothing is deleted");
+    assert!(!new.join("project.ron").exists());
     drop(held);
-    f.call("project.save_as", json!({"dir": root.join("new")}));
-    assert_eq!(std::fs::read_to_string(root.join("new/media/held.mp4")).unwrap(), "film");
+    f.call("project.save_as", json!({"dir": root.join("again")}));
+    assert_eq!(std::fs::read_to_string(root.join("again/media/held.mp4")).unwrap(), "film");
 }
 
 #[test]
