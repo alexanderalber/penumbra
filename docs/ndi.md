@@ -70,6 +70,9 @@ texture has the source's size and follows it when it changes.
 
 The picture stays live while the show is paused, like a camera's.
 
+If NDI refuses the connection, the node shows the error and tries again after a quarter of a
+second, then with longer pauses of up to 4 seconds.
+
 The `audio` output preserves the source's sample rate and channel count (`ch1`, `ch2`,
 and so on). Each update delivers the samples received since the last update, just like
 `audio.device_in`. For example, connect it to `chan.beat_analysis` to drive visuals from
