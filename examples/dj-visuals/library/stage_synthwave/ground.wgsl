@@ -8,7 +8,6 @@
 // @param pitch float = -2 -60..60 -- the camera's tilt up, degrees (pitch of the stage's pose)
 // @param fov float = 60 10..120 -- the camera's vertical field of view, degrees (fov of the stage's pose)
 // @param roll float = 0 -45..45 -- the camera's roll, degrees (roll of the stage's pose)
-// @param side float = 0 -45..45 -- the camera's turn to the right, degrees (side of the stage's pose)
 // @param reach float = 10 1..100 -- metres ahead where the floor fades out, the fade's `end`: the horizon lies there
 
 // How far this pixel lies above the horizon, in picture heights of a 60 degree view (the sky
