@@ -55,6 +55,21 @@ parameter. Undoing a start stops the recording.
 Projects always open with `record` off, regardless of the saved value. If recording can't start,
 or has given up, the node displays the reason. Switch `record` off and on to retry.
 
+**In show mode.** [Show mode](getting-started.md#show-mode) refuses `video_out.start` and
+`video_out.stop`, because both change the project. The show screen also hides the parameter panel
+with its **record** button. A recording that is already running goes on. To start and stop
+recordings during the show, set up a button before you turn show mode on:
+
+1. Add a `chan.button`. Set its `mode` to `toggle`, turn `show` on and set `label` to `record`.
+2. Bind `record` on the `out.video` to that button.
+
+The button appears on the show screen. The first press starts a new file and the second press
+finishes it. `penumbra-cli ctl chan.press path=/button1` does the same from outside.
+`video_out.status` still works in show mode and tells you whether the recording runs.
+
+If penumbra restarts while the button is on, the button stays on but the recording may not start
+again. Check `video_out.status`, then turn the button off and on.
+
 **Between recordings.** While `record` is off, the node doesn't request video frames.
 A branch used only for recording, such as a separate view of the room, stays idle until
 the first frame of a recording. A video file on that branch may take a frame or two to
