@@ -4,8 +4,10 @@
 //! - **Streams** are wanted by the network ([`Hub::set_wanted`]: a device pattern and a mode
 //!   text per `tex.video_in` node). Each gets a thread that opens the camera, reads frames as
 //!   they come, and after an error reopens it two seconds later. Reading blocks until the camera
-//!   delivers; a stream that is no longer wanted ends after its next frame and is never waited
-//!   for, except briefly at shutdown.
+//!   delivers, so it happens on a thread of its own; a stream that is no longer wanted ends after
+//!   its next frame and is never waited for, except briefly at shutdown. A driver may never come
+//!   back out of a read, as after the camera was unplugged. Such a reader is given up
+//!   ([`GIVE_UP`]) and the camera opened again beside it.
 //! - **Frames** replace each other: a stream keeps only the newest ([`Hub::latest`]), because a
 //!   live picture wants the freshest frame, not every frame. [`Hub::watch`] calls back when one
 //!   arrives, at most once until the watcher acknowledges.
@@ -14,6 +16,7 @@
 use std::collections::{BTreeMap, BTreeSet, VecDeque};
 use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
+use std::sync::mpsc::{RecvTimeoutError, channel};
 use std::sync::{Arc, Mutex, Weak};
 use std::thread::JoinHandle;
 use std::time::{Duration, Instant};
@@ -21,7 +24,7 @@ use std::time::{Duration, Instant};
 use penumbra_core::lock;
 use serde::{Deserialize, Serialize};
 
-use crate::backend::{self, Capture};
+use crate::backend::{self, Capture, Opened, Sample};
 use crate::frame::CameraFrame;
 use crate::mode::{DeviceInfo, Mode, ModeInfo, Wanted};
 
@@ -40,6 +43,12 @@ pub const STALL: Duration = Duration::from_secs(5);
 /// How long a camera may take from its opening to its first frame: some need several seconds to
 /// start, and one that is opened again too soon never gets there.
 pub const FIRST_FRAME: Duration = Duration::from_secs(15);
+/// How much longer than that a read or an opening may take before its thread is given up. Long,
+/// because a camera that is only slow would lose its progress.
+pub const GIVE_UP: Duration = Duration::from_secs(30);
+/// Readers of one stream that may sit in a driver at the same time. With as many, the camera is
+/// not opened again until one comes back.
+const MAX_STUCK: usize = 4;
 /// How often a stream's status is looked at for a camera that has stopped.
 const LOOK: Duration = Duration::from_millis(250);
 
@@ -125,6 +134,20 @@ struct Meter {
     copy: Option<f64>,
 }
 
+/// An open camera: the system's, or a stand-in in the tests.
+trait Camera {
+    /// May never return.
+    fn read(&mut self) -> Result<Option<Sample>, String>;
+}
+
+impl Camera for Capture {
+    fn read(&mut self) -> Result<Option<Sample>, String> {
+        Capture::read(self)
+    }
+}
+
+type Open = dyn Fn(&str, &Wanted) -> Result<(Box<dyn Camera>, Opened), String> + Send + Sync;
+
 struct Stream {
     key: Key,
     latest: Mutex<Option<Arc<CameraFrame>>>,
@@ -134,8 +157,8 @@ struct Stream {
 }
 
 impl Meter {
-    /// How long the camera has kept its next frame waiting, when that is too long.
-    fn stalled(&self, now: Instant) -> Option<Duration> {
+    /// How long the camera has kept its next frame waiting, and how long it may.
+    fn waiting(&self, now: Instant) -> Option<(Duration, Duration)> {
         let stall = self.stall.max(STALL);
         let last = self.arrivals.back().copied().filter(|a| self.opened.is_none_or(|o| *a >= o));
         let (since, most) = match last {
@@ -143,7 +166,17 @@ impl Meter {
             // Not a frame since it was opened.
             None => (self.opened?, stall.max(FIRST_FRAME)),
         };
-        Some(now.saturating_duration_since(since)).filter(|d| *d > most)
+        Some((now.saturating_duration_since(since), most))
+    }
+
+    /// How long the camera has kept its next frame waiting, when that is too long.
+    fn stalled(&self, now: Instant) -> Option<Duration> {
+        self.waiting(now).filter(|(waited, most)| waited > most).map(|(waited, _)| waited)
+    }
+
+    /// Whether the thread that reads the camera is given up.
+    fn hopeless(&self, now: Instant) -> bool {
+        self.waiting(now).is_some_and(|(waited, most)| waited > most + GIVE_UP)
     }
 }
 
@@ -208,6 +241,7 @@ struct Inner {
     streams: Mutex<BTreeMap<Key, Entry>>,
     watches: Mutex<Vec<Watcher>>,
     next_id: AtomicU64,
+    open: Arc<Open>,
 }
 
 /// The camera hub, shared by the engine, the nodes and the commands (clones share it).
@@ -269,6 +303,14 @@ pub fn devices() -> Result<Vec<DeviceInfo>, String> {
 
 impl Hub {
     pub fn new() -> Self {
+        Self::opening(Arc::new(|device, wanted| {
+            let (camera, opened) = Capture::open(device, wanted)?;
+            Ok((Box::new(camera), opened))
+        }))
+    }
+
+    /// A hub whose cameras `open` opens.
+    fn opening(open: Arc<Open>) -> Self {
         Self {
             inner: Arc::new(Inner {
                 config: Mutex::new(Config::default()),
@@ -276,6 +318,7 @@ impl Hub {
                 streams: Mutex::new(BTreeMap::new()),
                 watches: Mutex::new(Vec::new()),
                 next_id: AtomicU64::new(1),
+                open,
             }),
         }
     }
@@ -329,10 +372,10 @@ impl Hub {
                 continue;
             }
             let s = Arc::new(Stream::new(&key, false));
-            let (inner, stream) = (Arc::downgrade(&self.inner), s.clone());
+            let (inner, stream, open) = (Arc::downgrade(&self.inner), s.clone(), self.inner.open.clone());
             let thread = std::thread::Builder::new()
                 .name(format!("camera {}", key.label()))
-                .spawn(move || run(&inner, &stream));
+                .spawn(move || run(&inner, &stream, &open));
             let thread = match thread {
                 Ok(t) => Some(t),
                 Err(e) => {
@@ -504,8 +547,8 @@ fn watch_stalls(inner: &Weak<Inner>, s: &Stream) {
     }
 }
 
-/// The stream thread: opens the camera, reads it, reopens it after trouble.
-fn run(inner: &Weak<Inner>, s: &Arc<Stream>) {
+/// The stream thread: has the camera opened and read, again after trouble.
+fn run(inner: &Weak<Inner>, s: &Arc<Stream>, open: &Arc<Open>) {
     let stopped = || s.stop.load(Ordering::Acquire);
     let (hub, stream) = (inner.clone(), s.clone());
     let watching =
@@ -513,9 +556,14 @@ fn run(inner: &Weak<Inner>, s: &Arc<Stream>) {
     if let Err(e) = watching {
         log::warn!("camera `{}`: a camera that stops may go unnoticed: {e}", s.key.label());
     }
+    let mut stuck: Vec<JoinHandle<()>> = Vec::new();
     while !stopped() {
-        let trouble = catch_unwind(AssertUnwindSafe(|| capture(inner, s)))
-            .unwrap_or_else(|_| Some("the camera thread panicked".to_string()));
+        stuck.retain(|t| !t.is_finished());
+        let trouble = if stuck.len() < MAX_STUCK {
+            supervise(inner, s, open, &mut stuck)
+        } else {
+            Some("the camera's driver no longer answers; restart penumbra".to_string())
+        };
         {
             let mut st = lock(&s.status);
             st.open = false;
@@ -536,17 +584,59 @@ fn run(inner: &Weak<Inner>, s: &Arc<Stream>) {
     }
 }
 
-/// One opening of the camera, read until it fails or the stream stops. The error, if any.
-fn capture(inner: &Weak<Inner>, s: &Arc<Stream>) -> Option<String> {
+/// Has one opening of the camera read on a thread of its own until it ends. The error, if any. A
+/// thread that does not come back out of the driver goes to `stuck`.
+fn supervise(
+    inner: &Weak<Inner>,
+    s: &Arc<Stream>,
+    open: &Arc<Open>,
+    stuck: &mut Vec<JoinHandle<()>>,
+) -> Option<String> {
+    lock(&s.meter).opened = Some(Instant::now());
+    let given_up = Arc::new(AtomicBool::new(false));
+    let (done, ended) = channel();
+    let reader = {
+        let (inner, s, open, given_up) = (inner.clone(), s.clone(), open.clone(), given_up.clone());
+        std::thread::Builder::new().name("camera read".into()).spawn(move || {
+            let trouble = catch_unwind(AssertUnwindSafe(|| capture(&inner, &s, &*open, &given_up)))
+                .unwrap_or_else(|_| Some("the camera thread panicked".to_string()));
+            done.send(trouble).ok();
+        })
+    };
+    let reader = match reader {
+        Ok(t) => t,
+        Err(e) => return Some(format!("cannot start a thread: {e}")),
+    };
+    loop {
+        match ended.recv_timeout(LOOK) {
+            Ok(trouble) => return trouble,
+            Err(RecvTimeoutError::Disconnected) => return Some("the camera thread ended".to_string()),
+            Err(RecvTimeoutError::Timeout) => {}
+        }
+        if lock(&s.meter).hopeless(Instant::now()) {
+            given_up.store(true, Ordering::Release);
+            stuck.push(reader);
+            let again = !s.stop.load(Ordering::Acquire);
+            return again
+                .then(|| "the camera's driver does not answer; opening the camera again".to_string());
+        }
+    }
+}
+
+/// One opening of the camera, read until it fails, the stream stops or `given_up` says that
+/// another one has taken over. The error, if any.
+fn capture(inner: &Weak<Inner>, s: &Arc<Stream>, open: &Open, given_up: &AtomicBool) -> Option<String> {
     let wanted = match Wanted::parse(&s.key.mode) {
         Ok(w) => w,
         Err(e) => return Some(e),
     };
-    lock(&s.meter).opened = Some(Instant::now());
-    let (mut cam, opened) = match Capture::open(&s.key.device, &wanted) {
+    let (mut cam, opened) = match open(&s.key.device, &wanted) {
         Ok(c) => c,
         Err(e) => return Some(e),
     };
+    if given_up.load(Ordering::Acquire) {
+        return None;
+    }
     let mode: Mode = opened.mode;
     {
         let mut st = lock(&s.status);
@@ -571,7 +661,11 @@ fn capture(inner: &Weak<Inner>, s: &Arc<Stream>) -> Option<String> {
     }
     let mut most = stall.max(FIRST_FRAME);
     while !s.stop.load(Ordering::Acquire) {
-        match cam.read() {
+        let read = cam.read();
+        if given_up.load(Ordering::Acquire) {
+            return None;
+        }
+        match read {
             Ok(Some(sample)) => {
                 last_frame = Instant::now();
                 most = stall;
@@ -675,6 +769,102 @@ mod tests {
         let slow = Meter { opened: Some(at(0)), stall: stall_after(0.25), ..Meter::default() };
         assert_eq!(slow.stalled(at(16)), None);
         assert!(slow.stalled(at(17)).is_some());
+    }
+
+    /// A camera whose first `stuck` readers never come back, until the sender of `release` is
+    /// dropped; the later ones deliver frames.
+    struct Unplugged {
+        stuck: bool,
+        release: Arc<Mutex<std::sync::mpsc::Receiver<()>>>,
+    }
+
+    impl Camera for Unplugged {
+        fn read(&mut self) -> Result<Option<Sample>, String> {
+            if self.stuck {
+                lock(&self.release).recv().ok();
+            }
+            std::thread::sleep(Duration::from_millis(10));
+            let f = frame(4, 2);
+            Ok(Some(Sample {
+                planes: crate::frame::Planes { y: f.y, cb: f.cb, cr: f.cr },
+                matrix: f.matrix,
+                full_range: false,
+                stamp: None,
+                delay_ms: None,
+                copy_ms: 0.0,
+            }))
+        }
+    }
+
+    /// A hub of such cameras, how often one was opened, and what lets the stuck ones go.
+    fn unplugged(stuck: u64) -> (Hub, Arc<AtomicU64>, std::sync::mpsc::Sender<()>) {
+        let (hold, release) = channel();
+        let release = Arc::new(Mutex::new(release));
+        let opens = Arc::new(AtomicU64::new(0));
+        let count = opens.clone();
+        let hub = Hub::opening(Arc::new(move |_: &str, _: &Wanted| {
+            let stuck = count.fetch_add(1, Ordering::Relaxed) < stuck;
+            let mode = Mode { index: 0, width: 4, height: 2, rate: (30, 1), format: PixelFormat::Nv12 };
+            let opened = Opened { device: "cam".into(), mode, modes: vec![mode] };
+            Ok((Box::new(Unplugged { stuck, release: release.clone() }) as Box<dyn Camera>, opened))
+        }));
+        (hub, opens, hold)
+    }
+
+    fn until(what: &str, mut f: impl FnMut() -> bool) {
+        let start = Instant::now();
+        while !f() {
+            assert!(start.elapsed() < Duration::from_secs(20), "waited in vain for {what}");
+            std::thread::sleep(Duration::from_millis(10));
+        }
+    }
+
+    /// Lets the camera of `key` have waited for its next frame for minutes.
+    fn age(hub: &Hub, key: &Key) {
+        lock(&hub.stream(key).unwrap().meter).opened =
+            Instant::now().checked_sub(STALL + FIRST_FRAME + GIVE_UP);
+    }
+
+    #[test]
+    fn a_camera_whose_read_never_returns_is_opened_again() {
+        let (hub, opens, hold) = unplugged(1);
+        let key = Key::new("cam", "");
+        hub.set_wanted(std::slice::from_ref(&key));
+        until("the first opening", || hub.stream_status(&key).is_some_and(|s| s.open));
+        age(&hub, &key);
+        until("the reader to be given up", || {
+            hub.stream_status(&key).and_then(|s| s.error).is_some_and(|e| e.contains("opening the camera"))
+        });
+        until("frames again", || hub.latest(&key).is_some());
+        let st = hub.stream_status(&key).unwrap();
+        assert!(st.open && st.error.is_none(), "{st:?}");
+        assert_eq!((st.opens, opens.load(Ordering::Relaxed)), (2, 2));
+        // The first read comes back late: its frame and its end change nothing.
+        drop(hold);
+        std::thread::sleep(Duration::from_millis(100));
+        let st = hub.stream_status(&key).unwrap();
+        assert!(st.open && st.error.is_none() && st.opens == 2, "{st:?}");
+        hub.shutdown();
+    }
+
+    #[test]
+    fn a_driver_that_never_answers_keeps_a_bounded_number_of_threads() {
+        let (hub, opens, hold) = unplugged(u64::MAX);
+        let key = Key::new("cam", "");
+        hub.set_wanted(std::slice::from_ref(&key));
+        for n in 1..=MAX_STUCK as u64 {
+            until("an opening", || hub.stream_status(&key).is_some_and(|s| s.open && s.opens == n));
+            age(&hub, &key);
+            until("the reader to be given up", || !hub.stream_status(&key).unwrap().open);
+        }
+        until("the advice", || {
+            hub.stream_status(&key).and_then(|s| s.error).is_some_and(|e| e.contains("restart penumbra"))
+        });
+        assert_eq!(opens.load(Ordering::Relaxed), MAX_STUCK as u64);
+        // A driver that comes back frees the way.
+        drop(hold);
+        until("frames", || hub.latest(&key).is_some());
+        hub.shutdown();
     }
 
     #[test]

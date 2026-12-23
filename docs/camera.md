@@ -23,6 +23,10 @@ A camera that opens but sends no frame for 15 seconds shows an error on the node
 stops for 5 seconds after it was running, or for four frames at a very low frame rate. The node
 goes on as soon as a frame arrives.
 
+Some camera drivers stop answering when the camera is unplugged. 30 seconds after the error, the
+node opens the camera again without waiting for the driver. After four such attempts it asks you
+to restart penumbra.
+
 The node skips frames that are byte-for-byte identical to the previous one. For example,
 a camera sending 30p over a 60 Hz HDMI connection repeats each frame. A Cam Link may
 report 59.94 fps, but only about 30 frames per second are new. Including the duplicates
