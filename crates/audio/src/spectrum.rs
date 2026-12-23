@@ -18,6 +18,38 @@ pub const HANN_ENBW: f32 = 1.5;
 /// Samples beyond this are clipped to it; non-finite ones count as 0.
 const CLIP: f32 = 16.0;
 
+/// Seconds [`Offset`] averages over.
+const OFFSET_SECONDS: f64 = 0.5;
+
+/// The constant offset of a signal, which many audio interfaces add.
+///
+/// The Hann window spreads an offset into the bin beside 0 Hz, which belongs to the bass, so a
+/// silent room would show sustained bass. The offset is learned only while a frame holds little
+/// else. A high-pass would do it at any time, but a hit whose samples do not add up to 0 leaves a
+/// slow tail behind it there, and that tail would read as a second hit.
+#[derive(Clone, Copy, Debug, Default)]
+pub struct Offset(f64);
+
+impl Offset {
+    /// Looks at the samples of a frame, `seconds` after the last one.
+    pub fn follow(&mut self, frame: &[f32], seconds: f64) {
+        // `as`: a count to a divisor.
+        let n = frame.len().max(1) as f64;
+        let mean = frame.iter().map(|x| f64::from(*x)).sum::<f64>() / n;
+        let around = (frame.iter().map(|x| (f64::from(*x) - mean).powi(2)).sum::<f64>() / n).sqrt();
+        let missing = mean - self.0;
+        if 2.0 * around < missing.abs() {
+            self.0 += (1.0 - (-seconds.max(0.0) / OFFSET_SECONDS).exp()) * missing;
+        }
+    }
+
+    /// What to take off every sample.
+    pub fn value(&self) -> f32 {
+        // `as`: a level to the samples' precision.
+        self.0 as f32
+    }
+}
+
 /// A Hann window of `size` points.
 pub fn hann(size: usize) -> Vec<f32> {
     (0..size)
@@ -29,20 +61,21 @@ pub fn hann(size: usize) -> Vec<f32> {
         .collect()
 }
 
-/// Windows the ring `ring` (oldest sample at `pos`), transforms it and writes the bins'
+/// Windows the ring `ring` (oldest sample at `pos`) less `offset`, transforms it and writes the bins'
 /// magnitudes to `magnitudes` (`size / 2 + 1` of them), scaled so a full-scale sine reads about
 /// 1 in its bin.
 pub fn magnitudes(
     fft: &Fft,
     ring: &[f32],
     pos: usize,
+    offset: f32,
     window: &[f32],
     scratch: &mut [Complex],
     magnitudes: &mut [f32],
 ) {
     let size = ring.len();
     for ((c, x), w) in scratch.iter_mut().zip(ring.iter().cycle().skip(pos).take(size)).zip(window) {
-        *c = Complex { re: x * w, im: 0.0 };
+        *c = Complex { re: (x - offset) * w, im: 0.0 };
     }
     fft.forward(scratch);
     // The window sums to size / 2, and half the sine's energy sits in the negative bins.
@@ -151,6 +184,7 @@ pub struct Spectrum {
     /// The newest `size` samples, a ring whose oldest sample is at `pos`.
     ring: Vec<f32>,
     pos: usize,
+    offset: Offset,
     scratch: Vec<Complex>,
     magnitudes: Vec<f32>,
     /// Band edges in bins for the bands they were made for.
@@ -171,6 +205,7 @@ impl Spectrum {
             window: hann(size),
             ring: vec![0.0; size],
             pos: 0,
+            offset: Offset::default(),
             scratch: vec![Complex::default(); size],
             magnitudes: vec![0.0; size / 2 + 1],
             edges: None,
@@ -201,13 +236,23 @@ impl Spectrum {
             }
             self.pos = (self.pos + 1) % size;
         }
+        // `as`: a sample count to seconds.
+        self.offset.follow(&self.ring, samples.len() as f64 / self.rate);
     }
 
     /// The amplitude in each band of the newest samples, low to high, into `out` (resized to
     /// the bands). Bands above the Nyquist frequency read 0.
     pub fn bands(&mut self, bands: &Bands, out: &mut Vec<f64>) {
         let size = self.ring.len();
-        magnitudes(&self.fft, &self.ring, self.pos, &self.window, &mut self.scratch, &mut self.magnitudes);
+        magnitudes(
+            &self.fft,
+            &self.ring,
+            self.pos,
+            self.offset.value(),
+            &self.window,
+            &mut self.scratch,
+            &mut self.magnitudes,
+        );
         if self.edges.as_ref().is_none_or(|(b, _)| b != bands) {
             let bin_hz = self.rate / size.max(1) as f64;
             let edges = band_bins(bands.count, bands.low, bands.high, bands.log, bin_hz, size / 2);
@@ -242,6 +287,30 @@ mod tests {
         let want = (32.0 * (3000.0f64 / 30.0).ln() / (16_000.0f64 / 30.0).ln()).floor() as usize;
         assert_eq!(i, want);
         assert!((20.0 * (v / 0.1).log10()).abs() < 0.5, "{v}");
+    }
+
+    /// A constant offset falls silent, and a sine after it reads as without it.
+    #[test]
+    fn a_constant_offset_is_no_bass() {
+        let b = Bands { count: 32, low: 1.0, high: 16_000.0, log: true };
+        let size = fft_size(48_000.0, &b);
+        // Five seconds of silence, then the sine, with `offset` added to all of it.
+        let read = |amp: f64, offset: f32| {
+            let mut s = Spectrum::new(48_000.0, size).unwrap();
+            let mut x = vec![offset; 240_000];
+            x.extend(sine(60.0, amp, 48_000.0, 96_000).iter().map(|v| v + offset));
+            for chunk in x.chunks(800) {
+                s.push(chunk);
+            }
+            let mut out = Vec::new();
+            s.bands(&b, &mut out);
+            out
+        };
+        let quiet = read(0.0, 0.01);
+        assert!(quiet.iter().all(|v| *v < 1e-5), "{quiet:?}");
+        let (plain, moved) = (read(0.1, 0.0), read(0.1, 0.05));
+        assert!(plain.iter().zip(&moved).all(|(a, b)| (a - b).abs() < 1e-4), "{plain:?} {moved:?}");
+        assert!(plain.iter().copied().fold(0.0, f64::max) > 0.05, "the sine is gone: {plain:?}");
     }
 
     #[test]

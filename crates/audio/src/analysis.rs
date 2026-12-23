@@ -3,7 +3,8 @@
 //!
 //! The signal is cut into frames of about 43 ms that overlap by three quarters (a hop of about
 //! 10.7 ms at any sample rate: 512 samples at 44.1 and 48 kHz, 1024 at 96 kHz), each windowed
-//! and transformed. From each frame come the band levels, the spectrum, and an **onset
+//! and transformed. A constant offset, which many interfaces add, is taken off first
+//! ([`Offset`]): it would read as bass. From each frame come the band levels, the spectrum, and an **onset
 //! strength**: the spectral flux of log-compressed magnitudes, how much louder the spectrum got
 //! since the last frame. Its peaks above an adaptive threshold are the onsets (and in the low
 //! band, the kicks). With [`Settings::superflux`], the beat's onset strength takes each bin's
@@ -66,7 +67,7 @@
 use std::collections::VecDeque;
 
 use crate::fft::{Complex, Fft};
-use crate::spectrum::{band_bins, band_power, bin_power, hann, magnitudes};
+use crate::spectrum::{Offset, band_bins, band_power, bin_power, hann, magnitudes};
 
 /// Lowest and highest sample rates analysed.
 pub const MIN_RATE: f64 = 8000.0;
@@ -74,10 +75,10 @@ pub const MAX_RATE: f64 = 384_000.0;
 /// Seconds of onset strength the tempo is estimated from. Tempos below about 30 BPM take more, since
 /// four beats have to fit ([`Analyzer::estimate_tempo`]).
 const TEMPO_SECONDS: f64 = 8.0;
-/// Seconds between two tempo estimates.
 /// The slowest and fastest tempos looked for, beats per minute.
 const SLOWEST_BPM: f64 = 20.0;
 const FASTEST_BPM: f64 = 400.0;
+/// Seconds between two tempo estimates.
 const TEMPO_EVERY: f64 = 0.2;
 /// Estimates a different tempo must win in a row before it replaces the current one.
 const TEMPO_SWITCH: u32 = 6;
@@ -457,6 +458,8 @@ pub struct Analyzer {
     /// The last frame's samples, a ring written at `pos`.
     ring: Vec<f32>,
     pos: usize,
+    /// The constant offset of the samples in the ring.
+    offset: Offset,
     since_hop: usize,
     scratch: Vec<Complex>,
     magnitudes: Vec<f32>,
@@ -531,6 +534,7 @@ impl Analyzer {
             window,
             ring: vec![0.0; size],
             pos: 0,
+            offset: Offset::default(),
             since_hop: 0,
             scratch: vec![Complex::default(); size],
             magnitudes: vec![0.0; size / 2 + 1],
@@ -739,7 +743,16 @@ impl Analyzer {
 
     fn frame(&mut self, s: &Settings, bands: usize) -> Frame {
         let size = self.size();
-        magnitudes(&self.fft, &self.ring, self.pos, &self.window, &mut self.scratch, &mut self.magnitudes);
+        self.offset.follow(&self.ring, 1.0 / self.fps());
+        magnitudes(
+            &self.fft,
+            &self.ring,
+            self.pos,
+            self.offset.value(),
+            &self.window,
+            &mut self.scratch,
+            &mut self.magnitudes,
+        );
         let hz = self.bin_hz();
         let bin = |f: f64| ((f / hz).round().max(0.0) as usize).min(size / 2);
         let (low_end, high_start) = (bin(s.low_hz.max(1.0)), bin(s.high_hz.max(s.low_hz.max(1.0))));
@@ -856,6 +869,9 @@ impl Analyzer {
         // Four repeats of the slowest tempo are compared. Where they do not fit into TEMPO_SECONDS, the
         // window takes in one repeat more, so the last of them still has something to compare with.
         let reach = 4 * lag_max + 4;
+        let usual = (TEMPO_SECONDS * fps).ceil() as usize;
+        let window = if reach <= usual { usual } else { reach + lag_max };
+        let n = self.odf.len().min(window);
         if n < reach.max(2 * lag_max + 2) || n < (3.0 * fps) as usize {
             return;
         }
@@ -869,9 +885,6 @@ impl Analyzer {
                 s / (n - lag) as f64
             })
             .collect();
-        let usual = (TEMPO_SECONDS * fps).ceil() as usize;
-        let window = if reach <= usual { usual } else { reach + lag_max };
-        let n = self.odf.len().min(window);
         let ac0 = ac.first().copied().unwrap_or(0.0);
         let alpha = 1.0 - (-TEMPO_EVERY / SUPPORT_SECONDS).exp();
         if ac0.is_nan() || ac0 <= 1e-12 {

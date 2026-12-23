@@ -654,3 +654,31 @@ fn a_low_min_bpm_still_finds_the_beat() {
         }
     }
 }
+
+/// Interfaces often add a constant offset. It is no sound: the bands read silence, and a bass note
+/// on top of it reads as without it.
+#[test]
+fn a_constant_offset_is_no_bass() {
+    for rate in [44_100.0, 48_000.0, 96_000.0] {
+        let n = (rate * 10.0) as usize;
+        let frames = run(rate, &vec![0.01; n], &Settings::default());
+        for (t, f) in frames.iter().filter(|(t, _)| *t > 3.0) {
+            assert_eq!((f.level, f.low), (0.0, 0.0), "{rate} Hz at {t:.2}: a level from an offset");
+        }
+        // The level of the sound as it came in keeps the offset.
+        assert!((frames.last().unwrap().1.rms - 0.01).abs() < 1e-6);
+
+        // Five seconds of silence, then the note.
+        let raw = Settings { normalize: false, ..Settings::default() };
+        let note = |i: usize| {
+            let t = i as f64 / rate - 5.0;
+            if t < 0.0 { 0.0 } else { (0.1 * (std::f64::consts::TAU * 60.0 * t).sin()) as f32 }
+        };
+        let tone: Vec<f32> = (0..n).map(note).collect();
+        let shifted: Vec<f32> = tone.iter().map(|x| x + 0.05).collect();
+        let (plain, moved) = (run(rate, &tone, &raw), run(rate, &shifted, &raw));
+        let (a, b) = (plain.last().unwrap().1.low, moved.last().unwrap().1.low);
+        assert!((a - 0.1 / 2f64.sqrt()).abs() < 0.002, "{rate} Hz: 60 Hz reads {a}");
+        assert!((a - b).abs() < 1e-4, "{rate} Hz: {a} without the offset, {b} with it");
+    }
+}
