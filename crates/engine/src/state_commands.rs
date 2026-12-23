@@ -50,7 +50,7 @@ pub fn register(registry: &mut Registry, engine: &Arc<Engine>) {
     );
     add(
         "cook.stats",
-        "Cook pass timings since the last reset: passes, slowest pass, longest gap, late frames, stalls; {reset?}",
+        "Cook pass timings since the last reset: passes, slowest pass, longest gap, late frames, stalls, jumps of the show clock by more than a frame, and the time from a tick to its picture handed to the outputs (`output_ms`, `output_late` past the deadline); {reset?}",
         cook_stats,
     );
     add(
@@ -212,6 +212,8 @@ fn cook_stats(e: &Engine, p: &Json) -> Result<Json> {
     if let Some(o) = out.as_object_mut() {
         let mean = if stats.passes > 0 { stats.cook_ms_total / stats.passes as f64 } else { 0.0 };
         o.insert("cook_ms_mean".into(), json!(mean));
+        let mean = if stats.passes > 0 { stats.output_ms_total / stats.passes as f64 } else { 0.0 };
+        o.insert("output_ms_mean".into(), json!(mean));
         o.insert("cooked_last_pass".into(), json!(nodes));
         o.insert("pass".into(), json!(pass));
     }
