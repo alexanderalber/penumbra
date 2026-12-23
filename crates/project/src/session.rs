@@ -526,6 +526,11 @@ impl Session {
         self.unloaded.load(Ordering::Acquire)
     }
 
+    /// The project file held exactly `text` when it was last read or written, and it loaded.
+    pub fn loaded(&self, text: &str) -> bool {
+        lock(&self.state).file_text.as_deref() == Some(text)
+    }
+
     pub fn dir(&self) -> &Path {
         &self.dir
     }

@@ -492,10 +492,10 @@ pub fn save_copy(engine: &Arc<Engine>, dir: &Path) -> Result<Opened, Error> {
         // The old project is closed by now: its state is on disk, and its changes are unless
         // they could not be written.
         copying::begin(&target)?;
-        copy_project(&project, &current, &target)
+        let changes = copy_project(&project, &current, &target)
             .map_err(|e| Error::new(format!("{e}. An unfinished copy stays in {shown}")))?;
         copied = true;
-        Ok(Arc::new(Session::open(&target, types, &Content::default())?))
+        open_copy(&target, types, changes.as_deref())
     });
     if copied {
         opened.map_err(|e| Error::new(format!("{e}. The copy in {shown} is finished but did not open")))?;
@@ -506,8 +506,19 @@ pub fn save_copy(engine: &Arc<Engine>, dir: &Path) -> Result<Opened, Error> {
     Ok(Opened { dir: shown, switched: true })
 }
 
-/// Copies the closed `project` in `current` to `target`, for [`save_copy`].
-fn copy_project(project: &Session, current: &Path, target: &Path) -> Result<(), Error> {
+/// Opens the copy in `target`. `changes`: what was written as its project file when no other file
+/// holds that. The project that has them is let go only when the copy opened with them.
+fn open_copy(target: &Path, types: Arc<NodeTypes>, changes: Option<&str>) -> Result<Arc<Session>, Error> {
+    let session = Session::open(target, types, &Content::default())?;
+    if changes.is_some_and(|text| !session.loaded(text)) {
+        return Err(Error::new(format!("the {FILE_NAME} there does not hold what was written into it")));
+    }
+    Ok(Arc::new(session))
+}
+
+/// Copies the closed `project` in `current` to `target`, for [`save_copy`]. Returns the project
+/// file's text when it has changes that `current` does not hold.
+fn copy_project(project: &Session, current: &Path, target: &Path) -> Result<Option<String>, Error> {
     // The document, when the file does not hold all of it.
     let changes = if project.has_changes() { Some(project.copy_text()?) } else { None };
     let file = current.join(FILE_NAME);
@@ -528,14 +539,15 @@ fn copy_project(project: &Session, current: &Path, target: &Path) -> Result<(), 
         copying::file(&file, &target.join(BACKUP_NAME))?;
     }
     // Last: a copy that is not whole does not look like a project.
-    match changes {
-        Some(changes) => copying::project_file(target, changes.text.as_bytes()),
+    match &changes {
+        Some(changes) => copying::project_file(target, changes.text.as_bytes())?,
         None if there => {
             let open = std::fs::File::open(&file);
-            copying::project_file(target, open.map_err(|e| Error::new(format!("{}: {e}", file.display())))?)
+            copying::project_file(target, open.map_err(|e| Error::new(format!("{}: {e}", file.display())))?)?;
         }
-        None => Ok(()),
+        None => {}
     }
+    Ok(changes.map(|c| c.text))
 }
 
 #[derive(Deserialize)]
@@ -788,6 +800,27 @@ mod tests {
         for link in [link, by_link] {
             std::fs::remove_dir(&link).or_else(|_| std::fs::remove_file(&link)).unwrap();
         }
+    }
+
+    #[test]
+    fn a_copy_that_does_not_hold_the_changes_does_not_open() {
+        let types = Arc::new(penumbra_ops::builtin_types().unwrap());
+        let root = temp("open-copy");
+        let text = "(version: 2, nodes: {\"/work\": (kind: \"chan.constant\")})";
+        copying::project_file(root.path(), text.as_bytes()).unwrap();
+        let copy = open_copy(root.path(), types.clone(), Some(text)).unwrap();
+        assert!(copy.doc().snapshot().resolve(&"/work".parse().unwrap()).is_some());
+        // Emptied, another project's, or gone before it opened.
+        for other in [Some(""), Some("(version: 2, nodes: {})"), None] {
+            match other {
+                Some(other) => std::fs::write(root.join(FILE_NAME), other).unwrap(),
+                None => std::fs::remove_file(root.join(FILE_NAME)).unwrap(),
+            }
+            let e = open_copy(root.path(), types.clone(), Some(text)).map(|_| ()).unwrap_err().0;
+            assert!(e.contains("does not hold what was written"), "{e}");
+        }
+        // Without changes the project itself holds everything.
+        open_copy(root.path(), types, None).unwrap();
     }
 
     #[test]
