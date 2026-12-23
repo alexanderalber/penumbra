@@ -846,8 +846,6 @@ fn udp_in(link: &Link, lan: bool, port: u16) {
                     }
                 }
                 Ok(None) => {}
-                // Windows reports an earlier send's "port unreachable" on the next receive.
-                Err(e) if e.kind() == ErrorKind::ConnectionReset => {}
                 Err(e) => {
                     link.set_status(|st| {
                         st.open = false;

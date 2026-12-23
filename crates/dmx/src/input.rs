@@ -549,9 +549,6 @@ fn listen(l: &Arc<Listener>) {
                 }
             }
             Ok(None) => {}
-            // Windows reports an ICMP "port unreachable" for an earlier send on the next receive;
-            // nothing here sends, but a stray one must not close the socket.
-            Err(e) if e.kind() == std::io::ErrorKind::ConnectionReset => {}
             Err(e) => {
                 socket = None;
                 retry_at = Some(Instant::now() + RETRY);
@@ -948,6 +945,24 @@ mod tests {
         assert!(start.elapsed() > Duration::from_secs(2));
         let r = input.read();
         assert_eq!(&r.universes[0].slots.as_ref().unwrap()[..2], &[255, 255]);
+        drop(input);
+        hub.shutdown();
+    }
+
+    #[test]
+    fn a_datagram_too_large_for_a_packet_leaves_the_port_open() {
+        let hub = Inputs::new();
+        let at = listen(Protocol::ArtNet);
+        let (_, wake) = counter();
+        let input = hub.input("/in", at, wake).unwrap();
+        input.want(&BTreeSet::from([0]));
+        until("the socket", || input.read().open);
+        let to = SocketAddr::from((Ipv4Addr::LOCALHOST, at.port));
+        let s = sender();
+        s.send_to(&[0; 4000], to).unwrap();
+        // Sent once: a socket that closes takes it along.
+        s.send_to(&artnet::dmx_packet(0, 1, &[7]), to).unwrap();
+        until("the packet after it", || input.read().universes[0].slots.as_ref().is_some_and(|v| v[0] == 7));
         drop(input);
         hub.shutdown();
     }

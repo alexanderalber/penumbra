@@ -663,8 +663,6 @@ fn listen(inner: &Arc<Inner>, interface: Ipv4Addr, port: u16, stop: &AtomicBool)
                 }
             }
             Ok(None) => {}
-            // Windows reports an ICMP "port unreachable" for an earlier send on the next receive.
-            Err(e) if e.kind() == std::io::ErrorKind::ConnectionReset => {}
             Err(e) => {
                 socket = None;
                 retry_at = Some(Instant::now() + RETRY);
@@ -863,6 +861,8 @@ mod tests {
         // A device on the loopback: the keep-alive goes out towards it.
         let ip = Ipv4Addr::LOCALHOST;
         let s = UdpSocket::bind((Ipv4Addr::LOCALHOST, 0)).unwrap();
+        // A datagram larger than any packet does not close the port under the next one.
+        s.send_to(&[0; 4000], (ip, ANNOUNCE_PORT)).unwrap();
         s.send_to(&make::announce(3, "XDJ-1000MK2", ip), (ip, ANNOUNCE_PORT)).unwrap();
         std::thread::sleep(Duration::from_millis(1800));
         let st = link.status();
