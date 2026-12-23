@@ -388,7 +388,7 @@ one carries on from the network that is there.
   `food` (bright points the network links). Any size.
 - Out: `out` (the picture, 1920 x 1080), `coverage` (the share of the area with visible trail,
   a channel), `alive` (the number of agents alive, a channel).
-- Params: `preset`, `fresh`, `seed`, `speed`, `mask_mode`, `people_mode`, `strength`, `pause`;
+- Params: `preset`, `morph`, `seed`, `speed`, `mask_mode`, `people_mode`, `strength`, `pause`;
   the organism a preset writes (sensors, turn, step, trail); how agents die, are born and start;
   the inputs; the look; `agents`, `width` and `height` (262 144 agents on 960 x 540 cells).
 - Example: [physarum](../examples/physarum/README.md).

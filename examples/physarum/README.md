@@ -17,8 +17,8 @@ Look at `/out`. Select `/physarum` to change what happens.
   die per step and be born again anywhere. At 0 the mesh thins out within a minute, and after a
   few minutes only a few thick strands are left.
 - A new preset **carries on** from the network that is there: the agents change their ways,
-  and the network reshapes within a second or two. With **`fresh`** on, a new preset starts
-  over instead.
+  and the network reshapes within a second or two. With **`morph`** off, a new preset
+  starts over instead.
 - **Key 0** starts it over. Click into the editor once so it gets the keys. `/keys` passes the
   key to `/physarum`'s `reset`.
 - `/word` is the mask input. `mask_mode` says what it does; presets `word` and `walls` use it.
