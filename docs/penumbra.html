@@ -2719,7 +2719,7 @@ socket.socket(socket.AF_INET, socket.SOCK_DGRAM).sendto(b&quot;x=0.5 y=0.25\n&qu
 <table>
 <thead><tr><th>preset</th><th>what you see</th></tr></thead>
 <tbody>
-<tr><td><code>lace</code></td><td>Fine polygon lace with bright knots. It moves slowly.</td></tr>
+<tr><td><code>lace</code></td><td>Fine polygon lace with bright knots. It moves slowly. <code>renew</code> 0.002 keeps the mesh fine for as long as it runs. At 0 it thins out to a few thick strands within minutes.</td></tr>
 <tr><td><code>veins</code></td><td>Long, smooth, branching veins with faint side veins.</td></tr>
 <tr><td><code>foam</code></td><td>Round cells like soap foam. People push it away.</td></tr>
 <tr><td><code>dots</code></td><td>A dense field of glowing dots. People push them away. Over minutes the dots grow fewer and larger.</td></tr>
@@ -2727,7 +2727,7 @@ socket.socket(socket.AF_INET, socket.SOCK_DGRAM).sendto(b&quot;x=0.5 y=0.25\n&qu
 <tr><td><code>fire</code></td><td>A restless field of filaments. It never settles.</td></tr>
 <tr><td><code>worms</code></td><td>Wriggling closed worms that keep changing shape.</td></tr>
 <tr><td><code>word</code></td><td>Foam that writes the mask's shape in single strokes and links it to the cells around it.</td></tr>
-<tr><td><code>walls</code></td><td>Lace that flows around the mask. The mask shows as a grey ground.</td></tr>
+<tr><td><code>walls</code></td><td>Lace that flows around the mask, with the same <code>renew</code>. The mask shows as a grey ground.</td></tr>
 <tr><td><code>network</code></td><td>Veins link the food input's bright points. Agents are born on the food, and 2 % of them die each step.</td></tr>
 <tr><td><code>heading</code></td><td>Veins coloured by the direction the agents travel.</td></tr>
 </tbody>
