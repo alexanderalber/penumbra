@@ -20,8 +20,12 @@ struct Fixture {
 
 impl Fixture {
     fn new(name: &str) -> Self {
+        Self::with_types(name, penumbra_ops::builtin_types().unwrap())
+    }
+
+    fn with_types(name: &str, types: penumbra_graph::NodeTypes) -> Self {
         let dir = ScratchDir::unborn(&format!("engine-{name}"));
-        let types = Arc::new(penumbra_ops::builtin_types().unwrap());
+        let types = Arc::new(types);
         let session = Arc::new(Session::open(dir.path(), types, &Content::default()).unwrap());
         let engine = Engine::start(session).unwrap();
         let registry = crate::engine_registry(&engine);
@@ -2210,6 +2214,57 @@ fn vsyncs_that_pile_up_during_a_slow_pass_cook_once() {
     // A task sent after them is answered after one pass for all of them, not a hundred.
     let after = f.engine.on_cook(|st| st.last.pass).unwrap();
     assert!(after - before < 5, "{} passes for one backlog", after - before);
+}
+
+/// A node whose cook says that it began and then waits until the test lets it end.
+struct Held {
+    began: std::sync::mpsc::Sender<()>,
+    end: Arc<std::sync::Mutex<std::sync::mpsc::Receiver<()>>>,
+}
+
+impl penumbra_graph::Operator for Held {
+    fn cook(
+        &mut self,
+        _cx: &penumbra_graph::CookContext<'_>,
+    ) -> Result<penumbra_graph::Cooked, penumbra_graph::CookError> {
+        self.began.send(()).ok();
+        // Ends by itself when the test failed and lets nothing end any more.
+        penumbra_core::lock(&self.end).recv_timeout(Duration::from_secs(20)).ok();
+        Ok(penumbra_graph::Cooked::Unchanged)
+    }
+}
+
+#[test]
+fn the_outputs_get_their_picture_before_a_slow_thumbnail_or_viewer_cooks() {
+    let (began_tx, began) = std::sync::mpsc::channel();
+    let (end, end_rx) = std::sync::mpsc::channel();
+    let end_rx = Arc::new(std::sync::Mutex::new(end_rx));
+    let mut types = penumbra_ops::builtin_types().unwrap();
+    let desc =
+        penumbra_graph::NodeDesc::new("test.held", "Cooks until the test lets it end").time_dependent();
+    let make = move || {
+        Box::new(Held { began: began_tx.clone(), end: end_rx.clone() }) as Box<dyn penumbra_graph::Operator>
+    };
+    types
+        .register(penumbra_graph::FnNodeType::new(desc.output("out", penumbra_graph::DataKind::Chan), make))
+        .unwrap();
+    let f = Fixture::with_types("outputs-first", types);
+    f.call("node.create", json!({"path": "/beam", "kind": "out.projector"}));
+    f.call("node.create", json!({"path": "/slow", "kind": "test.held"}));
+    let net = f.engine.session().doc().snapshot();
+    let slow = net.resolve(&"/slow".parse().unwrap()).unwrap();
+    for (thumbnails, viewers) in [(vec![slow], Vec::new()), (Vec::new(), vec![slow])] {
+        f.engine.set_view(crate::ViewRequest { thumbnails, viewers, ..Default::default() });
+        began.recv_timeout(Duration::from_secs(10)).expect("the editor's node cooks");
+        // The pass is held up in the editor's node, so nothing of it has reached the editor.
+        let (out, view) = (f.engine.output(), f.engine.view());
+        assert_eq!(out.pass, view.pass + 1, "the outputs have the picture of this pass already");
+        assert_eq!(out.projectors.len(), 1);
+        f.engine.set_view(crate::ViewRequest::default());
+        end.send(()).unwrap();
+        eventually("the pass to end", || f.engine.view().pass > out.pass);
+        while began.try_recv().is_ok() {}
+    }
 }
 
 #[test]

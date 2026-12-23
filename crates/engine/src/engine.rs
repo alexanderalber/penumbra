@@ -24,8 +24,10 @@
 //! GPU; the frame holds handles to them, so a node's texture ring does not render into a
 //! texture the UI still shows.
 //!
-//! **The outputs' view:** after every pass the cook thread also publishes an [`OutputFrame`]:
-//! every `out.projector` with the texture feeding it. The output threads (crate
+//! **The outputs' view:** in every pass, as soon as the sinks (projectors, sound, recordings,
+//! every node without an output) are cooked and before anything that only the editor or the
+//! control channel looks at, the cook thread submits their GPU work and publishes an
+//! [`OutputFrame`]: every `out.projector` with the texture feeding it. The output threads (crate
 //! `penumbra-output`) wait for it ([`Engine::wait_output`]) and draw it; what they find out
 //! about displays and windows comes back through the [`OutputBoard`], which projector nodes
 //! read as a resource.
@@ -91,8 +93,8 @@ use penumbra_dmx::Hub as DmxHub;
 use penumbra_dmx::Inputs as DmxInputs;
 use penumbra_gpu::Gpu;
 use penumbra_graph::{
-    CookReport, Cooker, Data, JobPool, Network, NodeStatus, NodeTypes, Op, PERSIST_STATE, Port, ResetOutcome,
-    ThumbnailMode,
+    CookReport, Cooker, Data, JobPool, Later, Network, NodeStatus, NodeTypes, Op, PERSIST_STATE, Port,
+    ResetOutcome, ThumbnailMode,
 };
 use penumbra_ops::freeview;
 use penumbra_ops::keyboard::Keyboard;
@@ -326,7 +328,8 @@ pub struct FrameSpent {
     pub total: Duration,
 }
 
-/// What the cook thread publishes after every pass for the projector outputs.
+/// What the cook thread publishes in every pass for the projector outputs, before the editor's
+/// nodes cook.
 #[derive(Clone, Default)]
 pub struct OutputFrame {
     pub pass: u64,
@@ -515,11 +518,11 @@ impl CookState {
                 self.cooker.set_thumbnail_policy(policy);
             }
         }
-        let mut wanted: Vec<NodeId> = self.sinks.as_ref().map(|(_, s)| s.clone()).unwrap_or_default();
+        let sinks = self.sinks.as_ref().map(|(_, s)| s.clone()).unwrap_or_default();
         self.watched.retain(|id| net.node(*id).is_some());
-        wanted.extend(self.watched.iter().copied());
         let request = lock(&self.view.request).clone();
-        wanted.extend(request.viewers.iter().copied().filter(|id| net.node(*id).is_some()));
+        let watched = self.watched.iter().chain(&request.viewers);
+        let viewers: Vec<NodeId> = watched.copied().filter(|id| net.node(*id).is_some()).collect();
         let shown: Vec<Port> = request.shown.iter().copied().filter(|p| net.node(p.node).is_some()).collect();
         self.cooker.set_exact_frames(self.stepping);
         let t_network = Instant::now();
@@ -530,7 +533,27 @@ impl CookState {
         if let Some(w) = self.cooker.resource::<penumbra_ops::readback::ReadWaits>() {
             w.refill();
         }
-        self.last = self.cooker.cook_showing(&net, self.clock.now(), &wanted, &request.thumbnails, &shown);
+        let later = Later { viewers: &viewers, shown: &shown, thumbnails: &request.thumbnails };
+        let begun = self.cooker.begin(&net, self.clock.now(), &sinks, later);
+        // What the show puts out leaves now: no projector and no sound waits for the editor's
+        // viewers and thumbnails. The GPU gets the outputs' work first, too.
+        if let Some(gpu) = &gpu {
+            gpu.flush();
+        }
+        let t_cooked = Instant::now();
+        // The blocks the `out.audio` nodes played in this pass go to their devices. Offline
+        // renders (every frame, slower than real time) do not play.
+        self.hubs.audio_out.after_pass(self.clock.is_playing(), self.clock.policy() == LatePolicy::Realtime);
+        let t_audio = Instant::now();
+        let output = OutputFrame {
+            pass: self.pass_base + begun.pass(),
+            time: Some(self.clock.now()),
+            projectors: penumbra_ops::out::collect(&net, session.types(), &self.cooker, &mut self.mappings),
+        };
+        *lock(&self.view.output) = Arc::new(output);
+        self.view.output_ready.notify_all();
+        let t_outputs = Instant::now();
+        self.last = self.cooker.finish(begun);
         // Before the deferral's end, so resolving the pass's timestamps adds no submission.
         if let Some(gpu) = &gpu {
             gpu.end_timing_frame();
@@ -538,18 +561,6 @@ impl CookState {
         drop(deferral);
         self.write_bound_presets(session, &net);
         let t_cook = Instant::now();
-        // The blocks the `out.audio` nodes played in this pass go to their devices now. Offline
-        // renders (every frame, slower than real time) do not play.
-        self.hubs.audio_out.after_pass(self.clock.is_playing(), self.clock.policy() == LatePolicy::Realtime);
-        let t_audio = Instant::now();
-        let output = OutputFrame {
-            pass: self.pass_base + self.last.pass,
-            time: Some(self.clock.now()),
-            projectors: penumbra_ops::out::collect(&net, session.types(), &self.cooker, &mut self.mappings),
-        };
-        *lock(&self.view.output) = Arc::new(output);
-        self.view.output_ready.notify_all();
-        let t_outputs = Instant::now();
         self.mappers.prune(&net);
         self.renders.prune(&net);
         if let Some(t) = self.cooker.resource::<penumbra_ops::tex::blob_track::BlobTracks>() {
@@ -596,10 +607,10 @@ impl CookState {
         spent.since.get_or_insert(started);
         spent.frames += 1;
         spent.network += t_network - started;
-        spent.cook += t_cook - t_network;
-        spent.audio += t_audio - t_cook;
+        spent.cook += (t_cooked - t_network) + (t_cook - t_outputs);
+        spent.audio += t_audio - t_cooked;
         spent.outputs += t_outputs - t_audio;
-        spent.prune += t_prune - t_outputs;
+        spent.prune += t_prune - t_cook;
         spent.resolution += t_resolution - t_prune;
         spent.gpu_poll += t_poll - t_resolution;
         spent.state += t_state - t_poll;
