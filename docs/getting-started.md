@@ -27,6 +27,12 @@ The folder menu also lists recent projects, the demo and the examples. You can o
 the current folder in your file manager. When you switch projects, penumbra saves the
 current one and keeps the window and outputs open.
 
+**When penumbra can't save.** A full disk or a write-protected folder stops the saving. The
+top bar shows "autosave failed" with the reason. If you then open another project or close
+the window, penumbra asks first. **Save copy as** puts the project with your changes into a
+folder on another disk. **Open without saving** or **Close without saving** drops the changes
+since the last save. **Cancel** keeps the project open, so you can free some space.
+
 With no arguments, penumbra reopens your last project. If the project is missing or
 can't be opened, penumbra opens the demo. On Windows the demo is in
 `%LOCALAPPDATA%\penumbra\demo`. Elsewhere it is in `$XDG_DATA_HOME/penumbra/demo`

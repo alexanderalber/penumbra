@@ -18,4 +18,4 @@ mod testing;
 pub use content::{Content, NodeContent, PortRef, diff};
 pub use file::{BrokenNode, FILE_NAME, FORMAT_VERSION, RenamedNode, load, load_renaming, parse, print};
 pub use gate::{Gate, GateStatus};
-pub use session::{AUTOSAVE_DELAY, Actor, BACKUP_NAME, Session, SessionStatus};
+pub use session::{AUTOSAVE_DELAY, Actor, BACKUP_NAME, CLOSED, Session, SessionStatus, TEMP_NAME};

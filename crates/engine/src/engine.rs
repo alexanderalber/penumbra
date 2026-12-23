@@ -822,6 +822,19 @@ pub struct Engine {
     shut_down: Mutex<bool>,
 }
 
+/// What becomes of changes the open project cannot write when another one opens.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Unsaved {
+    /// The open project stays open; the error begins with [`NOT_SAVED`].
+    Refuse,
+    /// The other project opens, and they are gone unless the caller has put them elsewhere.
+    Discard,
+}
+
+/// How the error begins when a project cannot be left because its last changes are not in its
+/// file ([`Unsaved::Refuse`]).
+pub const NOT_SAVED: &str = "the open project stays open, its last changes cannot be saved";
+
 /// What [`Engine::reset_nodes`] did, by node path.
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize)]
 pub struct ResetReport {
@@ -1065,15 +1078,22 @@ impl Engine {
     /// Closes the open project and opens `session` instead; the GPU, the outputs and the hubs
     /// stay. The old project's state is saved and its unsaved changes written first, as at
     /// closing. That can take seconds, so the UI calls this from a thread of its own.
-    pub fn open_project(self: &Arc<Self>, session: Arc<Session>) -> Result<(), Error> {
-        self.replace_project(true, move || Ok(session))
+    pub fn open_project(self: &Arc<Self>, session: Arc<Session>, unsaved: Unsaved) -> Result<(), Error> {
+        self.replace_project(true, unsaved, move || Ok(session))
     }
 
     /// [`Engine::open_project`] with the new session made by `make` once the old project is
     /// closed, so `make` may rewrite the old project's directory (an example opened afresh
     /// while it is open). `save_state` false skips the old project's closing state snapshot,
     /// for a directory about to be replaced. When `make` fails, the old project opens again.
-    pub fn replace_project<F>(self: &Arc<Self>, save_state: bool, make: F) -> Result<(), Error>
+    /// Changes of the old project that cannot be written stop it before anything closes, unless
+    /// `unsaved` says to go on.
+    pub fn replace_project<F>(
+        self: &Arc<Self>,
+        save_state: bool,
+        unsaved: Unsaved,
+        make: F,
+    ) -> Result<(), Error>
     where
         F: FnOnce() -> Result<Arc<Session>, Error>,
     {
@@ -1084,6 +1104,8 @@ impl Engine {
         if self.show_on() {
             return Err(Error::new(crate::show::SWITCH_REFUSED));
         }
+        let old = self.session();
+        old.close(unsaved == Unsaved::Discard).map_err(|e| Error::new(format!("{NOT_SAVED}: {e}")))?;
         let pass_base = self.view().pass.max(self.output().pass);
         for hub in self.hubs.all() {
             hub.project_closing();
@@ -1095,7 +1117,7 @@ impl Engine {
         let session = match made {
             Ok(session) => session,
             Err(e) => {
-                let old = self.session();
+                old.reopen();
                 if let Err(again) = self.launch(&old, pass_base) {
                     log::error!("cannot start the old project again: {again}");
                 } else if self.gpu().is_some() {
@@ -1106,7 +1128,7 @@ impl Engine {
         };
         // A run that writes no project file by itself (headless without `--save`) keeps to
         // that in the project it switches to.
-        if !self.session().autosave_on() {
+        if !old.autosave_on() {
             session.set_autosave(false);
         }
         *lock(&self.view.request) = ViewRequest::default();
@@ -1935,8 +1957,8 @@ impl Engine {
         self.shut.load(Ordering::Acquire)
     }
 
-    /// Stops both threads and writes unsaved changes (unless the file holds an edit that has not
-    /// merged, see [`Session::flush`]). Called when the app closes. When it runs already on
+    /// Stops both threads and writes unsaved changes (unless the file holds an edit that does not
+    /// merge, see [`Session::save_changes`]). Called when the app closes. When it runs already on
     /// another thread, this waits for its end.
     pub fn shutdown(&self) {
         self.shut_down_within(STATE_SAVE);

@@ -1429,7 +1429,7 @@ fn a_fresh_start_waits_for_its_project_and_leaves_the_next_one_alone() {
     std::thread::sleep(Duration::from_millis(500));
     assert!(engine.state().holding(), "the project has not loaded");
 
-    engine.open_project(open(&b)).unwrap();
+    engine.open_project(open(&b), crate::engine::Unsaved::Refuse).unwrap();
     eventually("the state of the second project", || !engine.state().holding());
     let report = engine.state().status().restore.unwrap();
     assert!(report.restored.contains(&"/fb".to_string()), "{report:?}");
@@ -1437,7 +1437,7 @@ fn a_fresh_start_waits_for_its_project_and_leaves_the_next_one_alone() {
 
     // Back to the first, repaired by now.
     std::fs::write(&file, &good).unwrap();
-    engine.open_project(open(&a)).unwrap();
+    engine.open_project(open(&a), crate::engine::Unsaved::Refuse).unwrap();
     eventually("the fresh start", || discarded(&a).exists());
     let report = engine.state().status().restore.unwrap();
     assert!(!report.restored.contains(&"/fb".to_string()), "{report:?}");
@@ -1884,6 +1884,8 @@ mod restart_tests;
 
 #[path = "preset_tests.rs"]
 mod preset_tests;
+#[path = "switch_tests.rs"]
+mod switch_tests;
 
 #[path = "simulation_tests.rs"]
 mod simulation_tests;
@@ -2040,7 +2042,9 @@ fn a_panic_while_opening_a_project_opens_the_old_one_again() {
     let f = Fixture::new("switch-panic");
     f.call("node.create", json!({"path": "/n", "kind": "chan.noise"}));
     f.call("node.watch", json!({"path": "/n"}));
-    let r = f.engine.replace_project(true, || panic!("a project that cannot be made"));
+    let r = f
+        .engine
+        .replace_project(true, crate::engine::Unsaved::Refuse, || panic!("a project that cannot be made"));
     assert!(r.unwrap_err().0.contains("panic"));
     assert_eq!(f.engine.generation(), 0);
     // The cook thread runs again for the old project (a new one: what it watched is gone).
@@ -2303,7 +2307,7 @@ fn save_a_copy_and_reopen_a_project_afresh() {
     // Reopening the open project afresh: the folder is rewritten after the project closed, so
     // what was written on the way out does not come back.
     f.call("node.create", json!({"path": "/n", "kind": "chan.noise"}));
-    let opened = crate::projects::open_fresh(&f.engine, target.path(), |d| {
+    let opened = crate::projects::open_fresh(&f.engine, target.path(), crate::engine::Unsaved::Refuse, |d| {
         assert!(std::fs::read_to_string(d.join(penumbra_project::FILE_NAME)).unwrap().contains("/n"));
         std::fs::write(d.join(penumbra_project::FILE_NAME), "(version: 1)")
             .map_err(|e| penumbra_core::Error::new(e.to_string()))?;
@@ -2317,7 +2321,9 @@ fn save_a_copy_and_reopen_a_project_afresh() {
     // When making the new one fails, the old project runs on.
     f.call("node.create", json!({"path": "/m", "kind": "chan.noise"}));
     let failed =
-        crate::projects::open_fresh(&f.engine, elsewhere.path(), |_| Err(penumbra_core::Error::new("no")));
+        crate::projects::open_fresh(&f.engine, elsewhere.path(), crate::engine::Unsaved::Refuse, |_| {
+            Err(penumbra_core::Error::new("no"))
+        });
     assert!(failed.is_err());
     assert!(crate::projects::same_dir(f.engine.session().dir(), target.path()));
     assert_eq!(f.engine.generation(), 2);

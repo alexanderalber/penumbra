@@ -1413,6 +1413,9 @@ impl PenumbraApp {
         self.fly(&ctx, &net, &view, can_edit, now, &mut actions);
         // Last of the windows, so a dialog open over it takes Escape first.
         self.about.show(&ctx, self.browser, &mut self.auto);
+        if let Some(m) = self.projects.ask(&ctx, &self.engine, &mut self.auto) {
+            self.message = Some((m, now));
+        }
         let scale = self.layout.options.chan_scale;
         if let Some(changed) =
             [self.viewer.chan_scale, self.window_viewer.chan_scale].into_iter().find(|s| *s != scale)
@@ -1817,6 +1820,20 @@ impl PenumbraApp {
         }
     }
 
+    /// Closing the editor window would lose changes that cannot be saved (a full disk): it stays
+    /// open and asks first.
+    fn keep_open_unsaved(&mut self, ctx: &egui::Context) {
+        if !self.engine.show_on()
+            && !self.engine.shutting_down()
+            && ctx.input(|i| i.viewport().close_requested())
+            && !self.projects.may_close(&self.engine)
+        {
+            ctx.send_viewport_cmd_to(egui::ViewportId::ROOT, egui::ViewportCommand::CancelClose);
+            // Closed from the taskbar while minimized, the question would stay unseen.
+            ctx.send_viewport_cmd_to(egui::ViewportId::ROOT, egui::ViewportCommand::Minimized(false));
+        }
+    }
+
     fn screenshots(&mut self, ctx: &egui::Context) {
         if self.shots.is_empty() {
             return;
@@ -2015,6 +2032,7 @@ impl eframe::App for PenumbraApp {
 
     fn logic(&mut self, ctx: &egui::Context, _frame: &mut eframe::Frame) {
         self.keep_open_in_show(ctx);
+        self.keep_open_unsaved(ctx);
         self.drain_requests(ctx);
         if self.synthetic.is_empty() {
             for w in self.input_waiters.drain(..) {

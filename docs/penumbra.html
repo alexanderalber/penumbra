@@ -158,6 +158,7 @@ details.target { outline: 2px solid var(--accent); }
 <p>On first launch, penumbra opens a demo. Click <code>/show</code> to see a reaction-diffusion pattern grow around the title. Try changing <code>index</code> on <code>/palettes</code> to switch between four colour schemes, or <code>text</code> on <code>/title</code> to change the word. To experiment with the shader on <code>/sharpen</code>, edit <code>sharpen.wgsl</code> in the demo folder. The node reloads the file when you save it.</p>
 <p><strong>Keeping your changes.</strong> The demo and the bundled examples reset every time you open them, including when you restart penumbra. The status bar says <code>until reopened</code>. To keep your edits, node positions and saved state, click the folder icon at the left of the status bar and choose <strong>Save copy as</strong>. Pick a new or empty folder. penumbra copies the project files and the latest snapshot from <code>state/</code>, then opens the copy.</p>
 <p><strong>Your own projects.</strong> Each project has a folder containing <code>project.ron</code>. Use <strong>New project</strong> to start in an empty folder or <strong>Open project</strong> to open an existing one. The folder menu also lists recent projects, the demo and the examples. You can open the current folder in your file manager. When you switch projects, penumbra saves the current one and keeps the window and outputs open.</p>
+<p><strong>When penumbra can't save.</strong> A full disk or a write-protected folder stops the saving. The top bar shows &quot;autosave failed&quot; with the reason. If you then open another project or close the window, penumbra asks first. <strong>Save copy as</strong> puts the project with your changes into a folder on another disk. <strong>Open without saving</strong> or <strong>Close without saving</strong> drops the changes since the last save. <strong>Cancel</strong> keeps the project open, so you can free some space.</p>
 <p>With no arguments, penumbra reopens your last project. If the project is missing or can't be opened, penumbra opens the demo. On Windows the demo is in <code>%LOCALAPPDATA%\penumbra\demo</code>. Elsewhere it is in <code>$XDG_DATA_HOME/penumbra/demo</code> or <code>~/.local/share/penumbra/demo</code>.</p>
 <p><strong>Version and licences.</strong> Choose <strong>About penumbra</strong> at the bottom of the project menu to see the version, Git commit, licences and trademarks. <strong>Third-party notices</strong> opens the full licence texts in a browser. Press Escape to close the About window.</p>
 <p>The <a href="#control">control channel</a> provides the same information and project operations through <a class="ref" href="#app.about"><code>app.about</code></a>, <a class="ref" href="#project.new"><code>project.new</code></a>, <a class="ref" href="#project.open"><code>project.open</code></a>, <a class="ref" href="#project.save_as"><code>project.save_as</code></a>, <a class="ref" href="#project.demo"><code>project.demo</code></a>, <a class="ref" href="#project.examples"><code>project.examples</code></a>, <a class="ref" href="#project.example"><code>project.example</code></a> and <a class="ref" href="#project.recent"><code>project.recent</code></a>.</p>
@@ -695,6 +696,7 @@ water      15
 <p><strong>Conflicts while the project is open.</strong> If an external edit creates a loop, penumbra displays &quot;project file not merged&quot; and identifies the loop. It suspends autosave and leaves the file untouched until you fix the loop. The same applies if the file can't be parsed or uses an unsupported format version.</p>
 <p><strong>Overwriting a file that failed to load.</strong> <a class="ref" href="#project.save"><code>project.save</code></a> can overwrite the file. It first copies the unreadable file to <code>project.ron.bak</code>. The backup also applies when saving a project with placeholders. There is only one backup. If it contains a wire omitted on opening, copy it elsewhere before forcing a save. Replacing that backup with the unreadable file clears the warning and can remove the last copy of the wire.</p>
 <p>penumbra skips the backup if it wrote the current file itself during this session. That preserves any earlier backup of an omitted wire or invalid text. If a required backup fails because <code>project.ron.bak</code> is locked or read-only, penumbra writes nothing. Move the old backup elsewhere or make it writable before retrying.</p>
+<p><strong>When the last changes can't be written.</strong> <a class="ref" href="#project.open"><code>project.open</code></a>, <a class="ref" href="#project.new"><code>project.new</code></a>, <a class="ref" href="#project.demo"><code>project.demo</code></a> and <a class="ref" href="#project.example"><code>project.example</code></a> refuse to leave a project whose changes can't reach <code>project.ron</code>. The disk may be full, or the file holds an external edit that doesn't merge. The error names the reason and the project keeps running. <a class="ref" href="#project.save_as"><code>project.save_as</code></a> writes the changes into the copy, also when the original can't be written. <code>discard: true</code> opens the other project and drops the changes. While a project is closing, edits to it are refused.</p>
 </div></details>
 <details class="entry guide" id="glossary"><summary><span class="name">Glossary</span></summary>
 <div class="body">
@@ -10384,15 +10386,15 @@ node.bind {param: &quot;/sim.reset&quot;, from: &quot;/keys&quot;, channel: &quo
 </div>
 <div class="group" id="group-project">
 <h3>project</h3>
-<details class="entry command" id="project.demo"><summary><code class="name">project.demo</code><span class="sum">Open the demo project, made afresh: changes, state and layout from before are gone</span></summary>
+<details class="entry command" id="project.demo"><summary><code class="name">project.demo</code><span class="sum">Open the demo project, made afresh: changes, state and layout from before are gone; discard as in project.open</span></summary>
 <div class="body">
-<p>Open the demo project, made afresh: changes, state and layout from before are gone</p>
-<p class="mentions">Mentioned in: <a href="#getting-started-running">Getting started › Running</a></p>
+<p>Open the demo project, made afresh: changes, state and layout from before are gone; discard as in project.open; {discard?}</p>
+<p class="mentions">Mentioned in: <a href="#getting-started-running">Getting started › Running</a>, <a href="#concepts-the-project-directory">Concepts › The project directory</a></p>
 </div></details>
-<details class="entry command" id="project.example"><summary><code class="name">project.example</code><span class="sum">Open a shipped example from a fresh copy in the user's data folder (the shipped one stays as it is). Changes last until the example is opened again; project.save_as keeps them</span></summary>
+<details class="entry command" id="project.example"><summary><code class="name">project.example</code><span class="sum">Open a shipped example from a fresh copy in the user's data folder (the shipped one stays as it is). Changes last until the example is opened again; project.save_as keeps them; discard as in project.open</span></summary>
 <div class="body">
-<p>Open a shipped example from a fresh copy in the user's data folder (the shipped one stays as it is). Changes last until the example is opened again; project.save_as keeps them; {name}</p>
-<p class="mentions">Mentioned in: <a href="#getting-started-running">Getting started › Running</a></p>
+<p>Open a shipped example from a fresh copy in the user's data folder (the shipped one stays as it is). Changes last until the example is opened again; project.save_as keeps them; discard as in project.open; {name, discard?}</p>
+<p class="mentions">Mentioned in: <a href="#getting-started-running">Getting started › Running</a>, <a href="#concepts-the-project-directory">Concepts › The project directory</a></p>
 </div></details>
 <details class="entry command" id="project.examples"><summary><code class="name">project.examples</code><span class="sum">The examples shipped with penumbra, by name, and where they lie</span></summary>
 <div class="body">
@@ -10404,14 +10406,14 @@ node.bind {param: &quot;/sim.reset&quot;, from: &quot;/keys&quot;, channel: &quo
 <p>Project directory, unsaved changes, file errors, nodes that did not load (broken), wires and bindings left out as loops (left_out; left_out_backup names the copy that holds them once project.ron is written without them), who is editing</p>
 <p class="mentions">Mentioned in: <a href="#concepts-the-project-directory">Concepts › The project directory</a>, <a href="#control-mcp-server">Control › MCP server</a></p>
 </div></details>
-<details class="entry command" id="project.new"><summary><code class="name">project.new</code><span class="sum">Make an empty project in dir (created if missing, must hold no project.ron) and open it</span></summary>
+<details class="entry command" id="project.new"><summary><code class="name">project.new</code><span class="sum">Make an empty project in dir (created if missing, must hold no project.ron) and open it; discard as in project.open</span></summary>
 <div class="body">
-<p>Make an empty project in dir (created if missing, must hold no project.ron) and open it; {dir}</p>
-<p class="mentions">Mentioned in: <a href="#getting-started-running">Getting started › Running</a></p>
+<p>Make an empty project in dir (created if missing, must hold no project.ron) and open it; discard as in project.open; {dir, discard?}</p>
+<p class="mentions">Mentioned in: <a href="#getting-started-running">Getting started › Running</a>, <a href="#concepts-the-project-directory">Concepts › The project directory</a></p>
 </div></details>
-<details class="entry command" id="project.open"><summary><code class="name">project.open</code><span class="sum">Close this project (state saved, changes written) and open the one in dir</span></summary>
+<details class="entry command" id="project.open"><summary><code class="name">project.open</code><span class="sum">Close this project (state saved, changes written) and open the one in dir. Refused when the changes cannot be written; discard: true goes on without them</span></summary>
 <div class="body">
-<p>Close this project (state saved, changes written) and open the one in dir; {dir}</p>
+<p>Close this project (state saved, changes written) and open the one in dir. Refused when the changes cannot be written; discard: true goes on without them; {dir, discard?}</p>
 <p class="mentions">Mentioned in: <a href="#getting-started-running">Getting started › Running</a>, <a href="#concepts-the-project-directory">Concepts › The project directory</a></p>
 </div></details>
 <details class="entry command" id="project.recent"><summary><code class="name">project.recent</code><span class="sum">Recently opened projects, newest first (the demo is not listed), and the open one</span></summary>
@@ -10424,10 +10426,10 @@ node.bind {param: &quot;/sim.reset&quot;, from: &quot;/keys&quot;, channel: &quo
 <p>Write project.ron now, also over a file that failed to merge (copied to project.ron.bak first)</p>
 <p class="mentions">Mentioned in: <a href="#getting-started-running">Getting started › Running</a>, <a href="#getting-started-a-first-network">Getting started › A first network</a>, <a href="#concepts-the-project-directory">Concepts › The project directory</a>, <a href="#control-headless-runs">Control › Headless runs</a></p>
 </div></details>
-<details class="entry command" id="project.save_as"><summary><code class="name">project.save_as</code><span class="sum">Copy the open project (its files and the latest state snapshot) into dir (new or empty) and open the copy, a project of its own</span></summary>
+<details class="entry command" id="project.save_as"><summary><code class="name">project.save_as</code><span class="sum">Copy the open project (its files and the latest state snapshot) into dir (new or empty) and open the copy, a project of its own. Changes this project cannot write (a full disk) go into the copy</span></summary>
 <div class="body">
-<p>Copy the open project (its files and the latest state snapshot) into dir (new or empty) and open the copy, a project of its own; {dir}</p>
-<p class="mentions">Mentioned in: <a href="#getting-started-running">Getting started › Running</a></p>
+<p>Copy the open project (its files and the latest state snapshot) into dir (new or empty) and open the copy, a project of its own. Changes this project cannot write (a full disk) go into the copy; {dir}</p>
+<p class="mentions">Mentioned in: <a href="#getting-started-running">Getting started › Running</a>, <a href="#concepts-the-project-directory">Concepts › The project directory</a></p>
 </div></details>
 <details class="entry command" id="project.settings"><summary><code class="name">project.settings</code><span class="sum">Project settings with their values and what they do</span></summary>
 <div class="body">
