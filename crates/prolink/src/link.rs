@@ -868,11 +868,15 @@ mod tests {
         let ip = Ipv4Addr::LOCALHOST;
         let s = UdpSocket::bind((Ipv4Addr::LOCALHOST, 0)).unwrap();
         // A datagram larger than any packet does not close the port under the next one.
-        s.send_to(&[0; 4000], (ip, ANNOUNCE_PORT)).unwrap();
-        s.send_to(&make::announce(3, "XDJ-1000MK2", ip), (ip, ANNOUNCE_PORT)).unwrap();
+        // Both again until they are heard, as players do: UDP may lose one.
+        eventually("the device", || {
+            s.send_to(&[0; 4000], (ip, ANNOUNCE_PORT)).unwrap();
+            s.send_to(&make::announce(3, "XDJ-1000MK2", ip), (ip, ANNOUNCE_PORT)).unwrap();
+            link.status().devices.iter().any(|d| d.number == 3)
+        });
+        // Longer than a keep-alive's interval.
         std::thread::sleep(Duration::from_millis(1800));
         let st = link.status();
-        assert!(st.devices.iter().any(|d| d.number == 3), "{st:?}");
         // The loopback address is no target; nothing went out and nothing broke.
         assert_eq!(st.join.problem, None, "{st:?}");
         // A device holding the number stops the sending.

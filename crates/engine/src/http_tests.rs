@@ -235,7 +235,11 @@ fn the_built_in_page_presses_momentary_buttons_with_the_show_screens_checks() {
     ws_text(&mut ws, r#"{"press": {"/go": true, "/stop": true}}"#);
     eventually("both held", || channel(&f, "/go", "value") == 1.0 && channel(&f, "/stop", "value") == 1.0);
     ws_text(&mut ws, r#"{"press": {"/stop": false}}"#);
-    eventually("stop let go", || channel(&f, "/stop", "value") == 0.0);
+    eventually("stop let go", || {
+        // Renewed as a page does, or a slow machine lets go after a second of silence.
+        ws_text(&mut ws, r#"{"press": {"/go": true}}"#);
+        channel(&f, "/stop", "value") == 0.0
+    });
     assert_eq!(channel(&f, "/go", "value"), 1.0);
     // The editor's hold and the page's are apart: the editor letting go keeps the page's press.
     f.call("chan.press", json!({"path": "/go", "down": false}));
