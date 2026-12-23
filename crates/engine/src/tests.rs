@@ -1429,7 +1429,7 @@ fn a_fresh_start_waits_for_its_project_and_leaves_the_next_one_alone() {
     std::thread::sleep(Duration::from_millis(500));
     assert!(engine.state().holding(), "the project has not loaded");
 
-    engine.open_project(open(&b), crate::engine::Unsaved::Refuse).unwrap();
+    engine.open_project(&engine.session(), open(&b), crate::engine::Unsaved::Refuse).unwrap();
     eventually("the state of the second project", || !engine.state().holding());
     let report = engine.state().status().restore.unwrap();
     assert!(report.restored.contains(&"/fb".to_string()), "{report:?}");
@@ -1437,7 +1437,7 @@ fn a_fresh_start_waits_for_its_project_and_leaves_the_next_one_alone() {
 
     // Back to the first, repaired by now.
     std::fs::write(&file, &good).unwrap();
-    engine.open_project(open(&a), crate::engine::Unsaved::Refuse).unwrap();
+    engine.open_project(&engine.session(), open(&a), crate::engine::Unsaved::Refuse).unwrap();
     eventually("the fresh start", || discarded(&a).exists());
     let report = engine.state().status().restore.unwrap();
     assert!(!report.restored.contains(&"/fb".to_string()), "{report:?}");
@@ -2042,9 +2042,9 @@ fn a_panic_while_opening_a_project_opens_the_old_one_again() {
     let f = Fixture::new("switch-panic");
     f.call("node.create", json!({"path": "/n", "kind": "chan.noise"}));
     f.call("node.watch", json!({"path": "/n"}));
-    let r = f
-        .engine
-        .replace_project(true, crate::engine::Unsaved::Refuse, || panic!("a project that cannot be made"));
+    let r = f.engine.replace_project(&f.engine.session(), true, crate::engine::Unsaved::Refuse, || {
+        panic!("a project that cannot be made")
+    });
     assert!(r.unwrap_err().0.contains("panic"));
     assert_eq!(f.engine.generation(), 0);
     // The cook thread runs again for the old project (a new one: what it watched is gone).

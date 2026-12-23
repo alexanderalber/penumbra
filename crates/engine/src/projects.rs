@@ -360,17 +360,18 @@ pub struct Opened {
 /// Switches to the project in `dir` (made from `template` when it has no project file).
 fn switch(engine: &Arc<Engine>, dir: &Path, template: &Content, unsaved: Unsaved) -> Result<Opened, Error> {
     let shown = absolute(dir).display().to_string();
-    if same_dir(engine.session().dir(), dir) {
+    let old = engine.session();
+    if same_dir(old.dir(), dir) {
         return Ok(Opened { dir: shown, switched: false });
     }
     // Before the new project's file is made: a refused switch leaves nothing behind.
     if unsaved == Unsaved::Refuse {
-        let saved = engine.session().save_changes(std::time::Instant::now());
+        let saved = old.save_changes(std::time::Instant::now());
         saved.map_err(|e| Error::new(format!("{NOT_SAVED}: {e}")))?;
     }
     let types = engine.types().clone();
     let session = Arc::new(Session::open(&absolute(dir), types, template)?);
-    engine.open_project(session, unsaved)?;
+    engine.open_project(&old, session, unsaved)?;
     log::info!("project: {shown}");
     Ok(Opened { dir: shown, switched: true })
 }
@@ -412,10 +413,11 @@ where
 {
     let target = absolute(dir);
     let shown = target.display().to_string();
-    let reopen = same_dir(engine.session().dir(), &target);
+    let old = engine.session();
+    let reopen = same_dir(old.dir(), &target);
     let types = engine.types().clone();
     let unsaved = if reopen { Unsaved::Discard } else { unsaved };
-    engine.replace_project(!reopen, unsaved, move || {
+    engine.replace_project(&old, !reopen, unsaved, move || {
         let template = fill(&target)?;
         Ok(Arc::new(Session::open(&target, types, &template)?))
     })?;
@@ -460,7 +462,8 @@ pub fn save_copy(engine: &Arc<Engine>, dir: &Path) -> Result<Opened, Error> {
     }
     let shown = target.display().to_string();
     let types = engine.types().clone();
-    engine.replace_project(true, Unsaved::Discard, move || {
+    let old = project.clone();
+    engine.replace_project(&old, true, Unsaved::Discard, move || {
         // The old project is closed by now: its state is on disk, and its changes are unless
         // they could not be written.
         copy_project(&project, &current, &target).inspect_err(|_| {
