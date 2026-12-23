@@ -71,9 +71,13 @@ use crate::spectrum::{band_bins, band_power, bin_power, hann, magnitudes};
 /// Lowest and highest sample rates analysed.
 pub const MIN_RATE: f64 = 8000.0;
 pub const MAX_RATE: f64 = 384_000.0;
-/// Seconds of onset strength the tempo is estimated from.
+/// Seconds of onset strength the tempo is estimated from. Tempos below about 30 BPM take more, since
+/// four beats have to fit ([`Analyzer::estimate_tempo`]).
 const TEMPO_SECONDS: f64 = 8.0;
 /// Seconds between two tempo estimates.
+/// The slowest and fastest tempos looked for, beats per minute.
+const SLOWEST_BPM: f64 = 20.0;
+const FASTEST_BPM: f64 = 400.0;
 const TEMPO_EVERY: f64 = 0.2;
 /// Estimates a different tempo must win in a row before it replaces the current one.
 const TEMPO_SWITCH: u32 = 6;
@@ -515,7 +519,9 @@ impl Analyzer {
         let fft = Fft::new(size)?;
         let window = hann(size);
         let fps = rate / hop as f64;
-        let tempo_len = (TEMPO_SECONDS * fps).ceil() as usize;
+        // The comb of the beat phase reaches furthest back: COMB_BEATS of the slowest tempo, and a
+        // few hops for rounding and interpolation.
+        let odf_len = (COMB_BEATS as f64 * 60.0 / SLOWEST_BPM * fps).ceil() as usize + 8;
         let picker_len = (0.3 * fps).ceil() as usize;
         let range_len = (RANGE_SECONDS * fps).ceil() as usize;
         Ok(Analyzer {
@@ -531,7 +537,7 @@ impl Analyzer {
             prev_log: vec![0.0; size / 2 + 1],
             flux: History::new((0.25 * fps).ceil() as usize),
             flux_low: History::new(4),
-            odf: History::new(tempo_len),
+            odf: History::new(odf_len),
             pick: Picker::new(picker_len),
             pick_low: Picker::new(picker_len),
             hops: 0,
@@ -840,19 +846,20 @@ impl Analyzer {
     fn estimate_tempo(&mut self, s: &Settings) {
         let fps = self.fps();
         let (min_bpm, max_bpm) = {
-            let a = s.min_bpm.clamp(20.0, 400.0);
-            let b = s.max_bpm.clamp(20.0, 400.0);
+            let a = s.min_bpm.clamp(SLOWEST_BPM, FASTEST_BPM);
+            let b = s.max_bpm.clamp(SLOWEST_BPM, FASTEST_BPM);
             if a <= b { (a, b) } else { (b, a) }
         };
         // `as`: lags in hops.
         let lag_min = ((60.0 * fps / max_bpm).floor() as usize).max(2);
         let lag_max = ((60.0 * fps / min_bpm).ceil() as usize).max(lag_min);
-        let n = self.odf.len();
+        // Four repeats of the slowest tempo are compared. Where they do not fit into TEMPO_SECONDS, the
+        // window takes in one repeat more, so the last of them still has something to compare with.
         let reach = 4 * lag_max + 4;
         if n < reach.max(2 * lag_max + 2) || n < (3.0 * fps) as usize {
             return;
         }
-        let x: Vec<f32> = self.odf.values.iter().copied().collect();
+        let x: Vec<f32> = self.odf.values.iter().skip(self.odf.len() - n).copied().collect();
         let mean = x.iter().sum::<f32>() / n as f32;
         let x: Vec<f32> = x.iter().map(|v| v - mean).collect();
         let top = reach.min(n - 1);
@@ -862,6 +869,9 @@ impl Analyzer {
                 s / (n - lag) as f64
             })
             .collect();
+        let usual = (TEMPO_SECONDS * fps).ceil() as usize;
+        let window = if reach <= usual { usual } else { reach + lag_max };
+        let n = self.odf.len().min(window);
         let ac0 = ac.first().copied().unwrap_or(0.0);
         let alpha = 1.0 - (-TEMPO_EVERY / SUPPORT_SECONDS).exp();
         if ac0.is_nan() || ac0 <= 1e-12 {

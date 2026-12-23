@@ -607,3 +607,50 @@ fn ticks_land_on_the_kick_whatever_the_block_size() {
     assert!(aligned.abs() < 0.008, "phase {aligned:.4} s off the kick");
     assert!((aligned - odd).abs() < 0.002, "block size moves the phase: {aligned:.4} vs {odd:.4}");
 }
+
+/// The lock on 120 BPM ends in the silence after it, and so it does with the slowest tempos allowed,
+/// whose repeats span more than the 8 seconds the tempo is usually measured over.
+#[test]
+fn a_low_min_bpm_still_lets_go_in_silence() {
+    let rate = 48_000.0;
+    let block = 800;
+    for min_bpm in [40.0, 30.0, 20.0] {
+        let mut a = Analyzer::new(rate).unwrap();
+        let (music, _) = house(rate, 20.0, |_| 120.0, 0.1);
+        let mut f = Features::default();
+        for chunk in music.chunks(block) {
+            f = a.process(chunk, &Settings::default());
+        }
+        assert!(f.locked && (f.bpm - 120.0).abs() < 0.7, "{} BPM, locked {}", f.bpm, f.locked);
+        let slow = Settings { min_bpm, ..Settings::default() };
+        let quiet = vec![0.0; block];
+        for _ in 0..60 * 60 {
+            f = a.process(&quiet, &slow);
+        }
+        assert!(
+            !f.locked && !f.coasting && !f.tick,
+            "min_bpm {min_bpm}: still a beat after a minute of silence"
+        );
+    }
+}
+
+/// With `min_bpm` at 30 a beat locks from the start, also one that slow.
+#[test]
+fn a_low_min_bpm_still_finds_the_beat() {
+    for (bpm, max_bpm) in [(120.0, 180.0), (36.0, 59.0)] {
+        let rate = 48_000.0;
+        let (samples, beats) = house(rate, 60.0, |_| bpm, 0.1);
+        let frames = run(rate, &samples, &Settings { min_bpm: 30.0, max_bpm, ..Settings::default() });
+        let end = *beats.last().unwrap();
+        let (t, f) = frames.iter().rfind(|(t, _)| *t < end).unwrap();
+        eprintln!("{bpm} BPM: {:.2} locked {} confidence {:.2}", f.bpm, f.locked, f.confidence);
+        assert!(f.locked, "{bpm} BPM: no lock, confidence {}", f.confidence);
+        // An octave above is as good a beat: the hi-hats fall there.
+        let octaves = (f.bpm / bpm).log2();
+        assert!((octaves - octaves.round()).abs() < 0.02, "{bpm} BPM read as {}", f.bpm);
+        if octaves.round() == 0.0 {
+            let p = true_phase(&beats, *t).unwrap();
+            assert!(wrap(f.beat - p).abs() < 0.06, "{bpm} BPM: phase off by {}", wrap(f.beat - p));
+        }
+    }
+}
