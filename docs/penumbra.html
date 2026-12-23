@@ -2098,6 +2098,7 @@ socket.socket(socket.AF_INET, socket.SOCK_DGRAM).sendto(b&quot;x=0.5 y=0.25\n&qu
 <p>A frame is sent whenever the input changes; receivers keep showing the last one meanwhile. The sender disappears when the node is deleted or its project closed.</p>
 <h3 id="spout-receiving-texspout_in">Receiving: <a class="ref" href="#tex.spout_in"><code>tex.spout_in</code></a></h3>
 <p>Add <a class="ref" href="#tex.spout_in"><code>tex.spout_in</code></a> and choose a sender from the <strong>...</strong> menu next to <code>sender</code>. The menu lists each sender's resolution and program. Leave <code>sender</code> empty to use the active sender (the last one selected in a Spout program, or the first available sender if none was selected). The output follows changes in the sender's resolution.</p>
+<p>When the sender ends or crashes, the node shows an error. It continues as soon as a sender of that name is back.</p>
 <p>Set <code>alpha</code> to match the sender (<code>straight</code> or <code>premultiplied</code>). Choose <code>opaque</code> to ignore an invalid or unwanted alpha channel. The feed stays live when you pause the show.</p>
 <p>The command <a class="ref" href="#spout.senders"><code>spout.senders</code></a> lists all senders, including penumbra's own, and identifies the one the node would use with an empty <code>sender</code> field.</p>
 <h3 id="spout-colour">Colour</h3>

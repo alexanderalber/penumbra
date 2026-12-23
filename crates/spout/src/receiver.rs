@@ -21,18 +21,8 @@ const ACCESS_WAIT_MS: u32 = 4;
 /// How long a receive waits for the lock of the sender's description. A sender that holds
 /// it longer (a hung program) leaves the last description in use.
 const INFO_WAIT_MS: u32 = 1;
-/// How long the description's map is kept open before it is opened again. An open handle
-/// keeps a map alive, so only opening it again tells whether the sender ended.
-const REOPEN: Duration = Duration::from_millis(250);
 /// How long the sender found for an empty name is kept before it is looked for again.
 const RESOLVE: Duration = Duration::from_millis(250);
-
-/// The open map of a sender's description.
-struct Described {
-    name: String,
-    map: Map,
-    opened: Instant,
-}
 
 /// Where a sender's description stands.
 enum Description {
@@ -41,6 +31,17 @@ enum Description {
     Busy,
     /// No such sender.
     Gone,
+}
+
+/// The description of sender `name`. Its map is open only while it is read: a map lives as long as
+/// anybody has it open, so receivers that kept it would keep the name of a sender that crashed.
+fn describe(name: &str) -> Description {
+    let Some(map) = Map::open(name) else { return Description::Gone };
+    match map.with_wait(INFO_WAIT_MS, |b| Info::from_bytes(b)) {
+        Some(Some(info)) => Description::Read(Box::new(info)),
+        Some(None) => Description::Gone,
+        None => Description::Busy,
+    }
 }
 
 struct Connection {
@@ -61,7 +62,6 @@ struct Connection {
 pub struct Receiver {
     interop: Interop,
     connection: Option<Connection>,
-    described: Option<Described>,
     /// The sender an empty name stands for, and when it was looked for.
     default: Option<(Option<String>, Instant)>,
     converter: Converter,
@@ -80,7 +80,6 @@ impl Receiver {
         Ok(Self {
             interop,
             connection: None,
-            described: None,
             default: None,
             converter: Converter::new(),
             ring: TexRing::new(),
@@ -106,7 +105,6 @@ impl Receiver {
 
     pub fn disconnect(&mut self) {
         self.connection = None;
-        self.described = None;
     }
 
     /// The sender an empty name stands for, looked for at most every [`RESOLVE`]. Looking
@@ -122,22 +120,6 @@ impl Receiver {
         name
     }
 
-    /// The description of sender `name`, from a map kept open for [`REOPEN`].
-    fn describe(&mut self, name: &str) -> Description {
-        if self.described.as_ref().is_none_or(|d| d.name != name || d.opened.elapsed() >= REOPEN) {
-            // Closed first: a map of a sender that ended vanishes only with the last handle.
-            self.described = None;
-            let Some(map) = Map::open(name) else { return Description::Gone };
-            self.described = Some(Described { name: name.to_string(), map, opened: Instant::now() });
-        }
-        let Some(d) = &self.described else { return Description::Gone };
-        match d.map.with_wait(INFO_WAIT_MS, |b| Info::from_bytes(b)) {
-            Some(Some(info)) => Description::Read(Box::new(info)),
-            Some(None) => Description::Gone,
-            None => Description::Busy,
-        }
-    }
-
     /// The next frame of sender `name` (empty: the active sender). `again` copies even when the
     /// sender's frame count has not moved (a changed param wants a new conversion).
     pub fn receive(&mut self, gpu: &Gpu, name: &str, alpha: Alpha, again: bool) -> Result<Received, String> {
@@ -146,7 +128,7 @@ impl Receiver {
         } else {
             name.to_string()
         };
-        let info = match self.describe(&name) {
+        let info = match describe(&name) {
             Description::Read(info) => *info,
             Description::Busy => match &self.connection {
                 Some(c) if c.name == name => c.info.clone(),
@@ -154,7 +136,6 @@ impl Receiver {
             },
             Description::Gone => {
                 self.connection = None;
-                self.described = None;
                 return Err(format!("no Spout sender named `{name}`"));
             }
         };
