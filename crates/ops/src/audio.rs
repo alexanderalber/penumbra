@@ -78,7 +78,7 @@ use penumbra_audio::{Analyzer, Cursor, Hub, Settings, Watch};
 use penumbra_core::{Channel, Chans, Error, Name, ParamSpec, SampleAxis, Unit};
 use penumbra_graph::{
     CookContext, CookError, Cooked, Data, DataKind, FnNodeType, Network, NodeDef, NodeDesc, NodeTypes,
-    Operator,
+    Operator, Port,
 };
 
 use crate::on_gpu;
@@ -366,6 +366,21 @@ pub(crate) fn mono(audio: &Chans, wanted: &str, mono: &mut Vec<f32>) -> Result<(
     Ok(())
 }
 
+/// Which of the sounds wired to a node it listens to: the output and the `channel`.
+#[derive(Default)]
+pub(crate) struct Signal(Option<(Option<Port>, String)>);
+
+impl Signal {
+    /// Takes up what the node listens to now; whether that is another signal than before.
+    pub(crate) fn changed(&mut self, cx: &CookContext<'_>, channel: &str) -> bool {
+        let port = cx.def().inputs.first().copied().flatten();
+        if self.0.as_ref().is_some_and(|(p, c)| *p == port && c == channel) {
+            return false;
+        }
+        self.0.replace((port, channel.to_string())).is_some()
+    }
+}
+
 #[derive(Default)]
 struct Analysis {
     analyzer: Option<Analyzer>,
@@ -373,6 +388,7 @@ struct Analysis {
     start: Option<Analyzer>,
     /// The last input block.
     input: Option<Data>,
+    signal: Signal,
     names: Vec<Name>,
     spectrum_name: Option<Name>,
     mono: Vec<f32>,
@@ -464,12 +480,17 @@ impl Operator for Analysis {
             self.input = None;
         }
         mono(audio, cx.text("channel")?, &mut self.mono)?;
+        let another = self.signal.changed(cx, cx.text("channel")?);
         let Some(analyzer) = self.analyzer.as_mut() else { return Err(CookError::Pending) };
         // A param changed and no new sound came: the same block again, from where it began.
         let repeat = self.input.as_ref().is_some_and(|i| i.same(data));
         match &self.start {
             Some(start) if repeat => *analyzer = start.clone(),
             _ => self.start = Some(analyzer.clone()),
+        }
+        if another {
+            analyzer.another_signal();
+            self.start = Some(analyzer.clone());
         }
         self.input = Some(data.clone());
         let f = analyzer.process(&self.mono, &settings);

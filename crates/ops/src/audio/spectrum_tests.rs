@@ -238,6 +238,59 @@ fn hostile_samples_stay_finite() {
     }
 }
 
+/// The left channel is silent but for an offset, the right one plays without it: after a change to
+/// the right one, by `channel` or by the wire, no bass stays from the left one's offset.
+#[test]
+fn a_change_of_channel_forgets_the_offset() {
+    let low = |f: &mut F, path: &str| match path {
+        "/s" => chans(f, path).channels()[0].samples[0],
+        _ => chans(f, path).get("low").unwrap().samples[0],
+    };
+    let run = |change: &[Op]| {
+        let mut f = F::new(&[
+            create("/in", "audio.device_in"),
+            set("/in.device", "test"),
+            create("/right", "audio.device_in"),
+            set("/right.device", "right"),
+            create("/s", SPECTRUM),
+            set("/s.min", 1.0),
+            set("/s.channel", "ch1"),
+            connect("/in", "/s", 0),
+            create("/a", "chan.beat_analysis"),
+            set("/a.channel", "ch1"),
+            set("/a.normalize", false),
+            connect("/in", "/a", 0),
+        ]);
+        f.cooker.provide(Hub::new());
+        let hub = f.cooker.resource::<Hub>().unwrap().clone();
+        let mut at = 0u32;
+        let mut frames = |f: &mut F, n: usize| {
+            for _ in 0..n {
+                let tone = |i: u32| (0.5 * (f64::from(at + i) * 0.4).sin()) as f32;
+                let both: Vec<f32> = (0..800).flat_map(|i| [0.2, tone(i)]).collect();
+                hub.feed("test", 48_000, 2, &both).unwrap();
+                let right: Vec<f32> = (0..800).flat_map(|i| [tone(i), tone(i)]).collect();
+                hub.feed("right", 48_000, 2, &right).unwrap();
+                at += 800;
+                f.clock.advance(1);
+                let ids = ["/s", "/a"].map(|p| f.net.resolve(&p.parse().unwrap()).unwrap());
+                f.cooker.cook(&f.net, f.clock.now(), &ids, &[]);
+            }
+        };
+        frames(&mut f, 200);
+        f.edit(change);
+        frames(&mut f, 200);
+        [low(&mut f, "/s"), low(&mut f, "/a")]
+    };
+    for change in [
+        [set("/s.channel", "ch2"), set("/a.channel", "ch2")],
+        [connect("/right", "/s", 0), connect("/right", "/a", 0)],
+    ] {
+        let after = run(&change);
+        assert!(after.iter().all(|v| *v < 0.01), "{after:?}: {change:?}");
+    }
+}
+
 /// Another `channel` while no new sound comes: the bands are the other channel's.
 #[test]
 fn a_change_of_channel_counts_for_the_block_that_is_there() {
