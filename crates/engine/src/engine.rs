@@ -122,6 +122,10 @@ pub const RECORD_FINISH: Duration = Duration::from_secs(5);
 /// How long the state snapshot at closing may take, and when the system is about to end the app.
 const STATE_SAVE: Duration = Duration::from_secs(10);
 const STATE_SAVE_HURRIED: Duration = Duration::from_secs(1);
+/// How often and after which pause the threads of a project are started again when another
+/// project did not open and the system refuses a thread.
+const RELAUNCH_TRIES: u32 = 10;
+const RELAUNCH_PAUSE: Duration = Duration::from_millis(200);
 /// How long a command waits for the cook thread before giving up.
 pub const COOK_TASK_TIMEOUT: Duration = Duration::from_secs(5);
 /// Frames a `cook.step` may run ahead of the GPU. The CPU cooks a frame faster than the GPU draws
@@ -820,6 +824,9 @@ pub struct Engine {
     /// Whether the shutdown has run; held while it does, so that whoever asks for a second one
     /// waits for the first.
     shut_down: Mutex<bool>,
+    /// How many more worker threads start before two in a row fail.
+    #[cfg(test)]
+    pub(crate) spawns_left: std::sync::atomic::AtomicI64,
 }
 
 /// What becomes of changes the open project cannot write when another one opens.
@@ -912,6 +919,8 @@ impl Engine {
             jobs: crate::jobs::Jobs::default(),
             shut: AtomicBool::new(false),
             shut_down: Mutex::new(false),
+            #[cfg(test)]
+            spawns_left: std::sync::atomic::AtomicI64::new(i64::MAX),
         });
         engine.launch(&session, 0)?;
         Ok(engine)
@@ -969,71 +978,75 @@ impl Engine {
         }
     }
 
-    /// Starts the cook, project and osc threads for `session`.
+    /// Starts the cook, project and osc threads for `session`; all of them or, on an error,
+    /// none.
     fn launch(self: &Arc<Self>, session: &Arc<Session>, pass_base: u64) -> Result<(), Error> {
+        let started = self.start_threads(session, pass_base);
+        if started.is_err() {
+            self.join_threads();
+        }
+        started
+    }
+
+    /// Starts a worker thread, which [`Engine::join_threads`] ends.
+    fn worker(&self, name: &str, run: impl FnOnce() + Send + 'static) -> Result<(), Error> {
+        let spawn = || {
+            #[cfg(test)]
+            if (-1..=0).contains(&self.spawns_left.fetch_sub(1, Ordering::AcqRel)) {
+                return Err(std::io::Error::other("no thread left for this test"));
+            }
+            std::thread::Builder::new().name(name.into()).spawn(run)
+        };
+        let thread = spawn().map_err(|e| Error::new(format!("cannot start a thread: {e}")))?;
+        lock(&self.threads).push(thread);
+        Ok(())
+    }
+
+    fn start_threads(self: &Arc<Self>, session: &Arc<Session>, pass_base: u64) -> Result<(), Error> {
         let state = self.cook_state(session, pass_base);
         let period = state.clock.rate().period();
-        let spawn_error = |e: std::io::Error| Error::new(format!("cannot start a thread: {e}"));
 
         let (cook_tx, cook_rx) = mpsc::channel();
         let cook_session = session.clone();
-        let cook = std::thread::Builder::new()
-            .name("cook".into())
-            .spawn(move || cook_loop(&cook_session, state, &cook_rx))
-            .map_err(spawn_error)?;
+        self.worker("cook", move || cook_loop(&cook_session, state, &cook_rx))?;
+        *lock(&self.cook) = cook_tx.clone();
         self.ticker.set(Some(period));
         self.ticker.stop(false);
         let (ticker, tick_tx) = (self.ticker.clone(), cook_tx.clone());
-        let tick = std::thread::Builder::new()
-            .name("pacer".into())
-            .spawn(move || ticker.run(|at| tick_tx.send(CookMsg::Tick(at)).is_ok()))
-            .map_err(spawn_error)?;
-        *lock(&self.cook) = cook_tx;
-        lock(&self.threads).push(cook);
-        lock(&self.threads).push(tick);
+        self.worker("pacer", move || ticker.run(|at| tick_tx.send(CookMsg::Tick(at)).is_ok()))?;
 
         let (stop_tx, stop_rx) = mpsc::channel::<()>();
         let project_session = session.clone();
         let show_values = self.show_values.clone();
-        let places_tx = lock(&self.cook).clone();
+        let places_tx = cook_tx;
         let engine = Arc::downgrade(self);
         let mut unloaded = session.unloaded();
-        let project = std::thread::Builder::new()
-            .name("project".into())
-            .spawn(move || {
-                while let Err(RecvTimeoutError::Timeout) = stop_rx.recv_timeout(POLL_INTERVAL) {
-                    project_session.poll(Instant::now());
-                    if unloaded && !project_session.unloaded() {
-                        unloaded = false;
-                        if let Some(engine) = engine.upgrade() {
-                            engine.loaded_late(&project_session);
-                        }
-                    }
-                    if project_session.locked() {
-                        // The cue lists' places for the next tick, collected between two frames
-                        // without waiting for them.
-                        let keeper = show_values.clone();
-                        let collect: CookTask =
-                            Box::new(move |st| keeper.set_places(st.cooker.show_places()));
-                        places_tx.send(CookMsg::Run(collect)).ok();
-                    }
-                    show_values.tick(&project_session);
-                }
-                // The last change before the project closes (or the app ends in show mode).
-                show_values.tick(&project_session);
-            })
-            .map_err(spawn_error)?;
         *lock(&self.stop_project) = Some(stop_tx);
-        lock(&self.threads).push(project);
+        self.worker("project", move || {
+            while let Err(RecvTimeoutError::Timeout) = stop_rx.recv_timeout(POLL_INTERVAL) {
+                project_session.poll(Instant::now());
+                if unloaded && !project_session.unloaded() {
+                    unloaded = false;
+                    if let Some(engine) = engine.upgrade() {
+                        engine.loaded_late(&project_session);
+                    }
+                }
+                if project_session.locked() {
+                    // The cue lists' places for the next tick, collected between two frames
+                    // without waiting for them.
+                    let keeper = show_values.clone();
+                    let collect: CookTask = Box::new(move |st| keeper.set_places(st.cooker.show_places()));
+                    places_tx.send(CookMsg::Run(collect)).ok();
+                }
+                show_values.tick(&project_session);
+            }
+            // The last change before the project closes (or the app ends in show mode).
+            show_values.tick(&project_session);
+        })?;
 
         self.hubs.osc.resume();
         let (osc_session, osc_shared) = (session.clone(), self.hubs.osc.clone());
-        let osc_thread = std::thread::Builder::new()
-            .name("osc".into())
-            .spawn(move || crate::osc::run(&osc_session, &osc_shared))
-            .map_err(spawn_error)?;
-        lock(&self.threads).push(osc_thread);
-        Ok(())
+        self.worker("osc", move || crate::osc::run(&osc_session, &osc_shared))
     }
 
     /// Saves the state if due (and `save_state`; for `save_timeout` at most), stops the project's threads and writes its
@@ -1060,6 +1073,12 @@ impl Engine {
         {
             log::warn!("state at closing: {e}");
         }
+        self.join_threads();
+        session.flush(Instant::now());
+    }
+
+    /// Ends the threads [`Engine::launch`] started, whichever run.
+    fn join_threads(&self) {
         lock(&self.cook).send(CookMsg::Stop).ok();
         self.ticker.stop(true);
         self.hubs.osc.stop();
@@ -1072,7 +1091,34 @@ impl Engine {
                 log::error!("a worker thread panicked");
             }
         }
-        session.flush(Instant::now());
+    }
+
+    /// Runs `old` again after the project that was to replace it did not open because of `why`.
+    /// Its threads have just ended, so the system has room for them; when a thread does not
+    /// start all the same, it is tried again for a moment, since without them nothing plays.
+    /// Returns the error for whoever asked for the other project.
+    fn run_again(self: &Arc<Self>, old: &Arc<Session>, pass_base: u64, why: Error) -> Error {
+        old.reopen();
+        let mut started = self.launch(old, pass_base);
+        for _ in 0..RELAUNCH_TRIES {
+            if started.is_ok() {
+                break;
+            }
+            std::thread::sleep(RELAUNCH_PAUSE);
+            started = self.launch(old, pass_base);
+        }
+        match started {
+            Ok(()) => {
+                if self.gpu().is_some() {
+                    self.restore_in_background();
+                }
+                why
+            }
+            Err(again) => {
+                log::error!("cannot start the old project again: {again}");
+                why.context(format!("nothing plays now, start penumbra again ({again})"))
+            }
+        }
     }
 
     /// Closes the open project and opens `session` instead; the GPU, the outputs and the hubs
@@ -1116,15 +1162,7 @@ impl Engine {
             .unwrap_or_else(|_| Err(Error::new("opening the project failed unexpectedly (a panic)")));
         let session = match made {
             Ok(session) => session,
-            Err(e) => {
-                old.reopen();
-                if let Err(again) = self.launch(&old, pass_base) {
-                    log::error!("cannot start the old project again: {again}");
-                } else if self.gpu().is_some() {
-                    self.restore_in_background();
-                }
-                return Err(e);
-            }
+            Err(e) => return Err(self.run_again(&old, pass_base, e)),
         };
         // A run that writes no project file by itself (headless without `--save`) keeps to
         // that in the project it switches to.
@@ -1138,18 +1176,24 @@ impl Engine {
             s.restore = None;
             s.last_error = None;
         });
-        {
-            // Together, so [`Engine::current`] never pairs a session with another's generation.
-            let mut open = lock(&self.session);
-            *open = session.clone();
-            self.generation.fetch_add(1, Ordering::AcqRel);
+        self.show_session(&session);
+        if let Err(e) = self.launch(&session, pass_base) {
+            self.show_session(&old);
+            return Err(self.run_again(&old, pass_base, e));
         }
-        self.launch(&session, pass_base)?;
         if self.gpu().is_some() {
             self.restore_in_background();
         }
         self.remember(session.dir());
         Ok(())
+    }
+
+    /// Makes `session` the open one.
+    fn show_session(&self, session: &Arc<Session>) {
+        // Together, so [`Engine::current`] never pairs a session with another's generation.
+        let mut open = lock(&self.session);
+        *open = session.clone();
+        self.generation.fetch_add(1, Ordering::AcqRel);
     }
 
     /// Marks a measurement as running; false when one already is.

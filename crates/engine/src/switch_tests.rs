@@ -1,11 +1,13 @@
 //! Opening another project never loses the work in the open one: changes that cannot be written
 //! keep it open, and it goes on when the other one does not start.
 
+use std::sync::atomic::Ordering;
+
 use penumbra_core::scratch::ScratchDir;
 use penumbra_project::TEMP_NAME;
 use serde_json::json;
 
-use super::Fixture;
+use super::{Fixture, eventually};
 
 /// Lets every write of the open project's file fail, as a full disk does.
 fn block_writes(f: &Fixture) {
@@ -53,4 +55,30 @@ fn a_copy_takes_the_changes_the_project_cannot_write() {
     assert!(has(&f, "/work"), "the copy opened with the changes");
     let copy = std::fs::read_to_string(target.path().join("project.ron")).unwrap();
     assert!(copy.contains("/work"), "{copy}");
+}
+
+#[test]
+fn a_thread_that_does_not_start_leaves_the_old_project_running() {
+    let f = Fixture::new("switch-threads");
+    f.call("node.create", json!({"path": "/n", "kind": "chan.noise"}));
+    // The cook, pacer, project and osc threads of the new project, each failing once; the first
+    // thread of the old one then fails too and is tried again.
+    for n in 0..4 {
+        let other = ScratchDir::unborn(&format!("switch-threads-{n}"));
+        f.engine.spawns_left.store(n, Ordering::Release);
+        let e = f.fail("project.new", json!({"dir": other.path()}));
+        assert!(e.contains("cannot start a thread") && !e.contains("nothing plays"), "{n}: {e}");
+        assert!(f.engine.spawns_left.load(Ordering::Acquire) < -4, "every thread of the old one started");
+        // It cooks by itself, takes edits and saves them.
+        f.call("node.watch", json!({"path": "/n"}));
+        let cooks = || f.call("node.info", json!({"path": "/n"}))["status"]["cooks"].as_u64().unwrap_or(0);
+        let before = cooks();
+        eventually("/n to cook again", || cooks() > before + 2);
+        let path = format!("/after{n}");
+        f.call("node.create", json!({"path": path, "kind": "chan.constant"}));
+        eventually("the autosave", || f.file().contains(&path));
+    }
+    let other = ScratchDir::unborn("switch-threads-after");
+    f.call("project.new", json!({"dir": other.path()}));
+    assert!(!has(&f, "/n"), "with threads to spare the switch works again");
 }
