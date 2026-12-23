@@ -502,8 +502,8 @@ analysis, and the show follows the device's tempo exactly.
 velocity, or the value of `note_1_36_vel` when that channel comes too) and a note off at 0. Without a MIDI channel in the name (`cc_24`, `note_36`) the
 node's `channel` is used. This lights pads and moves motor faders on controllers that take it,
 or drives another program. It sends only what changed, and everything again when the device
-is opened anew. If sending fails, penumbra opens the device again within a second, and a note
-that should be off goes off then.
+is opened anew. If sending fails, penumbra opens the device again within a second. Every note that
+was on goes off then, and the notes that should be on are sent again.
 
 From the control channel: `midi.status` (the devices, what is open, recent messages, the
 clock's tempo), `midi.inject {device, bytes}` (bytes as if a device had sent them, to try a
