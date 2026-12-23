@@ -70,7 +70,7 @@ fn main(v: PnVertex) -> @location(0) vec4f {
     // Pixels of the 1080 x 1080 layout, with the centre pendulum at 0.
     let q = (v.pos.xy - pn.resolution * 0.5) / scale;
     let px = 1.0 / scale;
-    let t = pn_time.seconds - T * floor(pn_time.seconds / T);
+    let t = T * pn_cycle(1.0 / T);
     let amp = params.swing * PITCH;
 
     var col = params.ground.rgb;
