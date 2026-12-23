@@ -38,15 +38,23 @@ const SOURCE: &str = include_str!("blob_track.wgsl");
 pub const WAIT: Duration = Duration::from_millis(4);
 /// A readback older than this is given up.
 const STALE: Duration = Duration::from_secs(2);
+/// The same while the clock waits for every frame: a software GPU on a busy machine may take
+/// seconds, and nobody watches meanwhile.
+const STALE_EXACT: Duration = Duration::from_secs(20);
 
 /// How long a capture waits for the camera's next picture once `wait` is over.
 const NO_PICTURE: f64 = 2.0;
 
 /// How long a cook waits for its readback: [`WAIT`] in a live show, where a late result shows a
-/// frame later rather than holding up the frame; up to [`STALE`] while the clock waits for every
-/// frame, so the result belongs to the frame that asked for it on every run.
+/// frame later rather than holding up the frame; up to [`STALE_EXACT`] while the clock waits for
+/// every frame, so the result belongs to the frame that asked for it on every run.
 fn wait_for(cx: &CookContext<'_>) -> Duration {
-    if cx.exact_frames() { STALE } else { WAIT }
+    if cx.exact_frames() { STALE_EXACT } else { WAIT }
+}
+
+/// How old a readback may get before it is given up.
+fn stale(cx: &CookContext<'_>) -> Duration {
+    if cx.exact_frames() { STALE_EXACT } else { STALE }
 }
 
 /// Most slots in `chans`.
@@ -508,7 +516,7 @@ impl Operator for BlobTrack {
         }
         let src = cx.input_as::<Tex>(0).ok_or_else(|| waiting(cx))?;
         // A readback that never arrives (a lost device) must not stop the node for good.
-        if self.pending.as_ref().is_some_and(|(_, started)| started.elapsed() > STALE) {
+        if self.pending.as_ref().is_some_and(|(_, started)| started.elapsed() > stale(cx)) {
             self.pending = None;
         }
         self.redo |= cx.params_changed();
@@ -624,7 +632,7 @@ impl BlobTrack {
                 Some((read, _)) => crate::readback::wait(cx, gpu, read, wait_for(cx)),
                 None => ReadState::Failed,
             };
-            let late = self.pending.as_ref().is_some_and(|(_, started)| started.elapsed() > STALE);
+            let late = self.pending.as_ref().is_some_and(|(_, started)| started.elapsed() > stale(cx));
             match ready {
                 ReadState::Ready => {
                     self.capture.light = Light::Off;
