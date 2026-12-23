@@ -11,7 +11,8 @@
 //! start before the previous frame has left the chip, or it cuts the last slots short; so after
 //! writing, [`Line::send`] waits for the driver to drain and in any case until the frame's time on
 //! the wire has passed. A driver that never drains is an error after [`WRITE_TIMEOUT`]. One that
-//! never says how much is left can only be flushed, which has no time limit.
+//! cannot say how much is left can only be flushed, which has no time limit. Which kind it is shows
+//! when the port opens, with nothing sent yet that could be stuck.
 
 use std::io::Write;
 use std::time::{Duration, Instant};
@@ -102,7 +103,7 @@ pub struct Timing {
 pub struct Line {
     port: Box<dyn SerialPort>,
     name: String,
-    /// The driver has said how much it still has to send.
+    /// The driver says how much it still has to send.
     tells: bool,
 }
 
@@ -121,7 +122,12 @@ impl Line {
         // revision, but low is the documented state.
         port.write_request_to_send(false).ok();
         port.clear(ClearBuffer::All).ok();
-        Ok(Line { port, name: name.to_string(), tells: false })
+        Ok(Line::on(port, name))
+    }
+
+    fn on(port: Box<dyn SerialPort>, name: &str) -> Line {
+        let tells = port.bytes_to_write().is_ok();
+        Line { port, name: name.to_string(), tells }
     }
 
     pub fn name(&self) -> &str {
@@ -154,7 +160,7 @@ impl Line {
 
     /// Waits until the driver has sent what was written. A flush alone has no time limit, so it
     /// comes only once the queue is empty, or when this driver never said how much is in it. One
-    /// that did and no longer does is in trouble.
+    /// that did, if only when the port opened, and no longer does is in trouble.
     fn drain(&mut self) -> std::io::Result<()> {
         let start = Instant::now();
         loop {
@@ -318,7 +324,7 @@ mod tests {
         let (queued, flushes) = (Arc::new(AtomicU32::new(0)), Arc::new(AtomicU64::new(0)));
         let port =
             Fake { queued: queued.clone(), flushes: flushes.clone(), per_ask, answers: answers.into() };
-        (Line { port: Box::new(port), name: "fake".into(), tells: false }, queued, flushes)
+        (Line::on(Box::new(port), "fake"), queued, flushes)
     }
 
     #[test]
@@ -351,11 +357,19 @@ mod tests {
 
     #[test]
     fn a_driver_that_stops_answering_is_an_error() {
-        // One frame takes three questions.
-        let (mut l, _, flushes) = line(200, 3);
+        // Opening takes one question, a frame three.
+        let (mut l, _, flushes) = line(200, 4);
         l.send(&[1; SLOTS]).unwrap();
         let e = l.send(&[1; SLOTS]).unwrap_err();
         assert!(e.contains("not supported"), "{e}");
         assert_eq!(flushes.load(Ordering::Relaxed), 1);
+    }
+
+    #[test]
+    fn a_driver_that_stops_answering_in_its_first_frame_is_an_error() {
+        let (mut l, _, flushes) = line(200, 1);
+        let e = l.send(&[1; SLOTS]).unwrap_err();
+        assert!(e.contains("not supported"), "{e}");
+        assert_eq!(flushes.load(Ordering::Relaxed), 0, "a flush may never come back");
     }
 }
