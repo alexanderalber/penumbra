@@ -136,6 +136,11 @@ impl Keeper {
     }
 
     fn observe(&mut self, now: Instant, seen: Place) {
+        // A window without a sensible size is no place to come back to.
+        if !seen.valid() {
+            self.pending = None;
+            return;
+        }
         let place = if seen.maximized {
             match self.normal.or(self.saved) {
                 Some(n) => Place { maximized: true, ..n },
@@ -272,6 +277,11 @@ mod tests {
         assert_eq!(load(&file), Some(Place { maximized: true, ..moved }));
         // Minimised: nothing changes.
         assert!(k.frame(t0 + Duration::from_secs(9), None, 1.5).is_empty());
+        assert_eq!(load(&file), Some(Place { maximized: true, ..moved }));
+        // Shrunk to nothing: not kept.
+        let nothing = Place { width: 0, height: 0, ..moved };
+        k.frame(t0 + Duration::from_secs(10), Some(nothing), 1.5);
+        k.frame(t0 + Duration::from_secs(12), Some(nothing), 1.5);
         assert_eq!(load(&file), Some(Place { maximized: true, ..moved }));
     }
 

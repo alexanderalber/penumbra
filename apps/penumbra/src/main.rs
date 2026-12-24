@@ -34,6 +34,7 @@
 
 mod host;
 mod log_out;
+mod window_memory;
 
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};

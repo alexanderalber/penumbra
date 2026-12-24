@@ -1667,7 +1667,8 @@ impl PenumbraApp {
         ctx.request_repaint();
     }
 
-    /// Tells the outputs where the editor window is, so no projector opens over it.
+    /// Tells the outputs where the editor window is, so no projector opens over it; nowhere while
+    /// it is minimised.
     fn tell_outputs(&mut self, ctx: &egui::Context) {
         let rect = ctx.input(|i| {
             let v = i.viewport();
@@ -2050,6 +2051,9 @@ impl eframe::App for PenumbraApp {
         let size = ctx.input(|i| i.viewport().inner_rect.map(|r| r.size()));
         self.note_size(egui::ViewportId::ROOT, size);
         self.heal_surface(ctx);
+        // Here and not in `ui`, which does not run while the window is minimised: the outputs
+        // would take it for where it was last.
+        self.tell_outputs(ctx);
     }
 
     fn ui(&mut self, ui: &mut Ui, frame: &mut eframe::Frame) {
@@ -2058,7 +2062,6 @@ impl eframe::App for PenumbraApp {
         crate::keyboard::feed(ui.ctx(), self.engine.keyboard(), penumbra_ops::keyboard::Source::Editor);
         self.frame(ui);
         self.pointer.paint(ui.ctx());
-        self.tell_outputs(ui.ctx());
         self.keep_place(ui.ctx());
         // The native title bar follows the theme (Windows 11; elsewhere nothing happens).
         if self.title_bar != self.themed
