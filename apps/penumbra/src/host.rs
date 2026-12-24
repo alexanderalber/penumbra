@@ -38,6 +38,8 @@ use winit::event::{DeviceEvent, DeviceId, MouseScrollDelta, StartCause, WindowEv
 use winit::event_loop::{ActiveEventLoop, ControlFlow, DeviceEvents};
 use winit::window::WindowId;
 
+use crate::window_memory::{Maximised, Sizes};
+
 /// Filled by the app creator once eframe has its device: the instance that created it, which
 /// the output windows need for their surfaces, and the context to move the editor window with.
 pub type InstanceSlot = Arc<Mutex<Option<(wgpu::Instance, egui::Context)>>>;
@@ -183,7 +185,9 @@ enum Next {
 }
 
 /// Moves the editor window out of the way of an output. The commands also wake the editor.
-fn move_editor(ctx: &egui::Context, to: EditorMove) {
+/// `maximised`: whether it is to be maximised where it goes. A minimised window does not say so
+/// itself.
+fn move_editor(ctx: &egui::Context, to: EditorMove, maximised: bool) {
     let send = |command| ctx.send_viewport_cmd_to(egui::ViewportId::ROOT, command);
     match to {
         EditorMove::Minimise => send(egui::ViewportCommand::Minimized(true)),
@@ -191,9 +195,7 @@ fn move_editor(ctx: &egui::Context, to: EditorMove) {
             if restore {
                 send(egui::ViewportCommand::Minimized(false));
             }
-            let (maximised, ppp) = ctx.input_for(egui::ViewportId::ROOT, |i| {
-                (i.viewport().maximized == Some(true), i.pixels_per_point().max(0.1))
-            });
+            let ppp = ctx.input_for(egui::ViewportId::ROOT, |i| i.pixels_per_point().max(0.1));
             // Moving a maximised window makes it a normal one, on Windows.
             send(egui::ViewportCommand::OuterPosition(egui::pos2(x as f32 / ppp, y as f32 / ppp)));
             if maximised {
@@ -219,6 +221,9 @@ pub struct Host<'a> {
     failed_starts: u32,
     /// The recent stale-monitor panics ([`MONITOR_GONE`]).
     passing: Passing,
+    /// The sizes of eframe's windows, and whether the editor is to be maximised.
+    sizes: Sizes<WindowId>,
+    maximised: Maximised,
 }
 
 impl<'a> Host<'a> {
@@ -240,6 +245,8 @@ impl<'a> Host<'a> {
             args,
             failed_starts,
             passing: Passing::default(),
+            sizes: Sizes::default(),
+            maximised: Maximised::default(),
         }
     }
 
@@ -456,12 +463,24 @@ impl ApplicationHandler<eframe::UserEvent> for Host<'_> {
         self.guard(|e| e.user_event(event_loop, event));
     }
 
-    fn window_event(&mut self, event_loop: &ActiveEventLoop, window_id: WindowId, event: WindowEvent) {
+    fn window_event(&mut self, event_loop: &ActiveEventLoop, window_id: WindowId, mut event: WindowEvent) {
         if !self.alive() {
             return;
         }
         let Some(handled) = self.guard_outputs(|o| o.window_event(window_id, &event)) else { return };
         if !handled {
+            match &mut event {
+                WindowEvent::Resized(size) => self.sizes.resized(window_id, *size),
+                WindowEvent::Destroyed => self.sizes.closed(&window_id),
+                WindowEvent::ScaleFactorChanged { inner_size_writer, .. } => {
+                    if let Some(size) = self.sizes.rescued(&window_id)
+                        && let Err(e) = inner_size_writer.request_inner_size(size)
+                    {
+                        log::warn!("a minimised window may come back too small: {e}");
+                    }
+                }
+                _ => {}
+            }
             // eframe configures the surface while it handles a resize (a new window gets a few
             // right after it opens), and wgpu fails that configure, leaving the window black
             // until the next resize, if another thread submits while it waits for an idle GPU.
@@ -514,10 +533,15 @@ impl ApplicationHandler<eframe::UserEvent> for Host<'_> {
             if self.crashed {
                 return;
             }
-            if let Some(to) = self.outputs.take_editor_move() {
-                let ctx = lock(&self.instance).as_ref().map(|(_, ctx)| ctx.clone());
-                if let Some(ctx) = ctx {
-                    move_editor(&ctx, to);
+            let ctx = lock(&self.instance).as_ref().map(|(_, ctx)| ctx.clone());
+            if let Some(ctx) = ctx {
+                let maximised = ctx.input_for(egui::ViewportId::ROOT, |i| {
+                    let v = i.viewport();
+                    v.maximized.filter(|_| v.minimized != Some(true))
+                });
+                self.maximised.look(Instant::now(), maximised);
+                if let Some(to) = self.outputs.take_editor_move() {
+                    move_editor(&ctx, to, self.maximised.wanted());
                 }
             }
         }
