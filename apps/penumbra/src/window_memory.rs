@@ -17,33 +17,50 @@ use winit::dpi::PhysicalSize;
 /// quarter of a second.
 const SETTLED: Duration = Duration::from_secs(1);
 
+/// A window's last size, and the scaling it had then.
+#[derive(Clone, Copy)]
+struct Last {
+    size: PhysicalSize<u32>,
+    scale: f64,
+    minimised: bool,
+}
+
 /// The last size of every window that had one, by window.
-pub struct Sizes<K>(HashMap<K, (PhysicalSize<u32>, bool)>);
+pub struct Sizes<K> {
+    last: HashMap<K, Last>,
+    /// The scaling now, of the windows whose scaling has changed.
+    scales: HashMap<K, f64>,
+}
 
 impl<K> Default for Sizes<K> {
     fn default() -> Self {
-        Self(HashMap::new())
+        Self { last: HashMap::new(), scales: HashMap::new() }
     }
 }
 
-impl<K: Eq + Hash> Sizes<K> {
-    /// The window's inner size changed; 0 x 0 when it was minimised.
-    pub fn resized(&mut self, window: K, size: PhysicalSize<u32>) {
+impl<K: Copy + Eq + Hash> Sizes<K> {
+    /// The window's inner size changed; 0 x 0 when it was minimised. `scale` is the scaling of a
+    /// window that has not said its own yet ([`Sizes::rescaled`]).
+    pub fn resized(&mut self, window: K, size: PhysicalSize<u32>, scale: f64) {
         if size.width > 0 && size.height > 0 {
-            self.0.insert(window, (size, false));
-        } else if let Some((_, minimised)) = self.0.get_mut(&window) {
-            *minimised = true;
+            let scale = self.scales.get(&window).copied().unwrap_or(scale);
+            self.last.insert(window, Last { size, scale, minimised: false });
+        } else if let Some(last) = self.last.get_mut(&window) {
+            last.minimised = true;
         }
     }
 
     pub fn closed(&mut self, window: &K) {
-        self.0.remove(window);
+        self.last.remove(window);
+        self.scales.remove(window);
     }
 
-    /// The size to give a window whose scaling changes: the one it had, if it is minimised.
-    /// `None` leaves it to winit.
-    pub fn rescued(&self, window: &K) -> Option<PhysicalSize<u32>> {
-        self.0.get(window).filter(|(_, minimised)| *minimised).map(|(size, _)| *size)
+    /// The window's scaling changes to `scale`: the size to give it if it is minimised, as large
+    /// to the eye as it was. `None` leaves it to winit.
+    pub fn rescaled(&mut self, window: K, scale: f64) -> Option<PhysicalSize<u32>> {
+        self.scales.insert(window, scale);
+        let last = self.last.get(&window).filter(|l| l.minimised && l.scale > 0.0)?;
+        Some(last.size.to_logical::<f64>(last.scale).to_physical(scale))
     }
 }
 
@@ -82,18 +99,19 @@ mod tests {
 
     #[test]
     fn a_minimised_window_keeps_its_size_when_the_scaling_changes() {
+        let size = PhysicalSize::<u32>::new;
         let mut s = Sizes::default();
-        assert_eq!(s.rescued(&1), None, "a window not seen yet");
-        s.resized(1, PhysicalSize::new(1600, 850));
-        assert_eq!(s.rescued(&1), None, "an open window is scaled by winit");
-        s.resized(1, PhysicalSize::new(0, 0));
-        assert_eq!(s.rescued(&1), Some(PhysicalSize::new(1600, 850)));
-        assert_eq!(s.rescued(&2), None);
-        s.resized(1, PhysicalSize::new(1200, 700));
-        assert_eq!(s.rescued(&1), None);
-        s.resized(1, PhysicalSize::new(0, 0));
+        assert_eq!(s.rescaled(2, 1.0), None, "a window not seen yet");
+        s.resized(1, size(1600, 800), 1.25);
+        assert_eq!(s.rescaled(1, 1.0), None, "an open window is scaled by winit");
+        s.resized(1, size(0, 0), 1.25);
+        assert_eq!(s.rescaled(1, 1.25), Some(size(1600, 800)));
+        s.resized(1, size(1000, 500), 1.0);
+        s.resized(1, size(0, 0), 1.0);
+        assert_eq!(s.rescaled(1, 1.0), Some(size(800, 400)), "smaller where things are smaller");
+        assert_eq!(s.rescaled(1, 1.25), Some(size(1000, 500)), "and back as it was");
         s.closed(&1);
-        assert_eq!(s.rescued(&1), None);
+        assert_eq!(s.rescaled(1, 1.0), None);
     }
 
     #[test]

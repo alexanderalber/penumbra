@@ -223,6 +223,8 @@ pub struct Host<'a> {
     passing: Passing,
     /// The sizes of eframe's windows, and whether the editor is to be maximised.
     sizes: Sizes<WindowId>,
+    /// The scaling of the editor's display, as last seen.
+    scale: f64,
     maximised: Maximised,
 }
 
@@ -246,6 +248,7 @@ impl<'a> Host<'a> {
             failed_starts,
             passing: Passing::default(),
             sizes: Sizes::default(),
+            scale: 1.0,
             maximised: Maximised::default(),
         }
     }
@@ -470,10 +473,10 @@ impl ApplicationHandler<eframe::UserEvent> for Host<'_> {
         let Some(handled) = self.guard_outputs(|o| o.window_event(window_id, &event)) else { return };
         if !handled {
             match &mut event {
-                WindowEvent::Resized(size) => self.sizes.resized(window_id, *size),
+                WindowEvent::Resized(size) => self.sizes.resized(window_id, *size, self.scale),
                 WindowEvent::Destroyed => self.sizes.closed(&window_id),
-                WindowEvent::ScaleFactorChanged { inner_size_writer, .. } => {
-                    if let Some(size) = self.sizes.rescued(&window_id)
+                WindowEvent::ScaleFactorChanged { scale_factor, inner_size_writer } => {
+                    if let Some(size) = self.sizes.rescaled(window_id, *scale_factor)
                         && let Err(e) = inner_size_writer.request_inner_size(size)
                     {
                         log::warn!("a minimised window may come back too small: {e}");
@@ -535,10 +538,11 @@ impl ApplicationHandler<eframe::UserEvent> for Host<'_> {
             }
             let ctx = lock(&self.instance).as_ref().map(|(_, ctx)| ctx.clone());
             if let Some(ctx) = ctx {
-                let maximised = ctx.input_for(egui::ViewportId::ROOT, |i| {
+                let (maximised, scale) = ctx.input_for(egui::ViewportId::ROOT, |i| {
                     let v = i.viewport();
-                    v.maximized.filter(|_| v.minimized != Some(true))
+                    (v.maximized.filter(|_| v.minimized != Some(true)), v.native_pixels_per_point)
                 });
+                self.scale = scale.map_or(self.scale, f64::from);
                 self.maximised.look(Instant::now(), maximised);
                 if let Some(to) = self.outputs.take_editor_move() {
                     move_editor(&ctx, to, self.maximised.wanted());

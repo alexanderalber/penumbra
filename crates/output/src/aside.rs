@@ -64,6 +64,8 @@ impl Pictures {
 
 #[derive(Default)]
 pub struct Aside {
+    /// The display the editor is on, or was on before it was minimised.
+    last_on: Option<String>,
     /// The display the editor was on when show mode was last off.
     refused: Option<String>,
     /// The displays that are to show an output. Outlives their windows.
@@ -86,17 +88,23 @@ pub struct Aside {
 }
 
 impl Aside {
-    /// Whether a projector on `display`, which shows the editor, stays closed.
-    pub fn refuses(&self, display: &str, show: bool) -> bool {
-        !show || self.refused.as_deref() == Some(display)
+    /// Whether a projector on `display` stays closed because the editor is there. A minimised
+    /// editor still counts as being where it was: minimising it must not cover its display with
+    /// an output.
+    pub fn refuses(&self, infos: &[DisplayInfo], display: &str, show: bool) -> bool {
+        let on = infos.iter().find(|d| d.editor).map(|d| d.id.as_str()).or(self.last_on.as_deref());
+        on == Some(display) && (!show || self.refused.as_deref() == Some(display))
     }
 
     /// Takes note of the displays; once per tick, before [`Aside::refuses`]. Returns whether
     /// they changed.
     pub fn look(&mut self, infos: &[DisplayInfo], show: bool, now: Instant) -> bool {
         let on = infos.iter().find(|d| d.editor).map(|d| d.id.as_str());
+        if on.is_some() {
+            self.last_on = on.map(str::to_string);
+        }
         if !show {
-            self.refused = on.map(str::to_string);
+            self.refused = self.last_on.clone();
         } else if on.is_some() && on != self.refused.as_deref() {
             self.refused = None;
         }
@@ -246,7 +254,7 @@ mod tests {
             let outputs: BTreeSet<String> = infos
                 .iter()
                 .filter(|d| wanted.contains(&d.id.as_str()))
-                .filter(|d| !d.editor || !self.aside.refuses(&d.id, self.show))
+                .filter(|d| !self.aside.refuses(infos, &d.id, self.show))
                 .map(|d| d.id.clone())
                 .collect();
             let pictures = outputs
@@ -340,6 +348,18 @@ mod tests {
         rig.show = true;
         for _ in 0..20 {
             assert_eq!(rig.tick(&left, &["p1", "p2"], ON_P1), (vec!["p2".to_string()], None));
+        }
+    }
+
+    #[test]
+    fn minimising_the_editor_does_not_cover_its_display() {
+        let mut rig = Rig { aside: Aside::default(), now: Instant::now(), show: false, dark: Vec::new() };
+        let up = [display("p1", 0, true)];
+        let hidden = [display("p1", 0, false)];
+        for show in [false, true] {
+            rig.show = show;
+            assert_eq!(rig.tick(&up, &["p1"], ON_P1), (Vec::new(), None));
+            assert_eq!(rig.tick(&hidden, &["p1"], None), (Vec::new(), None));
         }
     }
 
