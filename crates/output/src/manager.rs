@@ -326,9 +326,7 @@ impl Outputs {
                 None => {}
             }
             match resolved.display() {
-                Some(d)
-                    if infos.iter().any(|i| i.id == d.id && i.editor) && self.aside.refuses(&d.id, show) =>
-                {
+                Some(d) if self.aside.refuses(&infos, &d.id, show) => {
                     state.error = Some(format!(
                         "`{}` shows the editor; move the editor to another display, or give this projector another display",
                         d.id
