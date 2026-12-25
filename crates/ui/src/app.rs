@@ -698,7 +698,13 @@ impl PenumbraApp {
         self.engine.session().redo(Actor::User, now).map(|_| ())
     }
 
-    fn global_keys(&mut self, ctx: &egui::Context, actions: &mut Vec<Action>) {
+    fn global_keys(
+        &mut self,
+        ctx: &egui::Context,
+        net: &penumbra_graph::Network,
+        playing: bool,
+        actions: &mut Vec<Action>,
+    ) {
         // Over the region editor's picture, undo and redo step through its own changes: they
         // are files next to the scene, not edits of the network.
         if ctx.text_edit_focused() || self.viewer.regions.has_pointer(ctx) {
@@ -718,6 +724,12 @@ impl PenumbraApp {
         }
         if redo {
             actions.push(Action::Redo);
+        }
+        // A project that listens to Space keeps it for itself.
+        let taken = penumbra_ops::keyboard::Key::parse("space")
+            .is_some_and(|k| penumbra_ops::keyboard::lists(net, self.engine.session().types(), k));
+        if !taken && crate::keyboard::space_pressed(ctx) {
+            actions.push(Action::Play(!playing));
         }
     }
 
@@ -1065,7 +1077,7 @@ impl PenumbraApp {
         let recent = self.changes.recent(now);
         let mut actions = Vec::new();
         if !status.locked {
-            self.global_keys(&ctx, &mut actions);
+            self.global_keys(&ctx, &net, view.playing, &mut actions);
         }
         let window = ui.max_rect();
 

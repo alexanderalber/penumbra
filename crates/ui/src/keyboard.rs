@@ -36,6 +36,27 @@ pub fn feed(ctx: &Context, keyboard: &Keyboard, source: Source) {
     });
 }
 
+/// Takes a press of Space, for play and pause, unless a focused widget wants it: Space clicks a
+/// focused button. A held key repeats; only its first press counts.
+pub fn space_pressed(ctx: &Context) -> bool {
+    if ctx.memory(|m| m.focused().is_some()) {
+        return false;
+    }
+    ctx.input_mut(|i| {
+        let mut pressed = false;
+        i.events.retain(|e| match e {
+            Event::Key { key: egui::Key::Space, pressed: true, repeat, modifiers, .. }
+                if modifiers.is_none() =>
+            {
+                pressed |= !repeat;
+                false
+            }
+            _ => true,
+        });
+        pressed
+    })
+}
+
 #[cfg(test)]
 mod tests {
     use egui::{Modifiers, RawInput};

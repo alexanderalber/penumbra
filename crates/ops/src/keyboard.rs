@@ -462,6 +462,15 @@ pub fn wanted(net: &Network) -> bool {
     net.nodes().any(|n| n.kind == KEYBOARD_IN)
 }
 
+/// Whether some `chan.keyboard_in` lists `key`.
+pub fn lists(net: &Network, types: &NodeTypes, key: Key) -> bool {
+    let Some(desc) = types.desc(KEYBOARD_IN) else { return false };
+    net.nodes().filter(|n| n.kind == KEYBOARD_IN).any(|n| {
+        let keys = n.param(desc, "keys").and_then(|v| v.as_str()).unwrap_or(DEFAULT_KEYS);
+        parse_keys(keys).0.contains(&key)
+    })
+}
+
 /// `keys` as keys, in order, with the names that are no key and the repeats left out (and
 /// listed for a warning).
 pub fn parse_keys(text: &str) -> (Vec<Key>, Vec<String>) {

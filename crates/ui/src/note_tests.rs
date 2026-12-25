@@ -186,3 +186,46 @@ fn show_mode_starts_from_the_canvas_menu_and_its_keys_and_locks_play() {
     assert_eq!(reply(&replies, "show.status", 3)["on"], true, "Ctrl+Shift+L locks");
     engine.shutdown();
 }
+
+#[test]
+fn space_plays_and_pauses_unless_something_else_wants_it() {
+    let playing = || call("cook.status", json!({}));
+    let space = || call("ui.key", json!({"key": "Space"}));
+    let script = [
+        space(),
+        playing(),
+        space(),
+        playing(),
+        // A click on the button leaves the key working.
+        call("ui.click", json!({"id": "button.play"})),
+        space(),
+        playing(),
+        // Written into a note it is a space.
+        call("ui.frame", json!({})),
+        json!({"wait": 0.5}),
+        call("ui.click", json!({"id": "node./n", "double": true})),
+        space(),
+        playing(),
+        call("ui.key", json!({"key": "Escape"})),
+        // A project that lists it keeps it; with other keys listed it is free.
+        call(
+            "node.create",
+            json!({"path": "/keys", "kind": "chan.keyboard_in", "params": {"keys": "1 space"}}),
+        ),
+        space(),
+        playing(),
+        call("node.set", json!({"path": "/keys", "params": {"keys": "1 2"}})),
+        space(),
+        playing(),
+        space(),
+        // Locked in show mode, like the button.
+        call("show.lock", json!({})),
+        space(),
+        playing(),
+    ];
+    let (engine, replies, _dir) = run("ui-space", &script);
+    let got: Vec<bool> =
+        (0..7).map(|i| reply(&replies, "cook.status", i)["playing"].as_bool().unwrap()).collect();
+    assert_eq!(got, [false, true, true, true, true, false, true]);
+    engine.shutdown();
+}
