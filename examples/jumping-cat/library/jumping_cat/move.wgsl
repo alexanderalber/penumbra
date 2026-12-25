@@ -15,7 +15,12 @@
 //   row 4: eyelids closed 0..1, ears back 0..1, ledge height, speed of the walk
 // Now only, column by paw (left hind, right hind, left fore, right fore):
 //   row 5: x, y, z towards the audience, 1 while it stands
-//   row 6: heel or forearm down 0..1, toes down 0..1 while in the air, raised to the face 0..1, 0
+//   row 6: heel or forearm down 0..1, toes down 0..1 while in the air, raised to the face 0..1,
+//          stretched out on its side 0..1
+//   row 5, columns 4 to 7: where a raised paw is on the head: to its left, to the crown, to the nose
+//          (in head sizes), and how far it is there 0..1
+//   row 6, columns 4: chest rolled on its side 0..1, tilt of the head, shift of the head to its left,
+//          what it does while it waits, by the numbers of `act` and 12 for a loaf; -1: under way
 // Now only:
 //   row 7: 0: stop, seconds late there, 1 fading after a landing, kind of the move
 //          1: shown, round, seconds into the round, beat of 4 s (0..4)
@@ -51,11 +56,17 @@ struct Body {
 
 struct State { b: Body, x: f32, y: f32, turn: f32 }
 
-struct Move { t0: f32, len: f32, kind: i32, d: f32, p: vec4f, s0: f32, s1: f32, hurry: f32, stop: i32, k: vec4f, edge: f32 }
+struct Move { t0: f32, len: f32, kind: i32, d: f32, p: vec4f, s0: f32, s1: f32, hurry: f32, stop: i32, k: vec4f, edge: vec4f }
 
 // The paws, filled by the moves: x along the wall, y, z towards the audience, 1 while standing.
 var<private> paw: array<vec4f, 4>;
 var<private> toe: array<vec4f, 4>;
+// On the head: the raised paws.
+var<private> face: array<vec4f, 4>;
+// Chest rolled on its side, tilt of the head, shift of the head; what it does while it waits.
+var<private> lean: vec4f = vec4f(0.0, 0.0, 0.0, -1.0);
+// How far each ear is folded forward by a paw: right, left.
+var<private> fold: vec2f = vec2f(0.0);
 var<private> lap: i32;
 var<private> mood: vec4f = vec4f(0.35, 0.2, 0.0, 0.0);
 
@@ -212,6 +223,10 @@ fn look(t: f32, every: f32, stop: i32, k: u32) -> vec2f {
     return mix(a, b, w);
 }
 
+fn bend3(a: vec3f, c: vec3f, b: vec3f, w: f32) -> vec3f {
+    return mix(mix(a, c, w), mix(c, b, w), w);
+}
+
 fn blink(t: f32) -> f32 {
     let at = t / 2.9;
     let i = i32(floor(at));
@@ -225,15 +240,206 @@ fn blink(t: f32) -> f32 {
 // A wide yawn: the head goes up and back, the mouth opens, the eyes close. `t` from its start; 2.6 s.
 fn yawn(b: ptr<function, Body>, t: f32) {
     let open = soft(part(0.15, 0.95, t)) * (1.0 - soft(part(1.65, 2.05, t)));
-    let lean = soft(part(0.0, 0.8, t)) * (1.0 - soft(part(1.7, 2.5, t)));
-    (*b).h += vec4f(-0.05, 0.03, 0.42 + 0.03 * sin(t * 17.0) * open, 0.10) * lean;
-    (*b).a.y += 0.02 * lean;
+    let bow = soft(part(0.0, 0.8, t)) * (1.0 - soft(part(1.7, 2.5, t)));
+    (*b).h += vec4f(-0.05, 0.03, 0.42 + 0.03 * sin(t * 17.0) * open, 0.10) * bow;
+    (*b).a.y += 0.02 * bow;
     (*b).e.y = max((*b).e.y, soft(part(0.35, 0.9, t)) * (1.0 - soft(part(1.8, 2.3, t))));
     (*b).e.z = max((*b).e.z, 0.65 * open);
     mood.z = open;
 }
 
 // ---- Moves
+
+// Seconds an action needs at least, getting down and up included. plan.wgsl has the same numbers.
+const LOAF: i32 = 12;
+
+fn least(act: i32) -> f32 {
+    switch act {
+        case 1: { return 3.2; }
+        case 3: { return 8.0; }
+        case 4: { return 9.0; }
+        case 5: { return 3.6; }
+        case 6: { return 2.4; }
+        case 8: { return 5.0; }
+        case 9: { return 6.5; }
+        case 10: { return 10.5; }
+        case 11: { return 7.5; }
+        case 12: { return 6.0; }
+        default: { return 0.0; }
+    }
+}
+
+// Actions that go on for as long as the stay lasts. The others are followed by a new idea.
+fn whole(act: i32) -> bool { return act == 1 || act == 3 || act == 4 || act == 9 || act == 10; }
+
+// How much the cat likes an action when it has `len` seconds. 0: it does not fit.
+fn likes(act: i32, len: f32, s: f32) -> f32 {
+    if (len < least(act) || (act == 10 && s < 0.45)) { return 0.0; }
+    switch act {
+        case 1: { return select(1.2, 0.5, len > 9.0); }
+        case 2: { return select(0.0, select(0.6, 2.0, len < 3.2), len < 6.0); }
+        case 3: { return 2.0; }
+        case 4: { return 1.6; }
+        case 5: { return select(0.0, 0.8, len < 8.0); }
+        case 6: { return select(0.0, 1.0, len < 6.0); }
+        case 8: { return select(0.4, 1.0, len < 9.0); }
+        case 9: { return 1.0; }
+        case 10: { return 2.2; }
+        case 11: { return 1.5; }
+        case 12: { return 1.2; }
+        default: { return 0.0; }
+    }
+}
+
+fn idea(r: f32, len: f32, s: f32) -> i32 {
+    var all = 0.0;
+    for (var a = 1; a <= LOAF; a++) { all += likes(a, len, s); }
+    var left = r * all;
+    for (var a = 1; a <= LOAF; a++) {
+        let w = likes(a, len, s);
+        if (w > 0.0 && left < w) { return a; }
+        left -= w;
+    }
+    return 2;
+}
+
+// The way of the paw in one stroke: up beside the cheek, and back to the mouth. `over`: behind the
+// ear and forward across it.
+fn stroke_at(over: bool, q: f32) -> vec3f {
+    var p = array<vec3f, 8>(vec3f(0.030, -0.135, 0.225), vec3f(0.200, -0.090, 0.190), vec3f(0.235, -0.060, 0.090), vec3f(0.230, -0.030, 0.030),
+        vec3f(0.228, -0.015, 0.070), vec3f(0.205, -0.010, 0.140), vec3f(0.130, -0.075, 0.225), vec3f(0.030, -0.135, 0.225));
+    if (over) {
+        p[1] = vec3f(0.250, -0.070, 0.180);
+        p[2] = vec3f(0.310, 0.050, 0.000);
+        p[3] = vec3f(0.215, 0.175, -0.150);
+        p[4] = vec3f(0.150, 0.225, -0.050);
+        p[5] = vec3f(0.168, 0.185, 0.115);
+        p[6] = vec3f(0.150, 0.020, 0.275);
+    }
+    let x = clamp(q, 0.0, 1.0) * 7.0;
+    let i = i32(min(floor(x), 6.0));
+    let w = x - f32(i);
+    let a = p[max(i - 1, 0)];
+    let b = p[i];
+    let c = p[i + 1];
+    let d = p[min(i + 2, 7)];
+    return b + 0.5 * w * (c - a + w * (2.0 * a - 5.0 * b + 4.0 * c - d + w * (3.0 * (b - c) + d - a)));
+}
+
+// Washing: licks the paw, wipes ear and face with it in strokes, licks again; now and then the other
+// paw. Its places are on the head. `t` of `all` seconds. Returns the paw.
+fn wash(b: ptr<function, Body>, t: f32, all: f32, near: i32, who: i32) -> i32 {
+    let n = max(round(all / 5.6), 1.0);
+    let one = all / n;
+    let j = i32(clamp(floor(t / one), 0.0, n - 1.0));
+    let s = t - f32(j) * one;
+    let other = rnd(who * 57 + j, lap, 61u) > 0.62 && j > 0;
+    let was_other = rnd(who * 57 + j - 1, lap, 61u) > 0.62 && j > 1;
+    let will_other = rnd(who * 57 + j + 1, lap, 61u) > 0.62;
+    let last = j == i32(n) - 1;
+    let i = select(near, 5 - near, other);
+    // Up at the start, down at the end, unless the same paw goes on.
+    var up = 1.0;
+    if (j == 0 || other != was_other) { up = min(up, part(0.0, 0.65, s)); }
+    if (last || other != will_other) { up = min(up, 1.0 - part(one - 0.60, one, s)); }
+    let busy = soft(part(0.0, 0.5, t)) * (1.0 - soft(part(all - 0.5, all, t)));
+    let from_s = 0.55;
+    let to_s = one - 0.55;
+    // The first part licks, the rest are strokes of about a second.
+    let licking = (to_s - from_s) * mix(0.34, 0.50, rnd(who * 57 + j, lap, 62u));
+    let wiping = to_s - from_s - licking;
+    let strokes = max(round(wiping / 1.35), 1.0);
+    let x = (s - from_s - licking) / wiping * strokes;
+    let wipe = x > 0.0 && x < strokes;
+    let q = fract(max(x, 0.0));
+    let m = min(floor(max(x, 0.0)), strokes - 1.0);
+    let k = side(i);
+    // The first strokes go over the cheek, the later half over the ear.
+    let over = m >= floor(strokes * 0.5);
+    let far = select(0.45, 1.0, over);
+    var spot = stroke_at(false, 0.0);
+    var press = 0.0;
+    let nod = sin(2.0 * PI * 1.55 * (s - from_s)) * soft((s - from_s) / 0.3) * soft((from_s + licking - s) / 0.3);
+    if (wipe) {
+        let v = mix(q, soft(q), 0.6);
+        spot = stroke_at(over, v);
+        // The ear gives way: it folds forward under the paw and springs up behind it.
+        if (over) {
+            let back = part(0.875, 0.99, v);
+            let bent = soft(part(0.39, 0.57, v)) * (1.0 - soft(back)) - 0.10 * sin(PI * back) * back;
+            fold = select(vec2f(bent, 0.0), vec2f(0.0, bent), k > 0.0);
+        }
+        press = soft(part(0.22, 0.45, q)) * (1.0 - soft(part(0.80, 1.0, q)));
+    } else {
+        spot += vec3f(0.0, -0.034 * nod, 0.016 * nod);
+    }
+    (*b).h = mix((*b).h, vec4f(0.195, 0.255 + 0.022 * nod, -0.42 + 0.17 * nod - 0.16 * press, 0.24), busy);
+    (*b).e.y = mix((*b).e.y, select(0.55, 0.60 + 0.40 * press, wipe), busy);
+    (*b).e.z = mix((*b).e.z, 0.15, busy);
+    lean.y = k * 0.30 * press;
+    mood.z = 0.16 * soft(nod * 2.0) * busy;
+    let lift = soft(up);
+    let from_p = vec2f(0.215 - 0.035 * k, 0.0);
+    let own = bend(from_p, vec2f(0.46, 0.30), vec2f((*b).a.x + (*b).h.x + 0.23, (*b).a.y + (*b).h.y - 0.22), lift);
+    put_paw(i, 0.0, own.y, own.x, ACROSS * k, 0.0, select(0.0, 1.0, up <= 0.0));
+    face[i] = vec4f(spot.x * k, spot.yz, soft(part(0.35, 1.0, up)));
+    toe[i] = vec4f(0.0, lift, soft(part(0.25, 0.9, up)), 0.0);
+    return i;
+}
+
+// Scratching: the weight on the other hip, a hind foot behind the ear, quick strokes in bursts; then
+// a look at the foot or a lick. `t` of `all` seconds.
+fn scratch(b: ptr<function, Body>, t: f32, all: f32, i: i32, who: i32) {
+    let after = select(0.25, 1.9, rnd(who, lap, 63u) < 0.65);
+    let licks = rnd(who, lap, 64u) < 0.5;
+    let from_s = 0.95;
+    let to_s = min(all - 0.95 - after, from_s + 7.0);
+    let end = to_s + after;
+    let up = min(part(0.10, from_s, t), 1.0 - part(end, end + 0.75, t));
+    let w = soft(up);
+    let k = side(i);
+    // Bursts of about eight strokes.
+    let every = (to_s - from_s) / max(round((to_s - from_s) / 1.35), 1.0);
+    let x = max(t - from_s, 0.0) % every;
+    let burst = soft(x / 0.10) * soft((every * 0.74 - x) / 0.10) * step(from_s, t) * step(t, to_s);
+    let stroke = sin(2.0 * PI * 6.6 * x) * burst;
+    let look_w = soft(part(to_s - 0.05, to_s + 0.45, t)) * w;
+    let nod = select(0.0, sin(2.0 * PI * 1.7 * (t - to_s - 0.5)) * soft((t - to_s - 0.5) / 0.2) * soft((end - t) / 0.2), licks && after > 1.0);
+
+    // It curls towards the foot.
+    var curled = *b;
+    curled.a = vec4f(0.060, 0.700, -0.285, 0.245);
+    curled.h = vec4f(0.170, 0.195 + 0.006 * stroke, -0.18, 0.10);
+    curled.e = vec4f(0.150, mix(0.55, 0.95, burst), 0.15, 0.0);
+    var after_it = curled;
+    after_it.h = vec4f(0.185, 0.205 + 0.012 * nod, select(-0.45, -0.60 + 0.10 * nod, licks), 0.42);
+    after_it.e = vec4f(0.150, select(0.05, 0.45, licks), 0.0, 0.0);
+    *b = mixed(*b, mixed(curled, after_it, look_w), w);
+    lean.y = k * mix(0.84, 0.15, look_w) * w;
+    lean.z = k * mix(0.10, 0.03, look_w) * w;
+    mood.y = mix(mood.y, 0.8, w);
+
+    // Behind the ear, which it pushes forward.
+    let ear = vec3f(0.232 + 0.004 * stroke, 0.085 + 0.055 * stroke, -0.158 + 0.015 * stroke);
+    let bent = (0.50 + 0.10 * stroke) * soft(part(0.45, 0.85, up)) * (1.0 - soft(part(0.35, 0.95, look_w)));
+    fold = select(vec2f(bent, 0.0), vec2f(0.0, bent), k > 0.0);
+    let front = select(vec3f(0.06, -0.12, 0.36), vec3f(0.03, -0.135 - 0.02 * nod, 0.245), licks);
+    let spot = mix(ear, front, look_w) + vec3f(0.14, -0.02, 0.05) * sin(PI * look_w);
+    let u0 = -0.09 + 0.03 * k;
+    let own = bend(vec2f(u0, 0.0), vec2f(0.08, 0.22), vec2f(0.10, 0.80), w);
+    put_paw(i, 0.0, own.y, own.x, k * (ACROSS + 0.14 * sin(PI * 0.6 * w)), 0.0, select(0.0, 1.0, up <= 0.0));
+    face[i] = vec4f(spot.x * k, spot.yz, soft(part(0.35, 1.0, up)));
+    toe[i] = vec4f(1.0 - soft(up / 0.35), 0.0, soft(part(0.10, 0.8, up)), 0.0);
+}
+
+// A paw set by `wash` or `scratch` goes from its place round 0 to the cat's.
+fn to_cat(i: i32, o: State) {
+    let p = place(o.x, paw[i].x, paw[i].z, o.turn);
+    paw[i] = vec4f(p.x, o.y + paw[i].y, p.y, paw[i].w);
+}
+
+const OVER_IN: f32 = 2.5; // seconds from lying to stretched out on the side
+const OVER_OUT: f32 = 2.1; // and back on its chest
 
 fn rest(m: Move, time: f32) -> State {
     var o: State;
@@ -243,12 +449,12 @@ fn rest(m: Move, time: f32) -> State {
     let s = m.s0;
     let stand = standing(s);
     var act = i32(m.k.x);
-    // A long stay is a row of shorter ones, each with an idea of its own. Sleep is left whole.
+    // A long stay is a row of shorter ones, each with an idea of its own.
     var len = m.len;
     var t = time;
     var piece = 0;
-    if (act != 4 && len > 18.0) {
-        let n = max(round(len / 12.0), 1.0);
+    if (!whole(act) && len > 21.0) {
+        let n = max(round(len / 14.0), 1.0);
         let one = len / n;
         piece = i32(min(floor(t / one), n - 1.0));
         t -= f32(piece) * one;
@@ -256,30 +462,29 @@ fn rest(m: Move, time: f32) -> State {
     }
     let who = m.stop + 131 * piece;
     let r = rnd(who, lap, 1u);
-    if (act == 0) {
-        if (len < 2.6) { act = select(2, 6, r < 0.45); }
-        else if (len < 5.0) { act = select(select(select(2, 5, r > 0.80 && len > 3.4), 6, r < 0.55), 1, r < 0.32); }
-        else if (len < 9.0) {
-            act = 3;
-            if (r > 0.30) { act = 8; }
-            if (r > 0.52) { act = 1; }
-            if (r > 0.66) { act = 9; }
-            if (r > 0.88) { act = 5; }
-        } else {
-            act = 4;
-            if (r > 0.34) { act = 10; }
-            if (r > 0.52) { act = 3; }
-            if (r > 0.74) { act = 8; }
-            if (r > 0.88) { act = 9; }
-        }
-        // Lying stretched out takes room.
-        if (act == 10 && s < 0.45) { act = 4; }
+    if (act == 0) { act = idea(r, len, s); }
+    // What does not fit into the stay gives way to the nearest thing that does.
+    let short = len < least(act) - 0.05;
+    if ((act == 10 && (short || s < 0.45)) || (act == 4 && short)) { act = select(1, LOAF, len >= least(LOAF)); }
+    if ((act == 3 || act == 8 || act == 11 || (act == 9 && len < 4.6)) && len < least(act) - 0.05) { act = 1; }
+    if (act == 1 && len < least(1)) { act = 2; }
+
+    lean.w = f32(act);
+
+    // Before it strikes at something it stalks it: low, the rump up and wiggling.
+    var stalk = 0.0;
+    let lurks = act == 9 && len > 8.6;
+    if (lurks) {
+        stalk = soft(part(0.05, 0.55, t)) * (1.0 - soft(part(2.0, 2.5, t)));
+        t -= 2.1;
+        len -= 2.1;
     }
 
     // How deep in the posture: 0 stands, 1 sits or lies.
     var into = 0.95;
     var out = 0.8;
-    if (act == 4) { into = 1.7; out = 1.2; }
+    let flat_out = act == 4 || act == 10 || act == LOAF;
+    if (flat_out) { into = 1.7; out = 1.25; }
     let squeeze = min(1.0, len * 0.72 / (into + out));
     into *= squeeze;
     out *= squeeze;
@@ -287,10 +492,10 @@ fn rest(m: Move, time: f32) -> State {
     let w_out = part(len - out, len, t);
     let low = softer(w_in) * (1.0 - softer(w_out));
 
-    let around = look(t, 1.55, who, 11u);
+    let around = look(max(t, 0.0), 1.55, who, 11u);
     let ends = soft(t / 0.35) * soft((len - t) / 0.35);
     var b = stand;
-    b.h += vec4f(0.0, 0.02, around.y, around.x) * vec4f(1.0, 1.0, ends, ends);
+    b.h += vec4f(0.0, 0.02, around.y, around.x) * vec4f(ends, ends, ends, ends);
     // Weight from one side to the other, slowly.
     let ease = sin(t * 1.1 + 6.0 * r) * 0.012 * ends;
     b.a += vec4f(ease, 0.0, ease, 0.004 * sin(t * 1.9) * ends);
@@ -323,7 +528,6 @@ fn rest(m: Move, time: f32) -> State {
                 if (fore(i)) {
                     let k = 0.10 * f32(i - 2);
                     let go = part(whole * (0.04 + k), whole * (0.19 + k), t) - part(whole * (0.74 + k), whole * (0.88 + k), t);
-                    let back = t > whole * 0.5;
                     step_paw(i, o.x, o.y, u0, u0 + 0.33, go, 0.07, o.turn);
                 } else {
                     step_paw(i, o.x, o.y, u0, u0, 0.0, 0.0, o.turn);
@@ -337,13 +541,39 @@ fn rest(m: Move, time: f32) -> State {
     mood = vec4f(0.35, 0.2 + 0.3 * low, 0.0, 0.0);
     if (act == 6) { mood.y = 0.2 + 0.45 * ends; }
     if (act == 1 || act == 3 || act == 4 || act >= 8) {
-        var down = sitting(s);
-        let flat_out = act == 4 || act == 10;
-        if (flat_out) { down = lying(s); }
+        let g = gathered(s);
         let hold = t - into;
         let still = len - into - out;
+        let near = select(2, 3, m.d > 0.0);
+        let r_out = hold - (still - OVER_OUT);
+        // To scratch it sits half turned to the audience, so the leg shows.
+        let straight = o.turn;
+        let aslant = select(straight, mix(straight, 0.5 * PI, 0.72), act == 11);
+        o.turn = mix(straight, aslant, low);
+        // The paws: the hind ones come forward, the fore ones back; and out again.
+        for (var i = 0; i < 4; i++) {
+            let u0 = home(i, s);
+            var u1 = select(-0.09 + 0.03 * side(i), 0.215 - 0.035 * side(i), fore(i));
+            if (flat_out) { u1 = select(-0.10 + 0.03 * side(i), 0.50 - 0.25 * g - 0.04 * side(i), fore(i)); }
+            if (act == LOAF && fore(i)) { u1 = 0.30 - 0.06 * g - 0.02 * side(i); }
+            if (!flat_out && g > 0.5) { u1 = select(-0.03, 0.17, fore(i)); }
+            let order = array<f32, 4>(0.30, 0.48, 0.02, 0.18);
+            let a0 = order[i];
+            let go = part(a0, a0 + 0.36, w_in) - part(0.62 - a0, 0.98 - a0, w_out);
+            step_paw(i, o.x, o.y, u0, u1, go, 0.06, straight);
+            if (act == 11) {
+                let spot = mix(place(o.x, u0, ACROSS * side(i), straight), place(o.x, u1, ACROSS * side(i), aslant), softer(go));
+                paw[i].x = spot.x;
+                paw[i].z = spot.y;
+            }
+            if (!fore(i)) { toe[i].x = low; }
+            // The forearms of a lying cat rest on the ledge.
+            if (fore(i) && flat_out) { toe[i].x = low; }
+        }
+        var down = sitting(s);
+        if (flat_out) { down = lying(s); }
         if (act == 4) {
-            let nod = soft(part(0.6, 2.2, hold)) * (1.0 - soft(part(still - 0.9, still - 0.1, hold)));
+            let nod = soft(part(0.4, 1.9, hold)) * (1.0 - soft(part(still - 1.0, still - 0.1, hold)));
             var awake = down;
             awake.h += vec4f(0.0, 0.0, around.y * 0.4, around.x) * soft(hold / 0.5) * soft((still - hold) / 0.4);
             down = mixed(awake, asleep(s), nod);
@@ -351,32 +581,77 @@ fn rest(m: Move, time: f32) -> State {
             let breath = sin(hold * 2.0 * PI * 0.33);
             down.e.x += 0.022 * breath;
             down.a.y += 0.008 * breath;
+        } else if (act == LOAF) {
+            // Paws tucked under, eyes half closed, a slow look round.
+            let live = soft(hold / 0.6) * soft((still - hold) / 0.5);
+            let gaze = look(max(t, 0.0), 2.4, who, 21u);
+            down.h += vec4f(-0.04, -0.02, 0.4 * gaze.y, 0.8 * gaze.x) * live;
+            down.e.y = 0.50 * soft(part(0.5, 1.6, hold)) * live;
+            down.e.x += 0.012 * sin(hold * 2.0) * live;
+            mood.y = mix(mood.y, 1.0, live);
         } else if (act == 10) {
-            // Over on its side, legs out; the head stays up, and the tip of the tail beats.
-            let live = soft(hold / 0.5) * soft((still - hold) / 0.5);
-            let roll = soft(part(-0.35, 0.75, hold)) * (1.0 - soft(part(still - 0.8, still + 0.25, hold)));
-            let gaze = look(t, 2.6, who, 21u);
-            down.a = mix(down.a, vec4f(0.31, 0.235, -0.37, 0.20), roll);
-            down.h = mix(down.h, vec4f(0.27, 0.30, -0.06, 0.45), roll);
-            down.h += vec4f(0.0, 0.0, 0.5 * gaze.y, 0.5 * max(gaze.x, 0.0)) * live;
-            down.e.x = mix(down.e.x, 0.02 + 0.012 * sin(hold * 2.0), roll);
-            down.t.y += (0.40 * glance(t, 1.5, who, 23u).x) * live;
-            down.e.y = 0.45 * soft(part(1.0, 2.5, hold)) * live;
-            mood.w = roll;
-            mood.y = mix(mood.y, 1.0, roll);
-            // Once it stretches all it has.
-            let far = soft(part(2.0, 2.8, hold)) * (1.0 - soft(part(3.6, 4.4, hold))) * live;
+            // From its chest onto one hip: the hind legs come out first, then the shoulder goes over
+            // and the forelegs follow. Back: the shoulder first, the hind legs under it, up.
+            let p_in = hold / 1.2;
+            let p_out = r_out / 1.2;
+            let live = soft((hold - OVER_IN + 0.4) / 0.6) * soft((0.1 - r_out) / 0.5);
+            let hip = softer(part(0.05, 1.15, p_in)) * (1.0 - softer(part(0.55, 1.50, p_out)));
+            let rib = softer(part(0.85, 1.90, p_in)) * (1.0 - softer(part(0.0, 0.85, p_out)));
+            let gaze = look(max(t, 0.0), 2.6, who, 21u);
+            // Once it stretches all it has, and with time it lays its head down.
+            let mine = still - OVER_IN - OVER_OUT;
+            let x = hold - OVER_IN;
+            let far = soft(part(0.5, 1.3, x)) * (1.0 - soft(part(1.9, 2.8, x)));
+            let head = soft(part(3.0, 4.2, x)) * (1.0 - soft(part(mine - 1.3, mine - 0.2, x))) * step(5.2, mine);
+            down.a = vec4f(mix(down.a.xy, vec2f(0.31, 0.215), rib), mix(down.a.zw, vec2f(-0.37, 0.195), hip));
+            // The weight goes over with a small heave.
+            down.a.y += 0.030 * sin(PI * rib) * step(0.001, rib);
+            down.a.w += 0.020 * sin(PI * hip);
+            down.h = mix(down.h, vec4f(0.27, 0.30, -0.06, 0.45), rib);
+            down.h += vec4f(0.0, 0.0, 0.5 * gaze.y, 0.5 * max(gaze.x, 0.0)) * live * (1.0 - head);
+            down.h = mix(down.h, vec4f(0.35, 0.10, -0.05, 0.62), head);
+            down.e.x = mix(down.e.x, 0.02 + 0.012 * sin(hold * 2.0), 0.5 * (rib + hip));
+            down.t.y += (0.40 * glance(max(t, 0.0), 1.5, who, 23u).x) * live;
+            down.e.y = max(max(0.45 * soft(part(0.4, 1.9, x)) * live, far), 0.9 * head);
             down.h.z += 0.25 * far;
             down.e.x -= 0.05 * far;
-            down.e.y = max(down.e.y, far);
-            toe[0].z = roll;
-            toe[1].z = far;
-            toe[2].z = sin(hold * 1.7) * live;
+            mood.w = hip;
+            mood.y = mix(mood.y, 1.0, rib);
+            lean.x = rib;
+            lean.y = 0.55 * head * m.d;
+            for (var i = 0; i < 4; i++) {
+                let k = f32(i & 1);
+                var go = 0.0;
+                var to = vec3f(0.0);
+                let close = side(i) * m.d > 0.0;
+                if (fore(i)) {
+                    let a0 = select(1.05, 1.30, close);
+                    go = part(a0, a0 + 0.80, p_in) - part(select(0.20, 0.05, close), select(0.95, 0.80, close), p_out);
+                    to = vec3f(0.82, 0.0, 0.26);
+                } else {
+                    let a0 = select(0.30, 0.55, close);
+                    go = part(a0, a0 + 0.95, p_in) - part(select(0.80, 0.55, close), select(1.70, 1.50, close), p_out);
+                    to = vec3f(-0.80, 0.02, 0.30);
+                }
+                // The upper foreleg rests on the lower one.
+                if (close && fore(i)) { to += vec3f(-0.07, 0.10, 0.0); }
+                if (close && !fore(i)) { to += vec3f(0.12, 0.125 + 0.02 * sin(hold * 1.7) * live, 0.10); }
+                to.x += select(-0.14, 0.12, fore(i)) * far;
+                // Out to the side first, then along the ledge.
+                let from_p = paw[i].xyz;
+                let goal = vec3f(o.x + to.x * m.d, o.y + to.y, to.z);
+                let by = vec3f(o.x + select(-0.22, 0.52, fore(i)) * m.d, o.y + 0.13, 0.42);
+                if (go > 0.0) {
+                    let w = softer(go);
+                    paw[i] = vec4f(bend3(from_p, by, goal, w), 0.0);
+                    toe[i] = mix(toe[i], vec4f(0.0, select(0.8, 0.8 * sin(PI * w), fore(i)), 0.0, 1.0), w);
+                }
+            }
         } else {
             let live = soft(hold / 0.4) * soft((still - hold) / 0.4);
-            let gaze = look(t, 1.9, who, 21u);
+            let gaze = look(max(t, 0.0), 1.9, who, 21u);
             down.h += vec4f(0.0, 0.0, gaze.y, gaze.x) * live;
-            down.t.y += (0.35 * glance(t, 1.3, who, 23u).x - 0.10) * live;
+            down.t.y += (0.35 * glance(max(t, 0.0), 1.3, who, 23u).x - 0.10) * live;
             let gape = 0.35 * still - 0.6;
             if (still > 3.0 && (act == 8 || (act == 1 && r > 0.62))) { yawn(&down, hold - gape); }
             if (act == 9) {
@@ -389,83 +664,52 @@ fn rest(m: Move, time: f32) -> State {
                 let hits = i >= 0.0 && i < blows;
                 let up = select(0.0, soft(part(0.0, 0.28, q)) * (1.0 - soft(part(0.66, 1.0, q))), hits);
                 let blow = select(0.0, soft(part(0.34, 0.42, q)) * (1.0 - soft(part(0.50, 0.68, q))), hits);
+                let aim = 0.5 * sin(i * 2.4);
                 down.h = mix(down.h, vec4f(0.20 + 0.03 * blow, 0.36, 0.16 + 0.10 * sin(hold * 2.4), 0.18), w);
                 down.a += vec4f(0.05 * blow, 0.03 * up, 0.0, 0.0);
                 down.e.y = 0.0;
                 down.t.y += 0.5 * sin(hold * 5.0) * w;
                 mood = mix(mood, vec4f(1.0, 0.0, 0.0, 0.0), w);
-                toe[0].z = up;
-                toe[1].z = blow;
-                toe[2].z = 0.5 * sin(i * 2.4);
+                if (up > 0.0) {
+                    let from_p = vec2f(0.215 - 0.035 * side(near), 0.0);
+                    let cocked = vec2f(0.36, 0.60 + 0.06 * aim);
+                    let at = mix(bend(from_p, vec2f(0.42, 0.25), cocked, up), vec2f(0.74, 0.84 + 0.10 * aim), blow);
+                    put_paw(near, o.x, o.y + at.y, at.x, ACROSS * side(near), o.turn, 0.0);
+                    toe[near] = vec4f(0.0, up * (1.0 - blow), 0.0, 0.0);
+                }
             }
-            if (act == 3) {
-                let w = soft(part(0.15, 0.65, hold)) * (1.0 - soft(part(still - 0.6, still - 0.1, hold)));
-                let mid = still * 0.55;
-                // Licks the paw, then wipes the face with it.
-                let wipe = soft(part(mid - 0.2, mid + 0.2, hold));
-                let lick = sin(hold * 2.0 * PI * 2.4) * (1.0 - wipe);
-                let rub = sin((hold - mid) * 2.0 * PI * 1.15) * wipe;
-                down.h = mix(down.h, vec4f(0.205, 0.245 + 0.018 * lick, -0.50 + 0.12 * lick - 0.18 * wipe + 0.10 * rub, 0.22 + 0.10 * rub), w);
-                down.e.y = mix(down.e.y, 0.62, w);
-                down.e.z = mix(down.e.z, 0.35 + 0.25 * wipe, w);
-                toe[0].z = w;
-                toe[1].z = lick;
-                toe[2].z = rub;
-                toe[3].z = wipe;
+            if (act == 3 && hold > 0.1 && hold < still - 0.1) {
+                to_cat(wash(&down, hold - 0.1, still - 0.2, near, who), o);
+            }
+            if (act == 11 && hold > 0.0 && hold < still) {
+                scratch(&down, hold, still, near - 2, who);
+                to_cat(near - 2, o);
             }
         }
         b = mixed(stand, down, low);
-        // A small dip before it gets up.
-        // The paws: the hind ones come forward, the fore ones back; and out again.
-        let lift = vec4f(toe[0].z, toe[1].z, toe[2].z, toe[3].z);
-        let g = gathered(s);
-        for (var i = 0; i < 4; i++) {
-            let u0 = home(i, s);
-            var u1 = select(-0.09 + 0.03 * side(i), 0.215 - 0.035 * side(i), fore(i));
-            if (flat_out) { u1 = select(-0.10 + 0.03 * side(i), 0.50 - 0.25 * g - 0.04 * side(i), fore(i)); }
-            if (!flat_out && g > 0.5) { u1 = select(-0.03, 0.17, fore(i)); }
-            let order = array<f32, 4>(0.30, 0.48, 0.02, 0.18);
-            let a0 = order[i];
-            let go = part(a0, a0 + 0.36, w_in) - part(0.62 - a0, 0.98 - a0, w_out);
-            step_paw(i, o.x, o.y, u0, u1, go, 0.06, o.turn);
-            if (!fore(i)) { toe[i].x = low; }
-            // The forearms of a lying cat rest on the ledge.
-            if (fore(i) && flat_out) { toe[i].x = low; }
-            if (act == 10 && lift.x > 0.0) {
-                let near = side(i) * m.d > 0.0;
-                var to = vec3f(select(-0.80, 0.80, fore(i)), 0.03, 0.30);
-                if (near) { to += vec3f(select(0.17, -0.15, fore(i)), 0.045 + 0.02 * lift.z, 0.10); }
-                to.x += select(-0.14, 0.12, fore(i)) * lift.y;
-                let goal = vec3f(o.x + to.x * m.d, o.y + to.y + 0.05 * sin(PI * lift.x), to.z);
-                paw[i] = vec4f(mix(paw[i].xyz, goal, lift.x), 0.0);
-                toe[i] = mix(toe[i], vec4f(0.0, 0.8, 0.0, 0.0), lift.x);
+        if (stalk > 0.0) {
+            let q = 2.0 * PI * 3.4 * t;
+            let wag = stalk * soft((t + 1.45) / 0.2) * soft((0.0 - t) / 0.2);
+            b = mixed(b, crouching(s), stalk);
+            b.a += vec4f(0.0, -0.015, 0.012 * sin(q), 0.085 + 0.030 * sin(2.0 * q)) * wag;
+            o.turn += 0.17 * sin(q) * wag * m.d;
+            b.t.x += 0.30 * sin(q + 1.0) * wag;
+            b.t.y += 0.35 * wag;
+            b.h.z += 0.12 * stalk;
+            b.e.y = 0.0;
+            mood.x = mix(mood.x, 1.0, stalk);
+            for (var i = 0; i < 2; i++) {
+                let up = max(0.0, sin(q) * side(i)) * wag;
+                paw[i].y += 0.045 * up;
+                if (up > 0.001) { paw[i].w = 0.0; }
             }
-        }
-        if (act == 9 && lift.x > 0.0) {
-            let i = select(2, 3, m.d > 0.0);
-            let from_p = vec2f(0.215 - 0.035 * side(i), 0.0);
-            let cocked = vec2f(0.36, 0.60 + 0.06 * lift.z);
-            let at = mix(bend(from_p, vec2f(0.42, 0.25), cocked, lift.x), vec2f(0.74, 0.84 + 0.10 * lift.z), lift.y);
-            put_paw(i, o.x, o.y + at.y, at.x, ACROSS * side(i), o.turn, 0.0);
-            toe[i] = vec4f(0.0, lift.x * (1.0 - lift.y), 0.0, 0.0);
-        }
-        if (act == 3 && lift.x > 0.0) {
-            // The paw on the audience's side.
-            let i = select(2, 3, m.d > 0.0);
-            let mouth = vec2f(b.a.x + b.h.x + 0.185, b.a.y + b.h.y - 0.265);
-            let ear = vec2f(b.a.x + b.h.x + 0.17 - 0.05 * lift.z, b.a.y + b.h.y + 0.07 + 0.13 * lift.z);
-            let to = mix(mouth + vec2f(0.02, -0.035 * lift.y), ear, lift.w);
-            let from_p = vec2f(0.215 - 0.035 * side(i), 0.0);
-            let at = bend(from_p, vec2f(0.45, 0.35), to, lift.x);
-            put_paw(i, o.x, o.y + at.y, at.x, ACROSS * side(i) * mix(1.0, 0.7, lift.x), o.turn, 0.0);
-            toe[i] = vec4f(0.0, lift.x, lift.x, 0.0);
         }
     } else {
         paws_home(o.x, o.y, s, o.turn);
     }
-    b.e.y = max(b.e.y, blink(t) * (1.0 - b.e.y));
+    b.e.y = max(b.e.y, blink(max(t, 0.0)) * (1.0 - b.e.y) * (1.0 - stalk));
     // An ear flicks.
-    let flick = t / 2.3;
+    let flick = max(t, 0.0) / 2.3;
     b.e.z += 0.7 * max(0.0, 1.0 - abs((flick - floor(flick)) * 2.3 - 1.0) / 0.09) * step(0.55, rnd(i32(floor(flick)), who, 41u));
     o.b = b;
     return o;
@@ -603,6 +847,76 @@ fn turning(m: Move, t: f32) -> State {
     return o;
 }
 
+// Judging the distance: small steps on the spot, the weight goes to and fro, the head up, down and
+// to the side, the eyes from the landing place to its own paws and back. Now and then it sinks as
+// if to leap and thinks better of it. `t` of `all` seconds. Returns a sway to the side
+// and how far it has sunk.
+fn judge(b: ptr<function, Body>, t: f32, all: f32, gaze: f32, stop: i32, s0: f32) -> vec2f {
+    if (t >= all) { return vec2f(0.0); }
+    let live = soft(t / 0.35) * soft((all - t) / 0.30);
+    // The false start.
+    let middle = all * (0.42 + 0.22 * rnd(stop, lap, 51u));
+    let stops_short = all > 2.4 && rnd(stop, lap, 52u) < 0.6;
+    let x = t - middle;
+    let sink = select(0.0, soft(part(-0.55, -0.12, x)) * (1.0 - soft(part(0.22, 0.75, x))), stops_short);
+
+    let below = sat(-gaze / 0.45);
+    // Glances: at the landing place, at the paws, or up on its toes to see better.
+    let every = 0.72;
+    let at = t / every;
+    let turn_w = soft((at - floor(at)) * every / 0.24);
+    var view = vec3f(0.0);
+    for (var k = 0; k < 2; k++) {
+        let j = i32(floor(at)) - 1 + k;
+        let r = rnd(stop * 57 + j, lap, 53u);
+        let q = rnd(stop * 57 + j, lap, 54u);
+        var one = vec3f(gaze, 0.02 * q, 0.16 * (q - 0.35));
+        if (r > 0.50) { one = vec3f(gaze + 0.10, 0.105 + 0.04 * q, 0.10 * (q - 0.5)); }
+        // Over the edge it cranes further down for that, or looks up and ahead.
+        if (r > 0.50 && below > 0.0) { one = mix(one, vec3f(gaze - 0.08, -0.10 - 0.04 * q, 0.0), below); }
+        if (r > 0.64 && below > 0.0) { one = mix(one, vec3f(-0.10, 0.20, 0.10 * q), below); }
+        if (r > 0.72) { one = vec3f(-0.66 - 0.20 * q, -0.095, 0.22 * q); }
+        if (j < 0) { one = vec3f(gaze, 0.0, 0.0); }
+        view = mix(view, one, select(1.0, turn_w, k == 1));
+    }
+    let calm = live * (1.0 - sink);
+    let sway = 2.0 * PI * t / 1.25 + 6.0 * rnd(stop, lap, 55u);
+    *b = mixed(*b, crouching(s0), max(0.20 * live + 0.05 * live * sin(sway * 0.5), 0.88 * sink));
+    (*b).a += vec4f(0.050 * sin(sway), 0.014 * cos(sway), 0.050 * sin(sway), -0.010 * cos(sway)) * calm;
+    (*b).h.z = mix((*b).h.z, mix(view.x, gaze, sink), live);
+    (*b).h.y += (view.y + 0.024 * sin(2.0 * PI * 1.35 * t)) * calm;
+    (*b).h.x += 0.03 * max(-view.y, 0.0) / 0.095 * calm;
+    (*b).h.w = mix((*b).h.w, view.z, calm);
+    (*b).t.y += 0.25 * sin(sway * 0.5 + 1.0) * live;
+    (*b).e.y = 0.0;
+
+    // One forepaw after the other, now and then a hind paw with them, and little rests.
+    let slots = max(round(all / 0.36), 1.0);
+    let one = all / slots;
+    let j = i32(floor(t / one));
+    let w = t / one - f32(j);
+    let from_t = f32(j) * one - middle;
+    let busy = !(stops_short && from_t + one > -0.6 && from_t < 0.8);
+    var aside = 0.0;
+    if (busy && j > 0 && rnd(stop * 57 + j / 3, lap, 56u) > 0.2) {
+        let lift = sin(PI * soft(w));
+        let f = 2 + (j & 1);
+        let h = rnd(stop * 57 + j, lap, 57u);
+        paw[f].y += (0.085 + 0.060 * h) * lift;
+        paw[f].w = 0.0;
+        toe[f].y = 0.8 * lift;
+        (*b).a.y -= 0.010 * lift;
+        aside = side(f) * lift;
+        if (h > 0.66) {
+            let g = 1 - (j & 1);
+            paw[g].y += 0.075 * lift;
+            paw[g].w = 0.0;
+            (*b).a.w += 0.010 * lift;
+        }
+    }
+    return vec2f(0.05 * aside + 0.03 * sin(sway * 0.7) * calm, sink);
+}
+
 // Places here run from the take-off point in the direction of the leap.
 fn leaping(m: Move, t: f32) -> State {
     var o: State;
@@ -616,7 +930,7 @@ fn leaping(m: Move, t: f32) -> State {
     let y1 = m.p.w;
     let climb = m.kind == CLIMB;
     let drop = m.kind == DROP;
-    let edge = m.edge;
+    let edge = m.edge.x;
     let s0 = m.s0;
     let s1 = m.s1;
     let stand0 = standing(s0);
@@ -678,33 +992,29 @@ fn leaping(m: Move, t: f32) -> State {
     var pos = vec4f(0.0);
     let early = 0.055;
     if (t_fly < 0.0) {
-        // Look, crouch, wiggle, push.
+        // It judges the distance, crouches and pushes.
         let c = pre - t;
-        let k = min(pre, 1.25);
-        let down = softer(part(-k, -k * 0.60, -c));
+        let k = min(pre, select(0.5, 1.25, drop));
+        let judging = pre - k;
+        let down = softer(part(-k, -k * select(0.30, 0.60, drop), -c));
         let look_w = soft(t / min(0.3, pre * 0.5));
         b = mixed(stand0, ready, down);
         b.h.z = mix(b.h.z, gaze, look_w);
         b.h.y += 0.05 * look_w * sat(gaze) * (1.0 - down);
-        if (drop) { b.h.z = mix(gaze, -0.95, soft(t / 0.3)); }
-        let calm = soft((pre - 0.85) / 0.35);
-        let sway = calm * soft((0.74 - c) / 0.14) * soft((c - 0.13) / 0.10);
+        for (var i = 0; i < 4; i++) {
+            paw[i] = vec4f(home(i, s0), y0, 0.0, 1.0);
+            toe[i] = vec4f(0.0);
+        }
+        if (judging > 0.25) {
+            let sway = judge(&b, t, judging, gaze, m.stop, s0);
+            o.turn += m.d * sway.x;
+            // To a place below it stretches its neck forward and down over the edge.
+            let reach = sat(-gaze / 0.45) * soft(t / 0.35) * (1.0 - 0.6 * sway.y) * (1.0 - down);
+            b.h = vec4f(b.h.xy + vec2f(0.105, -0.285) * reach, b.h.zw);
+            b.a.y -= 0.075 * reach;
+        }
+        if (drop) { b.h.z = mix(b.h.z, -0.95, soft((t - judging) / 0.3)); }
         if (!drop) {
-            // The rump: up, and from side to side.
-            let q = 2.0 * PI * 3.9 * (0.74 - c);
-            b.a += vec4f(0.0, -0.015, 0.012 * sin(q), 0.085 + 0.030 * sin(2.0 * q)) * sway;
-            o.turn += 0.17 * sin(q) * sway * m.d;
-            b.t.x += 0.30 * sin(q + 1.0) * sway;
-            b.t.y += 0.35 * sway;
-            for (var i = 0; i < 4; i++) {
-                paw[i] = vec4f(home(i, s0), y0, 0.0, 1.0);
-                toe[i] = vec4f(0.0);
-                if (!fore(i)) {
-                    let up = max(0.0, sin(q) * side(i)) * sway;
-                    paw[i].y += 0.045 * up;
-                    paw[i].w = select(1.0, 0.0, up > 0.001);
-                }
-            }
             // The last dip.
             let dip = soft((0.15 - c) / 0.13);
             b.a += vec4f(-0.035, -0.03, -0.035, -0.035) * dip;
@@ -717,6 +1027,7 @@ fn leaping(m: Move, t: f32) -> State {
                 let u0 = home(i, s0);
                 let begin = -k * select(0.62 - 0.17 * f32(i), 0.98 - 0.17 * f32(i - 2), fore(i));
                 let w = part(begin, begin + k * 0.30, -c);
+                if (w <= 0.0) { continue; }
                 let up = w > 0.0 && w < 1.0;
                 if (fore(i)) {
                     let low = vec2f(edge + 0.06, y0 - 0.50 - 0.05 * side(i));
@@ -906,7 +1217,20 @@ fn load(row: i32, column: i32) -> vec4f { return textureLoad(in0, vec2i(column, 
 fn move_at(row: i32) -> Move {
     let a = load(row, 0);
     let c = load(row, 2);
-    return Move(a.x, a.y, i32(a.z), a.w, load(row, 1), c.x, c.y, c.z, i32(c.w), load(row, 3), load(row, 6).x);
+    return Move(a.x, a.y, i32(a.z), a.w, load(row, 1), c.x, c.y, c.z, i32(c.w), load(row, 3), load(row, 6));
+}
+
+// The move going on at t.
+fn row_at(t: f32, count: i32) -> i32 {
+    var lo = 1;
+    var hi = count;
+    for (var k = 0; k < 11; k++) {
+        if (lo < hi) {
+            let mid = (lo + hi + 1) / 2;
+            if (load(mid, 0).x <= t) { lo = mid; } else { hi = mid - 1; }
+        }
+    }
+    return lo;
 }
 
 @compute @workgroup_size(16)
@@ -943,15 +1267,17 @@ fn main(@builtin(global_invocation_id) id: vec3u) {
         lap = at / round_cells;
         var inside = at - lap * round_cells;
         if (inside < 0) { inside += round_cells; lap -= 1; }
-        t = f32(first) / 16.0 + (f32(inside) + rest_of) / 16.0 + shift;
+        t = f32(first) / 16.0 + (f32(inside) + rest_of) / 16.0;
         if (t < start) { t += head.y; lap -= 1; }
-        if (t >= start + head.y) { t -= head.y; lap += 1; }
-        // The rounds are apart where the cat leaves the picture: nothing is carried over from one
-        // side to the other.
-        if (load(count, 0).z == f32(AWAY)) {
-            let now = t - shift;
-            if (now >= start + head.y) { t = start; lap += 1; }
-            if (now < start) { t = start + head.y - 0.001; lap -= 1; }
+        // Where the cat leaves the picture and comes back, nothing is carried over from one side
+        // to the other.
+        let apart = load(row_at(t, count), 7);
+        t += shift;
+        if (apart.y > apart.x) {
+            t = clamp(t, apart.x, apart.y - 0.001);
+        } else {
+            if (t < start) { t += head.y; lap -= 1; }
+            if (t >= start + head.y) { t -= head.y; lap += 1; }
         }
     } else {
         let last = load(count, 0).x;
@@ -959,8 +1285,8 @@ fn main(@builtin(global_invocation_id) id: vec3u) {
         if (cells <= c0 + 16) {
             t = max((f32(cells) + rest_of) / 16.0 + shift, 0.0);
         } else {
-            // The last rest goes on for good: pieces of a minute asleep, else of twelve seconds.
-            let one = select(12, 60, load(count, 3).x == 4.0) * 16;
+            // The last rest goes on for good: pieces of a minute where it stays in one posture, else of twelve seconds.
+            let one = select(12, 60, whole(i32(load(count, 3).x))) * 16;
             var into = cells - c0;
             var piece = into / one;
             into -= piece * one;
@@ -972,18 +1298,10 @@ fn main(@builtin(global_invocation_id) id: vec3u) {
         }
     }
 
-    // The move going on at t.
-    var lo = 1;
-    var hi = count;
-    for (var k = 0; k < 11; k++) {
-        if (lo < hi) {
-            let mid = (lo + hi + 1) / 2;
-            if (load(mid, 0).x <= t) { lo = mid; } else { hi = mid - 1; }
-        }
-    }
+    let lo = row_at(t, count);
     var m = move_at(lo);
     let s = max(t - m.t0, 0.0);
-    if (!repeats && lo == count) { m.len = select(12.0, 60.0, m.k.x == 4.0); }
+    if (!repeats && lo == count) { m.len = select(12.0, 60.0, whole(i32(m.k.x))); }
 
     var o: State;
     if (m.kind == REST) { o = rest(m, s); }
@@ -1010,15 +1328,18 @@ fn main(@builtin(global_invocation_id) id: vec3u) {
     for (var i = 0; i < 4; i++) {
         textureStore(out0, vec2i(i, 5), paw[i]);
         textureStore(out0, vec2i(i, 6), toe[i]);
+        textureStore(out0, vec2i(4 + i, 5), face[i]);
     }
+    textureStore(out0, vec2i(4, 6), lean);
+    textureStore(out0, vec2i(5, 6), vec4f(fold, 0.0, 0.0));
     let four = (f32(cells & 63) + rest_of) / 16.0;
     // The stop it is at, or was at last while under way.
-    var stop = m.stop;
+    var stop = i32(m.edge.y);
     var landed = 0.0;
     if (m.kind >= LEAP && m.kind <= DROP) {
         let since = s - m.k.x - m.k.y - m.k.z;
         if (since >= 0.0) { landed = 1.0 - sat(since / 0.35); }
-        else { stop = max(stop - 1, 0); }
+        else { stop = i32(m.edge.z); }
     }
     stop = clamp(stop, 0, i32(head.z) - 1);
     textureStore(out0, vec2i(0, 7), vec4f(f32(stop + 1), load(stop + 1, 5).z, landed, f32(m.kind)));
