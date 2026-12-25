@@ -3505,7 +3505,7 @@ claude mcp add penumbra -- C:\penumbra\penumbra-cli.exe --port 9881 mcp
 <p><a class="ref" href="#node.list"><code>node.list</code></a> reports errors and warnings from each node's latest evaluation. Nodes that haven't run yet have no results to report. A component containing a failed node at any depth also appears in the list, with the paths of failed nodes in <code>errors_inside</code>.</p>
 <p><strong>Saving changes.</strong> Without <code>--project</code>, each run uses a fresh copy of the demo in a temporary folder. With <code>--project</code>, the run opens the specified folder and creates <code>project.ron</code> if there's no project there yet.</p>
 <p>By default, changes to an existing project last only for the run. Use <a class="ref" href="#project.save"><code>project.save</code></a> to write <code>project.ron</code> or <a class="ref" href="#state.save"><code>state.save</code></a> to save a state snapshot. The run doesn't save <code>layout.ron</code> automatically. Requested files such as screenshots and recordings are still written. Specify <code>--save</code> to enable autosave, saving on exit, layout and state snapshots as in the windowed app. Older scripts can still specify <code>--no-save</code> explicitly.</p>
-<p><strong>Rendering.</strong> Use <code>--software</code> for software rendering (WARP on Windows). This is slower but reduces differences between machines. Set <code>--size</code> in points and <code>--scale</code> in pixels per point (0.5 to 4). For example, <code>--size 1280x720 --scale 2</code> renders the 1280 by 720 layout at 2560 by 1440 pixels, keeping the text sharp in a video.</p>
+<p><strong>Rendering.</strong> Use <code>--software</code> for software rendering (WARP on Windows). This is slower but reduces differences between machines. Set <code>--size</code> in points and <code>--scale</code> in pixels per point (0.5 to 4). For example, <code>--size 1280x720 --scale 2</code> renders the 1280 by 720 layout at 2560 by 1440 pixels, keeping the text sharp in a video. <code>--size</code> sets the editor window only. Each node that makes a picture has its own <code>width</code> and <code>height</code>.</p>
 <p><strong>Audio.</strong> Headless frames can take too long or arrive too irregularly for reliable playback. By default, <a class="ref" href="#out.audio"><code>out.audio</code></a> opens no audio devices. Use <code>--speakers</code> to enable playback.</p>
 <h4 id="control-recording-a-headless-run">Recording a headless run</h4>
 <p><code>{&quot;record&quot;: {&quot;dir&quot;: &quot;E:/rec&quot;, &quot;fps&quot;: 30}}</code> in the script starts writing every drawn frame as <code>frame_000000.png</code>, <code>frame_000001.png</code>, ... into <code>dir</code>, which must not hold frames yet. <code>{&quot;record&quot;: false}</code> stops; so does the end of the script. Put the frames on a timeline in a video editor as an image sequence at the same rate.</p>
@@ -3523,6 +3523,33 @@ claude mcp add penumbra -- C:\penumbra\penumbra-cli.exe --port 9881 mcp
 </li>
 </ul>
 <p><a class="ref" href="#cook.stepping"><code>cook.stepping {on?}</code></a> and <a class="ref" href="#cook.step"><code>cook.step {frames?}</code></a> are the commands underneath. With stepping on, neither the timer nor a projector's vsync moves the clock. Each <a class="ref" href="#cook.step"><code>cook.step</code></a> cooks the given number of frames at once and answers with the frame and the pass, once the GPU has drawn them. So a read-back right after a long step does not have to wait for queued frames. Stepping off, the show goes on from where the steps left it. While stepping, a node that reads a picture back (<a class="ref" href="#chan.from_tex"><code>chan.from_tex</code></a>, <a class="ref" href="#tex.blob_track"><code>tex.blob_track</code></a>) waits for the GPU. So its channels belong to the frame they were read in, however slow the GPU. Live, it waits at most 4 ms and otherwise shows the result a frame later.</p>
+<h4 id="control-timing-a-project">Timing a project</h4>
+<p>This script measures how long <code>/out</code> takes per frame:</p>
+<pre><code class="lang-json">{&quot;method&quot;: &quot;node.watch&quot;, &quot;params&quot;: {&quot;path&quot;: &quot;/out&quot;}}
+{&quot;method&quot;: &quot;cook.thumbnails&quot;, &quot;params&quot;: {&quot;mode&quot;: &quot;never&quot;}}
+{&quot;wait&quot;: 6}
+{&quot;method&quot;: &quot;cook.stepping&quot;}
+{&quot;method&quot;: &quot;cook.step&quot;, &quot;params&quot;: {&quot;frames&quot;: 300}}
+{&quot;method&quot;: &quot;cook.step&quot;, &quot;params&quot;: {&quot;frames&quot;: 240}}
+{&quot;method&quot;: &quot;cook.step&quot;, &quot;params&quot;: {&quot;frames&quot;: 480}}
+{&quot;method&quot;: &quot;cook.stepping&quot;, &quot;params&quot;: {&quot;on&quot;: false}}
+{&quot;method&quot;: &quot;cook.profile&quot;, &quot;params&quot;: {&quot;reset&quot;: true}}
+{&quot;wait&quot;: 9}
+{&quot;method&quot;: &quot;cook.profile&quot;, &quot;params&quot;: {&quot;top&quot;: 10}}
+{&quot;method&quot;: &quot;node.snapshot&quot;, &quot;params&quot;: {&quot;path&quot;: &quot;/out&quot;, &quot;file&quot;: &quot;$HERE/snap/out.png&quot;}}
+{&quot;method&quot;: &quot;node.list&quot;, &quot;params&quot;: {&quot;problems&quot;: true, &quot;recursive&quot;: true}}
+</code></pre>
+<p><strong>Milliseconds per frame.</strong> Note the time at which each <a class="ref" href="#cook.step"><code>cook.step</code></a> reply arrives. Subtract the duration of the 240 frames from the duration of the 480 frames, then divide by 240. The first 300 frames let shaders and simulations settle. For 60 fps the result must stay below 16.7 ms.</p>
+<p><strong>Expensive nodes.</strong> <a class="ref" href="#cook.profile"><code>cook.profile</code></a> lists each node's CPU time (<code>cook_ms</code>) and GPU time (<code>gpu_ms</code>) while the show runs at normal speed. A lightly loaded GPU lowers its clock, and <code>gpu_ms</code> rises. To compare projects or machines, use the milliseconds per frame from <a class="ref" href="#cook.step"><code>cook.step</code></a>.</p>
+<p><strong>Check the picture.</strong> <a class="ref" href="#node.snapshot"><code>node.snapshot</code></a> answers with the <code>width</code> and <code>height</code> that were really rendered. Open the PNG too: a node with an error can be fast.</p>
+<ul>
+<li>Headless runs cook only what something asks for. Without <a class="ref" href="#node.watch"><code>node.watch</code></a>, <code>/out</code> does no work.
+</li>
+<li>Run one measurement at a time. Two runs share the GPU and slow each other down.
+</li>
+<li>On a laptop, note the power mode and whether it runs on mains power.
+</li>
+</ul>
 <h3 id="control-environment-variables">Environment variables</h3>
 <table>
 <thead><tr><th></th><th></th></tr></thead>
@@ -6235,7 +6262,7 @@ claude mcp add penumbra -- C:\penumbra\penumbra-cli.exe --port 9881 mcp
 <tr><td><code>keys</code></td><td>text</td><td><code>&quot;1 2 3 4&quot;</code></td><td></td><td>Space-separated keys: digits (the number pad's too), letters, f1 to f12, space, left right up down, enter tab backspace delete insert home end pageup pagedown escape</td></tr>
 </tbody>
 </table>
-<p class="mentions">Mentioned in: <a href="#concepts-keys">Concepts › Keys</a>, <a href="#concepts-a-clock-per-piece">Concepts › A clock per piece</a>, <a href="#concepts-components">Concepts › Components</a></p>
+<p class="mentions">Mentioned in: <a href="#getting-started-moving-around">Getting started › Moving around</a>, <a href="#concepts-keys">Concepts › Keys</a>, <a href="#concepts-a-clock-per-piece">Concepts › A clock per piece</a>, <a href="#concepts-components">Concepts › Components</a></p>
 </div></details>
 <details class="entry node" id="chan.lfo"><summary><code class="name">chan.lfo</code><span class="sum">A number that swings up and down by itself (sine, triangle, square, saw): regular motion, pulsing, blinking</span></summary>
 <div class="body">
@@ -10136,7 +10163,7 @@ node.bind {param: &quot;/sim.reset&quot;, from: &quot;/keys&quot;, channel: &quo
 <details class="entry command" id="cook.profile"><summary><code class="name">cook.profile</code><span class="sum">Where the frame time went since the last reset, in ms per frame: the steps of a frame, the steps of the cook pass, and the nodes under {under?} (default /) summed by its children, by kind and one by one (the {top?} most, default 30). A node's <code>cook_ms</code> is its operator's work, <code>visit_ms</code> adds what the scheduler spends on it, <code>gpu_ms</code> the GPU running its work (timed for a minute after each call unless {gpu?} is false; null where the GPU cannot time)</span></summary>
 <div class="body">
 <p>Where the frame time went since the last reset, in ms per frame: the steps of a frame, the steps of the cook pass, and the nodes under {under?} (default /) summed by its children, by kind and one by one (the {top?} most, default 30). A node's <code>cook_ms</code> is its operator's work, <code>visit_ms</code> adds what the scheduler spends on it, <code>gpu_ms</code> the GPU running its work (timed for a minute after each call unless {gpu?} is false; null where the GPU cannot time); {reset?}</p>
-<p class="mentions">Mentioned in: <a href="#getting-started-when-a-frame-takes-too-long">Getting started › When a frame takes too long</a></p>
+<p class="mentions">Mentioned in: <a href="#getting-started-when-a-frame-takes-too-long">Getting started › When a frame takes too long</a>, <a href="#control-timing-a-project">Control › Timing a project</a></p>
 </div></details>
 <details class="entry command" id="cook.stats"><summary><code class="name">cook.stats</code><span class="sum">Cook pass timings since the last reset: passes, slowest pass, longest gap, late frames, stalls, jumps of the show clock by more than a frame, and the time from a tick to its picture handed to the outputs (<code>output_ms</code>, <code>output_late</code> past the deadline)</span></summary>
 <div class="body">
@@ -10149,7 +10176,7 @@ node.bind {param: &quot;/sim.reset&quot;, from: &quot;/keys&quot;, channel: &quo
 <details class="entry command" id="cook.step"><summary><code class="name">cook.step</code><span class="sum">Cook frames at once while stepping, each one frame of show time after the last (while the clock plays)</span></summary>
 <div class="body">
 <p>Cook frames at once while stepping, each one frame of show time after the last (while the clock plays); {frames?} (default 1, at most 3600); answers with the frame and the pass</p>
-<p class="mentions">Mentioned in: <a href="#points-time">Points › Time</a>, <a href="#control-recording-a-headless-run">Control › Recording a headless run</a></p>
+<p class="mentions">Mentioned in: <a href="#points-time">Points › Time</a>, <a href="#control-recording-a-headless-run">Control › Recording a headless run</a>, <a href="#control-timing-a-project">Control › Timing a project</a></p>
 </div></details>
 <details class="entry command" id="cook.stepping"><summary><code class="name">cook.stepping</code><span class="sum">Move the show clock only by cook.step, not by the timer or a projector's vsync, so a render or recording gets every frame whatever the machine's speed; off goes on from where the steps left it</span></summary>
 <div class="body">
@@ -10446,7 +10473,7 @@ node.bind {param: &quot;/sim.reset&quot;, from: &quot;/keys&quot;, channel: &quo
 <details class="entry command" id="node.snapshot"><summary><code class="name">node.snapshot</code><span class="sum">Cook a tex node (or a geo node: its picture) and write its output as PNG (8-bit sRGB)</span></summary>
 <div class="body">
 <p>Cook a tex node (or a geo node: its picture) and write its output as PNG (8-bit sRGB); {path, output?, file? (relative to the project; default in the temp directory), opaque? (true: the colour channels as stored, without alpha; on by itself when every pixel has alpha 0 and some colour)}</p>
-<p class="mentions">Mentioned in: <a href="#concepts-components">Concepts › Components</a>, <a href="#audio-the-meters-as-a-picture">Audio › The meters as a picture</a>, <a href="#shaders-on-windows-direct3d-12">Shaders › On Windows (Direct3D 12)</a>, <a href="#shaders-precision-8-16f-or-32f">Shaders › Precision: 8, 16f or 32f</a>, <a href="#control-mcp-server">Control › MCP server</a>, <a href="#control-taking-turns">Control › Taking turns</a>, <a href="#control-looking-at-results">Control › Looking at results</a></p>
+<p class="mentions">Mentioned in: <a href="#concepts-components">Concepts › Components</a>, <a href="#audio-the-meters-as-a-picture">Audio › The meters as a picture</a>, <a href="#shaders-on-windows-direct3d-12">Shaders › On Windows (Direct3D 12)</a>, <a href="#shaders-precision-8-16f-or-32f">Shaders › Precision: 8, 16f or 32f</a>, <a href="#control-mcp-server">Control › MCP server</a>, <a href="#control-taking-turns">Control › Taking turns</a>, <a href="#control-looking-at-results">Control › Looking at results</a>, <a href="#control-timing-a-project">Control › Timing a project</a></p>
 </div></details>
 <details class="entry command" id="node.unbind"><summary><code class="name">node.unbind</code><span class="sum">Back to the param's stored value</span></summary>
 <div class="body">
@@ -10455,6 +10482,7 @@ node.bind {param: &quot;/sim.reset&quot;, from: &quot;/keys&quot;, channel: &quo
 <details class="entry command" id="node.watch"><summary><code class="name">node.watch</code><span class="sum">Cook a node every frame (or stop)</span></summary>
 <div class="body">
 <p>Cook a node every frame (or stop); {path, watch?}</p>
+<p class="mentions">Mentioned in: <a href="#control-timing-a-project">Control › Timing a project</a></p>
 </div></details>
 </div>
 <div class="group" id="group-osc">

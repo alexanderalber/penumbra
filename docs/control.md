@@ -197,6 +197,8 @@ snapshots as in the windowed app. Older scripts can still specify `--no-save` ex
 slower but reduces differences between machines. Set `--size` in points and `--scale`
 in pixels per point (0.5 to 4). For example, `--size 1280x720 --scale 2` renders the
 1280 by 720 layout at 2560 by 1440 pixels, keeping the text sharp in a video.
+`--size` sets the editor window only. Each node that makes a picture has its own `width` and
+`height`.
 
 **Audio.** Headless frames can take too long or arrive too irregularly for reliable
 playback. By default, `out.audio` opens no audio devices. Use `--speakers` to enable
@@ -231,6 +233,41 @@ goes on from where the steps left it.
 While stepping, a node that reads a picture back (`chan.from_tex`, `tex.blob_track`) waits for
 the GPU. So its channels belong to the frame they were read in, however slow the GPU. Live, it
 waits at most 4 ms and otherwise shows the result a frame later.
+
+### Timing a project
+
+This script measures how long `/out` takes per frame:
+
+```json
+{"method": "node.watch", "params": {"path": "/out"}}
+{"method": "cook.thumbnails", "params": {"mode": "never"}}
+{"wait": 6}
+{"method": "cook.stepping"}
+{"method": "cook.step", "params": {"frames": 300}}
+{"method": "cook.step", "params": {"frames": 240}}
+{"method": "cook.step", "params": {"frames": 480}}
+{"method": "cook.stepping", "params": {"on": false}}
+{"method": "cook.profile", "params": {"reset": true}}
+{"wait": 9}
+{"method": "cook.profile", "params": {"top": 10}}
+{"method": "node.snapshot", "params": {"path": "/out", "file": "$HERE/snap/out.png"}}
+{"method": "node.list", "params": {"problems": true, "recursive": true}}
+```
+
+**Milliseconds per frame.** Note the time at which each `cook.step` reply arrives. Subtract the
+duration of the 240 frames from the duration of the 480 frames, then divide by 240. The first 300
+frames let shaders and simulations settle. For 60 fps the result must stay below 16.7 ms.
+
+**Expensive nodes.** `cook.profile` lists each node's CPU time (`cook_ms`) and GPU time (`gpu_ms`)
+while the show runs at normal speed. A lightly loaded GPU lowers its clock, and `gpu_ms` rises. To
+compare projects or machines, use the milliseconds per frame from `cook.step`.
+
+**Check the picture.** `node.snapshot` answers with the `width` and `height` that were really
+rendered. Open the PNG too: a node with an error can be fast.
+
+- Headless runs cook only what something asks for. Without `node.watch`, `/out` does no work.
+- Run one measurement at a time. Two runs share the GPU and slow each other down.
+- On a laptop, note the power mode and whether it runs on mains power.
 
 ## Environment variables
 
