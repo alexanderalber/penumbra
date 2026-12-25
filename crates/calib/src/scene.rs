@@ -1086,7 +1086,7 @@ pub fn sampling(cam_to_proj: &Map, projector: (usize, usize), camera: (usize, us
             let g = |s: [f64; 3]| s.get(k).copied().unwrap_or(0.0);
             g(a) - g(b) - g(c) + g(d)
         });
-        (count >= least).then(|| [u / count, v / count])
+        (count >= least).then_some([u / count, v / count])
     };
     let d = SAMPLING_STEP as isize;
     let step = 2.0 * SAMPLING_STEP as f64;

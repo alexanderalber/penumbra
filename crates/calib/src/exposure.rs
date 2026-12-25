@@ -216,7 +216,7 @@ fn row_means(
                     k += 1;
                 }
             }
-            (k >= 8).then(|| s / k as f64)
+            (k >= 8).then_some(s / k as f64)
         })
         .collect()
 }

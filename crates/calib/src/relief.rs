@@ -489,7 +489,7 @@ pub fn camera_heights(views: &[View<'_>], camera: (usize, usize)) -> Vec<Option<
                     k += 1;
                 }
             }
-            (k > 0).then(|| s / k as f32)
+            (k > 0).then_some(s / k as f32)
         })
         .collect()
 }
