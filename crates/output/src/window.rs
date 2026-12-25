@@ -2,8 +2,10 @@
 //! with `window` on), presented from its own thread on the shared device (decided by
 //! measurement), so vsync on one display blocks neither the editor nor another output.
 //!
-//! Every frame the thread waits for the display (acquiring the next surface texture blocks
-//! until a buffer is free, right after a vsync), then draws whatever the cook thread published
+//! Every frame the thread waits for the display: for its vertical blank ([`Vblank`], Windows), then
+//! for the next surface texture, which is free right after it. The texture alone would do while
+//! the system hands the pictures straight to the display, but not while it composes the window:
+//! then it may come free at the pace of another display. The thread then draws whatever the cook thread published
 //! last. The window that paces the show clock first tells the engine ([`Engine::vsync`]) and
 //! waits up to three quarters of a refresh period for the frame that cooks in response, so its
 //! picture is one frame old; the others take the latest frame without waiting.
@@ -15,7 +17,7 @@ use std::time::{Duration, Instant};
 
 use penumbra_core::{NodeId, lock};
 use penumbra_engine::{Engine, OUTPUT_WAIT};
-use penumbra_gpu::{Gpu, Projection};
+use penumbra_gpu::{Gpu, Projection, Vblank};
 use penumbra_ops::out::{Shows, TestClock, WindowInfo, item};
 use winit::window::Window;
 
@@ -25,6 +27,12 @@ use crate::surface::{GIVE_UP, MAX_BACKOFF, Next, Upkeep};
 const REPORT: Duration = Duration::from_secs(1);
 /// Missed frames are not counted this long after the window opens (the display mode settles).
 const WARMUP: Duration = Duration::from_secs(1);
+/// The longest wait for the display's vertical blank, in refresh periods. Past it the display
+/// gives none, and the surface texture paces alone.
+const VBLANK_WAIT: f64 = 1.5;
+/// And never longer than this, whatever refresh rate the system claims: closing the window waits
+/// for the thread.
+const VBLANK_WAIT_MOST: Duration = Duration::from_millis(100);
 
 #[derive(Default)]
 struct Stats {
@@ -131,6 +139,12 @@ impl OutputWindow {
         });
         let thread_shared = Arc::clone(&shared);
         let label = display.clone();
+        // A desktop window has no display of its own.
+        let mut vblank = Vblank::new(&os_name, || {
+            if !penumbra_system::process::raise_thread_priority() {
+                log::debug!("the thread that waits for the display runs at normal priority");
+            }
+        });
         let thread = std::thread::Builder::new()
             .name(format!("output {display}"))
             .spawn(move || {
@@ -140,7 +154,7 @@ impl OutputWindow {
                     log::debug!("output {label}: the thread runs at normal priority");
                 }
                 let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
-                    present_loop(&surface, &gpu, &engine, &thread_shared)
+                    present_loop(&surface, &gpu, &engine, &thread_shared, vblank.as_mut())
                 }));
                 let error = match result {
                     Ok(Ok(())) => None,
@@ -232,6 +246,7 @@ fn present_loop(
     gpu: &Gpu,
     engine: &Engine,
     shared: &Shared,
+    mut vblank: Option<&mut Vblank>,
 ) -> Result<(), String> {
     let caps = surface.get_capabilities(gpu.adapter());
     let format = caps
@@ -288,6 +303,9 @@ fn present_loop(
                 let seconds = GIVE_UP.as_secs();
                 return Err(format!("no picture for {seconds} s, a new window is needed: {problem}"));
             }
+        }
+        if let Some(v) = vblank.as_deref_mut() {
+            v.wait(shared.refresh().mul_f64(VBLANK_WAIT).min(VBLANK_WAIT_MOST));
         }
         let frame = match surface.get_current_texture() {
             wgpu::CurrentSurfaceTexture::Success(t) | wgpu::CurrentSurfaceTexture::Suboptimal(t) => t,
