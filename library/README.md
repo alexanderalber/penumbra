@@ -947,13 +947,21 @@ per two beats, wider with the mids. `palm.py` in the folder writes the two model
 
 A wireframe horse galloping beside the lane. It runs a little faster than the flight for a while,
 then a little slower, so it gains on the camera and falls back again, 3.5 to 6.5 m ahead. One
-cycle takes 16 to 32 bars; `seed` sets its length. The legs follow the horse's way over the
-floor: one stride per 1.155 m along its body, so a hoof on the ground stands still on the floor.
-At the stage's 0.5 m per beat that is a stride every 2 beats, a little faster while the horse
-gains on the camera. The stride is a slow gallop in the order Muybridge photographed: the hind
-legs land, then the forelegs, then all four leave the ground. The body rocks, the neck swings, the
-tail streams back. The horse faces 30 degrees in towards the lane, so the camera sees its flank.
-Its body hides the lines behind it. `animal.py` in the folder writes the 24 poses.
+cycle takes 16 to 32 bars; `seed` sets its length. The stride is a gallop in the order Muybridge
+photographed: the hind legs land far under the body and push off, the forelegs reach out and
+land, then all four leave the ground and gather under the body. The back bends, the shoulders
+swing, the neck stretches out over the forelegs, and mane and tail trail behind.
+
+`pace` sets how fast the legs run against the horse's way over the floor. At 1, the default, a
+hoof on the ground stands still on the floor. At the stage's 0.5 m per beat a stride then takes 4
+beats, so the horse gallops in slow motion. At 2 a stride takes 2 beats: the gallop has more drive,
+but the hooves slip back over the floor. Values between trade one for the other: 1.33 is a stride
+every 3 beats. Set it before the show: a change moves the legs to another moment of the stride at
+once.
+
+The horse faces 30 degrees in towards the lane, so the camera sees its flank. Its body
+hides the lines behind it. The lines follow its build: shoulder, girth, flank, thigh and jaw.
+`animal.py` in the folder writes the 60 poses.
 
 - In: `bus`, `lane`. Out: `out`.
 - Params: `presence` (towards 0 the horse runs off ahead and shrinks, 0 none), `at` (metres
