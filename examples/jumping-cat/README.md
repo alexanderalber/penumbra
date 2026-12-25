@@ -16,8 +16,8 @@ Look at `/out`. Select `/jumping_cat` to change the cat.
 - **`after`** says what happens after some pictures. With `leave` the cat jumps out of the picture
   and comes back at another place after `away` seconds. With `back` it never leaves.
 - **`look`** picks the cat: `black_tabby`, `ginger`, `blue_tabby`, a light `silhouette`, a black
-  `shadow` or a `neon` outline. The look writes its colours into the params below it. Then tune any
-  of them.
+  `shadow`, a `neon` outline, a two-tone `poster` or a `flat_line` drawing. The look writes its
+  colours into the params below it. Then tune any of them.
 - **The cat in the window, with times.** `/window_cat` is the same component with `look` set to
   `shadow`. Its places, times and actions are in the table `/window_stops`. `at` is the arrival in
   seconds. `act` is what the cat does there, by number: 0 its own choice, 1 sit, 2 look around,
