@@ -325,10 +325,16 @@ hurries, then arrives late and goes on from there. Where the time is too short t
 the time wanted, the arrival and the delay of each stop. Rows go in their order, so each time must be
 later than the one before.
 
-**Looks.** `look` writes the style, the breed and the colours into the params below it.
+**Looks.** `look` writes the style, the breed, the build and the colours into the params below it.
 `black_tabby`, `ginger` and `blue_tabby` have fur. `silhouette` is one light colour with a crisp
-edge, `shadow` a black one for the front of lit content, `neon` an outline alone. `breed` works
-with every look: `long_haired` or `slim`.
+edge, `shadow` a black one for the front of lit content, `neon` an outline alone. Two looks are
+drawn like a picture in a book. `poster` is an orange cat in two tones with inked edges and a
+light contour. `flat_line` is a cream cat with blue lines round it, large round eyes and a collar.
+`breed` works with every look: `long_haired` or `slim`.
+
+Choosing a look sets the outline, the build and the whiskers back too. So choose the look first
+and tune it afterwards. The first change to `poster` or `flat_line` after the start may keep the
+last picture for a moment, until the graphics card is ready for it.
 
 **The same show every time.** The picture depends only on the time, the stops and the params. A
 jump to another time or a restart gives the same cat. A paused show pauses it.
@@ -346,12 +352,18 @@ jump to another time or a restart gives the same cat. A paused show pauses it.
   takes, and no two rounds alike), `in_beats`, `bpm`, `clock` (from a `chan.clock`), `beats` (from a
   beat tracker), `ledge` (top: on the frame; sill: inside it on the lower edge).
   Silhouette and outline: `fill`, `show_eyes`, `glow`, `far_legs`, `outline`, `outline_color`.
+  Poster and flat line: `shadow` (colour of the shadow side of `poster`), `ink` (colour of the
+  lines inside and of the pupils), `collar` (a collar with a bell in `flat_line`). They also use
+  `body`, `white`, `eyes`, `nose`, `ear_inside`, `tail_tip`, `outline` and `outline_color`. The help
+  of each param says which style leaves it out.
   Coat: `body`, `stripe`, `white`, `eyes`, `nose`, `ear_inside`, `stripes`, `saddle`, `rings`,
   `tail_tip`, `bib`, `muzzle`, `blaze`, `socks_front`, `socks_hind`, `whiskers`.
   Light: `light`, `shade`, `far_side`, `rim`, `rim_color`. Build: `build`, `legs`, `head`, `ears`,
   `ear_tufts`, `fur`, `ruff`, `trousers`, `tail`, `tail_fur`. Picture: `width`, `height`.
-- Cost: about 2.7 ms of GPU time per frame on an RTX 3060 laptop at 1920 x 1080, 2.1 ms as a silhouette, 0.2 ms
-  while the cat is out of the picture. At `size` 0.3 it is about 4 ms. Each further cat costs the same again.
+- Cost: about 2.7 ms of GPU time per frame on an RTX 3060 laptop at 1920 x 1080, 2.1 ms as a
+  silhouette, 0.2 ms while the cat is out of the picture. At `size` 0.3 it is about 4 ms. `poster`
+  and `flat_line` cost about as much as the fur, at `size` 0.3 about a fifth more. Each further cat
+  costs the same again.
 
 ## Simulations
 

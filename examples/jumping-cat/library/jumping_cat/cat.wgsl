@@ -3,34 +3,37 @@
 // are fixed to the part they lie on and move with it. A pixel only looks at the parts near it, and
 // the ones outside the box round the cat are left empty at once.
 //
+// solid.wgsl has a copy of the shape, everything down to `cat`, for the styles poster and flat_line.
+// drawn.wgsl has copies of `ball`, `in_head`, `mouth_at` and `guides`. A change here belongs there too.
+//
 // in0: pose.wgsl's picture, in1: the timetable of plan.wgsl (for `guide`)
 //
-// @param style choice(coat|silhouette|line|silhouette_line) = coat -- coat: fur with markings, light and a face; silhouette: one flat colour with a crisp edge; line: the outline alone, clear inside; silhouette_line: both
+// @param style choice(coat|silhouette|line|silhouette_line|poster|flat_line) = coat -- coat: fur with markings, light and a face; silhouette: one flat colour with a crisp edge; line: the outline alone, clear inside; silhouette_line: both; poster and flat_line are drawn by drawn.wgsl
 // @param size float = 0.13 0.02..0.6 -- height of the cat's shoulders as a share of the picture's height
-// @param fill color = [0.85, 0.83, 0.78, 1] -- colour of the silhouette; black draws a dark cat before lit content
+// @param fill color = [0.85, 0.83, 0.78, 1] -- colour of the silhouette; black draws a dark cat before lit content, not used by poster and flat_line
 // @param body color = [0.175, 0.112, 0.064, 1] -- ground colour of the coat
-// @param stripe color = [0.014, 0.011, 0.009, 1] -- colour of stripes, back and tail tip
+// @param stripe color = [0.014, 0.011, 0.009, 1] -- colour of stripes, back and tail tip, not used by poster and flat_line
 // @param white color = [0.72, 0.695, 0.65, 1] -- colour of bib, belly, muzzle and paws
-// @param stripes float = 1 0..1 -- strength of the stripes
-// @param saddle float = 0.95 0..1 -- how dark the back and the tail are
-// @param rings float = 0.5 0..1 -- strength of the rings on the tail
+// @param stripes float = 1 0..1 -- strength of the stripes, not used by poster and flat_line
+// @param saddle float = 0.95 0..1 -- how dark the back and the tail are, not used by poster and flat_line
+// @param rings float = 0.5 0..1 -- strength of the rings on the tail, not used by poster and flat_line
 // @param tail_tip float = 1 0..1 -- how dark the tip of the tail is
 // @param bib float = 1 0..1 -- white on throat, chest and belly
 // @param muzzle float = 1 0..1 -- white round nose and chin
-// @param blaze float = 0 0..1 -- white line from the nose up between the eyes
+// @param blaze float = 0 0..1 -- white line from the nose up between the eyes, not used by poster and flat_line
 // @param socks_front float = 0.5 0..1 -- how far the white of the forepaws reaches up; 0: none
 // @param socks_hind float = 0.6 0..1 -- how far the white of the hind paws reaches up; 0: none
 // @param nose color = [0.62, 0.23, 0.21, 1] -- colour of the nose
 // @param ear_inside color = [0.55, 0.36, 0.28, 1] -- colour inside the ears
 // @param eyes color = [0.42, 0.50, 0.10, 1] -- colour of the eyes
-// @param show_eyes bool = true -- eyes in the silhouette and the outline
-// @param glow float = 0 0..2 -- soft light round the eyes
+// @param show_eyes bool = true -- eyes in the silhouette and the outline, not used by poster and flat_line
+// @param glow float = 0 0..2 -- soft light round the eyes, not used by poster and flat_line
 // @param shade float = 1 0..1 -- light and shadow on the coat; 0: flat colours
-// @param far_side float = 0.5 0..1 -- how much darker the coat of the far legs is
+// @param far_side float = 0.5 0..1 -- how much darker the coat of the far legs is, not used by poster and flat_line
 // @param far_legs float = 0 0..1 -- how much darker the far legs of a silhouette are; 0: they merge into it
-// @param light float = 1 0.2..3 -- brightness of the coat
-// @param rim float = 0.6 0..3 -- light along the upper edge, which lifts a dark coat off a dark wall
-// @param rim_color color = [0.75, 0.85, 1.0, 1] -- colour of that light
+// @param light float = 1 0.2..3 -- brightness of the coat, not used by poster and flat_line
+// @param rim float = 0.6 0..3 -- light along the upper edge, which lifts a dark coat off a dark wall, not used by poster and flat_line
+// @param rim_color color = [0.75, 0.85, 1.0, 1] -- colour of that light, not used by poster and flat_line
 // @param outline float = 0.02 0.002..0.1 -- width of the outline as a share of the cat's shoulder height, for the styles with a line
 // @param outline_color color = [0.35, 0.85, 1.0, 1] -- colour of the outline
 // @param whiskers bool = true -- whiskers of the coat style
