@@ -199,6 +199,7 @@ run, it leaves the browser closed. To link directly to an entry, append its name
 | I, double-click a component | go into the component |
 | U | up one level |
 | Ctrl+Z, Ctrl+Shift+Z or Ctrl+Y | undo, redo |
+| Space | play or pause. A project with a `chan.keyboard_in` that lists `space` keeps the key for itself |
 
 Most shortcuts apply to the pane under the pointer. To fit the entire network on screen,
 move the pointer over the node editor and press F. If the layout is hard to follow, press L
