@@ -5,6 +5,7 @@ scan leaves behind (`scan.scene`'s and `scan.regions`' pictures, camera stills),
 region numbers of one particular scene, so they fit any scanned scene. The last group is a stage
 for music: worlds that a `chan.beat_grid` drives (a synthwave world, a valley at night), with
 elements to swap in and out.
+`jumping_cat` is a character for a wall: a cat that lives on picture frames and windows.
 Simulations, such as falling sand, run on their own and sit in the add dialog's `simulations`
 tab.
 
@@ -280,6 +281,64 @@ Glazed tiles with grout and a wooden rim on a rectified face, appearing one by o
   centimetres, as given to `scan.scene`), `tile`, `grout`, `rim`, `decor` (share of decorated
   tiles), `grout_color`, `wood`, `gain`, `seed`, `atlas` (the decorated tile in the left half, a
   plain one in the right).
+
+## On a wall
+
+### jumping_cat
+
+![jumping_cat](jumping_cat/preview.png)
+
+A cat that lives on the wall. You give it places (picture frames, windows, shelves) and, if you
+like, times. It works out its way by itself: it walks, leaps, climbs and drops from place to place,
+and sits, grooms, yawns or sleeps where it waits. Everything round the cat is transparent. The
+[jumping-cat](../examples/jumping-cat/README.md) example shows two cats on a wall of frames. The
+preview shows two cats with different looks.
+
+**The stops.** One row per place, in the input `table` or typed into `stops`. Positions are shares
+of the picture, 0 to 1 from the top left.
+
+| Column | What |
+|---|---|
+| `x`, `y` | the left end and the height of the ledge |
+| `w` | its width; without one the cat gets room for its paws round `x` |
+| `h` | the height of the frame, needed only with `ledge` set to `sill` |
+| `at` | arrival in seconds from the start of the round |
+| `beat` | arrival in beats at `bpm`, where `at` is empty |
+| `act` | what the cat does there: 0 its own choice, 1 sit, 2 look around, 3 groom, 4 sleep, 5 stretch, 6 look at the audience, 7 stand, 8 yawn, 9 bat with a paw, 10 lie on its side |
+
+Only `x` and `y` are needed. The `table` output of a `tex.shapes` fits as it is: every shape is a
+ledge. Times and actions that the wired table lacks come from the same row of `stops`, which can
+then hold just `at, act`. Up to 64 stops count.
+
+**Times.** With too little time the cat hurries, then arrives late and goes on from there. `guide`
+draws every ledge with its number, red where the cat comes late. The output `timetable` lists the
+time wanted, the arrival and the delay of each stop. Rows go in their order, so each time must be
+later than the one before.
+
+**Looks.** `look` writes the style, the breed and the colours into the params below it.
+`black_tabby`, `ginger` and `blue_tabby` have fur. `silhouette` is one light colour with a crisp
+edge, `shadow` a black one for the front of lit content, `neon` an outline alone. `breed` works
+with every look: `long_haired` or `slim`.
+
+**The same show every time.** The picture depends only on the time, the stops and the params. A
+jump to another time or a restart gives the same cat. A paused show pauses it.
+
+- In: `table` (the stops; wins over `stops` as long as it has rows). Out: `out` (transparent round
+  the cat), `state` (channels `stop`, `late`, `landed`, `shown`, `x`, `y`, `speed`, `act`; `landed`
+  jumps to 1 at a landing and fades, for a sound or a light), `timetable`.
+- Params: `look`, `stops`, `size` (shoulder height as a share of the picture's height, 0.13),
+  `rest` (seconds at a stop without a time, 5), `after` (leave, back or stay after the last stop),
+  `order` (table, across or wander), `seed`, `style`, `breed`, `guide`.
+  Timing: `away` (seconds the picture stays empty between rounds, 3), `round` (length of a round;
+  0: as long as it takes), `in_beats`, `bpm`, `clock` (from a `chan.clock`), `beats` (from a beat
+  tracker), `ledge` (top: on the frame; sill: inside it on the lower edge).
+  Silhouette and outline: `fill`, `show_eyes`, `glow`, `far_legs`, `outline`, `outline_color`.
+  Coat: `body`, `stripe`, `white`, `eyes`, `nose`, `ear_inside`, `stripes`, `saddle`, `rings`,
+  `tail_tip`, `bib`, `muzzle`, `blaze`, `socks_front`, `socks_hind`, `whiskers`.
+  Light: `light`, `shade`, `far_side`, `rim`, `rim_color`. Build: `build`, `legs`, `head`, `ears`,
+  `ear_tufts`, `fur`, `ruff`, `trousers`, `tail`, `tail_fur`. Picture: `width`, `height`.
+- Cost: about 2.7 ms of GPU time per frame on an RTX 3060 laptop at 1920 x 1080, 2.1 ms as a silhouette, 0.2 ms
+  while the cat is out of the picture. At `size` 0.3 it is about 4 ms. Each further cat costs the same again.
 
 ## Simulations
 
