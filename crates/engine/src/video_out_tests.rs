@@ -14,6 +14,14 @@ fn with_gpu(name: &str) -> Option<Fixture> {
     Some(f)
 }
 
+/// The file is as long as `frames` of the show at 60 Hz, up to a part of a frame at the end: when
+/// every second frame was skipped, the reader finds 30 fps and drops the half frame of an odd length.
+fn assert_length(info: &penumbra_video::ClipInfo, frames: u64) {
+    let short = frames as f64 - info.duration() * 60.0;
+    let one = 60.0 / info.rate();
+    assert!(short > -0.1 && short < one - 0.1, "{short} of {frames} frames missing: {info:?}");
+}
+
 #[test]
 fn commands_start_and_stop_a_recording() {
     let Some(f) = with_gpu("video_out") else { return };
@@ -47,7 +55,7 @@ fn commands_start_and_stop_a_recording() {
     // a file whose frames all last two of the show's reads as one of half the rate.
     let frames =
         s["frames"].as_u64().unwrap() + s["skipped"].as_u64().unwrap() + s["dropped"].as_u64().unwrap();
-    assert!((d.info().duration() * 60.0 - frames as f64).abs() < 0.1, "{:?} {s}", d.info());
+    assert_length(d.info(), frames);
     // Start and stop are edits of `record`, one undo step each.
     let info = f.call("node.info", json!({"path": "/rec"}));
     assert_eq!(info["params"][0], json!({"name": "record", "value": false}), "{info}");
@@ -78,7 +86,7 @@ fn commands_start_and_stop_a_recording() {
     assert!(s.done && s.error.is_none() && s.frames > 0, "{s:?}");
     let d = penumbra_video::open(std::path::Path::new(&s.file), &penumbra_video::Limits::default()).unwrap();
     let frames = s.frames + s.skipped + s.dropped;
-    assert!((d.info().duration() * 60.0 - frames as f64).abs() < 0.1, "{:?} {s:?}", d.info());
+    assert_length(d.info(), frames);
 }
 
 #[test]
