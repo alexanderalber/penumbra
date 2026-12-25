@@ -101,7 +101,9 @@ fn curve(p: vec3f, from_p: vec3f, m: vec3f, to_p: vec3f) -> vec2f {
 
 fn ball(p: vec3f, r: vec3f) -> f32 {
     let a = length(p / r);
-    return a * (a - 1.0) / max(length(p / (r * r)), 1e-4);
+    let d = a * (a - 1.0) / max(length(p / (r * r)), 1e-4);
+    // Beside a very flat one that is far too short: at least the way to its box.
+    return select(d, max(d, length(max(abs(p) - r, vec3f(0.0)))), a > 1.0);
 }
 
 // ---- Fur: rows of pointed locks, each lying over the next. `along` runs the way the fur lies, in
@@ -128,11 +130,13 @@ var<private> u: vec3f;
 var<private> s: vec3f;
 var<private> skull: vec4f;
 var<private> spine: vec3f;
+var<private> twist: vec3f; // from the middle of the trunk to the chest: how much the back turns
 var<private> beside: vec3f;
 var<private> ahead: vec3f;
 var<private> coat_a: vec4f; // fur, ruff, tail, trousers
 var<private> coat_b: vec4f; // legs, build, ears, ear tufts
 var<private> laid: f32;
+var<private> fold: vec2f; // the ears, pushed forward by a paw: right, left
 var<private> jaw: f32;
 var<private> ground: vec4f; // the ledge it stands on: left, right, height, 1 while it does
 // The parts near this pixel: legs 1 2 4 8, tail 16, trunk 32, neck 64, head 128.
@@ -163,7 +167,8 @@ fn trunk_at(p: vec3f) -> vec3f {
     let w = 1.0 - c.y;
     let on_curve = w * w * a.xyz + 2.0 * w * c.y * m.xyz + c.y * c.y * b.xyz;
     let way = (q - on_curve) / max(c.x, 1e-4);
-    let up = dot(way, spine);
+    let back = spine + twist * (2.0 * c.y - 1.0);
+    let up = dot(way, back);
     // Deeper than wide.
     let flat_side = 0.022 * abs(dot(way, beside));
     var d = c.x - (trunk_r(c.y) + more * mix(0.85, 0.45, smoothstep(0.6, 1.0, c.y))) * a.w + flat_side;
@@ -172,7 +177,7 @@ fn trunk_at(p: vec3f) -> vec3f {
     if (coat_a.x > 0.01 && d < 0.12) {
         let below = smoothstep(0.35, -0.75, up);
         let long = coat_a.x * (0.016 + 0.070 * below) * edge_on(way);
-        d -= long * locks(-c.y * 0.8 + 0.25 * (1.0 - up), turn_of(way, spine, beside), 9.0, 17.0);
+        d -= long * locks(-c.y * 0.8 + 0.25 * (1.0 - up), turn_of(way, back, beside), 9.0, 17.0);
     }
     return vec3f(d, c.y, up);
 }
@@ -265,15 +270,19 @@ fn ear_at(q0: vec3f) -> Ear {
     let q = vec3f(abs(q0.x), q0.yz);
     let long = 0.200 * coat_b.z;
     let base = vec3f(0.106, 0.074, -0.022);
-    let way = normalize(mix(vec3f(0.44, 1.0, 0.02), vec3f(0.95, 0.55, -0.75), laid));
-    let face = normalize(mix(vec3f(0.45, -0.10, 0.90), vec3f(0.55, -0.85, 0.10), laid));
+    let bent = select(fold.x, fold.y, q0.x > 0.0);
+    // Half way it stands forward, then it lies on the forehead.
+    let over = vec3f(0.44 - 0.34 * abs(bent), cos(bent * 1.72), sin(bent * 1.72));
+    let over_f = vec3f(0.45 * (1.0 - abs(bent)), -sin(bent * 1.72), cos(bent * 1.72));
+    let way = normalize(mix(mix(vec3f(0.44, 1.0, 0.02), vec3f(0.95, 0.55, -0.75), laid), over, min(abs(bent) * 3.0, 1.0)));
+    let face = normalize(mix(mix(vec3f(0.45, -0.10, 0.90), vec3f(0.55, -0.85, 0.10), laid), over_f, min(abs(bent) * 3.0, 1.0)));
     let normal = normalize(face - way * dot(face, way));
     let wide = cross(way, normal);
     let r = q - base;
     let h = dot(r, way) / long;
     let hh = clamp(h, 0.0, 1.0);
     // Broad at the base, narrowing to the tip.
-    let half = 0.098 * pow(1.0 - hh, 0.72) * (0.65 + 0.35 * coat_b.z) * mix(0.70, 1.0, smoothstep(0.0, 0.32, hh)) + 0.004;
+    let half = 0.098 * (1.0 - 0.25 * abs(bent)) * pow(1.0 - hh, 0.72) * (0.65 + 0.35 * coat_b.z) * mix(0.70, 1.0, smoothstep(0.0, 0.32, hh)) + 0.004;
     let across = dot(r, wide) + 0.012 * hh;
     let n = dot(r, normal);
     // A shell that is hollow in front.
@@ -449,7 +458,7 @@ fn coat(p: vec3f) -> vec3f {
         let w = exp(-max(d.x, 0.0) / mix(soft, 0.005, smoothstep(1.2, 1.8, d.y))) * smoothstep(0.1, 0.9, d.y);
         var c = mix(base, dark, params.stripes * 0.95 * band(d.y * select(3.0, 3.8, fore) + 0.10 * sin(p.x * 30.0), 0.42, 0.18) * smoothstep(-0.1, 0.4, d.y) * smoothstep(0.0, 0.03, seam));
         // The dark of the back runs down over shoulder and thigh.
-        c = mix(c, dark, params.saddle * 0.85 * smoothstep(0.02, 0.12, dot(p - at(0, i * 4).xyz, spine)));
+        c = mix(c, dark, params.saddle * 0.85 * smoothstep(0.02, 0.12, dot(p - at(0, i * 4).xyz, spine + twist * select(-1.0, 1.0, fore))));
         let high = select(params.socks_hind, params.socks_front, fore);
         let sock = select(2.6 - 1.3 * high, 2.75 - 1.4 * high, fore);
         // The toes, hinted by two short lines.
@@ -688,11 +697,13 @@ fn main(v: PnVertex) -> @location(0) vec4f {
     skull = at(3, 0);
     f = at(3, 1).xyz;
     laid = at(3, 1).w;
+    fold = at(3, 7).xy;
     u = at(3, 2).xyz;
     s = at(3, 3).xyz;
     jaw = at(3, 3).w;
     spine = at(3, 8).xyz;
     beside = at(3, 9).xyz;
+    twist = at(3, 11).xyz;
     ahead = at(3, 10).xyz;
     ground = vec4f(at(4, 5).xy, at(4, 4).wz);
 
@@ -716,7 +727,8 @@ fn main(v: PnVertex) -> @location(0) vec4f {
     let t0 = at(0, 28).xy;
     let t1 = at(1, 28).xy;
     let tm = at(2, 28).xy;
-    if (min(line_to(p, t0, tm), line_to(p, tm, t1)) < 0.25 * coat_b.y + fur + reach) { parts |= 32u; }
+    let along_back = min(line_to(p, t0, tm), line_to(p, tm, t1)) - 0.25 * coat_b.y;
+    if (min(along_back, flat_cone(p, 33)) < fur + reach) { parts |= 32u; }
     if (min(flat_cone(p, 31), flat_cone(p, 32)) < fur + reach) { parts |= 64u; }
     if (distance(p, skull.xy) < (0.31 + 0.17 * max(coat_b.z - 0.5, 0.0) + 0.05 * coat_b.w) * skull.w + reach) { parts |= 128u; }
     if (parts == 0u) {

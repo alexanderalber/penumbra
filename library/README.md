@@ -290,9 +290,9 @@ Glazed tiles with grout and a wooden rim on a rectified face, appearing one by o
 
 A cat that lives on the wall. You give it places (picture frames, windows, shelves) and, if you
 like, times. It works out its way by itself: it walks, leaps, climbs and drops from place to place,
-and sits, grooms, yawns or sleeps where it waits. Everything round the cat is transparent. The
-[jumping-cat](../examples/jumping-cat/README.md) example shows two cats on a wall of frames. The
-preview shows two cats with different looks.
+and sits, washes, scratches, lies down or sleeps where it waits. Everything round the cat is
+transparent. The [jumping-cat](../examples/jumping-cat/README.md) example shows two cats on a wall
+of frames. The preview shows two cats with different looks.
 
 **The stops.** One row per place, in the input `table` or typed into `stops`. Positions are shares
 of the picture, 0 to 1 from the top left.
@@ -304,15 +304,25 @@ of the picture, 0 to 1 from the top left.
 | `h` | the height of the frame, needed only with `ledge` set to `sill` |
 | `at` | arrival in seconds from the start of the round |
 | `beat` | arrival in beats at `bpm`, where `at` is empty |
-| `act` | what the cat does there: 0 its own choice, 1 sit, 2 look around, 3 groom, 4 sleep, 5 stretch, 6 look at the audience, 7 stand, 8 yawn, 9 bat with a paw, 10 lie on its side |
+| `act` | what the cat does there: 0 its own choice, 1 sit, 2 look around, 3 wash, 4 sleep, 5 stretch, 6 look at the audience, 7 stand, 8 yawn, 9 bat with a paw, 10 lie on its side, 11 scratch its ear |
 
 Only `x` and `y` are needed. The `table` output of a `tex.shapes` fits as it is: every shape is a
 ledge. Times and actions that the wired table lacks come from the same row of `stops`, which can
 then hold just `at, act`. Up to 64 stops count.
 
-**Times.** With too little time the cat hurries, then arrives late and goes on from there. `guide`
-draws every ledge with its number, red where the cat comes late. The output `timetable` lists the
-time wanted, the arrival and the delay of each stop. Rows go in their order, so each time must be
+**For hours.** Without times the cat does not repeat itself for a long while. The stays, the pauses
+before the leaps and its ideas are new each time. With `order` set to `wander` the way is new too: it
+goes on to a near place it has not been to lately. With 5 places the whole show repeats after about
+35 minutes, with 12 after about 45. Another `seed` gives another show.
+
+**How long it takes.** Before a leap the cat judges the distance and treads on the spot, mostly 1 to
+3 seconds, longer before a hard leap. `hesitate` limits that. Asleep or on its side it stays 3 to 10
+seconds, washing takes 10 to 16.
+
+**Times.** The times you type are kept as far as possible. The cat first cuts its pauses short, then
+hurries, then arrives late and goes on from there. Where the time is too short to lie down, it sits.
+`guide` draws every ledge with its number, red where the cat comes late. The output `timetable` lists
+the time wanted, the arrival and the delay of each stop. Rows go in their order, so each time must be
 later than the one before.
 
 **Looks.** `look` writes the style, the breed and the colours into the params below it.
@@ -325,13 +335,16 @@ jump to another time or a restart gives the same cat. A paused show pauses it.
 
 - In: `table` (the stops; wins over `stops` as long as it has rows). Out: `out` (transparent round
   the cat), `state` (channels `stop`, `late`, `landed`, `shown`, `x`, `y`, `speed`, `act`; `landed`
-  jumps to 1 at a landing and fades, for a sound or a light), `timetable`.
-- Params: `look`, `stops`, `size` (shoulder height as a share of the picture's height, 0.13),
-  `rest` (seconds at a stop without a time, 5), `after` (leave, back or stay after the last stop),
-  `order` (table, across or wander), `seed`, `style`, `breed`, `guide`.
-  Timing: `away` (seconds the picture stays empty between rounds, 3), `round` (length of a round;
-  0: as long as it takes), `in_beats`, `bpm`, `clock` (from a `chan.clock`), `beats` (from a beat
-  tracker), `ledge` (top: on the frame; sill: inside it on the lower edge).
+  jumps to 1 at a landing and fades, for a sound or a light; `act` is what the cat does right now, by
+  the numbers above, 12 while it lies with its paws tucked in, -1 on the way), `timetable`.
+- Params: `look`, `stops`, `size` (shoulder height as a share of the picture's height, 0.13), `rest`
+  (seconds at a stop without a time, 5; washing, lying down and sleeping take longer), `after`
+  (leave, back or stay after the last stop), `order` (table, across or wander), `seed`, `style`,
+  `breed`, `guide`.
+  Timing: `hesitate` (longest time it judges the distance before a leap, 7 seconds), `away`
+  (seconds the picture stays empty between rounds, 3), `round` (length of a round; 0: as long as it
+  takes, and no two rounds alike), `in_beats`, `bpm`, `clock` (from a `chan.clock`), `beats` (from a
+  beat tracker), `ledge` (top: on the frame; sill: inside it on the lower edge).
   Silhouette and outline: `fill`, `show_eyes`, `glow`, `far_legs`, `outline`, `outline_color`.
   Coat: `body`, `stripe`, `white`, `eyes`, `nose`, `ear_inside`, `stripes`, `saddle`, `rings`,
   `tail_tip`, `bib`, `muzzle`, `blaze`, `socks_front`, `socks_hind`, `whiskers`.

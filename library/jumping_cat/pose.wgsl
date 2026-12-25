@@ -99,6 +99,7 @@ fn joint(a: vec3f, b: vec3f, l1: f32, l2: f32, front: vec3f) -> vec3f {
 }
 
 fn sat(v: f32) -> f32 { return clamp(v, 0.0, 1.0); }
+fn soft(v: f32) -> f32 { let x = sat(v); return x * x * (3.0 - 2.0 * x); }
 
 // The tail's radius along its length: slender, or a brush that is widest past its middle.
 fn thick(along: f32) -> f32 {
@@ -129,8 +130,14 @@ fn main(@builtin(global_invocation_id) id: vec3u) {
     let mood = take(7, 3);
     let level = vec3f(-sin(r0.y), 0.0, cos(r0.y));
     // Over on its side it shows the audience its belly.
-    let roll = 1.12 * mood.w;
-    let across = level * cos(roll) + up * sin(roll) * sign(level.z + 1e-4);
+    let lean = take(6, 4);
+    let roll_h = 1.12 * mood.w;
+    let roll_c = 1.12 * lean.x;
+    let roll = 0.5 * (roll_h + roll_c);
+    let to_us = sign(level.z + 1e-4);
+    let across = level * cos(roll) + up * sin(roll) * to_us;
+    let across_h = level * cos(roll_h) + up * sin(roll_h) * to_us;
+    let across_c = level * cos(roll_c) + up * sin(roll_c) * to_us;
     let o = vec3f(r0.x, 0.0, 0.0);
     let ledge = take(4, NOW).z;
 
@@ -148,8 +155,13 @@ fn main(@builtin(global_invocation_id) id: vec3u) {
     var back = up - axis * dot(up, axis);
     if (length(back) < 0.3) { back = -ahead + axis * dot(ahead, axis); }
     back = normalize(back);
-    back = normalize(back) * cos(roll) - vec3f(0.0, 0.0, 1.0) * sin(roll);
-    back = back - axis * dot(up * 0.0 + back, axis);
+    let away_z = vec3f(0.0, 0.0, 1.0);
+    // Hips and chest go over one after the other.
+    var back_h = back * cos(roll_h) - away_z * sin(roll_h);
+    back_h -= axis * dot(back_h, axis);
+    var back_c = back * cos(roll_c) - away_z * sin(roll_c);
+    back_c -= axis * dot(back_c, axis);
+    back = 0.5 * (back_h + back_c);
     // Pitched past upright its back is behind it.
     let middle = (chest + hips) * 0.5 + back * (r1.z * 1.0 + 0.015);
     let full = clamp(sqrt(0.94 / long), 0.86, 1.22);
@@ -165,8 +177,10 @@ fn main(@builtin(global_invocation_id) id: vec3u) {
     grow(middle, deep);
     let taut = 0.175 * sat(r1.z / 0.12) * full + 0.02;
     limb(33, mix(hips, front, 0.22), mix(hips, front, 0.85), taut, taut, 1.0);
+    put(3, 7, take(6, 5));
     put(3, 8, vec4f(back, 0.0));
     put(3, 9, vec4f(across, 0.0));
+    put(3, 11, vec4f(0.5 * (back_c - back_h), 0.0));
     put(3, 10, vec4f(ahead, 0.0));
 
     // ---- Head: it looks where the cat will be a moment later
@@ -177,13 +191,16 @@ fn main(@builtin(global_invocation_id) id: vec3u) {
     let pitch = h_look.z;
     let flat_f = vec3f(cos(heading), 0.0, sin(heading));
     let f = flat_f * cos(pitch) + up * sin(pitch);
-    let u = up * cos(pitch) - flat_f * sin(pitch);
-    let s = vec3f(-sin(heading), 0.0, cos(heading));
+    let u0 = up * cos(pitch) - flat_f * sin(pitch);
+    let s0 = vec3f(-sin(heading), 0.0, cos(heading));
+    // Tilted to one side.
+    let u = u0 * cos(lean.y) + s0 * sin(lean.y);
+    let s = s0 * cos(lean.y) - u0 * sin(lean.y);
     let hs = cat.head * 1.17;
     let neck_way = normalize(ahead + 0.35 * flat_f);
     // The head stays level while the body bobs under it.
     let steady = mix(r0.w, calm(0, 0.0, 6.0).w, 0.45 * sat(1.0 - abs(calm(0, 3.0, 2.0).w - calm(0, -3.0, 2.0).w) * 4.0));
-    let skull = vec3f(chest.x, steady, chest.z) + neck_way * (h_at.x - 0.035 * cat.ruff) + up * (h_at.y + 0.10 * (hs - 1.0) - 0.055 * cat.ruff);
+    let skull = vec3f(chest.x, steady, chest.z) + neck_way * (h_at.x - 0.035 * cat.ruff) + up * (h_at.y + 0.10 * (hs - 1.0) - 0.055 * cat.ruff) + level * lean.z;
     let nape = mix(chest, skull, 0.5) + up * 0.015;
     let wool = 0.075 * cat.ruff;
     limb(31, chest + up * 0.02, nape, 0.165 + 0.6 * wool, 0.125 + wool, 1.0);
@@ -204,11 +221,18 @@ fn main(@builtin(global_invocation_id) id: vec3u) {
         let p = take(5, i);
         let q = take(6, i);
         let k = select(-1.0, 1.0, (i & 1) == 1);
-        let foot = p.xyz;
         let c = i * 4;
+        // A paw raised to the head stays with the head.
+        let to_face = take(5, 4 + i);
+        let on_face = skull + (s * to_face.x + u * to_face.y + f * to_face.z) * hs - up * pad;
+        var foot = mix(p.xyz, on_face, to_face.w);
+        // Stretched out on its side, one foreleg rests on the other, as thick as they are.
+        let flat = select(0.0, q.w, i > 1);
+        foot.y += flat * (foot.y - ledge) * (17.0 * pad - 1.0);
+        let to_skull = normalize(skull - foot - up * pad);
         if (i > 1) {
             // Fore: the shoulder blade slides after the paw.
-            var top = chest + across * 0.085 * k - up * 0.03 - axis * 0.01;
+            var top = chest + across_c * 0.085 * k - up * 0.03 - axis * 0.01;
             let way = foot - top;
             let far = length(way);
             top += way / max(far, 1e-3) * clamp((far - 0.73) * 0.7, 0.0, 0.16);
@@ -218,18 +242,37 @@ fn main(@builtin(global_invocation_id) id: vec3u) {
             let hang = q.y;
             let heel = foot + up * mix(0.085, 0.085, hang) - ahead * mix(0.018, 0.055 * hang, hang);
             let lies = q.x;
-            let wrist = mix(heel, foot + up * 0.05 - ahead * 0.10, lies);
+            var wrist = mix(heel, foot + up * 0.05 - ahead * 0.10, lies);
+            // At the face the paw goes on from the forearm and bends in.
+            let arm = normalize(foot + up * pad - (chest + ahead * 0.16 - up * 0.10 + across_c * 0.16 * k));
+            wrist = mix(wrist, foot + up * pad - arm * 0.10, q.z);
+            // Over the ear the paw bends in across the head; the forearm stays outside of it.
+            let reach_over = to_face.w * soft((to_face.y - 0.02) / 0.10);
+            wrist = mix(wrist, foot + up * pad + (s * k * 0.080 - u * 0.055 + f * 0.030), reach_over);
+            // Lying on the ledge, forearm, wrist and paw make one line.
+            let along_l = normalize(vec3f(foot.x - top.x, 0.0, foot.z - top.z) + vec3f(1e-4, 0.0, 0.0));
+            wrist = mix(wrist, foot + up * pad - along_l * 0.10, flat);
             var elbow = joint(top, wrist, 0.35, 0.355, -ahead);
+            // Wiping over the ear the elbow stands out to the side.
+            let wiping = to_face.w * soft((abs(to_face.x) - 0.05) / 0.13);
+            if (wiping > 0.0) {
+                let way_w = normalize(wrist - top);
+                let out = ahead * 0.60 + across_c * 0.40 * k - up * 0.60;
+                let bent = sqrt(max(0.35 * 0.35 - 0.25 * dot(wrist - top, wrist - top), 0.0));
+                elbow = mix(elbow, 0.5 * (top + wrist) + normalize(out - way_w * dot(out, way_w)) * bent, wiping);
+            }
+            elbow = mix(elbow, wrist - along_l * 0.33 + up * 0.012, flat);
             // Lying down, the elbows stay on the ledge.
             if (state.w < 2.5) { elbow.y = max(elbow.y, ledge + 0.055); }
             limb(c, top, elbow, 0.122 * stout, 0.062 * stout, near);
             limb(c + 1, elbow, wrist, 0.062 * stout, 0.046 * stout, near);
             raised = max(raised, q.z);
             limb(c + 2, wrist, foot + up * pad, 0.047 * stout, pad, near);
-            let point = normalize(ahead * mix(1.0, 0.55, hang) - up * 0.8 * hang);
+            var point = normalize(ahead * mix(1.0, 0.55, hang) - up * 0.8 * hang);
+            point = normalize(mix(mix(point, arm * 0.6 + to_skull * 0.6, q.z), along_l, flat) + vec3f(0.0, 1e-4, 0.0));
             limb(c + 3, foot + up * pad, foot + up * pad * 0.86 + point * pad * 1.25, pad, pad * 0.86, near);
         } else {
-            let top = hips + across * 0.085 * k * (1.0 - 0.6 * mood.w) - axis * 0.02 - up * 0.01;
+            let top = hips + across_h * 0.085 * k * (1.0 - 0.6 * mood.w) - axis * 0.02 - up * 0.01;
             let ball = foot + up * pad * 0.92;
             let way = top - ball;
             let far = length(way);
@@ -239,20 +282,43 @@ fn main(@builtin(global_invocation_id) id: vec3u) {
             let straight = atan2(-dot(way, ahead), max(way.y, 0.06));
             tilt = mix(tilt, straight, 0.75 * line);
             tilt = mix(tilt, mix(1.46, straight, 0.3), 0.65 * q.y);
-            tilt = mix(tilt, 1.47, q.x);
+            tilt = mix(tilt, 1.47, max(q.x, soft(q.w * 8.0)));
             // Legs stretched out on the ledge turn over sideways, not over the top.
             var shin = up * cos(tilt) - ahead * sin(tilt);
-            shin = mix(shin, ahead * 0.98 + up * 0.18, mood.w) - vec3f(0.0, 0.0, 3.2 * mood.w * (1.0 - mood.w));
+            shin = mix(shin, ahead * 0.98 + up * 0.18, q.w) - vec3f(0.0, 0.0, 3.2 * q.w * (1.0 - q.w));
             shin = normalize(shin);
+            // Raised to the head: foot and shank run up along the chest and the neck.
+            shin = normalize(mix(shin, normalize(-up * 0.90 - ahead * 0.20 - level * 0.22 * k), q.z) + vec3f(0.0, 0.0, 1e-4));
             let heel = ball + shin * 0.265;
             var knee = joint(top, heel, 0.36, 0.365, ahead);
+            if (mood.w > 0.0) {
+                // Over on its hip the knee points forward along the ledge and towards the audience.
+                let half = 0.5 * (top + heel);
+                let out = ahead * 0.55 - up * 0.25 + vec3f(0.0, 0.0, 0.80);
+                let line_way = normalize(heel - top);
+                let bent = sqrt(max(0.36 * 0.36 - 0.25 * dot(heel - top, heel - top), 0.0));
+                let across_line = out - line_way * dot(out, line_way);
+                let aside = half + across_line / max(length(across_line), 0.4) * bent;
+                knee = mix(knee, aside, soft(mood.w * 2.0));
+                knee.y = mix(knee.y, knee.y - 0.5 * (knee.y - top.y + sqrt((knee.y - top.y) * (knee.y - top.y) + 0.004)) + 0.02, soft(mood.w * 4.0));
+                knee.y = max(knee.y, ledge + 0.09);
+            }
+            if (q.z > 0.0) {
+                // The thigh lies along the flank, the knee beside the elbow.
+                let line_way = normalize(heel - top);
+                let out = ahead * 0.85 + level * 0.40 * k;
+                let bent = sqrt(max(0.36 * 0.36 - 0.25 * dot(heel - top, heel - top), 0.0));
+                knee = mix(knee, 0.5 * (top + heel) + normalize(out - line_way * dot(out, line_way)) * bent, q.z);
+            }
             // Folded, the knee stands up beside the belly.
             knee = mix(knee, top + ahead * 0.23 + up * 0.10 * (1.0 - mood.w), q.x);
             let near = smoothstep(-0.05, 0.05, top.z);
             limb(c, top + ahead * 0.02, knee, mix(0.165, 0.180, q.x) * hefty, mix(0.092, 0.135, q.x) * hefty, near);
             limb(c + 1, mix(knee, ball, 0.35 * q.x), heel, 0.090 * hefty, 0.048 * stout, near);
             limb(c + 2, heel, ball, 0.046 * stout, pad * 0.92, near);
-            let point = normalize(ahead * mix(1.0, 0.45, q.y) - up * 0.8 * q.y);
+            var point = normalize(ahead * mix(1.0, 0.45, q.y) - up * 0.8 * q.y);
+            point = mix(point, -shin - up * 0.25, q.w);
+            point = normalize(mix(point, to_skull * 0.30 - shin * 0.8, q.z) + vec3f(0.0, 1e-4, 0.0));
             limb(c + 3, ball, ball + point * pad * 1.35 - up * pad * 0.08, pad * 0.92, pad * 0.82, near);
         }
     }
