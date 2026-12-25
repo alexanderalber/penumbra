@@ -19,9 +19,14 @@ craft-psd.workspace = true
 log.workspace = true
 serde_json.workspace = true
 
-# The memory DXGI grants the process (budget and usage), read through wgpu's DX12 adapter.
+# The memory DXGI grants the process (budget and usage), read through wgpu's DX12 adapter, and
+# the vertical blank of a display.
 [target.'cfg(windows)'.dependencies]
-windows = { workspace = true, features = ["Win32_Graphics_Dxgi"] }
+windows = { workspace = true, features = [
+    "Win32_Graphics_Dxgi",
+    "Win32_Graphics_Dxgi_Common",
+    "Win32_Graphics_Gdi",
+] }
 
 [lints]
 workspace = true
