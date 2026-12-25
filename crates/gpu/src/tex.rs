@@ -192,8 +192,8 @@ impl TexKey {
 pub fn texture_bytes(t: &wgpu::Texture) -> u64 {
     let format = t.format();
     let (bw, bh) = format.block_dimensions();
-    let block = format.block_copy_size(None).map_or_else(
-        || match format {
+    let block = format.block_copy_size(None).map_or(
+        match format {
             wgpu::TextureFormat::Depth16Unorm => 2,
             wgpu::TextureFormat::Stencil8 => 1,
             wgpu::TextureFormat::Depth32FloatStencil8 => 8,

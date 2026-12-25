@@ -46,7 +46,7 @@ impl Beats {
     /// Seconds per beat, `None` without a tempo.
     fn interval(&self) -> Option<f64> {
         let b = self.bpm();
-        (b > 1.0).then(|| 60.0 / b)
+        (b > 1.0).then_some(60.0 / b)
     }
 
     /// Whether packets still come at `now`.

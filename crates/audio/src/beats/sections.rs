@@ -456,7 +456,7 @@ impl Sections {
         // Still in the blend into this section, or already in the blend into the next.
         let blend = |into: &Section, from: &Section| {
             let (a, b) = into.zone;
-            (b > a && t >= a && t < b).then(|| ((t - a) / (b - a), from.label, into.label))
+            (b > a && t >= a && t < b).then_some(((t - a) / (b - a), from.label, into.label))
         };
         let here = k.checked_sub(1).and_then(|j| self.sections.get(j)).and_then(|prev| blend(s, prev));
         let ahead = self.sections.get(k + 1).and_then(|next| blend(next, s));

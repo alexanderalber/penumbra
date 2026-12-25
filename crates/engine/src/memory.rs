@@ -38,7 +38,7 @@ impl Memory {
     /// Video memory in use, in percent of the budget.
     pub fn vram_percent(&self) -> Option<f64> {
         let v = self.vram?;
-        (v.budget > 0).then(|| v.usage as f64 * 100.0 / v.budget as f64)
+        (v.budget > 0).then_some(v.usage as f64 * 100.0 / v.budget as f64)
     }
 
     /// Reads all numbers now; `gpu` is the device penumbra renders on.
