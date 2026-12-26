@@ -51,11 +51,12 @@ fn calm(row: i32, middle: f32, wide: f32) -> vec4f {
     var sum = vec4f(0.0);
     var all = 0.0;
     let at = f32(NOW) + middle;
-    let first = i32(floor(at - 2.4 * wide));
+    // Centre even the widest head filter within the 24 samples.
+    let first = i32(floor(at)) - min(11, i32(ceil(2.5 * wide)));
     for (var k = 0; k < 24; k++) {
         let c = first + k;
         let d = (f32(c) - at) / wide;
-        if (d < 2.5) {
+        if (abs(d) < 2.5) {
             let w = exp(-d * d) * smoothstep(2.5, 2.0, abs(d));
             sum += w * take(row, c);
             all += w;
@@ -152,9 +153,8 @@ fn main(@builtin(global_invocation_id) id: vec3u) {
     let trunk = chest - hips;
     let long = max(length(trunk), 0.2);
     let axis = trunk / long;
-    var back = up - axis * dot(up, axis);
-    if (length(back) < 0.3) { back = -ahead + axis * dot(ahead, axis); }
-    back = normalize(back);
+    // Keep the same side of the spine even as a climbing cat passes vertical.
+    var back = normalize(up * dot(axis, ahead) - ahead * axis.y);
     let away_z = vec3f(0.0, 0.0, 1.0);
     // Hips and chest go over one after the other.
     var back_h = back * cos(roll_h) - away_z * sin(roll_h);
@@ -280,8 +280,9 @@ fn main(@builtin(global_invocation_id) id: vec3u) {
             let line = smoothstep(0.72, 1.0, far);
             var tilt = 0.38;
             let straight = atan2(-dot(way, ahead), max(way.y, 0.06));
-            tilt = mix(tilt, straight, 0.75 * line);
             tilt = mix(tilt, mix(1.46, straight, 0.3), 0.65 * q.y);
+            // A trailing leg straightens all the way through the hock before it folds.
+            tilt = mix(tilt, straight, line);
             tilt = mix(tilt, 1.47, max(q.x, soft(q.w * 8.0)));
             // Legs stretched out on the ledge turn over sideways, not over the top.
             var shin = up * cos(tilt) - ahead * sin(tilt);
