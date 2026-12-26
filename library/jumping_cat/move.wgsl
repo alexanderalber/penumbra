@@ -707,6 +707,13 @@ fn rest(m: Move, time: f32) -> State {
     } else {
         paws_home(o.x, o.y, s, o.turn);
     }
+    // At rest the ribs still rise under a nearly steady chin.
+    if (act == 1 || act == 2 || act == 6 || act == 7) {
+        let breath = sin(2.0 * PI * (0.36 * t + r)) * soft(t / 0.8) * soft((len - t) / 0.8);
+        b.a.y += 0.010 * breath;
+        b.e.x += 0.014 * breath;
+        b.h.y -= 0.007 * breath;
+    }
     b.e.y = max(b.e.y, blink(max(t, 0.0)) * (1.0 - b.e.y) * (1.0 - stalk));
     // An ear flicks.
     let flick = max(t, 0.0) / 2.3;
@@ -723,11 +730,20 @@ fn walk(m: Move, t: f32) -> State {
     let far = abs(way);
     let speed = far / max(m.len, 0.01);
     o.turn = select(PI, 0.0, m.d > 0.0);
-    var g = Gait(1.32, 0.34, vec4f(0.0, 0.50, 0.25, 0.75), 0.75, 0.10, 0.014);
+    // Lead with the forepaw set furthest back. Its hind paw can then
+    // step into the space it vacates, even on a one-stride walk.
+    let walking = speed <= 2.5;
+    var g = Gait(1.05, 0.40, vec4f(0.30, 0.80, 0.50, 0.0), 0.80, 0.115, 0.020);
     if (speed > 5.6) { g = Gait(4.3, 0.62, vec4f(0.0, 0.09, 0.42, 0.53), 0.53, 0.26, 0.05); }
-    else if (speed > 2.5) { g = Gait(2.3, 0.50, vec4f(0.0, 0.50, 0.50, 0.0), 0.50, 0.17, 0.03); }
+    else if (!walking) { g = Gait(2.3, 0.50, vec4f(0.0, 0.50, 0.50, 0.0), 0.50, 0.17, 0.03); }
+    else {
+        // On a narrow ledge the forepaw must leave sooner to make room.
+        let tight = max(gathered(m.s0), gathered(m.s1));
+        g.first.x += 0.10 * tight;
+        g.first.z -= 0.10 * tight;
+    }
     let run = soft((speed - 4.5) / 2.0);
-    let n = max(round(far / g.reach), 1.0);
+    let n = max(select(round(far / g.reach), ceil(far / g.reach), walking), 1.0);
     let whole = n - 1.0 + g.last + g.swing;
     // Gathers speed and slows down again.
     let r = clamp(0.30 / max(m.len, 0.01), 0.06, 0.5);
@@ -736,7 +752,8 @@ fn walk(m: Move, t: f32) -> State {
     var w = (q - 0.5 * r) / (1.0 - r);
     if (q < r) { w = q * q / (2.0 * r * (1.0 - r)); }
     if (q > 1.0 - r) { w = 1.0 - (1.0 - q) * (1.0 - q) / (2.0 * r * (1.0 - r)); }
-    let phase = w * whole;
+    // The feet start before the body moves and finish after it slows.
+    let phase = mix(w, q, select(0.0, 0.65, walking)) * whole;
     o.x = m.p.x + way * w;
     let uneven = m.k.x > 0.5;
     let middle = (m.k.y + m.k.z) * 0.5;
@@ -760,7 +777,11 @@ fn walk(m: Move, t: f32) -> State {
             var at = way * sat((j - 0.5 + start + g.swing * 0.5) / whole);
             if (j < 0.5) { at = 0.0; }
             if (j > n - 0.5) { at = way; }
-            var u = m.p.x + at + m.d * mix(h0, h1, at / select(way, 1.0, far < 1e-4));
+            var offset = mix(h0, h1, at / select(way, 1.0, far < 1e-4));
+            // Stagger the pairs at rest only. In motion both sides track
+            // under the shoulders and hips, clear of the other pair.
+            if (walking && j > 0.5 && j < n - 0.5) { offset = select(-0.50, 0.46, fore(i)); }
+            var u = m.p.x + at + m.d * offset;
             // Not into the gap: on the nearer edge.
             if (uneven && j > 0.5 && j < n - 0.5 && (u - m.k.y) * m.d > -0.06 && (u - m.k.z) * m.d < 0.06 && (m.k.z - m.k.y) * m.d > 0.0) {
                 u = select(m.k.y - 0.06 * m.d, m.k.z + 0.06 * m.d, (u - middle) * m.d > 0.0);
@@ -774,19 +795,24 @@ fn walk(m: Move, t: f32) -> State {
         }
         let px = mix(spot.x, spot.y, softer(p));
         let rise = max(ground.y - ground.x, 0.0);
+        // Lift early, then roll the toes level before taking weight.
+        let swing = p + 0.16 * p * (1.0 - p);
+        let lift = sin(PI * swing);
+        let height = g.high * mix(0.6, 1.0, v) * soft(abs(spot.y - spot.x) / 0.45);
         let py = mix(ground.x, ground.y, soft(p * 1.6 - select(0.6, 0.0, rise > 0.0)))
-            + (g.high * mix(0.6, 1.0, v) + 0.35 * abs(ground.y - ground.x)) * sin(PI * pow(p, 0.85));
+            + (height + 0.35 * abs(ground.y - ground.x)) * lift * lift;
         paw[i] = vec4f(px, py, ACROSS * side(i) * m.d, select(1.0, 0.0, up));
-        toe[i] = vec4f(0.0, select(0.0, sin(PI * min(p * 1.3, 1.0)), up), 0.0, 0.0);
+        let curl = soft(p / 0.32) * (1.0 - soft((p - 0.32) / 0.50));
+        toe[i] = vec4f(0.0, curl * soft(height / 0.065), 0.0, 0.0);
     }
 
     var b = standing(s);
-    let on_way = soft(phase / 0.5) * soft((whole - phase) / 0.5);
+    let on_way = soft(phase / 0.5) * soft((whole - phase) / 0.5) * soft(far / 0.65);
     let c1 = 2.0 * PI * phase;
     let trot = soft((speed - 2.3) / 0.8);
     // Shoulders and hips rise over the leg that carries them.
-    let two = cos(2.0 * c1 - 1.9);
-    let two_h = cos(2.0 * c1 - 0.4);
+    let two = cos(2.0 * c1 - select(1.9, 2.0 * PI * g.swing, walking));
+    let two_h = cos(2.0 * c1 - select(0.4, 0.0, walking));
     b.a.y += on_way * (-0.02 + g.bob * two) * (1.0 - run);
     b.a.w += on_way * (-0.02 + g.bob * two_h) * (1.0 - run);
     // Lower, longer and with its nose ahead.
@@ -802,7 +828,9 @@ fn walk(m: Move, t: f32) -> State {
     }
     let up_tail = vec4f(0.80, 0.34, 0.09, 0.0);
     let run_tail = vec4f(0.18, 0.10, 0.10, 0.0);
-    b.t = mix(b.t, mix(up_tail, run_tail, soft((speed - 2.4) / 3.0)), on_way);
+    // A few shuffling steps barely lift the tail. Give it time to settle on the approach.
+    let carry = soft(t / 0.55) * soft((m.len - t) / 0.70);
+    b.t = mix(b.t, mix(up_tail, run_tail, soft((speed - 2.4) / 3.0)), carry);
     b.e = vec4f(b.e.x, blink(t + 0.7), 0.35 * run * on_way, v * speed);
     // Near an uneven step it looks down at it.
     if (uneven) { b.h.z -= 0.35 * soft(1.0 - abs((o.x - middle) * m.d + 0.7) / 0.8) * on_way; }
@@ -825,12 +853,14 @@ fn turning(m: Move, t: f32) -> State {
     b.t = mix(b.t, vec4f(0.55, 0.45, 0.15, 0.0), mid);
     b.e.x += 0.05 * mid;
     b.e.y = blink(t + 1.3);
-    // Two steps each: fore paws first.
+    // Pivot in two steps. The inside forepaw leads, then the opposite hind paw.
+    // Each diagonal is back on the ground before the other pair lifts.
     for (var i = 0; i < 4; i++) {
-        let order = array<f32, 4>(0.20, 0.10, 0.12, 0.0);
-        let a0 = order[i];
-        let w1 = part(a0, a0 + 0.27, q);
-        let w2 = part(0.50 + a0 * 1.1, 0.77 + a0 * 1.1, q);
+        let inside = side(i) * m.d > 0.0;
+        let first = inside == fore(i);
+        let a0 = select(0.25, 0.0, first) + select(0.045, 0.0, fore(i));
+        let w1 = part(a0, a0 + 0.20, q);
+        let w2 = part(a0 + 0.50, a0 + 0.70, q);
         let u = home(i, m.s0);
         let z = ACROSS * side(i);
         let p0 = place(o.x, u, z, from_a);
@@ -918,6 +948,14 @@ fn judge(b: ptr<function, Body>, t: f32, all: f32, gaze: f32, stop: i32, s0: f32
 }
 
 // Places here run from the take-off point in the direction of the leap.
+// The last flight pose is also the first pose on contact, including when catching a high ledge.
+fn flight_head(chest: vec2f, pitch: f32, target_point: vec2f) -> vec4f {
+    let offset = turned(vec2f(0.42, 0.17), pitch * 0.65);
+    let sight = target_point - (chest + offset);
+    let gaze = clamp(atan2(sight.y, max(sight.x, 0.3)), -1.0, 1.0) * 0.75;
+    return vec4f(offset, gaze, 0.0);
+}
+
 fn leaping(m: Move, t: f32) -> State {
     var o: State;
     o.turn = select(PI, 0.0, m.d > 0.0);
@@ -933,6 +971,9 @@ fn leaping(m: Move, t: f32) -> State {
     let edge = m.edge.x;
     let s0 = m.s0;
     let s1 = m.s1;
+    // Both sides of takeoff use the same last footholds.
+    let hind = vec2f(home(0, s0), home(1, s0));
+    let push_from = select(hind, max(hind, vec2f(edge - 0.37, edge - 0.27)), drop);
     let stand0 = standing(s0);
     let stand1 = standing(s1);
     let off0 = vec4f(0.0, y0, 0.0, y0);
@@ -957,7 +998,7 @@ fn leaping(m: Move, t: f32) -> State {
     let com1 = chest1 - TRUNK * along(pitch1);
     let aim = normalize(guess);
     var pitch0 = clamp(atan2(aim.y, max(aim.x, 0.05)) * 0.86, -0.3, 1.25);
-    let toes = vec2f(home(0, s0) * 0.5 + home(1, s0) * 0.5, y0);
+    let toes = vec2f(0.5 * (push_from.x + push_from.y), y0);
     var hips = toes + aim * 0.93;
     if (drop) {
         pitch0 = -0.80;
@@ -990,7 +1031,7 @@ fn leaping(m: Move, t: f32) -> State {
     let t_land = t_fly - fly;
     var b: Body;
     var pos = vec4f(0.0);
-    let early = 0.055;
+    let tail_up = vec4f(0.58, 0.20, 0.05, 0.0);
     if (t_fly < 0.0) {
         // It judges the distance, crouches and pushes.
         let c = pre - t;
@@ -1020,24 +1061,27 @@ fn leaping(m: Move, t: f32) -> State {
             b.a += vec4f(-0.035, -0.03, -0.035, -0.035) * dip;
             b.e.y = 0.0;
         } else {
-            // Feels its way down with one paw, then the other, and hesitates.
+            // Feel over the rim, then shift the weight onto the hind paws one at a time.
+            let approach = (t - judging) / k;
+            let lean_out = soft(part(0.24, 0.84, approach));
+            b.a += vec4f(0.12, -0.02, 0.14, -0.05) * lean_out;
             let doubt = sin(2.0 * PI * 1.3 * t) * soft((0.55 - c) / 0.2) * soft(c / 0.15);
             b.a += vec4f(0.012, 0.030, 0.0, 0.012) * doubt;
             for (var i = 0; i < 4; i++) {
                 let u0 = home(i, s0);
-                let begin = -k * select(0.62 - 0.17 * f32(i), 0.98 - 0.17 * f32(i - 2), fore(i));
-                let w = part(begin, begin + k * 0.30, -c);
+                let begin = array<f32, 4>(0.22, 0.54, 0.02, 0.27)[i];
+                let w = part(begin, begin + 0.28, approach);
                 if (w <= 0.0) { continue; }
-                let up = w > 0.0 && w < 1.0;
                 if (fore(i)) {
-                    let low = vec2f(edge + 0.06, y0 - 0.50 - 0.05 * side(i));
+                    let low = vec2f(edge + 0.14 + 0.04 * side(i), y0 - 0.46 - 0.05 * side(i));
                     let p = bend(vec2f(u0, y0), vec2f(edge + 0.16, y0 + 0.24), low, soft(w));
-                    paw[i] = vec4f(p, 0.0, select(1.0, 0.0, up));
+                    paw[i] = vec4f(p, 0.0, 0.0);
+                    toe[i].y = 0.65 * soft(w);
                 } else {
-                    let u1 = edge - 0.17 + 0.03 * side(i);
-                    paw[i] = vec4f(mix(u0, u1, softer(w)), y0 + 0.07 * sin(PI * soft(w)), 0.0, select(1.0, 0.0, up));
+                    let lift = sin(PI * soft(w));
+                    paw[i] = vec4f(mix(u0, push_from[i], softer(w)), y0 + 0.085 * lift, 0.0, select(0.0, 1.0, w >= 1.0));
+                    toe[i].y = lift;
                 }
-                toe[i] = vec4f(0.0, select(0.0, sin(PI * w), up), 0.0, 0.0);
             }
         }
         pos = b.a + off0;
@@ -1048,14 +1092,14 @@ fn leaping(m: Move, t: f32) -> State {
             let h0 = pos.zw;
             pos = vec4f(path(c0, vec2f(0.0), chest0, v0, push, p), path(h0, vec2f(0.0), hips, v0, push, p));
             let w = soft(p / push);
-            b.h = mix(b.h, vec4f(turned(vec2f(0.40, 0.16), pitch0 * 0.65), gaze, 0.0), w);
+            b.h = mix(b.h, vec4f(turned(vec2f(0.42, 0.17), pitch0 * 0.65), gaze, 0.0), w);
             b.t = mix(b.t, vec4f(0.1, -0.1, 0.05, 0.0), w);
             b.e = mix(b.e, vec4f(-0.05, 0.0, 0.5, 0.0), w);
             for (var i = 2; i < 4; i++) {
                 let f = pos.xy + turned(vec2f(0.24 + 0.05 * side(i), -0.42), pitch0 * 0.7);
                 let u = part(0.02 + 0.03 * f32(i - 2), 1.0, p / push);
-                paw[i] = vec4f(mix(paw[i].xy, f, soft(u)), 0.0, select(0.0, 1.0, u <= 0.0));
-                toe[i] = vec4f(0.0, soft(u), 0.0, 0.0);
+                paw[i] = vec4f(mix(paw[i].xy, f, soft(u)), 0.0, select(0.0, paw[i].w, u <= 0.0));
+                toe[i].y = mix(toe[i].y, 1.0, soft(u));
             }
         }
         // Up on the toes while pushing.
@@ -1069,11 +1113,9 @@ fn leaping(m: Move, t: f32) -> State {
         pos = vec4f(com + half, com - half);
         b = ready;
         b.e = vec4f(mix(-0.05, 0.02, soft(w)) + 0.15 * tuck, 0.0, mix(0.5, 0.2, w), 0.0);
-        b.h = vec4f(turned(vec2f(0.42, 0.17), pitch * 0.65), 0.0, 0.0);
-        let sight = vec2f(way + 0.2, y1) - (pos.xy + b.h.xy);
-        let there = clamp(atan2(sight.y, max(sight.x, 0.3)), -1.0, 1.0);
-        b.h.z = mix(gaze, there * 0.75, soft(w * 1.5));
-        b.t = mix(vec4f(0.1, -0.1, 0.05, 0.0), vec4f(0.75, 0.30, 0.05, 0.0), soft(w));
+        b.h = flight_head(pos.xy, pitch, vec2f(way + 0.2, y1));
+        b.h.z = mix(gaze, b.h.z, soft(w * 1.5));
+        b.t = mix(vec4f(0.1, -0.1, 0.05, 0.0), tail_up, soft(w));
         for (var i = 0; i < 4; i++) {
             let k = side(i);
             if (fore(i)) {
@@ -1083,22 +1125,31 @@ fn leaping(m: Move, t: f32) -> State {
                 var goal = vec2f(way + home(i, s1), y1);
                 if (climb) { goal = vec2f(grip - 0.03 * k, y1); }
                 var p = mix(a, mid, soft(w * 2.6));
-                p = mix(p, reach, soft((w - 0.35) / 0.35));
-                p = mix(p, goal, softer((w - 0.55) / 0.45));
+                // The longer-reaching paw opens first. Both wrists level out at contact.
+                let open = 0.34 + 0.045 * k;
+                p = mix(p, reach, soft((w - open) / 0.35));
+                let plant = part(0.56 + 0.035 * k, 1.0, w);
+                // Reach from the moving shoulder. Keep just a wrist's worth of
+                // extension in reserve to brake the paw as it meets the ledge.
+                let left = chest1 - pos.xy;
+                let extend = left * inverseSqrt(1.0 + dot(left, left) / (0.13 * 0.13));
+                p = mix(p, pos.xy + (goal - chest1) + extend, softer(plant));
                 paw[i] = vec4f(p, 0.0, 0.0);
-                toe[i] = vec4f(0.0, 1.0 - 0.8 * soft((w - 0.6) / 0.4), 0.0, 0.0);
+                toe[i] = vec4f(0.0, mix(1.0, select(0.0, 0.2, climb), soft(plant)), 0.0, 0.0);
             } else {
-                let from_u = select(home(i, s0), edge - 0.17 + 0.03 * k, drop);
-                // Leaves the ledge late and trails, then swings through under the body.
-                let trail = pos.zw - normalize(mix(v0, v0 - vec2f(0.0, GRAVITY * t_fly), 0.6)) * 0.84 + vec2f(0.05 * k, 0.0);
+                // Push back and down, even when the body is already falling.
+                // Following its velocity then would kick the heels up into the tail.
+                let push_way = normalize(vec2f(v0.x, max(v0.y, 0.65 * abs(v0.x) + 0.1)));
+                let trail = pos.zw - push_way * 0.84 + vec2f(0.05 * k, 0.0);
                 let tucked = pos.zw + turned(vec2f(0.02 + 0.06 * k, -0.40), pitch * 0.5);
                 var under = pos.zw + turned(vec2f(0.12 + 0.05 * k, -0.52), pitch * 0.4);
                 if (climb) { under = pos.zw + vec2f(0.06 * k, -0.60); }
-                var p = mix(vec2f(from_u, y0), trail, soft(w / 0.16));
+                // Release in real time so a long flight cannot stretch the legs at takeoff.
+                var p = mix(vec2f(push_from[i], y0), trail, soft(t_fly / min(0.075, 0.16 * fly)));
                 p = mix(p, tucked, soft((w - 0.10) / 0.45));
                 p = mix(p, under, soft((w - 0.58) / 0.42));
                 paw[i] = vec4f(p, 0.0, 0.0);
-                toe[i] = vec4f(0.0, soft(w / 0.25) * (1.0 - 0.6 * soft((w - 0.6) / 0.4)), 0.0, 0.0);
+                toe[i] = vec4f(0.0, soft(w / 0.25) * mix(1.0, select(0.4, 0.7, climb), soft((w - 0.6) / 0.4)), 0.0, 0.0);
             }
         }
     } else if (!climb) {
@@ -1121,14 +1172,11 @@ fn leaping(m: Move, t: f32) -> State {
         let end = stand1.a + off1;
         pos = vec4f(mix(c, end.xy, rise), mix(h, end.zw, rise_h));
         b = mixed(deep, stand1, rise);
-        let head1 = vec4f(turned(vec2f(0.42, 0.17), pitch1 * 0.65), 0.0, 0.0);
-        let sight = vec2f(way + 0.2, y1) - (chest1 + head1.xy);
-        let there = clamp(atan2(sight.y, max(sight.x, 0.3)), -1.0, 1.0) * 0.75;
-        b.h = mix(b.h, vec4f(head1.xy, there, 0.0), 1.0 - soft(t_land / 0.20));
+        b.h = mix(b.h, flight_head(chest1, pitch1, vec2f(way + 0.2, y1)), 1.0 - soft(t_land / 0.20));
         b.e.x = mix(0.02, b.e.x, soft(t_land / 0.12));
         b.e.y = 0.75 * soft(t_land / 0.05) * (1.0 - soft((t_land - 0.12) / 0.14));
         b.e.z = mix(0.2, b.e.z, soft(t_land / 0.2));
-        b.t = mix(vec4f(0.75, 0.30, 0.05, 0.0), stand1.t, softer(t_land / post));
+        b.t = mix(tail_up, stand1.t, softer(t_land / post));
         for (var i = 0; i < 4; i++) {
             let u1 = way + home(i, s1);
             if (fore(i)) {
@@ -1136,11 +1184,12 @@ fn leaping(m: Move, t: f32) -> State {
                 toe[i] = vec4f(0.0);
             } else {
                 let k = side(i);
-                let w = part(0.0, 0.125 + 0.02 * k, t_land);
-                let under = pos.zw + turned(vec2f(0.12 + 0.05 * k, -0.52), pitch1 * 0.4);
-                let over = max(0.0, sin(PI * w)) * 0.10;
-                paw[i] = vec4f(mix(under, vec2f(u1, y1), soft(w)) + vec2f(0.0, over), 0.0, select(0.0, 1.0, w >= 1.0));
-                toe[i] = vec4f(0.0, 0.4 * (1.0 - w), 0.0, 0.0);
+                // Carry the flight velocity through first contact, then brake each paw on the ledge.
+                let duration = 0.135 + 0.018 * k;
+                let under = hips1 + turned(vec2f(0.12 + 0.05 * k, -0.52), pitch1 * 0.4);
+                let foot = path(under, v1, vec2f(u1, y1), vec2f(0.0), duration, t_land);
+                paw[i] = vec4f(foot, 0.0, select(0.0, 1.0, t_land >= duration));
+                toe[i] = vec4f(0.0, 0.4 * (1.0 - soft(t_land / duration)), 0.0, 0.0);
             }
         }
     } else {
@@ -1152,11 +1201,15 @@ fn leaping(m: Move, t: f32) -> State {
         let hang_h = hips1 + vec2f(0.0, -0.08) * soft(q / 0.12) + vec2f(0.20, 0.03) * swing;
         let end = stand1.a + off1;
         let pull = soft((q - 0.18) / 0.50);
-        let over = softer((q - 0.34) / 0.50);
+        let over = softer((q - 0.35) / 0.52);
         let on_top = vec2f(end.x - 0.10, y1 + 0.56);
         var c = bend(hang_c, hold + vec2f(-0.80, 0.26), on_top, pull);
         c = mix(c, end.xy, softer((q - 0.62) / 0.38));
         var h = bend(hang_h, hold + vec2f(-0.52, 0.52), end.zw, over);
+        // Take weight on the leading foreleg before the hind legs lift the pelvis.
+        let load_front = soft(part(0.55, 0.68, q)) * (1.0 - soft(part(0.68, 0.85, q)));
+        c.y -= 0.085 * load_front;
+        h.y -= 0.14 * soft(part(0.58, 0.73, q)) * (1.0 - soft(part(0.76, 0.96, q)));
         // The hips come along with the chest.
         let back = h - c;
         h = c + back * min(1.0, 1.02 / max(length(back), 0.01));
@@ -1165,8 +1218,10 @@ fn leaping(m: Move, t: f32) -> State {
         let lean = atan2(c.y - h.y, max(c.x - h.x, 0.02));
         b.h = mix(vec4f(turned(vec2f(0.38, 0.12), min(lean, 1.0) * 0.55), 0.55, 0.0), stand1.h, softer((q - 0.45) / 0.5));
         b.h.z = mix(b.h.z, 0.10, soft((q - 0.2) / 0.3)) * (1.0 - soft((q - 0.8) / 0.2));
+        // Keep the head on its flight path as the forelegs catch the body.
+        b.h = mix(flight_head(chest1, pitch1, vec2f(way + 0.2, y1)), b.h, soft(q / 0.14));
         b.e = vec4f(mix(0.02, 0.12, soft(q * 4.0)) * (1.0 - soft((q - 0.7) / 0.3)) + stand1.e.x * soft((q - 0.7) / 0.3), 0.0, 0.45 * (1.0 - soft((q - 0.5) / 0.4)), 0.0);
-        b.t = mix(vec4f(0.75, 0.30, 0.05, 0.0), vec4f(0.25, 0.25, 0.35, 0.0), soft(q * 5.0));
+        b.t = mix(tail_up, vec4f(0.25, 0.25, 0.35, 0.0), soft(q * 5.0));
         b.t = mix(b.t, stand1.t, softer((q - 0.55) / 0.45));
         let tread = soft(q / 0.08);
         for (var i = 0; i < 4; i++) {
@@ -1174,24 +1229,32 @@ fn leaping(m: Move, t: f32) -> State {
             let u1 = way + home(i, s1);
             if (fore(i)) {
                 // The far paw reaches on first. The near one, in plain sight, holds until the chest is up.
-                let begin = select(0.47, 0.60, k * m.d > 0.0);
+                let begin = select(0.46, 0.63, k * m.d > 0.0);
                 let w = part(begin, begin + 0.15, q);
                 let from_p = grip - 0.03 * k;
                 paw[i] = vec4f(mix(from_p, u1, softer(w)), y1 + 0.07 * sin(PI * soft(w)), 0.0, select(1.0, 0.0, w > 0.0 && w < 1.0));
                 toe[i] = vec4f(0.0, 0.2 * (1.0 - soft(q / 0.1)), 0.0, 0.0);
             } else {
-                let begin = select(0.74, 0.64, i == 1);
-                let w = part(begin, begin + 0.17, q);
+                let begin = select(0.73, 0.59, i == 1);
+                let w = part(begin, begin + 0.21, q);
                 let a = 2.0 * PI * 2.6 * q * post + select(0.0, PI, i == 1);
                 var air = h + vec2f(0.06 * k, -0.60) + vec2f(0.17 * cos(a) + 0.05, 0.13 * sin(a) + 0.07) * tread;
                 // Then it braces against the wall under the ledge and pushes. Once the leg is
                 // stretched, the foot leaves the wall and trails.
-                let wall = vec2f(hold.x - 0.05, y1 - 1.72 + 0.13 * k) - h;
-                let brace = h + wall * min(1.0, 0.84 / max(length(wall), 0.01));
+                let rim = hold.x - 0.14;
+                let wall = vec2f(rim - 0.08, y1 - 1.67 + 0.20 * k) - h;
+                let brace = h + wall * min(1.0, (0.82 - 0.08 * k) / max(length(wall), 0.01));
                 air = mix(air, brace, soft((q - 0.16 - 0.03 * k) / 0.12));
-                let p = bend(air, vec2f(min(air.x, u1 - 0.10), y1 + 0.16), vec2f(u1, y1), soft(w));
+                // Fold the paw outside the rim, clear it, then set the pad down.
+                let tuck = soft(part(0.0, 0.38, w));
+                let across = softer(part(0.35, 0.93, w));
+                let lift = soft(part(0.0, 0.61, w));
+                let down = soft(part(0.67, 1.0, w));
+                let x = mix(air.x, min(air.x, rim - 0.17), tuck);
+                let y = mix(air.y, y1 + 0.12, lift);
+                let p = vec2f(mix(x, u1, across), mix(y, y1, down));
                 paw[i] = vec4f(p, 0.0, select(0.0, 1.0, w >= 1.0));
-                toe[i] = vec4f(0.0, 0.7 * (1.0 - w), 0.0, 0.0);
+                toe[i] = vec4f(0.0, 0.7 * (1.0 - lift), 0.0, 0.0);
             }
         }
     }

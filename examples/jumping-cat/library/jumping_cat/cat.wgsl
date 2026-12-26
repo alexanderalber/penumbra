@@ -788,8 +788,8 @@ fn main(v: PnVertex) -> @location(0) vec4f {
     if (params.whiskers != 0u && !flat_look && seen > 0.0) {
         for (var i = 0; i < 2; i++) {
             let k = f32(i * 2 - 1);
-            // The ones on the far side are hidden by the muzzle.
-            let shown = smoothstep(-0.35, 0.05, s.z * k + 0.4 * f.z);
+            // Reveal the far cheek over the turn, before the head faces us.
+            let shown = smoothstep(-0.88, 0.28, s.z * k + 0.32 * f.z);
             if (shown <= 0.0) { continue; }
             let root = skull.xyz + (f * 0.175 - u * 0.066 + s * 0.050 * k) * skull.w;
             for (var j = -1; j < 3; j++) {
@@ -798,10 +798,12 @@ fn main(v: PnVertex) -> @location(0) vec4f {
                 let a = root + u * (-0.010 * g) * skull.w + f * (-0.012 * abs(g)) * skull.w;
                 let b = a + way * skull.w;
                 let m = (a + b) * 0.5 + u * 0.040 * skull.w;
-                let q = curve(vec3f(p, 0.0), vec3f(a.xy, 0.0), vec3f(m.xy, 0.0), vec3f(b.xy, 0.0)).x;
-                let end = sat(distance(p, a.xy) / max(distance(a.xy, b.xy), 1e-3));
-                let fine = max(0.0028 * (1.0 - 0.7 * end), 0.4 * px);
-                out = over(out, params.white.rgb * params.light, sat(0.5 - (q - fine) / px) * 0.75 * (1.0 - 0.6 * end) * shown * seen);
+                let hair = curve(vec3f(p, 0.0), vec3f(a.xy, 0.0), vec3f(m.xy, 0.0), vec3f(b.xy, 0.0));
+                // Taper along the curve even when it points towards us. Keep a
+                // pixel of coverage and fade the tips as they cross the silhouette.
+                let fine = max(0.0028 * (1.0 - 0.7 * hair.y), 0.5 * px);
+                let ink = sat(0.5 - (hair.x - fine) / px) * 0.60 * (1.0 - 0.80 * hair.y);
+                out = over(out, params.white.rgb * params.light, ink * shown * seen);
             }
         }
     }

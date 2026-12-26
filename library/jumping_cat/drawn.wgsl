@@ -265,13 +265,13 @@ fn collar_share() -> f32 {
 // Two straight bars on each cheek. They grow as the head turns to us: from the side they would lie
 // across the cheek and the neck, and so they would on a head laid on its side.
 fn bars(wide: f32) -> f32 {
-    let grown = smoothstep(0.86, 0.96, f.z / max(length(f.xz), 1e-3)) * smoothstep(0.90, 0.97, u.y);
-    if (grown < 0.25) { return 0.0; }
+    let grown = smoothstep(0.86, 0.99, f.z / max(length(f.xz), 1e-3)) * smoothstep(0.90, 0.97, u.y);
+    if (grown <= 0.0) { return 0.0; }
     var sum = 0.0;
     for (var i = 0; i < 4; i++) {
         let k = f32((i & 1) * 2 - 1);
         let high = f32(i >> 1);
-        let shown = step(-0.10, s.z * k + 0.25 * f.z);
+        let shown = smoothstep(-0.30, 0.20, s.z * k + 0.25 * f.z);
         let a = skull.xyz + (s * k * 0.180 + f * 0.050 + u * mix(-0.035, 0.030, high)) * skull.w;
         let b = a + (s * k * 0.140 + u * mix(0.0, 0.072, high)) * skull.w * grown;
         let ba = b.xy - a.xy;
@@ -281,7 +281,7 @@ fn bars(wide: f32) -> f32 {
         let y = (q.x * ba.y - q.y * ba.x) / l;
         sum = max(sum, sat(0.5 - max(abs(y) - wide, max(-x, x - l)) / px) * shown);
     }
-    return sum;
+    return sum * grown;
 }
 
 // The face of flat_line: round eyes, a small nose and a mouth of straight lines.
