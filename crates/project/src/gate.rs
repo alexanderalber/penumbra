@@ -32,6 +32,8 @@ enum Mode {
 
 #[derive(Clone, Debug)]
 pub struct Gate {
+    /// The last edit a person made by hand; `last_user_edit` counts OSC as well.
+    last_hand_edit: Option<Instant>,
     mode: Mode,
     last_user_edit: Option<Instant>,
 }
@@ -69,7 +71,7 @@ impl Gate {
     pub const HOLD: Duration = Duration::from_secs(5);
 
     pub fn new() -> Self {
-        Self { mode: Mode::User, last_user_edit: None }
+        Self { mode: Mode::User, last_user_edit: None, last_hand_edit: None }
     }
 
     /// How long the current Claude mode lives without a command: a claim 120 s, a hold 5 s.
@@ -168,7 +170,17 @@ impl Gate {
         }
     }
 
-    /// Before an edit from the UI, OSC, a key or the 3D mouse. Refused while Claude holds a
+    /// Before a value from OSC or HTTP: passes and counts as [`Gate::user_edit`] does, but does
+    /// not hold up an edit of the project file. A sensor that sends without a pause would keep
+    /// the file from being merged, and until it is merged nothing is saved.
+    pub fn remote_edit(&mut self, now: Instant) -> Result<(), Error> {
+        let hand = self.last_hand_edit;
+        self.user_edit(now)?;
+        self.last_hand_edit = hand;
+        Ok(())
+    }
+
+    /// Before an edit from the UI, a key or the 3D mouse. Refused while Claude holds a
     /// claim; a hold ends instead (live control must keep working during a show while Claude's
     /// one-off commands come in), and Claude's next command waits for quiet again.
     pub fn user_edit(&mut self, now: Instant) -> Result<(), Error> {
@@ -182,12 +194,14 @@ impl Gate {
             Mode::User => {}
         }
         self.last_user_edit = Some(now);
+        self.last_hand_edit = Some(now);
         Ok(())
     }
 
     /// Whether an external edit of the project file may be merged now.
     pub fn file_merge_allowed(&mut self, now: Instant) -> bool {
-        self.claude_holds(now) || self.user_quiet(now).is_ok()
+        let quiet = |last: Instant| now.saturating_duration_since(last) >= Self::QUIET;
+        self.claude_holds(now) || self.last_hand_edit.is_none_or(quiet)
     }
 
     pub fn status(&mut self, now: Instant) -> GateStatus {
