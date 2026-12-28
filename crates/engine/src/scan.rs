@@ -513,6 +513,17 @@ pub(crate) fn write_decoded(
 
     let t = Instant::now();
     std::fs::create_dir_all(out).map_err(|e| format!("{}: {e}", out.display()))?;
+    // What a blend made of the scan before does not fit the new maps, and `tex.scan` would go on
+    // showing it: until the next blend it takes the new map as decoded, with weight 1.
+    for name in [penumbra_ops::tex::scan::SMOOTH_MAP, penumbra_ops::tex::scan::WEIGHT, DETAIL] {
+        let old = out.join(name);
+        match std::fs::remove_file(&old) {
+            Err(e) if e.kind() != std::io::ErrorKind::NotFound => {
+                return Err(format!("{}: {e}", old.display()).into());
+            }
+            _ => {}
+        }
+    }
     let write = |name: &str, bytes: Vec<u8>| write_file(&out.join(name), bytes);
     let (cw, ch) = result.camera;
     let png = |w: u32, h: u32, data: Vec<[f32; 4]>| Pixels { width: w, height: h, data }.to_png();

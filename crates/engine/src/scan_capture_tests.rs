@@ -263,11 +263,21 @@ fn scan_capture_and_align_with_a_simulated_camera() {
             .contains("not an out.projector")
     );
 
+    // Left by a blend of an earlier scan: they do not fit the new maps.
+    let old = f.engine.session().dir().join("scan/proj_b");
+    std::fs::create_dir_all(&old).unwrap();
+    let blended = ["proj_to_cam_smooth.exr", "weight.png", "detail.png"];
+    for file in blended {
+        std::fs::write(old.join(file), "old").unwrap();
+    }
     let r = f.call(
         "scan.capture",
         json!({"camera": "/cam", "projectors": ["/proj_a", "/proj_b"], "frames": true, "settle": 0.0}),
     );
     assert_eq!(r["scans"], json!(["scan/proj_a", "scan/proj_b"]), "{r}");
+    for file in blended {
+        assert!(!old.join(file).exists(), "{file} is from the scan before");
+    }
     // Gray code plus sines unless asked otherwise.
     let pictures = Patterns::with_coding(PW, PH, Coding::gray_phase()).unwrap().count();
     for p in r["projectors"].as_array().unwrap() {
