@@ -561,6 +561,28 @@ impl Session {
         }
     }
 
+    /// Locks the project for a show ([`Session::set_locked`]) with its unsaved changes written
+    /// first, since nothing is written while it is locked and a crash or a close would lose them.
+    /// It is locked either way: a full disk must not keep a show from starting. What could not
+    /// be written is the error, and stays in [`SessionStatus::write_error`] until a write works.
+    /// Does nothing when the project is locked already.
+    pub fn lock_saved(&self, now: Instant) -> Result<(), Error> {
+        let _io = lock(&self.io);
+        if self.locked.swap(true, Ordering::AcqRel) {
+            return Ok(());
+        }
+        if lock(&self.state).gate.end(now) {
+            log::info!("show mode ended Claude's editing claim");
+        }
+        // After the lock, so that no edit slips in between.
+        if self.unloaded() || !self.autosave_on() {
+            return Ok(());
+        }
+        self.save_changes_now(now).inspect_err(|e| {
+            lock(&self.state).write_error = Some(e.0.clone());
+        })
+    }
+
     pub fn locked(&self) -> bool {
         self.locked.load(Ordering::Acquire)
     }
@@ -795,6 +817,11 @@ impl Session {
         if self.locked() || !self.autosave_on() {
             return Ok(());
         }
+        self.save_changes_now(now)
+    }
+
+    /// [`Session::save_changes`] whatever the lock and autosave say; the caller holds the io lock.
+    fn save_changes_now(&self, now: Instant) -> Result<(), Error> {
         for _ in 0..CLOSE_TRIES {
             self.look_at_file();
             let changed = self.changed(&lock(&self.state));
@@ -1199,6 +1226,36 @@ mod tests {
         let net = s.doc().snapshot();
         let r = net.node(net.resolve(&"/r".parse::<NodePath>().unwrap()).unwrap()).unwrap().clone();
         assert_eq!(r.params.get("armed"), Some(&Value::Float(3.0)));
+    }
+
+    #[test]
+    fn locking_for_a_show_writes_what_is_unsaved() {
+        let dir = ScratchDir::unborn("test-lock-saved");
+        let s = open(&dir);
+        let t0 = Instant::now();
+        s.edit(Actor::User, &[set(2.0)], None, "", t0).unwrap();
+        s.lock_saved(t0).unwrap();
+        assert!(s.locked() && file(&s).contains("2.0"), "{}", file(&s));
+        assert!(!s.status(t0).unsaved);
+        // A value set in the show stays out of the file, also when show mode is turned on again.
+        s.edit_live(&[set(3.0)], t0).unwrap();
+        s.lock_saved(t0).unwrap();
+        assert!(file(&s).contains("2.0"), "{}", file(&s));
+    }
+
+    #[test]
+    fn a_project_that_cannot_be_saved_is_locked_with_the_reason() {
+        let dir = ScratchDir::unborn("test-lock-unsaved");
+        let s = open(&dir);
+        let t0 = Instant::now();
+        std::fs::write(s.file(), "( nope").unwrap();
+        s.poll(t0);
+        assert!(s.status(t0).file_error.is_some());
+        s.edit(Actor::User, &[set(2.0)], None, "", t0).unwrap();
+        let e = s.lock_saved(t0).unwrap_err();
+        assert!(s.locked());
+        assert_eq!(s.status(t0).write_error, Some(e.0));
+        assert_eq!(file(&s), "( nope", "an edit of the file is not written over");
     }
 
     #[test]
