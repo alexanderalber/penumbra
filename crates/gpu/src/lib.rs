@@ -995,7 +995,10 @@ impl Gpu {
         let oom = device.push_error_scope(wgpu::ErrorFilter::OutOfMemory);
         let internal = device.push_error_scope(wgpu::ErrorFilter::Internal);
         let out = f();
+        #[cfg(not(test))]
         let mut error = None;
+        #[cfg(test)]
+        let mut error = testing::REFUSES.with(|r| r.get()).then(|| "refused for a test".to_string());
         // Scopes pop in reverse order.
         for pop in [internal.pop(), oom.pop(), validation.pop()] {
             if let Some(e) = poll_once(pop).flatten() {
@@ -1077,6 +1080,9 @@ pub(crate) mod testing {
         /// Makes every poll on this thread panic inside the caught region, as polls do on a
         /// device whose loss wgpu treats as fatal.
         pub static POLL_PANICS: Cell<bool> = const { Cell::new(false) };
+        /// Makes every [`Gpu::scoped`] on this thread report an error, as creations do near the
+        /// video memory limit.
+        pub static REFUSES: Cell<bool> = const { Cell::new(false) };
     }
 
     /// One software device per test process. `None` where no software adapter exists; on Windows

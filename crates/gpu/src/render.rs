@@ -73,6 +73,8 @@ mod passes;
 pub mod program;
 #[cfg(test)]
 mod program_tests;
+#[cfg(test)]
+mod refused_tests;
 
 use passes::{AllPipes, Calls, Encoding, MeasureTargets, Shared, Wanted};
 use program::TIME_BYTES;
@@ -1358,6 +1360,12 @@ impl Renderer {
             Ok(())
         });
         if let Some(e) = error {
+            // One of these may be a buffer or a texture that was refused near the video memory
+            // limit. Kept, it would fail every render from here on.
+            self.frame = None;
+            self.draws = None;
+            self.programs = None;
+            self.mips = mips::Mips::default();
             return Err(Error::new(format!("render failed: {e}")));
         }
         result?;
@@ -1398,7 +1406,17 @@ impl Renderer {
             }
         });
         match error {
-            Some(e) => Err(Error::new(format!("cannot create the render targets: {e}"))),
+            Some(e) => {
+                // A refused target is invalid: none is kept, so the next render tries again.
+                // Renderers of this size share them, and let go of them here too.
+                self.size = (0, 0);
+                self.msaa_color = None;
+                self.depth = None;
+                self.depth_data = None;
+                self.ao = None;
+                self.ao_uniforms = None;
+                Err(Error::new(format!("cannot create the render targets: {e}")))
+            }
             None => Ok(()),
         }
     }
@@ -1458,7 +1476,12 @@ impl Renderer {
             }
         });
         match error {
-            Some(e) => Err(Error::new(format!("cannot create the shadow maps: {e}"))),
+            Some(e) => {
+                self.shadows = None;
+                self.tints = None;
+                self.shadow_frames.clear();
+                Err(Error::new(format!("cannot create the shadow maps: {e}")))
+            }
             None => Ok(()),
         }
     }

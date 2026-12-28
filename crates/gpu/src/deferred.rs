@@ -272,7 +272,7 @@ impl Gpu {
                 }
                 return Some(e);
             }
-            (None, None) => return Some("the pass's uniforms do not fit a block".into()),
+            (None, None) => return Some("there is no room for the pass's uniforms".into()),
             (Some((b, _)), None) => {
                 list.buffers.push(b);
                 list.after.extend(after);
@@ -288,8 +288,9 @@ impl Gpu {
     }
 
     /// Stages the three uniforms at aligned offsets of the filling block of `thread`'s list (a
-    /// new one when it is full) and returns the bind group over them. `None` when they do not
-    /// fit a block at all, which no declared set of parameters reaches.
+    /// new one when it is full) and returns the bind group over them. `None` when a new block is
+    /// refused (near the video memory limit), or when they do not fit a block at all, which no
+    /// declared set of parameters reaches.
     fn slots(&self, d: &mut Deferred, thread: ThreadId, parts: [&[u8]; 3]) -> Option<Slots> {
         let align = self.layouts().uniform_align;
         let mut sizes = parts.map(|p| p.len().max(16).next_multiple_of(16) as u64);
@@ -308,8 +309,10 @@ impl Gpu {
                 .is_none_or(|b| (b.staged.len() as u64).next_multiple_of(align) + need > BLOCK);
         if full {
             if list.blocks.len() <= list.used {
-                let block = spare.take().unwrap_or_else(|| self.new_block());
-                list.blocks.push(block);
+                list.blocks.push(match spare.take() {
+                    Some(b) => b,
+                    None => self.new_block()?,
+                });
             }
             list.used += 1;
         }
@@ -338,14 +341,22 @@ impl Gpu {
         Some(Slots { group, offsets })
     }
 
-    fn new_block(&self) -> Block {
-        let buffer = self.device().create_buffer(&wgpu::BufferDescriptor {
-            label: Some("pass uniforms"),
-            size: BLOCK,
-            usage: wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST,
-            mapped_at_creation: false,
+    /// `None` when the GPU refuses the buffer. Blocks are handed on from pass to pass, so an
+    /// invalid one would fail passes for as long as the app runs.
+    fn new_block(&self) -> Option<Block> {
+        let (buffer, error) = self.scoped(|| {
+            self.device().create_buffer(&wgpu::BufferDescriptor {
+                label: Some("pass uniforms"),
+                size: BLOCK,
+                usage: wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST,
+                mapped_at_creation: false,
+            })
         });
-        Block { buffer, staged: Vec::new(), groups: HashMap::new() }
+        if let Some(e) = error {
+            log::error!("cannot create a block of pass uniforms: {e}");
+            return None;
+        }
+        Some(Block { buffer, staged: Vec::new(), groups: HashMap::new() })
     }
 
     fn globals_group(&self, buffer: &wgpu::Buffer, params: u64) -> wgpu::BindGroup {
@@ -450,6 +461,27 @@ mod tests {
     }
 
     use penumbra_core::lock;
+
+    /// Near the video memory limit a block can be refused. The next pass gets a good one.
+    #[test]
+    fn a_refused_block_is_not_kept() {
+        // A device of its own: the shared one has spare blocks.
+        let Ok(gpu) = crate::Gpu::headless(crate::AdapterChoice::Software) else { return };
+        crate::testing::REFUSES.with(|r| r.set(true));
+        let refused = gpu.new_block().is_none();
+        crate::testing::REFUSES.with(|r| r.set(false));
+        assert!(refused && gpu.new_block().is_some());
+        let pass =
+            Pass::compile(&gpu, "copy", COPY, &[penumbra_core::ParamSpec::float("gain", 1.0)]).unwrap();
+        let source = Tex::new(&gpu, 4, 2, "source").unwrap();
+        let target = Tex::new(&gpu, 4, 2, "target").unwrap();
+        let input = PassInput { inputs: &[Some(&source)], seconds: 0.0, frame: 0, param: &|_| None };
+        crate::testing::REFUSES.with(|r| r.set(true));
+        let failed = pass.render(&gpu, &target, &input);
+        crate::testing::REFUSES.with(|r| r.set(false));
+        assert!(failed.is_err());
+        pass.render(&gpu, &target, &input).unwrap();
+    }
 
     #[test]
     fn a_failing_pass_names_itself_and_the_others_go_out() {

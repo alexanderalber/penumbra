@@ -317,17 +317,23 @@ impl Canvas {
             }
             self.prims = Some((buffer, cap));
         }
-        let uniform = self
-            .uniform
-            .get_or_insert_with(|| {
-                device.create_buffer(&wgpu::BufferDescriptor {
-                    label: Some("canvas"),
-                    size: UNIFORM_SIZE,
-                    usage: wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST,
-                    mapped_at_creation: false,
-                })
-            })
-            .clone();
+        let uniform = match &self.uniform {
+            Some(u) => u.clone(),
+            None => {
+                let (buffer, error) = gpu.scoped(|| {
+                    device.create_buffer(&wgpu::BufferDescriptor {
+                        label: Some("canvas"),
+                        size: UNIFORM_SIZE,
+                        usage: wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST,
+                        mapped_at_creation: false,
+                    })
+                });
+                if let Some(e) = error {
+                    return Err(Error::new(format!("cannot create the canvas uniforms: {e}")));
+                }
+                self.uniform.insert(buffer).clone()
+            }
+        };
         let mut u = Vec::with_capacity(UNIFORM_SIZE as usize);
         for v in [w as f32, h as f32, ATLAS as f32, ATLAS as f32] {
             u.extend_from_slice(&v.to_le_bytes());
