@@ -184,6 +184,9 @@ enum Nudge {
 
 impl PenumbraApp {
     pub fn new(cc: &eframe::CreationContext<'_>, engine: Arc<Engine>, options: AppOptions) -> Self {
+        // egui's own Ctrl+Plus and Ctrl+Minus scale the window's place as well, and the outputs
+        // would take the editor to be on another display ([`App::tell_outputs`]).
+        cc.egui_ctx.options_mut(|o| o.zoom_with_keyboard = false);
         // First of all, while there is video memory left for it.
         if let Some(rs) = &cc.wgpu_render_state {
             crate::egui_buffers::reserve(rs);
