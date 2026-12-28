@@ -658,8 +658,20 @@ impl Session {
         self.doc.edit(ops, source, group, label)
     }
 
+    /// [`Session::edit_live`] for values that arrive from OSC and HTTP: they do not hold up an
+    /// edit of the project file ([`crate::Gate::remote_edit`]).
+    pub fn edit_remote(&self, ops: &[Op], now: Instant) -> Result<Arc<Network>, Error> {
+        if self.locked() {
+            return self.doc.edit_live(ops);
+        }
+        let mut state = lock(&self.state);
+        refuse_if_closed(&state)?;
+        state.gate.remote_edit(now)?;
+        self.doc.edit_live(ops)
+    }
+
     /// Sets param values outside the history ([`Document::edit_live`]), if the gate lets the
-    /// user edit now: OSC param edits, live control as in TouchDesigner. While the session is
+    /// user edit now: live control as in TouchDesigner. While the session is
     /// locked the gate is not asked, since nobody else may edit then.
     pub fn edit_live(&self, ops: &[Op], now: Instant) -> Result<Arc<Network>, Error> {
         if self.locked() {
@@ -968,6 +980,11 @@ impl Session {
                         log::warn!("{} disappeared; writing it again", self.file.display());
                         state.file_text = None;
                         state.waiting = None;
+                        // With the file went what did not load in it. A project that never
+                        // loaded is an empty stand-in, which must not be written.
+                        if !self.unloaded() {
+                            state.file_error = None;
+                        }
                     }
                     Some(text) => {
                         state.file_text = Some(text.clone());
@@ -1226,6 +1243,65 @@ mod tests {
         let net = s.doc().snapshot();
         let r = net.node(net.resolve(&"/r".parse::<NodePath>().unwrap()).unwrap()).unwrap().clone();
         assert_eq!(r.params.get("armed"), Some(&Value::Float(3.0)));
+    }
+
+    #[test]
+    fn values_from_osc_do_not_hold_up_an_edit_of_the_file() {
+        let dir = ScratchDir::unborn("test-remote");
+        let s = open(&dir);
+        let t0 = Instant::now();
+        s.edit(Actor::User, &[set(1.5)], None, "", t0).unwrap();
+        s.poll(t0);
+        s.poll(t0 + 4 * S);
+        std::fs::write(s.file(), file(&s).replace(r#""/a""#, r#""/b": (kind: "test.const"), "/a""#)).unwrap();
+        // A value every second, and an edit by hand at the start, which does hold it up.
+        for k in 5..15 {
+            let now = t0 + k * S;
+            if k == 5 {
+                s.edit(Actor::User, &[set(1.75)], None, "", now).unwrap();
+            }
+            s.edit_remote(&[set(f64::from(k))], now).unwrap();
+            s.poll(now);
+            assert_eq!(s.doc().snapshot().len(), if k < 8 { 1 } else { 2 }, "second {k}");
+        }
+        let text = file(&s);
+        assert!(text.contains(r#""/b""#) && text.contains("1"), "{text}");
+        assert!(!text.contains("1.75"), "the values since are saved: {text}");
+    }
+
+    #[test]
+    fn a_broken_file_that_is_deleted_is_written_again() {
+        let dir = ScratchDir::unborn("test-broken-gone");
+        let s = open(&dir);
+        let t0 = Instant::now();
+        std::fs::write(s.file(), "( nope").unwrap();
+        s.poll(t0);
+        assert!(s.status(t0).file_error.is_some());
+        s.edit(Actor::User, &[set(2.0)], None, "", t0).unwrap();
+        std::fs::remove_file(s.file()).unwrap();
+        for k in 1..6 {
+            s.poll(t0 + k * S);
+        }
+        assert_eq!(s.status(t0 + 6 * S).file_error, None);
+        assert!(file(&s).contains("2.0"), "{}", file(&s));
+    }
+
+    /// The output of a component that does not load, read from outside it.
+    #[test]
+    fn a_component_output_that_does_not_load_keeps_only_itself_out() {
+        let dir = ScratchDir::unborn("test-broken-output");
+        std::fs::create_dir_all(dir.path()).unwrap();
+        let text = r#"(version: 1, nodes: {
+            "/c": (kind: "test.comp"),
+            "/c/out": (kind: "gone.out"),
+            "/s": (kind: "test.add", inputs: {"a": "c/out"}),
+        })"#;
+        std::fs::write(dir.path().join(FILE_NAME), text).unwrap();
+        let s = open(&dir);
+        let status = s.status(Instant::now());
+        assert_eq!(status.file_error, None);
+        assert_eq!(status.broken.len(), 1, "{:?}", status.broken);
+        assert_eq!(kind_of(&s, "/s").as_deref(), Some("test.add"));
     }
 
     #[test]

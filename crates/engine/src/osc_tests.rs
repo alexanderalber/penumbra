@@ -140,6 +140,16 @@ fn osc_addresses_set_params_live_outside_the_history() {
     eventually("three refusals", || f.call("osc.status", json!({}))["params"]["refused"] == 3);
     assert_eq!(param_value(&f, "/held", "rate"), 1.0);
     assert_eq!(param_value(&f, "/tied", "rate"), 1.0);
+    // A word that is no choice, together with a value that fits: only the word is refused.
+    let bundle =
+        penumbra_osc::codec::message_packet(&Message::new("/lfo/shape", vec![Arg::Str("nope".into())]));
+    let good = penumbra_osc::codec::message_packet(&Message::new("/lfo2/rate", vec![Arg::Float(6.0)]));
+    let s = std::net::UdpSocket::bind("127.0.0.1:0").unwrap();
+    for packet in [bundle, good] {
+        s.send_to(&packet, ("127.0.0.1", port)).unwrap();
+    }
+    eventually("the value beside it", || param_value(&f, "/lfo2", "rate") == 6.0);
+    eventually("one refusal more", || f.call("osc.status", json!({}))["params"]["refused"] == 4);
     // Not a param: counted, nothing else.
     send(port, "/fader9", vec![Arg::Float(1.0)]);
     eventually("unmatched", || f.call("osc.status", json!({}))["params"]["unmatched"].as_u64() >= Some(1));

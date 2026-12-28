@@ -1131,7 +1131,8 @@ impl Applied {
                     .inputs
                     .get(*input as usize)
                     .ok_or_else(|| Error::new(format!("{to} has no input {input}")))?;
-                if !net.wire_allowed(types, src, dst) {
+                // A placeholder may have been its component's output node.
+                if out_spec.is_some() && !net.wire_allowed(types, src, dst) {
                     return Err(Error::new(format!(
                         "{from} and {to} are in different components; a wire into or out of a \
                          component goes through one of its input or output nodes (tex.in, tex.out, ...)"

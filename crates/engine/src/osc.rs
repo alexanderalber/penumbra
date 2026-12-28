@@ -373,7 +373,8 @@ pub fn value_for(
             }
         },
         ParamKind::Choice(choices) => match (text, numbers.first()) {
-            (Some(t), _) => Ok(Value::Text(t.to_string())),
+            // Checked here: one word that is no choice would refuse every value of this frame.
+            (Some(t), _) => spec.check(&Value::Text(t.to_string())).map_err(e),
             (None, Some(i)) if i.is_finite() && *i >= 0.0 => {
                 // `as` saturates; an index past the end is refused below.
                 let i = i.round() as usize;
@@ -385,7 +386,8 @@ pub fn value_for(
             _ => Err(format!("`{}` needs a word or an index", spec.name)),
         },
         ParamKind::Text => {
-            text.map(|t| Value::Text(t.to_string())).ok_or_else(|| format!("`{}` needs a string", spec.name))
+            let t = text.ok_or_else(|| format!("`{}` needs a string", spec.name))?;
+            spec.check(&Value::Text(t.to_string())).map_err(e)
         }
         // A name or hex colours as a string, or a place in the list as a number.
         ParamKind::Palette => match (text, numbers.first()) {
@@ -481,7 +483,7 @@ fn apply(session: &Session, shared: &OscShared, incoming: &[Incoming], now: Inst
         ops.push(Op::Set { param, value });
     }
     if !ops.is_empty() {
-        match session.edit_live(&ops, now) {
+        match session.edit_remote(&ops, now) {
             Ok(_) => {
                 stats.applied += ops.len() as u64;
                 stats.last_applied = Some(set.join(", "));
