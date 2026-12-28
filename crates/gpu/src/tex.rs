@@ -166,7 +166,7 @@ impl Tex {
     }
 
     /// Held by someone besides the one asking (downstream data, the UI, a snapshot).
-    fn shared(&self) -> bool {
+    pub fn shared(&self) -> bool {
         Arc::strong_count(&self.0) > 1
     }
 }

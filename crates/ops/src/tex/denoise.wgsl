@@ -11,8 +11,15 @@ fn pn_perc(c: vec4f) -> vec4f {
     return sqrt(max(c, vec4f(0.0)));
 }
 
+// Finite by the bits: a shader compiler may assume floats are never NaN and fold `x != x` away.
+fn pn_finite(v: vec4f) -> vec4<bool> {
+    return (bitcast<vec4u>(v) & vec4u(0x7f800000u)) != vec4u(0x7f800000u);
+}
+
+// The texel at p, 0 for what is not finite: averaged in, it would never leave the picture.
 fn pn_at(t: texture_2d<f32>, p: vec2i, size: vec2i) -> vec4f {
-    return textureLoad(t, clamp(p, vec2i(0), size - 1), 0);
+    let v = textureLoad(t, clamp(p, vec2i(0), size - 1), 0);
+    return select(vec4f(0.0), v, pn_finite(v));
 }
 
 fn pn_unit(h: u32) -> f32 {

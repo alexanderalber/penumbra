@@ -4513,6 +4513,123 @@ fn blob_track_takes_a_transparent_picture_as_it_looks_over_black() {
     assert!(blobs("/grey_high").is_empty());
 }
 
+/// The oldest frame of a full cache goes out while the newest comes in: what was handed out keeps
+/// its picture, also when the cache is fed its own output.
+#[test]
+fn a_full_cache_never_writes_into_what_it_handed_out() {
+    let Some(gpu) = gpu() else { return };
+    let grey = |v: f64| Value::Vec4([v, v, v, 1.0]);
+    let small = [("width", Value::Int(8)), ("height", Value::Int(8))];
+    let [w, h] = small;
+    let ops = [
+        create("/c", "tex.constant", &[w, h, ("color", grey(0.0))]),
+        create("/k", "tex.cache", &[("length", Value::Int(3)), ("index", Value::Int(2))]),
+        connect("/c", "/k", 0),
+    ];
+    let mut rig = Rig::new(gpu.clone(), None, &ops);
+    let red = |t: &Tex| gpu.read(t).unwrap().get(1, 1).unwrap()[0];
+    let mut held: Vec<(Tex, f32)> = Vec::new();
+    for i in 0..12 {
+        rig.edit(&[set("/c.color", grey(f64::from(i) / 16.0))]);
+        rig.clock.advance(1);
+        rig.cook("/k");
+        let out = rig.tex("/k").unwrap();
+        let v = red(&out);
+        if i >= 2 {
+            assert!((v - (i - 2) as f32 / 16.0).abs() < 1e-3, "two frames late: {v} at {i}");
+        }
+        for (t, was) in &held {
+            assert_eq!(red(t), *was, "a picture handed out before changed at {i}");
+        }
+        held.push((out, v));
+        if held.len() > 2 {
+            held.remove(0);
+        }
+    }
+    // Held: the same result, so nothing behind it cooks again.
+    rig.edit(&[set("/k.record", Value::Bool(false))]);
+    rig.clock.advance(1);
+    rig.cook("/k");
+    let id = rig.id("/k");
+    let version = rig.cooker.status(id).unwrap().version;
+    for i in 0..3 {
+        rig.edit(&[set("/c.color", grey(f64::from(i) / 4.0))]);
+        rig.clock.advance(1);
+        rig.cook("/k");
+    }
+    assert_eq!(rig.cooker.status(id).unwrap().version, version);
+}
+
+/// A copy onto itself is refused by wgpu, together with every pass waiting beside it.
+#[test]
+fn a_cache_in_a_feedback_loop_raises_no_gpu_error() {
+    let Some(gpu) = gpu() else { return };
+    let ops = [
+        create("/c", "tex.constant", &[("width", Value::Int(8)), ("height", Value::Int(8))]),
+        create("/f", "tex.feedback", &[]),
+        create("/n", "tex.null", &[]),
+        create("/k", "tex.cache", &[("length", Value::Int(1))]),
+        connect("/c", "/f", 0),
+        connect("/f", "/n", 0),
+        connect("/n", "/k", 0),
+        connect("/k", "/f", 1),
+    ];
+    let mut rig = Rig::new(gpu.clone(), None, &ops);
+    for _ in 0..8 {
+        rig.clock.advance(1);
+        rig.cook("/k");
+    }
+    let t = rig.tex("/k").expect("a picture");
+    let ((), error) = gpu.scoped(|| {
+        for _ in 0..4 {
+            rig.clock.advance(1);
+            rig.cook("/k");
+        }
+        gpu.copy(&t, &t).unwrap();
+        gpu.flush();
+    });
+    assert_eq!(error, None);
+}
+
+/// One picture with a pixel that is no number must not stay in the average.
+#[test]
+fn denoise_forgets_a_pixel_that_is_not_a_number() {
+    let Some(gpu) = gpu() else { return };
+    let dir = scratch("denoise-nan");
+    let source = "// @param bad float = 1
+@fragment fn main(v: PnVertex) -> @location(0) vec4f {
+    let bad = params.bad > 0.5 && all(vec2i(v.pos.xy) == vec2i(8, 8));
+    let not = bitcast<f32>(0x7fc00000u + u32(params.bad));
+    return vec4f(vec3f(select(0.5, not, bad)), 1.0);
+}";
+    std::fs::write(dir.join("bad.wgsl"), source).unwrap();
+    let ops = [
+        create(
+            "/s",
+            "tex.shader",
+            &[("file", "bad.wgsl".into()), ("width", Value::Int(16)), ("height", Value::Int(16))],
+        ),
+        create("/dn", "tex.denoise", &[]),
+        connect("/s", "/dn", 0),
+    ];
+    let mut rig = Rig::new(gpu, Some(&dir), &ops);
+    let bad = rig.pixels("/s").get(8, 8).unwrap()[0];
+    assert!(!bad.is_finite(), "the source holds {bad}");
+    rig.pixels("/dn");
+    rig.edit(&[set("/s.bad", Value::Float(0.0))]);
+    let mut px = None;
+    for _ in 0..3 {
+        rig.clock.advance(1);
+        rig.cook("/dn");
+        px = Some(rig.gpu.read(&rig.tex("/dn").unwrap()).unwrap());
+    }
+    let px = px.unwrap();
+    for (x, y) in [(8, 8), (7, 8), (9, 10), (1, 1)] {
+        let v = px.get(x, y).unwrap()[0];
+        assert!((v - 0.5).abs() < 0.01, "{v} at {x}, {y}");
+    }
+}
+
 /// The picture changes twice in a row and then stands still, with no time left to wait for the
 /// readbacks: the last picture is the one that counts.
 #[test]
