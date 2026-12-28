@@ -250,11 +250,17 @@ fn show_screen_values_survive_a_restart_in_show_mode() {
     );
     f.call("node.create", json!({"path": "/s", "kind": "chan.slider", "params": {"show": true}}));
     f.call("node.create", json!({"path": "/m", "kind": "chan.button", "params": {"show": true}}));
+    f.call(
+        "node.create",
+        json!({"path": "/d", "kind": "chan.dropdown", "params": {"entries": "coral\nmaze", "show": true}}),
+    );
     f.call("node.create", json!({"path": "/plain", "kind": "chan.slider", "params": {"value": 0.3}}));
-    eventually("autosave", || f.file().contains("\"/plain\""));
-    let file = f.file();
+    // Locked at once: the lock writes the project itself.
     f.call("show.lock", json!({}));
+    let file = f.file();
+    assert!(file.contains("\"/plain\""), "{file}");
     f.call("chan.press", json!({"path": "/t"}));
+    f.call("chan.pick", json!({"path": "/d", "entry": "maze"}));
     f.call("node.set", json!({"path": "/s", "params": {"value": 0.7}}));
     eventually("the values kept", || std::fs::read_to_string(&kept).is_ok_and(|t| t.contains("0.7")));
     let text = std::fs::read_to_string(&kept).unwrap();
@@ -267,6 +273,7 @@ fn show_screen_values_survive_a_restart_in_show_mode() {
     assert!(g.set_show_file(Some(show_file.clone())));
     assert_eq!(param(&g, "/t"), Value::Bool(true));
     assert_eq!(param(&g, "/s"), Value::Float(0.7));
+    assert_eq!(param(&g, "/d"), Value::Text("maze".into()));
     assert_eq!(param(&g, "/plain"), Value::Float(0.3));
     assert!(g.session().status(std::time::Instant::now()).unsaved, "live values, not yet in the file");
     g.shutdown();

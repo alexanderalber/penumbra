@@ -92,6 +92,8 @@ fn to_json(values: &BTreeMap<String, Value>) -> BTreeMap<String, Json> {
                 Value::Bool(b) => Json::Bool(*b),
                 Value::Float(x) => serde_json::Number::from_f64(*x).map(Json::Number)?,
                 Value::Int(i) => Json::from(*i),
+                // The entry of a dropdown.
+                Value::Text(t) => Json::String(t.clone()),
                 _ => return None,
             };
             Some((path.clone(), json))
@@ -309,7 +311,7 @@ pub struct Restored {
 }
 
 /// Sets the values kept in `file` again in the locked `session`: the show screen's as the show
-/// screen would (only the `value` of toggle buttons and sliders still on it), the params set
+/// screen would (only the `value` of toggle buttons, sliders and dropdowns still on it), the params set
 /// by address as OSC would (not on locked nodes or bound params), each checked like a param
 /// edit. A value that does not fit any more (node gone, unflagged, bound, wrong type) is
 /// skipped. The places are returned for the nodes that are still of the kind that kept them.
@@ -326,6 +328,7 @@ pub fn restore(file: &Path, session: &Session) -> Result<Restored, String> {
                 Some(x) => Value::Float(x),
                 None => continue,
             },
+            Json::String(t) => Value::Text(t.clone()),
             _ => continue,
         };
         let Ok(node) = path.parse::<NodePath>() else { continue };
