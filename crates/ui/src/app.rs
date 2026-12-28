@@ -407,8 +407,11 @@ impl PenumbraApp {
                     Ok(())
                 }
                 Action::Show(on) => self.engine.set_show(on).map(|()| {
-                    let text = if on {
-                        "show mode is on: the project is locked and not written"
+                    let unsaved = on && session.status(now).write_error.is_some();
+                    let text = if unsaved {
+                        "show mode is on, but the last changes are NOT saved: a restart would lose them"
+                    } else if on {
+                        "show mode is on: the project is saved and locked"
                     } else {
                         "show mode is off: editing as usual"
                     };

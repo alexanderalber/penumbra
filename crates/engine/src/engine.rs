@@ -1447,8 +1447,9 @@ impl Engine {
     }
 
     /// Turns show mode on or off and keeps it in the show file. Turning it on locks the open
-    /// project ([`Session::set_locked`]); off unlocks it, and the next poll reads whatever
-    /// changed on disk meanwhile.
+    /// project, its unsaved changes written first ([`Session::lock_saved`]; what cannot be written
+    /// is logged and stays in the session's `write_error`); off unlocks it, and the next poll
+    /// reads whatever changed on disk meanwhile.
     pub fn set_show(&self, on: bool) -> Result<(), Error> {
         let _switch = lock(&self.switching);
         let session = self.session();
@@ -1461,7 +1462,13 @@ impl Engine {
             kept.project = session.dir().display().to_string();
             crate::show::write(&file, &kept)?;
         }
-        session.set_locked(on);
+        if on {
+            if let Err(e) = session.lock_saved(Instant::now()) {
+                log::error!("show mode is on, but the last changes are not saved: {e}");
+            }
+        } else {
+            session.set_locked(false);
+        }
         self.show.store(on, Ordering::Release);
         if !on {
             // The values the show screen set reach the file at once, not a second later: show

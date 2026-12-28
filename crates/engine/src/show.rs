@@ -204,7 +204,8 @@ pub fn register(registry: &mut Registry, engine: &Arc<Engine>) {
     let mut add = engine_commands(registry, engine);
     add(
         "show.lock",
-        "Show mode on: the project is locked against edits and moves, not written and not reloaded from disk; \
+        "Show mode on: unsaved changes are written (`write_error` says when they could not be), then \
+         the project is locked against edits and moves, not written and not reloaded from disk; \
          OSC, DMX and the control channel stay live, and so do the values of the show screen's controls \
          (no history entry, kept across restarts, saved at unlock); after a crash (exit code 3) the app starts again with the clock running. \
          Kept across restarts",
@@ -213,7 +214,7 @@ pub fn register(registry: &mut Registry, engine: &Arc<Engine>) {
     add("show.unlock", "Show mode off: editing, saving and reloading as usual", show_unlock);
     add(
         "show.status",
-        "Whether show mode is on, since when, the project it locks, why its file did not load (`file_error`, usually null), restarts after crashes in the last 10 minutes, \
+        "Whether show mode is on, since when, the project it locks, why its file did not load (`file_error`, usually null) and why its changes were not saved (`write_error`), restarts after crashes in the last 10 minutes, \
          and the controls on the show screen (chan.button, chan.slider and chan.dropdown with `show` on) with their values",
         show_status,
     );
@@ -234,6 +235,7 @@ fn show_unlock(e: &Engine, p: &Json) -> CmdResult<Json> {
 fn show_status(e: &Engine, p: &Json) -> CmdResult<Json> {
     no_args(p)?;
     let file = e.show_file();
+    let status = e.session().status(std::time::Instant::now());
     let kept = file.as_deref().map(read).unwrap_or_default();
     let now = now_ms();
     let restarts = recent(&kept, now).len();
@@ -241,7 +243,8 @@ fn show_status(e: &Engine, p: &Json) -> CmdResult<Json> {
     Ok(json!({
         "on": e.show_on(),
         "project": e.session().dir().display().to_string(),
-        "file_error": e.session().status(std::time::Instant::now()).file_error,
+        "file_error": status.file_error,
+        "write_error": status.write_error,
         "seconds_since_switched": if file.is_some() { json!(since) } else { Json::Null },
         "restarts_recent": restarts,
         "restarts_left": MAX_RESTARTS.saturating_sub(restarts),
