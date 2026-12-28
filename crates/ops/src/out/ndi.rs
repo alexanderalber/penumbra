@@ -71,9 +71,9 @@ struct NdiOut {
     wanted: String,
     /// Why making a sender failed: not tried again until a param changes.
     failed: Option<String>,
-    /// The picture sent last ([`Data::address`]), so a cook for sound alone does not send it
-    /// again.
-    sent_picture: Option<usize>,
+    /// The picture sent last, so a cook for sound alone does not send it again. Held, since a
+    /// new picture could take the address of one that is gone.
+    sent_picture: Option<Data>,
     /// Whether sound was wired at the last cook: the node then follows the show clock.
     sound: bool,
     /// The sound block sent last and the tick it came at.
@@ -193,7 +193,7 @@ impl Operator for NdiOut {
         let Some(tex) = picture.get::<penumbra_gpu::Tex>() else {
             return Err(crate::waiting(cx));
         };
-        if self.sent_picture == Some(picture.address()) {
+        if self.sent_picture.as_ref().is_some_and(|sent| sent.same(picture)) {
             return Ok(Cooked::Outputs(Vec::new()));
         }
         let alpha = cx.text("alpha")?;
@@ -203,7 +203,10 @@ impl Operator for NdiOut {
         let sent =
             sender.send(gpu, tex, alpha, (rate.num(), rate.den()), stamp).map_err(CookError::failed)?;
         if sent == penumbra_ndi::Sent::Frame {
-            self.sent_picture = Some(picture.address());
+            self.sent_picture = Some(picture.clone());
+        } else {
+            // The picture may stand still from here on, so the next frame sends it again.
+            cx.waker().wake();
         }
         Ok(Cooked::Outputs(Vec::new()))
     }

@@ -519,10 +519,8 @@ impl Operator for BlobTrack {
         if self.pending.as_ref().is_some_and(|(_, started)| started.elapsed() > stale(cx)) {
             self.pending = None;
         }
-        self.redo |= cx.params_changed();
-        if (cx.inputs_changed() || cx.first_cook() || self.outputs.is_none() || self.redo)
-            && self.pending.is_none()
-        {
+        self.redo |= cx.inputs_changed() || cx.params_changed();
+        if (cx.first_cook() || self.outputs.is_none() || self.redo) && self.pending.is_none() {
             self.redo = false;
             self.start(cx, gpu, src)?;
         }
@@ -546,7 +544,8 @@ impl Operator for BlobTrack {
                     let outputs = self.analyse(cx, gpu, &image, dt)?.0;
                     self.outputs = Some(outputs.clone());
                     if self.redo {
-                        // A param changed while this frame was read back: once more.
+                        // The picture or a param changed while this frame was read back: once
+                        // more, since the picture may stand still from here on.
                         cx.waker().wake();
                     }
                     return Ok(Cooked::Outputs(outputs));

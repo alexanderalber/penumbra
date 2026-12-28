@@ -32,6 +32,12 @@ impl ReadWaits {
         Self { left: Mutex::new(FRAME_WAIT) }
     }
 
+    /// A pass whose wait is used up, until the next [`ReadWaits::refill`].
+    #[cfg(test)]
+    pub(crate) fn used_up() -> Self {
+        Self { left: Mutex::new(Duration::ZERO) }
+    }
+
     /// Gives the next pass its whole wait again.
     pub fn refill(&self) {
         *lock(&self.left) = FRAME_WAIT;

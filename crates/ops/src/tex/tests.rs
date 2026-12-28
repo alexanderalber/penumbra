@@ -4513,6 +4513,67 @@ fn blob_track_takes_a_transparent_picture_as_it_looks_over_black() {
     assert!(blobs("/grey_high").is_empty());
 }
 
+/// The picture changes twice in a row and then stands still, with no time left to wait for the
+/// readbacks: the last picture is the one that counts.
+#[test]
+fn readers_end_on_the_last_picture() {
+    let Some(gpu) = gpu() else { return };
+    let size = |side: i64| [("width", Value::Int(side)), ("height", Value::Int(side))];
+    let grey = |v: f64| Value::Vec4([v, v, v, 1.0]);
+    let [w, h] = size(1024);
+    let ops = [
+        create("/c", "tex.constant", &[w, h, ("color", grey(1.0))]),
+        create("/m", "chan.from_tex", &[]),
+        create(
+            "/b",
+            "tex.blob_track",
+            &[
+                ("detect", "bright".into()),
+                ("threshold", Value::Float(0.3)),
+                ("max_area", Value::Float(100.0)),
+            ],
+        ),
+        connect("/c", "/m", 0),
+        connect("/c", "/b", 0),
+    ];
+    let mut rig = Rig::new(gpu, None, &ops);
+    let waits = crate::readback::ReadWaits::used_up();
+    rig.cooker.provide(waits);
+    let (mean, blobs) = (rig.id("/m"), rig.id("/b"));
+    let both = [mean, blobs];
+    let seen = |rig: &Rig| {
+        let chans = rig.cooker.output(Port { node: mean, output: 0 })?;
+        let mean = *chans.get::<penumbra_core::Chans>()?.channels().first()?.samples.first()?;
+        let table = rig.cooker.output(Port { node: blobs, output: 1 })?;
+        Some((mean, table.get::<penumbra_core::Table>()?.num_rows().saturating_sub(1)))
+    };
+    let settle = |rig: &mut Rig, want: (f64, usize)| {
+        let deadline = Instant::now() + Duration::from_secs(10);
+        loop {
+            rig.clock.advance(1);
+            rig.gpu.poll();
+            rig.cooker.cook(&rig.net, rig.clock.now(), &both, &[]);
+            let now = seen(rig);
+            if now.is_some_and(|(m, b)| (m - want.0).abs() < 0.01 && b == want.1) {
+                return;
+            }
+            assert!(Instant::now() < deadline, "stays at {now:?}, the picture is {want:?}");
+            std::thread::sleep(Duration::from_millis(2));
+        }
+    };
+    settle(&mut rig, (1.0, 1));
+    for _ in 0..5 {
+        for v in [0.5, 0.0] {
+            rig.edit(&[set("/c.color", grey(v))]);
+            rig.clock.advance(1);
+            rig.cooker.cook(&rig.net, rig.clock.now(), &both, &[]);
+        }
+        settle(&mut rig, (0.0, 0));
+        rig.edit(&[set("/c.color", grey(1.0))]);
+        settle(&mut rig, (1.0, 1));
+    }
+}
+
 #[test]
 fn blob_track_follows_a_param_change_on_a_still_picture() {
     let Some(gpu) = gpu() else { return };
