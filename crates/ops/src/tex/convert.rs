@@ -325,6 +325,8 @@ struct FromTex {
     pool: ReadPool,
     /// The readback in flight, when it started and what it was started for.
     pending: Option<(PendingRead, Instant, Request)>,
+    /// The picture or a param changed since the last readback started, so one more is due.
+    redo: bool,
     out: Option<Data>,
     /// What the last readback's channels lack (names left over), shown until the next one.
     warning: Option<String>,
@@ -421,8 +423,9 @@ impl Operator for FromTex {
         if self.pending.as_ref().is_some_and(|(_, started, _)| started.elapsed() > STALE) {
             self.pending = None;
         }
-        let wanted = cx.inputs_changed() || cx.params_changed() || cx.first_cook() || self.out.is_none();
-        if wanted && self.pending.is_none() {
+        self.redo |= cx.inputs_changed() || cx.params_changed();
+        if (self.redo || cx.first_cook() || self.out.is_none()) && self.pending.is_none() {
+            self.redo = false;
             self.start(cx, gpu, src)?;
         }
         let ready = match &self.pending {
@@ -432,6 +435,10 @@ impl Operator for FromTex {
         match ready {
             ReadState::Ready => {
                 if let Some((read, _, request)) = self.pending.take() {
+                    if self.redo {
+                        // The picture may stand still from here on: read it once more.
+                        cx.waker().wake();
+                    }
                     let made = chans_of(&read, &request, cx.rate().as_f64());
                     self.pool = read.recycle();
                     let (chans, warning) = made.map_err(CookError::failed)?;
@@ -446,6 +453,9 @@ impl Operator for FromTex {
             }
             ReadState::Failed => {
                 self.pending = None;
+                if self.redo {
+                    cx.waker().wake();
+                }
                 return Err(CookError::failed("the GPU could not read the picture back"));
             }
             ReadState::Waiting => {}

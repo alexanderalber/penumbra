@@ -100,7 +100,14 @@ impl Operator for SpoutOut {
         let alpha =
             Alpha::parse(alpha).ok_or_else(|| CookError::failed(format!("unknown alpha `{alpha}`")))?;
         match sender.send(gpu, tex, format, alpha) {
-            Ok(Sent::Frame | Sent::Busy) => Ok(Cooked::Outputs(Vec::new())),
+            Ok(sent) => {
+                if sent == Sent::Busy {
+                    // A receiver held the texture. The picture may stand still from here on, so
+                    // the next frame sends it again.
+                    cx.waker().wake();
+                }
+                Ok(Cooked::Outputs(Vec::new()))
+            }
             Err(e) => Err(CookError::failed(e)),
         }
     }
