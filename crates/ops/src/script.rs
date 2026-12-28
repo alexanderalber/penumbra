@@ -184,10 +184,13 @@ struct Script {
     /// The `picture` output's textures, the last picture made, and the empty picture shown
     /// before the script sets one.
     ring: TexRing,
-    picture: Option<Tex>,
+    picture: Option<Data>,
     blank: Option<Tex>,
     /// The last mesh made.
-    mesh: Option<(Geo, Arc<Model>)>,
+    mesh: Option<(Data, Arc<Model>)>,
+    /// The last table made. Like the picture and the mesh it is handed out again while the
+    /// script makes no other, so the nodes behind it rest.
+    table: Option<Data>,
     /// What the last call showed, its warnings or its error: shown again while a readback is
     /// on its way.
     last: Option<Result<Vec<String>, String>>,
@@ -255,6 +258,7 @@ impl Script {
             picture: None,
             blank: None,
             mesh: None,
+            table: None,
             last: None,
             waits_for_python: false,
         }
@@ -434,12 +438,11 @@ impl Script {
                 self.prints.log(&name, &out.printed, out.left_out);
                 let picture = self.picture_output(cx, out.picture, data, warnings)?;
                 let mesh = self.mesh_output(cx, out.mesh, warnings)?;
-                Ok(Cooked::Outputs(vec![
-                    Data::new(DataKind::Chan, out.chans),
-                    Data::new(DataKind::Table, out.table),
-                    picture,
-                    mesh,
-                ]))
+                let table = match &self.table {
+                    Some(last) if last.get::<Table>() == Some(&out.table) => last.clone(),
+                    _ => self.table.insert(Data::new(DataKind::Table, out.table)).clone(),
+                };
+                Ok(Cooked::Outputs(vec![Data::new(DataKind::Chan, out.chans), table, picture, mesh]))
             }
             // Something else runs in Python right now; the waker brings this node back.
             Err(ScriptError::Busy) => Err(CookError::Pending),
@@ -547,10 +550,10 @@ impl Script {
             let mut bytes = rgba16f(&p, data);
             let tex = self.ring.next(gpu, p.width, p.height, LABEL)?;
             gpu.write_rgba16f(&tex, &mut bytes)?;
-            self.picture = Some(tex);
+            self.picture = Some(Data::new(DataKind::Tex, tex));
         }
-        if let Some(t) = &self.picture {
-            return Ok(Data::new(DataKind::Tex, t.clone()));
+        if let Some(d) = &self.picture {
+            return Ok(d.clone());
         }
         warnings.push("cook(cx) set no cx.picture yet; the `picture` output is empty".into());
         let blank = match &self.blank {
@@ -579,10 +582,10 @@ impl Script {
             let mesh = mesh_of(m).map_err(|e| CookError::failed(format!("cx.mesh: {e}")))?;
             let (model, _) = Model::upload(gpu, mesh, LABEL)?;
             let model = Arc::new(model);
-            self.mesh = Some((Geo::single(model.clone()), model));
+            self.mesh = Some((Data::new(DataKind::Geo, Geo::single(model.clone())), model));
         }
         match &self.mesh {
-            Some((geo, _)) => Ok(Data::new(DataKind::Geo, geo.clone())),
+            Some((d, _)) => Ok(d.clone()),
             None => {
                 warnings.push("cook(cx) set no cx.mesh yet; the `mesh` output is empty".into());
                 Ok(Data::new(DataKind::Geo, Geo::default()))
@@ -1079,6 +1082,27 @@ pub(crate) mod tests {
             there.send(()).ok();
             go.recv_timeout(Duration::from_secs(20)).ok();
         }
+    }
+
+    #[test]
+    fn a_table_that_stays_the_same_leaves_its_readers_alone() {
+        if penumbra_script::host().install().is_err() {
+            eprintln!("no Python, skipped");
+            return;
+        }
+        let _python = penumbra_core::lock(&PYTHON);
+        let code = "PARAMS = {'cell': 1.0, 'other': 1.0}\ndef cook(cx):\n    cx.out['v'] = cx.params['other']\n    cx.table.append([str(cx.params['cell'])])\n";
+        let mut f = F::new(&script(code));
+        let port = Port { node: f.net.resolve(&"/s".parse().unwrap()).unwrap(), output: 1 };
+        f.cook().unwrap();
+        let first = f.cooker.output(port).unwrap().clone();
+        f.apply(&[set("/s.other", 2.0)]);
+        assert_eq!(f.cook().unwrap().0.value(None), Some(2.0), "the script ran again");
+        assert!(f.cooker.output(port).unwrap().same(&first));
+        f.apply(&[set("/s.cell", 2.0)]);
+        let (_, table) = f.cook().unwrap();
+        assert_eq!(table.cell(0, 0), "2.0");
+        assert!(!f.cooker.output(port).unwrap().same(&first));
     }
 
     /// Held by every test that runs scripts: they share the process's one Python thread, and a
