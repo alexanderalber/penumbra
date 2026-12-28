@@ -186,6 +186,10 @@ pub struct Projection {
     sampler: wgpu::Sampler,
     geometry: HashMap<u64, Geometry>,
     uniforms: Vec<wgpu::Buffer>,
+    /// Why the last draw left an item out: its buffers were refused.
+    refused: Option<String>,
+    /// That was logged.
+    warned: bool,
 }
 
 impl Projection {
@@ -204,7 +208,14 @@ impl Projection {
             address_mode_v: wgpu::AddressMode::ClampToEdge,
             ..Default::default()
         });
-        Self { pipelines: Vec::new(), sampler, geometry: HashMap::new(), uniforms: Vec::new() }
+        Self {
+            pipelines: Vec::new(),
+            sampler,
+            geometry: HashMap::new(),
+            uniforms: Vec::new(),
+            refused: None,
+            warned: false,
+        }
     }
 
     fn pipeline(&mut self, gpu: &Gpu, format: wgpu::TextureFormat) -> Result<wgpu::RenderPipeline, Error> {
@@ -264,16 +275,25 @@ impl Projection {
 
     fn uniform(&mut self, gpu: &Gpu, index: usize) -> Option<wgpu::Buffer> {
         while self.uniforms.len() <= index {
-            self.uniforms.push(gpu.device().create_buffer(&wgpu::BufferDescriptor {
-                label: Some("projection"),
-                size: UNIFORM_SIZE,
-                usage: wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST,
-                mapped_at_creation: false,
-            }));
+            let (buffer, error) = gpu.scoped(|| {
+                gpu.device().create_buffer(&wgpu::BufferDescriptor {
+                    label: Some("projection"),
+                    size: UNIFORM_SIZE,
+                    usage: wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST,
+                    mapped_at_creation: false,
+                })
+            });
+            if let Some(e) = error {
+                self.refused = Some(e);
+                return None;
+            }
+            self.uniforms.push(buffer);
         }
         self.uniforms.get(index).cloned()
     }
 
+    /// `None` when there is nothing to draw, or when the buffers were refused (near the video
+    /// memory limit): a refused buffer is invalid and is not kept, so the next draw tries again.
     fn upload(&mut self, gpu: &Gpu, item: &Item<'_>) -> Option<()> {
         if self.geometry.contains_key(&item.key) {
             return Some(());
@@ -298,18 +318,25 @@ impl Projection {
             gpu.queue().write_buffer(&b, 0, bytes);
             b
         };
-        let geometry = Geometry {
+        let count = u32::try_from(item.indices.len()).ok()?;
+        let (geometry, error) = gpu.scoped(|| Geometry {
             vertices: buffer(&vbytes, wgpu::BufferUsages::VERTEX),
             indices: buffer(&ibytes, wgpu::BufferUsages::INDEX),
-            count: u32::try_from(item.indices.len()).ok()?,
-        };
+            count,
+        });
+        if let Some(e) = error {
+            self.refused = Some(e);
+            return None;
+        }
         self.geometry.insert(item.key, geometry);
         Some(())
     }
 
     /// Clears `target` (of `format`, `size` pixels) to black and draws every item. Meshes not
     /// drawn this time are dropped. Into a format that is not sRGB the shader encodes, unless
-    /// `linear` (a [`Tex`], which stays linear light).
+    /// `linear` (a [`Tex`], which stays linear light). An item whose buffers the GPU refuses is
+    /// left out this time and logged once; the others are drawn, and the next draw tries it
+    /// again. An error means that nothing will ever draw.
     pub fn draw(
         &mut self,
         gpu: &Gpu,
@@ -322,6 +349,7 @@ impl Projection {
         let pipeline = self.pipeline(gpu, format)?;
         let layout = pipeline.get_bind_group_layout(0);
         let encode = !format.is_srgb() && !linear;
+        self.refused = None;
         let mut draws = Vec::new();
         for (i, item) in items.iter().enumerate() {
             let [x, y, w, h] = item.viewport;
@@ -370,6 +398,12 @@ impl Projection {
             draws.push((item.key, item.viewport, scissor, group));
         }
         self.geometry.retain(|k, _| items.iter().any(|i| i.key == *k));
+        match &self.refused {
+            Some(e) if !self.warned => log::error!("a projection is left out until the GPU has room: {e}"),
+            None if self.warned => log::info!("every projection is drawn again"),
+            _ => {}
+        }
+        self.warned = self.refused.is_some();
         let mut encoder = gpu.encoder("projection");
         {
             let mut rp = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
@@ -405,7 +439,11 @@ impl Projection {
 
     /// Draws `items` into `target` (linear light, as every texture).
     pub fn render(&mut self, gpu: &Gpu, target: &Tex, items: &[Item<'_>]) -> Result<(), Error> {
-        self.draw(gpu, target.view(), FORMAT, target.size(), true, items)
+        self.draw(gpu, target.view(), FORMAT, target.size(), true, items)?;
+        match &self.refused {
+            Some(e) => Err(Error::new(format!("cannot create the projection's buffers: {e}"))),
+            None => Ok(()),
+        }
     }
 }
 
@@ -831,6 +869,57 @@ mod tests {
         let b = shot(1);
         assert_eq!([g(&b, 106, 18), g(&b, 107, 18), g(&b, 107, 19)], [1.0, 0.0, 1.0]);
         assert_eq!(g(&b, 107, 7), 0.0);
+    }
+
+    /// Near the video memory limit a creation fails for a moment. The projection comes back by
+    /// itself, with the same mesh.
+    #[test]
+    fn a_refused_buffer_is_tried_again() {
+        let Some(gpu) = gpu() else { return };
+        let src = white(&gpu);
+        let mut drawer = Projection::new(&gpu);
+        let target = Tex::new(&gpu, 40, 20, "projector").unwrap();
+        let (vertices, indices) = quad([0.0, 0.0, 1.0, 1.0]);
+        let look = Look {
+            region: [0.0, 0.0, 1.0, 1.0],
+            peers: vec![],
+            blend: false,
+            gamma: 1.0,
+            pattern: false,
+            test: None,
+            overlay: None,
+            tint: [1.0; 3],
+            correction: None,
+            flatten: 1.0,
+            lift: 1.0,
+            flat: None,
+            stripes: None,
+        };
+        let item = |key: u64| Item {
+            key,
+            tex: &src,
+            vertices: &vertices,
+            indices: &indices,
+            viewport: [0.0, 0.0, 40.0, 20.0],
+            look: look.clone(),
+            gain: None,
+            black: None,
+        };
+        let mut lit = |keys: &[u64], refuse: bool| {
+            let items: Vec<_> = keys.iter().map(|k| item(*k)).collect();
+            // The pipeline first: a pipeline that does not build is an error of its own.
+            drawer.pipeline(&gpu, FORMAT).unwrap();
+            crate::testing::REFUSES.with(|r| r.set(refuse));
+            let drawn = drawer.draw(&gpu, target.view(), FORMAT, target.size(), true, &items);
+            crate::testing::REFUSES.with(|r| r.set(false));
+            drawn.expect("an output must not end over this");
+            gpu.read(&target).unwrap().get(20, 10).unwrap()[0]
+        };
+        assert_eq!(lit(&[1], true), 0.0, "left out");
+        assert_eq!(lit(&[1], false), 1.0, "the same mesh, tried again");
+        // One more projector is refused; the one that is there stays.
+        assert_eq!(lit(&[1, 2], true), 1.0);
+        assert_eq!((drawer.geometry.len(), drawer.uniforms.len()), (1, 1), "nothing refused is kept");
     }
 
     #[test]
