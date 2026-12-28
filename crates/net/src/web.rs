@@ -208,7 +208,12 @@ fn run(link: &Shared, wake: &impl Fn()) {
                     read_as = None;
                     None
                 }
-                Err(e) => Some(e),
+                Err(e) => {
+                    // The answer held may have been read in another shape and dropped, for this
+                    // request: read it again.
+                    read_as = None;
+                    Some(e)
+                }
             };
         }
         let made = body.as_ref().filter(|_| read_as.as_ref() != Some(&shape)).map(|b| {
@@ -794,6 +799,26 @@ mod tests {
         f.configure(&request(&other, 0.0), &shape(""));
         assert!(f.latest().table.is_none());
         eventually("the other server", || cell_of(&f) == "other");
+    }
+
+    /// Another shape and a refresh at once, and nobody answers: the answer held is read in the
+    /// new shape all the same.
+    #[test]
+    fn another_shape_holds_when_the_refresh_beside_it_fails() {
+        let (url, _) = serve(|i, _| {
+            if i == 1 {
+                ok("{\"a\": [1], \"b\": [\"x\"]}")
+            } else {
+                "HTTP/1.1 503 Busy\r\nContent-Length: 0\r\nConnection: close\r\n\r\n".into()
+            }
+        });
+        let shape = |path: &str| Shape { path: path.into(), ..Default::default() };
+        let f = Fetcher::new(request(&url, 0.0), shape("a"), || {}).unwrap();
+        eventually("the answer", || cell_of(&f) == "1");
+        f.configure(&request(&url, 0.0), &shape("b"));
+        f.refresh();
+        eventually("the fault", || f.latest().error.is_some_and(|e| e.contains("503")));
+        eventually("the other column", || cell_of(&f) == "x");
     }
 
     #[test]
