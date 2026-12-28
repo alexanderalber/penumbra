@@ -262,6 +262,34 @@ fn reset_restores_the_fill() {
     assert_eq!(fresh.data, first.data);
 }
 
+/// A `fill` that arrives after emitters have poured takes free places only.
+#[test]
+fn a_late_fill_keeps_what_was_poured() {
+    let Some(gpu) = gpu() else { return };
+    let dir = scratch("liquid-late-fill");
+    let mut ops = vec![
+        create("/tap", "tex.liquid_emitter", &[("direction", Value::Vec2([0.3, 1.0]))]),
+        liquid(&[]),
+        mask("/block", "block.wgsl", &dir, "uv.x > 0.7 && uv.y > 0.7"),
+        wire("/tap", 0, "/liquid", 0),
+    ];
+    ops.extend(outputs());
+    let mut rig = Rig::new(gpu, Some(&dir), &ops);
+    rig.pixels("/block");
+    let (_, _, d) = run(&mut rig, 40);
+    let poured = particles(&d);
+    assert!(poured > 50.0, "{poured}");
+    rig.edit(&[set("/tap.on", Value::Bool(false)), wire("/block", 0, "/liquid", FILL)]);
+    let (_, _, d) = run(&mut rig, 2);
+    let both = particles(&d);
+    rig.edit(&[Op::Disconnect { to: "/liquid".parse().unwrap(), input: 0 }]);
+    let id = rig.id("/liquid");
+    rig.cooker.reset(id);
+    let (_, _, d) = run(&mut rig, 2);
+    let filled = particles(&d);
+    assert!(filled > 50.0 && (both - poured - filled).abs() < 0.05 * both, "{poured} + {filled}: {both}");
+}
+
 /// Two runs of a fill and a pour give the same pictures, bit for bit: the fixed-point sums do
 /// not depend on the order in which particles add up, nor on which free particle an emitter
 /// takes.
@@ -586,11 +614,11 @@ fn friction_holds_liquid_on_a_slope() {
     assert!(held < 0.45 && held < free - 0.25, "{held} against {free}");
 }
 
-/// A mask that changes inside the same texture still moves the obstacle: `tex.cache` of length
-/// 1 copies every new frame into the one texture it outputs. The mask is empty for the first
+/// A mask in a texture that held another mask before still moves the obstacle: `tex.cache` of
+/// length 1 writes its frames into a few textures by turns. The mask is empty for the first
 /// half second, then a box appears in the pool, and the liquid leaves the box.
 #[test]
-fn a_mask_rewritten_in_the_same_texture_is_seen() {
+fn a_mask_in_a_texture_used_before_is_seen() {
     let Some(gpu) = gpu() else { return };
     let dir = scratch("liquid-same-texture");
     let mut ops = vec![
@@ -613,12 +641,13 @@ fn a_mask_rewritten_in_the_same_texture_is_seen() {
     rig.pixels("/pool");
     rig.pixels("/box");
     let (_, _, d) = run(&mut rig, 2);
-    let first = rig.tex("/held").unwrap();
+    let bytes = rig.cooker.status(rig.id("/held")).unwrap().gpu_bytes;
     let start = particles(&d);
     let (out, _, d) = run(&mut rig, 150);
     assert!(finite(&out) && finite(&d));
-    // The fixture: the cache still outputs the texture of the first frames.
-    assert!(rig.tex("/held").unwrap().same(&first), "tex.cache made a new texture");
+    // The fixture: the cache still has the few textures of the first frames.
+    let now = rig.cooker.status(rig.id("/held")).unwrap().gpu_bytes;
+    assert!(now <= 3 * bytes, "tex.cache holds {now} bytes, {bytes} at the start");
     let in_box = |x: f64, y: f64| (x / (4.0 / 3.0) - 0.5).abs() < 0.15 - 0.03 && y > 0.72 && y < 0.88;
     let left = particles_where(&d, in_box);
     eprintln!("same texture: {start:.0} particles, {left:.1} left in the box after 2.5 s");

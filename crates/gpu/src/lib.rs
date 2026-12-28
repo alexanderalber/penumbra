@@ -638,6 +638,10 @@ impl Gpu {
     /// memory of what it binds, and a pass or program that no node runs any more would hold it
     /// forever.
     pub fn sweep_bind_groups(&self) {
+        let compute = lock(&self.inner.compute).clone();
+        if let Some(layouts) = compute {
+            layouts.sweep();
+        }
         lock(&self.inner.input_groups).retain(|weak| match weak.upgrade() {
             Some(groups) => {
                 lock(&groups).retain(pass::InputGroup::alive);
@@ -899,6 +903,10 @@ impl Gpu {
     /// converted on the way by a pass rendering into `dst` (rounded, or clamped to 0..1 for
     /// [`BYTE_FORMAT`]).
     pub fn copy(&self, src: &Tex, dst: &Tex) -> Result<(), Error> {
+        if src.same(dst) {
+            // wgpu refuses it, and the passes waiting in the same submission would be lost.
+            return Ok(());
+        }
         if src.format() != dst.format() {
             if src.size() != dst.size() {
                 return Err(Error::new("cannot copy a texture into one of another format and size"));

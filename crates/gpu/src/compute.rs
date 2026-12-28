@@ -1111,6 +1111,11 @@ impl Layouts {
         (group2, pipeline)
     }
 
+    /// Lets go of the bind groups whose volumes, pictures or data are gone.
+    pub(crate) fn sweep(&self) {
+        lock(&self.groups).retain(Group::alive);
+    }
+
     fn group(&self, gpu: &Gpu, input: &Dispatch<'_>, out: Out<'_>) -> Result<wgpu::BindGroup, String> {
         let mut kept = lock(&self.groups);
         if let Some(i) = kept.iter().position(|g| g.matches(input, out)) {

@@ -720,8 +720,8 @@ fn emit(@builtin(global_invocation_id) id: vec3u) {
 }
 
 // After a start: a particle at every point of a lattice over the picture where the `fill`
-// picture (pic0) is brighter than half and no obstacle is, as far as the buffer holds. The
-// buffer is free before.
+// picture (pic0) is brighter than half and no obstacle is, as far as the buffer holds. Places
+// that emitters took before (a picture that loads late) are passed over; they count as wanted.
 @compute @workgroup_size(16, 4)
 fn fill(@builtin(global_invocation_id) id: vec3u) {
     if (any(id.xy >= pn.size.xy)) {
@@ -736,7 +736,11 @@ fn fill(@builtin(global_invocation_id) id: vec3u) {
     if (!(pn_luma(c.rgb) > 0.5) || solid_distance(grid_of(pos)) < 0.0) {
         return;
     }
-    let k = atomicAdd(&counter[FILL_WANTED], 1u);
+    var k = atomicAdd(&counter[FILL_WANTED], 1u);
+    // Ends: every turn takes a place of its own.
+    while (k < u.grid.z && parts[k].mat != FREE) {
+        k = atomicAdd(&counter[FILL_WANTED], 1u);
+    }
     if (k >= u.grid.z) {
         return;
     }
