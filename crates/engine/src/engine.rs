@@ -594,7 +594,9 @@ impl CookState {
             &net,
             self.gpu.as_ref(),
             self.clock.now().frame,
-            session.autosave_on(),
+            // A project that did not load is an empty stand-in; its state must not replace the
+            // project's.
+            session.autosave_on() && !session.unloaded(),
         );
         let t_state = Instant::now();
         let free = self.draw_free_views(&net, &request.free);
