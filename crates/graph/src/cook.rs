@@ -742,6 +742,9 @@ struct Runtime {
     blank_previous: bool,
     /// Which outputs were wanted at the last cook ([`CookContext::output_wanted`]).
     seen_wanted: Vec<bool>,
+    /// A bound value moved since the last cook. Kept while the node waits after a panic, so the
+    /// value it has by then is tried when the wait is over.
+    bound_pending: bool,
     /// When the operator last panicked; it is made anew only when something about the node
     /// changed or after [`PANIC_RETRY`].
     panicked: Option<Instant>,
@@ -858,6 +861,7 @@ impl Runtime {
             seen_tick: None,
             fresh: true,
             params_changed: false,
+            bound_pending: false,
             notified: false,
             evaluated_pass: 0,
             visited_frame: None,
@@ -2141,6 +2145,7 @@ impl Cooker {
         // after a panic) has not moved its loop.
         let again = rt.again;
         rt.seen_bound = bound;
+        rt.bound_pending |= bound_changed;
         if rt.bind_warning != bind_warning {
             rt.bind_warning = bind_warning;
         }
@@ -2183,7 +2188,7 @@ impl Cooker {
         let wanted_changed = !rt.fresh && rt.seen_wanted != wanted;
         // A channel driving a parameter is a parameter change, but only when the value moved:
         // a source that recooked to the same number does not recook this node.
-        let params_changed = rt.params_changed || bound_changed;
+        let params_changed = rt.params_changed || rt.bound_pending;
         if !(rt.fresh
             || params_changed
             || rt.notified
@@ -2327,6 +2332,7 @@ impl Cooker {
         rt.seen_wanted = wanted;
         rt.fresh = false;
         rt.params_changed = false;
+        rt.bound_pending = false;
         rt.notified = false;
         rt.blank_previous = false;
         rt.stats.add(elapsed);
@@ -3701,6 +3707,25 @@ mod tests {
         }
         f.clock.advance(1);
         assert_eq!(f.cook(&["/p"]), ["/t", "/p"]);
+    }
+
+    #[test]
+    fn a_bound_value_that_is_safe_again_is_tried_after_the_wait() {
+        let mut f = Fixture::new(&[create("/k", "test.const"), create("/p", "test.panic")]);
+        f.edit(&[bind_to("/p.boom", "/k", None)]);
+        f.set("/k.value", Value::Float(1.0));
+        f.cook(&["/p"]);
+        assert!(f.status("/p").error.unwrap().contains("node panicked: boom"));
+        // Safe again at once, and then nothing changes any more.
+        f.set("/k.value", Value::Float(0.0));
+        f.cook(&["/p"]);
+        assert!(f.status("/p").error.is_some(), "it waits");
+        if let Some(rt) = f.cooker.runtimes.get_mut(&f.id("/p")) {
+            rt.panicked = rt.panicked.and_then(|t| t.checked_sub(PANIC_RETRY));
+        }
+        assert_eq!(f.cook(&["/p"]), ["/p"]);
+        assert_eq!(f.status("/p").error, None);
+        assert!(f.cook(&["/p"]).is_empty());
     }
 
     #[test]
