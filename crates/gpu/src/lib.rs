@@ -322,6 +322,9 @@ impl PollClock {
     }
 }
 
+/// How long [`Gpu::poll_until`] polls without sleeping.
+const POLL_AWAKE: Duration = Duration::from_millis(1);
+
 /// Panics in a row after which a wait for the GPU gives up: a device whose every poll panics
 /// (as after a loss on some drivers) would otherwise keep it busy until its timeout.
 const MAX_POLL_PANICS: u32 = 3;
@@ -719,14 +722,14 @@ impl Gpu {
     }
 
     /// Polls the device until `done` says so or `timeout` is up, at least once. `Ok(false)` when
-    /// time ran out. Between polls it yields, then sleeps a quarter millisecond, so a long wait
-    /// does not keep a core busy. This is how penumbra waits for the GPU: wgpu's own blocking
-    /// wait panics when its time runs out while another thread polls or submits. A lost device
-    /// ends the wait at once with an error, and so do [`MAX_POLL_PANICS`] panicking polls in a
-    /// row: nothing would arrive.
+    /// time ran out. For [`POLL_AWAKE`] it only yields between polls: the wait for a small
+    /// readback is over in a fraction of a millisecond, and the shortest sleep of Windows lasts
+    /// longer than that. Then it sleeps, so a long wait does not keep a core busy. This is how
+    /// penumbra waits for the GPU: wgpu's own blocking wait panics when its time runs out while
+    /// another thread polls or submits. A lost device ends the wait at once with an error, and
+    /// so do [`MAX_POLL_PANICS`] panicking polls in a row: nothing would arrive.
     pub(crate) fn poll_until(&self, timeout: Duration, done: impl Fn() -> bool) -> Result<bool, Error> {
         let start = Instant::now();
-        let mut round = 0u32;
         let mut panics = 0u32;
         loop {
             if done() {
@@ -752,8 +755,11 @@ impl Gpu {
             if start.elapsed() >= timeout {
                 return Ok(false);
             }
-            round = round.saturating_add(1);
-            if round < 16 {
+            if start.elapsed() < POLL_AWAKE {
+                // A moment between two polls, so other threads get at wgpu's locks.
+                for _ in 0..64 {
+                    std::hint::spin_loop();
+                }
                 std::thread::yield_now();
             } else {
                 std::thread::sleep(Duration::from_micros(250));
