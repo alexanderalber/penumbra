@@ -189,7 +189,8 @@ fn video_loop_makes_a_loop_in_the_background() {
         f.fail("video.loop", json!({"file": "steps.mov", "method": "fade", "codec": "gif"}))
             .contains("unknown codec")
     );
-    assert!(f.fail("video.loop", json!({"file": "steps.mov", "method": "cut"})).contains("min_seconds"));
+    let long = json!({"file": "steps.mov", "method": "cut", "min_seconds": 5});
+    assert!(f.fail("video.loop", long).contains("min_seconds"));
     assert!(f.fail("video.loop_status", json!({"file": "steps.mov"})).contains("no loop"));
     // A fade of 0.25 s (5 frames), by a path relative to the project.
     let s = f.call("video.loop", json!({"file": "steps.mov", "method": "fade", "fade_seconds": 0.25}));

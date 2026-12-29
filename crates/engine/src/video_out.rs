@@ -50,7 +50,7 @@ pub fn register(registry: &mut Registry, engine: &Arc<Engine>) {
     );
     add(
         "video.loop",
-        "Make a movie loop seamlessly, as a job in the background: method cut (the best stretch), fade (end cross-faded into the start), pingpong (forward, then backward) or cut_fade; writes <stem>_loop.<ext> beside it unless out names a file, never overwriting; {file, method, min_seconds? (5), fade_seconds? (1), out?, codec?}; answers at once with the status",
+        "Make a movie loop seamlessly, as a job in the background: method cut (the best stretch), fade (end cross-faded into the start), pingpong (forward, then backward) or cut_fade; writes <stem>_loop.<ext> beside it unless out names a file, never overwriting; {file, method, min_seconds? (half the recording), fade_seconds? (1), out?, codec?}; answers at once with the status",
         make_loop,
     );
     add(
@@ -242,14 +242,15 @@ fn make_loop(e: &Engine, p: &Json) -> CmdResult<Json> {
             CommandError(format!("unknown codec `{c}`; one of {}", Codec::NAMES.join(", ")))
         })?),
     };
-    let seconds = |name: &str, v: Option<f64>, default: f64| match v {
-        None => Ok(default),
-        Some(v) if v.is_finite() && (0.0..=3600.0).contains(&v) => Ok(v),
-        Some(v) => Err(CommandError(format!("{name} {v} is not 0 to 3600 seconds"))),
+    let seconds = |name: &str, v: Option<f64>| match v {
+        Some(v) if !(0.0..=3600.0).contains(&v) => {
+            Err(CommandError(format!("{name} {v} is not 0 to 3600 seconds")))
+        }
+        v => Ok(v),
     };
     let mut spec = Spec::new(method);
-    spec.min_seconds = seconds("min_seconds", a.min_seconds, spec.min_seconds)?;
-    spec.fade_seconds = seconds("fade_seconds", a.fade_seconds, spec.fade_seconds)?;
+    spec.min_seconds = seconds("min_seconds", a.min_seconds)?.filter(|s| *s > 0.0);
+    spec.fade_seconds = seconds("fade_seconds", a.fade_seconds)?.unwrap_or(spec.fade_seconds);
     spec.out = a.out.as_deref().filter(|o| !o.trim().is_empty()).map(|o| project_path(e, o));
     spec.codec = codec;
     let file = project_path(e, &a.file);

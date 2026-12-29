@@ -216,7 +216,7 @@ fn every_method_loops_a_clip_end_to_end() {
         let typical = step(&source);
         let jobs = Jobs::new();
         for method in Method::ALL {
-            let spec = Spec { min_seconds: 1.5, fade_seconds: 0.25, ..Spec::new(method) };
+            let spec = Spec { min_seconds: Some(1.5), fade_seconds: 0.25, ..Spec::new(method) };
             let job = jobs.start(&input, spec).unwrap();
             let s = wait(&job);
             assert_eq!(s.error, None, "{codec:?} {method:?}");
@@ -255,6 +255,10 @@ fn every_method_loops_a_clip_end_to_end() {
         let s = wait(&job);
         assert!(s.out.contains("wave_loop_"), "{s:?}");
         assert_eq!(jobs.all().len(), 5);
+        // Without a shortest length a cut keeps at least half the recording.
+        let s = wait(&jobs.start(&input, Spec::new(Method::Cut)).unwrap());
+        assert_eq!(s.error, None);
+        assert!(s.loop_end.unwrap() - s.loop_start.unwrap() >= n as u64 / 2, "{s:?}");
     }
 }
 
@@ -349,7 +353,8 @@ fn bad_inputs_are_refused_at_once() {
     let layout = Codec::H264.layout(32, 32);
     let frames: Vec<Vec<u8>> = (0..20).map(|k| planes(&layout, |_, _| 50.0 + f64::from(k))).collect();
     let input = write_clip(&dir.join("short.mp4"), Codec::H264, 32, 32, 10, &frames);
-    assert!(jobs.start(&input, Spec::new(Method::Cut)).unwrap_err().contains("min_seconds"));
+    let five = Spec { min_seconds: Some(5.0), ..Spec::new(Method::Cut) };
+    assert!(jobs.start(&input, five).unwrap_err().contains("min_seconds"));
     // ProRes does not go into MP4; nothing is created for a refused job.
     let spec =
         Spec { codec: Some(Codec::Prores422), out: Some(dir.join("x.mp4")), ..Spec::new(Method::Fade) };
@@ -460,7 +465,7 @@ fn loop_speed_at_1080p() {
     let jobs = Jobs::new();
     for method in Method::ALL {
         let started = Instant::now();
-        let job = jobs.start(&input, Spec { min_seconds: 3.0, ..Spec::new(method) }).unwrap();
+        let job = jobs.start(&input, Spec { min_seconds: Some(3.0), ..Spec::new(method) }).unwrap();
         let s = wait(&job);
         assert_eq!(s.error, None);
         let secs = started.elapsed().as_secs_f64();
