@@ -858,8 +858,9 @@ impl Editor {
         draw_references(&painter, input, &placed);
 
         let geos = &placed.geos;
+        let on_top = pointer.filter(|p| uncovered(ui, *p));
         let (clicked_node, hovered_port) =
-            self.nodes(ui, &painter, geos, canvas, input, layout, textures, auto, actions, pointer);
+            self.nodes(ui, &painter, geos, canvas, input, layout, textures, auto, actions, on_top);
         self.draw_ports(&painter, geos, hovered_port, view.zoom);
         if canvas_resp.hovered() || self.hovered.is_some() {
             self.port_tooltip(ui, geos, hovered_port);
@@ -1275,6 +1276,7 @@ impl Editor {
         });
         if let Some(at) = pressed_at
             && canvas.contains(at)
+            && uncovered(ui, at)
             && let Some(port) = nearest_port(geos, at)
             && can_edit
         {
@@ -1868,7 +1870,7 @@ impl Editor {
             );
             let short = node.kind.split('.').nth(1).unwrap_or(&node.kind);
             let help = help_rect(g.rect, zoom);
-            let over_help = ui.ctx().pointer_hover_pos().is_some_and(|p| help.contains(p));
+            let over_help = ui.rect_contains_pointer(help);
             painter.text(
                 help.center(),
                 Align2::CENTER_CENTER,
@@ -2467,6 +2469,12 @@ fn note_edit_job(text: &str, size: f32) -> egui::text::LayoutJob {
 fn net_param(input: &Inputs<'_>, id: NodeId, name: &str) -> Option<ParamPath> {
     let path = input.net.path_of(id)?;
     ParamPath::new(path, penumbra_core::Name::new(name).ok()?).ok()
+}
+
+/// Whether nothing lies over the canvas at `p`, such as the add dialog or a menu. Ports are found
+/// by their distance to the pointer, so egui does not keep it from the ones that are covered.
+fn uncovered(ui: &Ui, p: Pos2) -> bool {
+    ui.ctx().layer_id_at(p) == Some(ui.layer_id())
 }
 
 fn nearest_port(geos: &[Geo], p: Pos2) -> Option<(bool, NodeId, u32)> {
