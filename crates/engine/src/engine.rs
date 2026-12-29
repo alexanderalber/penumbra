@@ -864,6 +864,9 @@ pub enum Unsaved {
 /// file ([`Unsaved::Refuse`]).
 pub const NOT_SAVED: &str = "the open project stays open, its last changes cannot be saved";
 
+/// Why no other project opens while a projector.match, a scan.capture or the like runs.
+const MEASURING: &str = "a measurement with the camera is running (projector.match, scan.capture, ...): the open project stays open until it has ended";
+
 /// What [`Engine::reset_nodes`] did, by node path.
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize)]
 pub struct ResetReport {
@@ -1170,6 +1173,11 @@ impl Engine {
         }
         if self.show_on() {
             return Err(Error::new(crate::show::SWITCH_REFUSED));
+        }
+        // It would go on against the next project: its patterns on projectors of that one, its
+        // files in the old folder. A tex.scan's own scan is stopped below instead.
+        if self.measuring.load(Ordering::Acquire) && !self.scans().running() {
+            return Err(Error::new(MEASURING));
         }
         let (old, generation) = self.current();
         let discard = unsaved != Unsaved::Refuse;

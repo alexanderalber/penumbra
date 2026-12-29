@@ -48,6 +48,21 @@ fn a_project_that_cannot_be_written_is_left_only_on_purpose() {
 }
 
 #[test]
+fn a_running_measurement_keeps_its_project_open() {
+    let f = Fixture::new("switch-measuring");
+    let other = ScratchDir::new("switch-measuring-other").unwrap();
+    std::fs::write(other.path().join("project.ron"), "(version: 2, nodes: {})").unwrap();
+    assert!(f.engine.begin_measurement());
+    let e = f.fail("project.open", json!({"dir": other.path()}));
+    assert!(e.contains("measurement"), "{e}");
+    assert_eq!(f.engine.generation(), 0);
+    f.engine.on_cook(|_| ()).unwrap();
+    f.engine.end_measurement();
+    f.call("project.open", json!({"dir": other.path()}));
+    assert_eq!(f.engine.generation(), 1);
+}
+
+#[test]
 fn a_copy_takes_the_changes_the_project_cannot_write() {
     let f = Fixture::new("copy-full");
     let target = ScratchDir::unborn("copy-full-to");
