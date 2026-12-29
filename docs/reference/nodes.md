@@ -16,7 +16,7 @@ Sections: [tex](#tex), [chan](#chan), [audio](#audio), [table](#table), [pts](#p
 
 *in the add dialog's `mapping` tab:* [tex.blend_weight](#texblend_weight), [tex.face_content](#texface_content), [tex.mapper](#texmapper), [tex.scan](#texscan), [tex.scan_pattern](#texscan_pattern), [tex.shape_content](#texshape_content), [tex.shapes](#texshapes)
 
-*in the add dialog's `simulations` tab:* [tex.fluid](#texfluid), [tex.liquid](#texliquid), [tex.liquid_emitter](#texliquid_emitter), [tex.render_volume](#texrender_volume)
+*in the add dialog's `simulate` tab:* [tex.fluid](#texfluid), [tex.liquid](#texliquid), [tex.liquid_emitter](#texliquid_emitter), [tex.render_volume](#texrender_volume)
 
 ### tex.blend_weight
 
@@ -3341,7 +3341,7 @@ Outputs: `out` (view).
 
 [vol.emitter](#volemitter), [vol.null](#volnull), [vol.obstacle](#volobstacle), [vol.smoke](#volsmoke)
 
-*in the add dialog's `simulations` tab:* [vol.emitter](#volemitter), [vol.null](#volnull), [vol.obstacle](#volobstacle), [vol.smoke](#volsmoke)
+*in the add dialog's `simulate` tab:* [vol.emitter](#volemitter), [vol.null](#volnull), [vol.obstacle](#volobstacle), [vol.smoke](#volsmoke)
 
 ### vol.emitter
 
@@ -3442,7 +3442,7 @@ Outputs:
 
 [physics.bodies](#physicsbodies), [physics.field](#physicsfield), [physics.joint](#physicsjoint), [physics.null](#physicsnull), [physics.rigid_bodies](#physicsrigid_bodies)
 
-*in the add dialog's `simulations` tab:* [physics.bodies](#physicsbodies), [physics.field](#physicsfield), [physics.joint](#physicsjoint), [physics.null](#physicsnull), [physics.rigid_bodies](#physicsrigid_bodies)
+*in the add dialog's `simulate` tab:* [physics.bodies](#physicsbodies), [physics.field](#physicsfield), [physics.joint](#physicsjoint), [physics.null](#physicsnull), [physics.rigid_bodies](#physicsrigid_bodies)
 
 ### physics.bodies
 

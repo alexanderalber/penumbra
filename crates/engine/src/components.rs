@@ -120,7 +120,7 @@ pub struct LibraryEntry {
 /// The file name of a component's picture in its own folder.
 const PREVIEW_FILE: &str = "preview.png";
 /// Longest `shelf` or `about` text kept for the library, in characters.
-const MAX_DESCRIPTION_CHARS: usize = 240;
+const MAX_DESCRIPTION_CHARS: usize = 600;
 
 /// What a component file said about itself when it had this time and size.
 #[derive(Clone, Debug)]

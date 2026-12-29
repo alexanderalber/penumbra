@@ -98,7 +98,7 @@ The library component [`blob_bodies`](../../library/README.md#blob_bodies) gives
 
 1. Set up the tracker until its overlay marks what you want to follow. See
    [Tracking](../tracking.md).
-2. Add `blob_bodies` from the `simulations` tab of the add dialog. Connect the tracker's `chans`
+2. Add `blob_bodies` from the `simulate` tab of the add dialog. Connect the tracker's `chans`
    to its `chans`.
 3. Connect its `bodies` to the next free `bodies` input of the solver.
 4. Measure what the tracker's picture covers in the room. Enter the metres in `room_width` (left

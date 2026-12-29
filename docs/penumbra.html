@@ -2656,7 +2656,7 @@ socket.socket(socket.AF_INET, socket.SOCK_DGRAM).sendto(b&quot;x=0.5 y=0.25\n&qu
 <p>Each simulation uses the previous frame to calculate the next one. This lets sand pile up and waves spread. You can connect images from your installation, such as a mask of a scanned object or the silhouettes of people in the room. Each component produces an image for the projectors and a few channels. <code>blob_bodies</code> on the same tab makes no image. It gives <a href="nodes/physics.bodies.md">rigid bodies</a> to the blobs of a tracker.</p>
 <h3 id="simulations-how-to-use-one">How to use one</h3>
 <ol>
-<li><strong>Add a component</strong> from the <code>simulations</code> tab of the add dialog or run a command such as <a class="ref" href="#comp.load"><code>comp.load {&quot;file&quot;: &quot;sand&quot;}</code></a>. This copies the shaders and other files from the library into <code>library/&lt;name&gt;/</code> in your project.
+<li><strong>Add a component</strong> from the <code>simulate</code> tab of the add dialog or run a command such as <a class="ref" href="#comp.load"><code>comp.load {&quot;file&quot;: &quot;sand&quot;}</code></a>. This copies the shaders and other files from the library into <code>library/&lt;name&gt;/</code> in your project.
 </li>
 <li><strong>Choose a starting point.</strong> Use <code>scene</code> for sand and waves or <code>preset</code> for growth, chladni, reaction-diffusion, physarum and lenia. Selecting an entry applies its settings in one undo step.
 </li>
@@ -8503,7 +8503,7 @@ def cook(cx):
 <ol>
 <li>Set up the tracker until its overlay marks what you want to follow. See <a href="#tracking">Tracking</a>.
 </li>
-<li>Add <code>blob_bodies</code> from the <code>simulations</code> tab of the add dialog. Connect the tracker's <code>chans</code> to its <code>chans</code>.
+<li>Add <code>blob_bodies</code> from the <code>simulate</code> tab of the add dialog. Connect the tracker's <code>chans</code> to its <code>chans</code>.
 </li>
 <li>Connect its <code>bodies</code> to the next free <code>bodies</code> input of the solver.
 </li>

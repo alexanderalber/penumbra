@@ -284,6 +284,7 @@ fn nodes_md(types: &NodeTypes) -> String {
         // The types a tab by topic takes out of their family's tab. The ports follow their
         // family, so their section leaves this out.
         for (topic, _) in crate::add_dialog::TOPICS.iter().filter(|_| section.id != PORTS) {
+            let tab = crate::add_dialog::topic_name(topic);
             let list: Vec<String> = section
                 .descs
                 .iter()
@@ -293,7 +294,7 @@ fn nodes_md(types: &NodeTypes) -> String {
             if !list.is_empty() {
                 let _ = writeln!(
                     out,
-                    "*in the add dialog's `{topic}` tab:* {}
+                    "*in the add dialog's `{tab}` tab:* {}
 ",
                     list.join(", ")
                 );
