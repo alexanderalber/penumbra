@@ -161,8 +161,8 @@ pub fn register(types: &mut NodeTypes) -> Result<(), Error> {
         .choice_doc("off", "no loop")
         .choice_doc(
             "cut",
-            "keeps the stretch whose end looks most like its start, at least loop_min long; for content \
-             that comes back to similar pictures",
+            "keeps the stretch whose end looks most like its start, at least loop_min long (half the \
+             recording unless set); for content that comes back to similar pictures",
         )
         .choice_doc(
             "fade",
@@ -242,9 +242,10 @@ pub fn register(types: &mut NodeTypes) -> Result<(), Error> {
             ))
             .param(looping)
             .param(
-                ParamSpec::float("loop_min", 5.0)
+                ParamSpec::float("loop_min", 0.0)
                     .clamp(0.0, 3600.0)
-                    .range(1.0, 60.0)
+                    .range(0.0, 60.0)
+                    .special(0.0, "half the recording")
                     .unit(Unit::Seconds)
                     .more()
                     .doc("Shortest loop `cut` may keep. A longer minimum repeats less often but may find a worse seam"),
@@ -333,7 +334,7 @@ impl Planes for GpuPlanes {
 fn loop_spec(cx: &CookContext<'_>, codec: Codec) -> Result<Option<Spec>, CookError> {
     let Some(method) = Method::parse(cx.text("loop")?) else { return Ok(None) };
     let mut spec = Spec::new(method);
-    spec.min_seconds = cx.float("loop_min")?.max(0.0);
+    spec.min_seconds = Some(cx.float("loop_min")?).filter(|s| *s > 0.0);
     spec.fade_seconds = cx.float("loop_fade")?.max(0.0);
     spec.codec = Some(codec);
     Ok(Some(spec))

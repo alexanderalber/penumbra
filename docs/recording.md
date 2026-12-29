@@ -249,7 +249,7 @@ progress and the result. A loop never overwrites a file.
 
 | method | what it does | use it when |
 |---|---|---|
-| `cut` | keeps the stretch whose end looks most like its start, at least `loop_min` long (5 s) | the content comes back to similar pictures: slow noise, rotation, cycles |
+| `cut` | keeps the stretch whose end looks most like its start, at least `loop_min` long (half the recording unless set) | the content comes back to similar pictures: slow noise, rotation, cycles |
 | `fade` | cross-fades the last `loop_fade` seconds (1 s) into the start | anything; the fade can show as a soft double picture |
 | `pingpong` | plays forward, then backward | the content still looks right played backward |
 | `cut_fade` | cuts, then cross-fades over the seam | `cut` alone leaves a small jump |

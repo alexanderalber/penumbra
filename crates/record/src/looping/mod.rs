@@ -39,8 +39,6 @@ use crate::{Codec, Fps, H264Preset, Layout};
 
 /// Bytes of decoded frames a pingpong holds while it plays a stretch backward.
 pub const REVERSE_BYTES: usize = 256 << 20;
-/// Shortest loop a cut looks for unless asked otherwise, in seconds.
-pub const DEFAULT_MIN_SECONDS: f64 = 5.0;
 /// Length of a fade unless asked otherwise, in seconds.
 pub const DEFAULT_FADE_SECONDS: f64 = 1.0;
 /// Finished jobs whose status stays readable.
@@ -89,8 +87,9 @@ impl Method {
 #[derive(Clone, Debug, PartialEq)]
 pub struct Spec {
     pub method: Method,
-    /// Shortest loop a cut may find.
-    pub min_seconds: f64,
+    /// Shortest loop a cut may find; `None` is half the recording. The best seam alone nearly
+    /// always gives a short loop: moments close together look alike.
+    pub min_seconds: Option<f64>,
     /// Length of the cross-fade.
     pub fade_seconds: f64,
     /// The file to write; `None` is `<stem>_loop.<ext>` beside the recording. Never
@@ -102,13 +101,7 @@ pub struct Spec {
 
 impl Spec {
     pub fn new(method: Method) -> Spec {
-        Spec {
-            method,
-            min_seconds: DEFAULT_MIN_SECONDS,
-            fade_seconds: DEFAULT_FADE_SECONDS,
-            out: None,
-            codec: None,
-        }
+        Spec { method, min_seconds: None, fade_seconds: DEFAULT_FADE_SECONDS, out: None, codec: None }
     }
 }
 
@@ -387,13 +380,16 @@ fn prepare(input: &Path, spec: &Spec) -> Result<Plan, String> {
     let (w, h) = (info.width & !1, info.height & !1);
     codec.layout(w, h).check()?;
     let n = info.frames;
-    let min_len = frames_of(spec.min_seconds, fps, 2);
+    let min_len = match spec.min_seconds {
+        Some(s) => frames_of(s, fps, 2),
+        None => (n / 2).max(2),
+    };
     let fade = if spec.method.fades() { frames_of(spec.fade_seconds, fps, 1) } else { 0 };
     if spec.method.cuts() && n < min_len + 1 {
         return Err(format!(
             "the recording has {n} frames ({:.1} s); a cut needs more than min_seconds ({:.1} s)",
             info.duration(),
-            spec.min_seconds
+            min_len as f64 / fps.as_f64()
         ));
     }
     if n < 2 {
