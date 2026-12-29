@@ -41,8 +41,9 @@
 //! of `tex.from_chan`, and no chan type matches. A text without a family word never switches the
 //! tab.
 //! The dialog has one size for all tabs ([`Room`]), and so one place: near the edge of the window a
-//! size per tab moved the tabs away from under the pointer. It is as low as the widest tab allows:
-//! the others share their types out over the columns that tab takes anyway.
+//! size per tab moved the tabs away from under the pointer. The columns of a
+//! tab are as wide as its longest name, and the dialog is as low as its widest tab allows: the
+//! others share their types out over the room that tab takes anyway.
 //! Escape or a click outside closes. Opened by double-click on empty canvas or Tab in the
 //! editor, on the tab of the selected node's type, and by "Replace node..." in the node menu,
 //! where choosing replaces that node.
@@ -136,20 +137,31 @@ const HEADING: f32 = 18.0;
 /// Most types per column. The widest tab needs so many columns with it; [`Room`] then takes as few
 /// rows as fit into those.
 const ROWS: usize = 12;
-const CELL: egui::Vec2 = vec2(150.0, 22.0);
-const MIN_WIDTH: f32 = 4.0 * 150.0;
+/// Height of a type in the grid.
+const CELL: f32 = 22.0;
+/// Room beside the name in a cell, both sides and the seam to the next column together.
+const CELL_PAD: f32 = 16.0;
+/// Widest column. A longer name is cut off; the foot shows it whole.
+const MAX_CELL: f32 = 180.0;
+/// Font size of the names in the grid, of a heading and of a component file's place.
+const NAME_TEXT: f32 = 14.0;
+const HEADING_TEXT: f32 = 13.0;
+const PLACE_TEXT: f32 = 11.0;
+const MIN_WIDTH: f32 = 600.0;
 /// The shelf of everything that is the user's or the project's, whatever its own shelf says.
 const MINE: &str = "mine";
 /// The shelf of components that name none, and of those beside a second level.
 const OTHER: &str = "other";
 /// Height of a row of shelves.
 const SHELF_ROW: f32 = 22.0;
-/// Columns at the right edge of the library tab that the picture takes.
-const PICTURE_COLUMNS: usize = 2;
-/// Room for a component's picture.
+/// Largest room for a component's picture, at the right edge of the library tab.
 const PICTURE: egui::Vec2 = vec2(288.0, 162.0);
-/// Lines of the foot, the summary. A longer text ends in an ellipsis.
-const FOOT_LINES: usize = 2;
+/// The width the picture has at least; the columns get the rest.
+const PICTURE_LEAST: f32 = 192.0;
+/// Room between the grid and the picture.
+const PICTURE_GAP: f32 = 8.0;
+/// Lines of the foot, enough for the longest summary. A longer text ends in an ellipsis.
+const FOOT_LINES: usize = 3;
 /// Fewest characters the search looks for in shelves and `about` lines: shorter ones match
 /// nearly every line.
 const TEXT_SEARCH_MIN: usize = 3;
@@ -476,53 +488,91 @@ struct Section {
 }
 
 /// The room of every tab between the row of tabs and the foot.
-#[derive(Clone, Copy, Debug, PartialEq)]
+#[derive(Clone, Debug, PartialEq)]
 struct Room {
-    columns: usize,
+    width: f32,
     /// Rows of the grid below a row of headings.
     rows: usize,
     /// The same below the library's two rows of shelves, which take more room.
     shelf_rows: usize,
     height: f32,
+    /// The width of a column, by tab.
+    cells: Vec<f32>,
 }
 
 impl Room {
     /// The lowest room that is no wider than the widest of `tabs` with [`ROWS`] rows, or than
-    /// `least` columns. `files`: each tab's component files. Of the library the fullest shelf
-    /// counts. `gap`: the space between two rows of widgets.
-    fn of(types: &NodeTypes, tabs: &[Tab], files: &[Vec<Offered>], least: usize, gap: f32) -> Self {
-        let sizes: Vec<(bool, Vec<usize>)> = tabs
+    /// `least`. `files`: each tab's component files. Of the library the fullest shelf counts.
+    /// `gap`: the space between two rows of widgets; `text`: the width of a text at a font size.
+    fn of(
+        types: &NodeTypes,
+        tabs: &[Tab],
+        files: &[Vec<Offered>],
+        least: f32,
+        gap: f32,
+        text: &dyn Fn(&str, f32) -> f32,
+    ) -> Self {
+        let name = |kind: &String| {
+            // The user's own component files name their place at the right.
+            let place = kind
+                .strip_prefix(LIBRARY_MARK)
+                .and_then(|n| files.iter().flatten().find(|o| o.name == n))
+                .map_or("", |o| if o.place == "penumbra" { "" } else { o.place });
+            let place = if place.is_empty() { 0.0 } else { text(place, PLACE_TEXT) + 6.0 };
+            text(short(kind), NAME_TEXT) + place
+        };
+        let sizes: Vec<(bool, Vec<usize>, f32)> = tabs
             .iter()
             .zip(files)
             .map(|(t, files)| {
+                let mut sections = Vec::new();
+                let mut widest = 0.0_f32;
+                for f in &t.families {
+                    for (block, kinds) in sections_of(types, f, t.topic, files) {
+                        if kinds.is_empty() {
+                            continue;
+                        }
+                        widest = widest.max(text(heading(t, f, block), HEADING_TEXT));
+                        widest = kinds.iter().map(name).fold(widest, f32::max);
+                        sections.push(kinds.len());
+                    }
+                }
                 if t.is_library() {
                     let fullest = shelves(files)
                         .iter()
                         .map(|s| s.subs.iter().map(|(_, n)| *n).max().unwrap_or(s.count))
                         .max();
-                    return (true, vec![fullest.unwrap_or(0)]);
+                    sections = vec![fullest.unwrap_or(0)];
                 }
-                let sections = t.families.iter().flat_map(|f| sections_of(types, f, t.topic, files));
-                (false, sections.map(|(_, kinds)| kinds.len()).collect())
+                (t.is_library(), sections, (widest + CELL_PAD).min(MAX_CELL).ceil())
             })
             .collect();
         let with = |rows: usize| {
-            let height = HEADING + gap + rows as f32 * CELL.y;
-            let shelf_rows = (((height - 2.0 * (SHELF_ROW + gap)) / CELL.y) as usize).max(1);
-            let columns = sizes
+            let height = HEADING + gap + rows as f32 * CELL;
+            let shelf_rows = (((height - 2.0 * (SHELF_ROW + gap)) / CELL) as usize).max(1);
+            let width = sizes
                 .iter()
-                .map(|(library, sections)| {
-                    let rows = if *library { shelf_rows } else { rows };
-                    let beside = if *library { PICTURE_COLUMNS } else { 0 };
-                    sections.iter().map(|n| n.div_ceil(rows)).sum::<usize>() + beside
+                .map(|(library, sections, cell)| {
+                    let (rows, beside) =
+                        if *library { (shelf_rows, PICTURE_GAP + PICTURE_LEAST) } else { (rows, 0.0) };
+                    sections.iter().map(|n| n.div_ceil(rows)).sum::<usize>() as f32 * cell + beside
                 })
-                .max()
-                .unwrap_or(1);
-            Self { columns, rows, shelf_rows, height }
+                .fold(0.0, f32::max);
+            (width, rows, shelf_rows, height)
         };
-        let columns = with(ROWS).columns.max(least);
-        let lowest = (1..=ROWS).map(with).find(|r| r.columns <= columns).unwrap_or_else(|| with(ROWS));
-        Self { columns, ..lowest }
+        let width = with(ROWS).0.max(least);
+        let (_, rows, shelf_rows, height) =
+            (1..=ROWS).map(with).find(|(w, ..)| *w <= width).unwrap_or_else(|| with(ROWS));
+        let cells = sizes.iter().map(|(_, _, cell)| *cell).collect();
+        Self { width, rows, shelf_rows, height, cells }
+    }
+
+    /// The columns of the library beside the picture, for columns `cell` wide, and the width
+    /// left for the picture.
+    fn beside(&self, cell: f32) -> (usize, f32) {
+        let columns = (((self.width - PICTURE_LEAST - PICTURE_GAP) / cell) as usize).max(1);
+        let left = self.width - columns as f32 * cell - PICTURE_GAP;
+        (columns, left.min(PICTURE.x))
     }
 }
 
@@ -795,9 +845,13 @@ impl AddDialog {
         // Wide enough for the row of tabs, which may not wrap.
         let row: f32 = tabs.iter().map(|t| tab_widths(ui, t).iter().sum::<f32>()).sum::<f32>()
             + TAB_GAP * tabs.len().saturating_sub(1) as f32;
-        let least = row.max(MIN_WIDTH);
-        let room = Room::of(types, &tabs, &files, (least / CELL.x) as usize, ui.spacing().item_spacing.y);
-        let width = (room.columns as f32 * CELL.x).max(least);
+        let least = row.max(MIN_WIDTH).ceil();
+        let text = |t: &str, size: f32| {
+            ui.painter().layout_no_wrap(t.to_string(), FontId::proportional(size), Color32::WHITE).size().x
+        };
+        let room = Room::of(types, &tabs, &files, least, ui.spacing().item_spacing.y, &text);
+        let width = room.width;
+        let cell = room.cells.get(active).copied().unwrap_or(MAX_CELL);
 
         let on_library = current.is_library();
         let shelves = shelves(own);
@@ -805,10 +859,10 @@ impl AddDialog {
             if on_library { listed(own, &shelves, &self.shelf, usable, &filter) } else { own.to_vec() };
         let hits = shown.len();
         let rows = if on_library { room.shelf_rows } else { room.rows };
-        let picture = if on_library { PICTURE_COLUMNS as f32 * CELL.x } else { 0.0 };
+        let (columns, picture) = room.beside(cell);
         if on_library {
             // A search can find more than there is room for; the best matches come first.
-            shown.truncate(room.columns.saturating_sub(PICTURE_COLUMNS) * rows);
+            shown.truncate(columns * rows);
         }
         let (cells, sections) = cells(types, current, &shown, rows);
         let first = enter_choice(cells.iter().map(|c| c.kind.as_str()), usable, &filter);
@@ -827,19 +881,20 @@ impl AddDialog {
                     ui.add_space(2.0);
                     self.tabs(ui, &tabs, &files, active, usable, &filter, auto);
                     ui.separator();
-                    let top = ui.cursor().min;
-                    let bottom = top.y + room.height;
-                    let beside =
-                        Rect::from_min_max(pos2(top.x + width - picture, top.y), pos2(top.x + width, bottom));
-                    let width = width - picture;
+                    let bottom = ui.cursor().min.y + room.height;
                     if on_library {
                         self.shelf_rows(ui, &shelves, &filter, (hits, shown.len()), width, auto);
                     }
-                    headings(ui, current, &sections, width, auto);
+                    headings(ui, current, &sections, width, cell, auto);
+                    let top = ui.cursor().min;
+                    let beside =
+                        Rect::from_min_max(pos2(top.x + width - picture, top.y), pos2(top.x + width, bottom));
+                    let grid_width = if on_library { columns as f32 * cell } else { width };
                     let grid = Grid {
                         cells: &cells,
                         tab: current,
-                        size: vec2(width, bottom - ui.cursor().min.y),
+                        size: vec2(grid_width, bottom - ui.cursor().min.y),
+                        cell: vec2(cell, CELL),
                         filter: &filter,
                         first: first.as_deref(),
                         library,
@@ -967,11 +1022,12 @@ impl AddDialog {
         let Some(entry) = entry else { return };
         let picture = self.preview(ui, entry);
         let painter = ui.painter_at(room);
-        let frame = Rect::from_min_size(pos2(room.max.x - PICTURE.x, room.min.y), PICTURE);
+        let size = vec2(room.width(), room.width() * PICTURE.y / PICTURE.x);
+        let frame = Rect::from_min_size(room.min, size);
         match picture {
             Some(picture) => {
                 let size = picture.resolution_vec2();
-                let fit = size * (PICTURE.x / size.x).min(PICTURE.y / size.y);
+                let fit = size * (frame.width() / size.x).min(frame.height() / size.y);
                 let whole = Rect::from_min_max(pos2(0.0, 0.0), pos2(1.0, 1.0));
                 let shown = Rect::from_center_size(frame.center(), fit);
                 painter.image(picture.id(), shown, whole, Color32::WHITE);
@@ -1099,10 +1155,10 @@ fn tab_widths(ui: &Ui, tab: &Tab) -> Vec<f32> {
     let text =
         |t: String| ui.painter().layout_no_wrap(t, FontId::proportional(TAB_TEXT), Color32::WHITE).size().x;
     if tab.named() {
-        let even = (text(tab.name()) + 24.0) / n as f32;
+        let even = (text(tab.name()) + 16.0) / n as f32;
         return vec![even.max(12.0); n];
     }
-    tab.families.iter().map(|f| (text(f.clone()) + 16.0).max(64.0)).collect()
+    tab.families.iter().map(|f| (text(f.clone()) + 16.0).max(40.0)).collect()
 }
 
 /// One tab of the dialog; `files` its component files, `filter` the search text.
@@ -1172,31 +1228,46 @@ fn tab(
     r
 }
 
+/// The heading of a section of `tab`: its block's, else in a shared tab its family's. A family in a
+/// tab of its own has none, since the tab says it already.
+fn heading<'a>(tab: &Tab, family: &'a str, block: Option<Block>) -> &'a str {
+    match block {
+        Some(b) => b.heading(),
+        None if tab.families.len() > 1 => {
+            HEADINGS.iter().find(|(f, _)| *f == family).map_or(family, |(_, h)| *h)
+        }
+        None => "",
+    }
+}
+
 /// A tab of several families or blocks: a heading over each, with a line in its family's colour
-/// across its columns. A family's common types are headed by the family in a shared tab, and
-/// by the line alone in a tab of their own, whose name says it already.
-fn headings(ui: &mut Ui, tab: &Tab, sections: &[Section], width: f32, auto: &mut automation::Registry) {
+/// across its columns ([`heading`]). `cell`: the width of a column.
+fn headings(
+    ui: &mut Ui,
+    tab: &Tab,
+    sections: &[Section],
+    width: f32,
+    cell: f32,
+    auto: &mut automation::Registry,
+) {
     if sections.len() <= 1 {
         return;
     }
     let (row, _) = ui.allocate_exact_size(vec2(width, HEADING), Sense::hover());
     let painter = ui.painter_at(row);
     for Section { family, block, first, last } in sections {
-        let left = row.min.x + *first as f32 * CELL.x + 1.0;
-        let right = row.min.x + (*last + 1) as f32 * CELL.x - 1.0;
-        let (id, heading) = match block {
-            Some(b) => (format!("{family}.{}", b.heading().replace(' ', "_")), b.heading()),
-            None if tab.families.len() > 1 => (
-                family.clone(),
-                HEADINGS.iter().find(|(f, _)| f == family).map_or(family.as_str(), |(_, h)| *h),
-            ),
-            None => (family.clone(), ""),
+        let left = row.min.x + *first as f32 * cell + 1.0;
+        let right = row.min.x + (*last + 1) as f32 * cell - 1.0;
+        let heading = heading(tab, family, *block);
+        let id = match block {
+            Some(_) => format!("{family}.{}", heading.replace(' ', "_")),
+            None => family.clone(),
         };
         let r = painter.text(
             pos2(left + 5.0, row.center().y - 1.0),
             Align2::LEFT_CENTER,
             heading,
-            FontId::proportional(13.0),
+            FontId::proportional(HEADING_TEXT),
             theme::TEXT,
         );
         if !heading.is_empty() {
@@ -1215,6 +1286,8 @@ struct Grid<'a> {
     tab: &'a Tab,
     /// The room it takes, whatever the cells need.
     size: egui::Vec2,
+    /// The size of a cell.
+    cell: egui::Vec2,
     /// The search text, trimmed and lower case.
     filter: &'a str,
     /// The first match, Enter's choice.
@@ -1238,7 +1311,7 @@ impl<'a> Grid<'a> {
                 format!("no {} node types yet", self.tab.name())
             };
             painter.text(
-                grid.left_top() + vec2(6.0, CELL.y / 2.0),
+                grid.left_top() + vec2(6.0, CELL / 2.0),
                 Align2::LEFT_CENTER,
                 text,
                 FontId::proportional(14.0),
@@ -1249,8 +1322,11 @@ impl<'a> Grid<'a> {
         for Cell { col, row, kind, family } in self.cells {
             let (col, row) = (*col, *row);
             let color = theme::family_color(family);
-            let cell = Rect::from_min_size(grid.min + vec2(col as f32 * CELL.x, row as f32 * CELL.y), CELL)
-                .shrink2(vec2(1.0, 0.5));
+            let cell = Rect::from_min_size(
+                grid.min + vec2(col as f32 * self.cell.x, row as f32 * self.cell.y),
+                self.cell,
+            )
+            .shrink2(vec2(1.0, 0.5));
             if kind == GAP {
                 let y = cell.center().y;
                 painter.line_segment(
@@ -1280,11 +1356,11 @@ impl<'a> Grid<'a> {
                     StrokeKind::Inside,
                 );
             }
-            painter.text(
+            painter.with_clip_rect(cell.intersect(painter.clip_rect())).text(
                 cell.left_center() + vec2(6.0, 0.0),
                 Align2::LEFT_CENTER,
                 short(kind),
-                FontId::proportional(14.0),
+                FontId::proportional(NAME_TEXT),
                 if hit { theme::TEXT } else { Color32::from_gray(95) },
             );
             let mut removing = false;
@@ -1327,13 +1403,13 @@ impl<'a> Grid<'a> {
                 cell.right_center() - vec2(6.0, 0.0),
                 Align2::RIGHT_CENTER,
                 place,
-                FontId::proportional(11.0),
+                FontId::proportional(PLACE_TEXT),
                 theme::TEXT_WEAK,
             );
         };
         let cross = Rect::from_center_size(
-            cell.right_center() - vec2(4.0 + CELL.y / 2.0, 0.0),
-            vec2(CELL.y - 4.0, CELL.y - 4.0),
+            cell.right_center() - vec2(4.0 + CELL / 2.0, 0.0),
+            vec2(CELL - 4.0, CELL - 4.0),
         );
         let x = ui.interact(cross, ui.scope_id().with(("remove", name)), Sense::click());
         auto.add(format!("add.remove.{name}"), cross, name);
@@ -1436,12 +1512,23 @@ mod tests {
             (0..40).map(|i| offered(&format!("c{i}"), "penumbra", "one shelf", "")).collect();
         let tabs = tabs(&types, &many);
         let files: Vec<Vec<Offered>> = tabs.iter().map(|t| files_of(t, &many)).collect();
-        let room = Room::of(&types, &tabs, &files, 4, 3.0);
+        let text = |t: &str, size: f32| t.chars().count() as f32 * size * 0.55;
+        let room = Room::of(&types, &tabs, &files, 600.0, 3.0, &text);
         assert!(room.rows <= ROWS && room.shelf_rows < room.rows, "{room:?}");
-        for (tab, files) in tabs.iter().zip(&files) {
-            let rows = if tab.is_library() { room.shelf_rows } else { room.rows };
+        for ((tab, files), cell) in tabs.iter().zip(&files).zip(&room.cells) {
+            let (rows, width) = if tab.is_library() {
+                let (columns, picture) = room.beside(*cell);
+                assert!(picture >= PICTURE_LEAST && columns * room.shelf_rows >= files.len());
+                (room.shelf_rows, columns as f32 * cell)
+            } else {
+                (room.rows, room.width)
+            };
             let (cells, sections) = cells(&types, tab, files, rows);
-            assert!(cells.iter().all(|c| c.row < rows && c.col < room.columns), "{}", tab.key());
+            assert!(
+                cells.iter().all(|c| c.row < rows && (c.col + 1) as f32 * cell <= width),
+                "{}",
+                tab.key()
+            );
             // No section leaves a column nearly empty while another is full.
             for s in &sections {
                 let height = |col: usize| cells.iter().filter(|c| c.col == col).count();
