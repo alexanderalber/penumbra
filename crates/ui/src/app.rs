@@ -1437,6 +1437,9 @@ impl PenumbraApp {
         self.fly(&ctx, &net, &view, can_edit, now, &mut actions);
         // Last of the windows, so a dialog open over it takes Escape first.
         self.about.show(&ctx, self.browser, &mut self.auto);
+        if let Some(m) = self.projects.ask_new(&ctx, &self.engine, &mut self.auto) {
+            self.message = Some((m, now));
+        }
         if let Some(m) = self.projects.ask(&ctx, &self.engine, &mut self.auto) {
             self.message = Some((m, now));
         }

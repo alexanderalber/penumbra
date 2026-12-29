@@ -7,6 +7,9 @@
 //! take seconds; the folder dialog too. The window keeps drawing meanwhile, and the button is
 //! disabled until it is done.
 //!
+//! A new project gets a dialog of penumbra's own, with a name and the folder to put it in, and says
+//! what will happen: the system's folder dialog refuses a folder that does not exist yet.
+//!
 //! A project whose last changes cannot be saved (a full disk) is not left without asking, neither
 //! for another project nor by closing the window: a dialog names the reason and offers a copy
 //! elsewhere, going on without the changes, or staying.
@@ -14,7 +17,8 @@
 //! Automation ids: `button.project`, then in the menu `project.new`, `project.open`,
 //! `project.save_as`, `project.recent.<i>` (newest first), `project.demo`, `project.examples` (a
 //! submenu with `project.example.<name>`), `project.folder`, `project.about`; in the
-//! dialog `unsaved.copy`, `unsaved.discard` and `unsaved.cancel`.
+//! dialog for a new project `new.name`, `new.browse`, `new.create` and `new.cancel`; in the one about
+//! unsaved changes `unsaved.copy`, `unsaved.discard` and `unsaved.cancel`.
 
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
@@ -34,7 +38,8 @@ use crate::theme;
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum Pick {
     Open,
-    New,
+    /// The folder a new project's folder goes into.
+    Place,
     SaveAs,
 }
 
@@ -60,8 +65,68 @@ enum Leaving {
 /// With the [`Engine::generation`] that was open before.
 type OpenResult = (Target, Result<Opened, Error>, u64);
 
+/// The dialog for a new project.
+struct NewProject {
+    name: String,
+    /// The folder the project's folder goes into.
+    place: PathBuf,
+    /// The name field takes the keyboard in the next frame.
+    focus: bool,
+    /// The folder last looked at and what was found, so the disk is not asked in every frame.
+    seen: Option<(PathBuf, Found)>,
+}
+
+/// What is where a new project shall go.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Found {
+    Nothing,
+    Folder,
+    Project,
+    File,
+}
+
+impl Found {
+    fn at(dir: &Path) -> Self {
+        if dir.join(FILE_NAME).is_file() {
+            Self::Project
+        } else if dir.is_dir() {
+            Self::Folder
+        } else if dir.exists() {
+            Self::File
+        } else {
+            Self::Nothing
+        }
+    }
+}
+
+/// The folder called `name` in `place`; `None` without a name, `Err` for one no folder can have.
+fn new_dir(place: &Path, name: &str) -> Result<Option<PathBuf>, String> {
+    // Windows drops dots and spaces at the end by itself.
+    let name = name.trim().trim_end_matches(['.', ' ']);
+    if let Some(c) = name.chars().find(|c| c.is_control() || "/\\:*?\"<>|".contains(*c)) {
+        return Err(format!("A folder name cannot contain {c}"));
+    }
+    Ok((!name.is_empty()).then(|| place.join(name)))
+}
+
+/// Where a new project is offered to go: beside the open one. The demo and the examples lie in
+/// penumbra's own data folder, where nobody looks for a project: then beside the last project
+/// opened, else in the user's folder.
+fn place_for_new(current: &Path, recent: &[PathBuf]) -> PathBuf {
+    std::iter::once(current)
+        .chain(recent.iter().map(PathBuf::as_path))
+        .filter(|d| !projects::starts_fresh(d))
+        .filter_map(Path::parent)
+        .find(|p| p.is_dir())
+        .map(Path::to_path_buf)
+        .or_else(|| std::env::var_os(if cfg!(windows) { "USERPROFILE" } else { "HOME" }).map(PathBuf::from))
+        .unwrap_or_default()
+}
+
 #[derive(Default)]
 pub struct ProjectMenu {
+    /// The dialog for a new project, while it is open.
+    new: Option<NewProject>,
     /// A folder dialog that is open.
     dialog: Option<(Pick, Receiver<Option<PathBuf>>)>,
     /// A project being opened, by name.
@@ -119,16 +184,21 @@ impl ProjectMenu {
         egui::Popup::menu(&r).id(ui.make_persistent_id("project_menu")).show(|ui| {
             let b = ui
                 .button("New project\u{2026}")
-                .on_hover_text("Pick or make an empty folder for the new project");
+                .on_hover_text("Makes a folder for the new project and opens it");
             auto.add("project.new", b.rect, "New project");
             if b.clicked() {
-                self.pick(Pick::New, &current);
+                self.new = Some(NewProject {
+                    name: String::new(),
+                    place: place_for_new(&current, &engine.recent()),
+                    focus: true,
+                    seen: None,
+                });
                 ui.close();
             }
             let b = ui.button("Open project\u{2026}").on_hover_text(format!("A folder with a {FILE_NAME}"));
             auto.add("project.open", b.rect, "Open project");
             if b.clicked() {
-                self.pick(Pick::Open, &current);
+                self.pick(Pick::Open, current.parent());
                 ui.close();
             }
             let b = ui
@@ -136,7 +206,7 @@ impl ProjectMenu {
                 .on_hover_text("Copies this project into a new or empty folder and opens the copy");
             auto.add("project.save_as", b.rect, "Save copy as");
             if b.clicked() {
-                self.pick(Pick::SaveAs, &current);
+                self.pick(Pick::SaveAs, current.parent());
                 ui.close();
             }
             ui.separator();
@@ -241,6 +311,13 @@ impl ProjectMenu {
                     message = Some("the folder dialog failed".to_string());
                 }
                 Ok(None) => self.dialog = None,
+                Ok(Some(dir)) if pick == Pick::Place => {
+                    self.dialog = None;
+                    if let Some(new) = &mut self.new {
+                        new.place = dir;
+                        new.focus = true;
+                    }
+                }
                 Ok(Some(dir)) => {
                     self.dialog = None;
                     let is_project = dir.join(FILE_NAME).is_file();
@@ -252,11 +329,9 @@ impl ProjectMenu {
                         (Pick::Open, false) => {
                             format!("{} holds no {FILE_NAME}; New project makes one there", dir.display())
                         }
-                        // Picked for a new project, but it is one: open it rather than refuse.
-                        (Pick::Open, true) | (Pick::New, true) => {
+                        (Pick::Open | Pick::Place, _) => {
                             self.open(engine, Target::Open(dir), Unsaved::Refuse)
                         }
-                        (Pick::New, false) => self.open(engine, Target::New(dir), Unsaved::Refuse),
                     });
                 }
             }
@@ -349,7 +424,7 @@ impl ProjectMenu {
         if copy {
             self.asking = None;
             if self.dialog.is_none() {
-                self.pick(Pick::SaveAs, &project);
+                self.pick(Pick::SaveAs, project.parent());
             }
         } else if discard {
             match self.asking.take() {
@@ -368,13 +443,107 @@ impl ProjectMenu {
         None
     }
 
-    /// Opens the folder dialog, starting beside the open project.
-    fn pick(&mut self, pick: Pick, current: &Path) {
+    /// Draws the dialog for a new project, while it is open. Returns a message for the status bar.
+    pub fn ask_new(
+        &mut self,
+        ctx: &egui::Context,
+        engine: &Arc<Engine>,
+        auto: &mut automation::Registry,
+    ) -> Option<String> {
+        let busy = self.busy();
+        let new = self.new.as_mut()?;
+        let (mut make, mut browse, mut cancel) = (false, false, false);
+        let mut target = None;
+        let modal = egui::Modal::new(egui::Id::unique("new_project")).show(ctx, |ui| {
+            ui.set_width(440.0);
+            ui.label(RichText::new("New project").heading());
+            ui.add_space(4.0);
+            let edit = ui.add_enabled(
+                !busy,
+                egui::TextEdit::singleline(&mut new.name).hint_text("name").desired_width(f32::INFINITY),
+            );
+            auto.add("new.name", edit.rect, "name");
+            if new.focus && !busy {
+                edit.request_focus();
+                new.focus = false;
+            }
+            let enter = edit.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter));
+            ui.horizontal(|ui| {
+                let b = ui
+                    .add_enabled(!busy, egui::Button::new("Browse\u{2026}"))
+                    .on_hover_text("Another folder to put the project's folder in");
+                auto.add("new.browse", b.rect, "Browse");
+                browse = b.clicked();
+                let place = new.place.display().to_string();
+                ui.add(egui::Label::new(format!("in {place}")).truncate()).on_hover_text(place);
+            });
+            let dir = new_dir(&new.place, &new.name);
+            if let Ok(Some(dir)) = &dir
+                && new.seen.as_ref().is_none_or(|(d, _)| d != dir)
+            {
+                new.seen = Some((dir.clone(), Found::at(dir)));
+            }
+            let found = new.seen.as_ref().map_or(Found::Nothing, |(_, f)| *f);
+            let (text, color) = match (&dir, found) {
+                (Err(e), _) => (e.clone(), theme::ERROR),
+                (Ok(None), _) => ("The project gets a folder with this name.".to_string(), theme::TEXT_WEAK),
+                (Ok(Some(_)), Found::File) => {
+                    ("There is a file with this name already.".to_string(), theme::ERROR)
+                }
+                (Ok(Some(d)), Found::Project) => {
+                    (format!("{} is a project already.", d.display()), theme::TEXT)
+                }
+                (Ok(Some(d)), Found::Folder) => {
+                    (format!("{} exists. The files in it stay.", d.display()), theme::TEXT)
+                }
+                (Ok(Some(d)), Found::Nothing) => (format!("Makes {}", d.display()), theme::TEXT_WEAK),
+            };
+            // Room for two lines, so the dialog keeps its height while a name is typed.
+            let lines = 2.0 * ui.text_style_height(&egui::TextStyle::Body);
+            let layout = egui::Layout::top_down(egui::Align::LEFT);
+            ui.allocate_ui_with_layout(egui::vec2(ui.available_width(), lines), layout, |ui| {
+                ui.set_min_height(lines);
+                let r = ui.label(RichText::new(text.as_str()).color(color));
+                auto.add("new.says", r.rect, text.as_str());
+            });
+            target = match (dir, found) {
+                (Ok(Some(d)), Found::Project) => Some(Target::Open(d)),
+                (Ok(Some(d)), Found::Nothing | Found::Folder) => Some(Target::New(d)),
+                _ => None,
+            };
+            ui.add_space(6.0);
+            ui.horizontal(|ui| {
+                let text = if matches!(target, Some(Target::Open(_))) { "Open it" } else { "Create" };
+                let b = ui.add_enabled(target.is_some() && !busy, egui::Button::new(text));
+                auto.add("new.create", b.rect, text);
+                make = b.clicked() || (enter && b.enabled());
+                let b = ui.button("Cancel");
+                auto.add("new.cancel", b.rect, "Cancel");
+                cancel = b.clicked();
+            });
+            // Enter without a usable name: the field keeps the keyboard.
+            new.focus |= enter && !make;
+        });
+        let place = new.place.clone();
+        if make && let Some(target) = target {
+            self.new = None;
+            return Some(self.open(engine, target, Unsaved::Refuse));
+        }
+        if browse {
+            self.pick(Pick::Place, Some(&place));
+        } else if cancel || (modal.should_close() && !busy) {
+            self.new = None;
+        }
+        None
+    }
+
+    /// Opens the folder dialog, starting in `start`.
+    fn pick(&mut self, pick: Pick, start: Option<&Path>) {
         let (tx, rx) = mpsc::channel();
-        let start = current.parent().map(Path::to_path_buf);
+        let start = start.map(Path::to_path_buf);
         let title = match pick {
             Pick::Open => "Open a penumbra project",
-            Pick::New => "Folder for the new project",
+            Pick::Place => "Where the new project's folder goes",
             Pick::SaveAs => "A new or empty folder for the copy",
         };
         let spawned = std::thread::Builder::new().name("folder-dialog".into()).spawn(move || {
@@ -461,6 +630,31 @@ mod tests {
         let op =
             penumbra_graph::Op::Create { path, kind: "chan.constant".into(), params: Default::default() };
         session.edit(Actor::User, &[op], None, "", std::time::Instant::now()).unwrap();
+    }
+
+    #[test]
+    fn a_new_project_goes_into_a_folder_with_its_name() {
+        let place = Path::new("shows");
+        assert_eq!(new_dir(place, "  relief . "), Ok(Some(place.join("relief"))));
+        assert_eq!(new_dir(place, " "), Ok(None));
+        assert_eq!(new_dir(place, ".."), Ok(None), "not the folder above");
+        assert!(new_dir(place, "a/b").is_err());
+        assert!(new_dir(place, "C:").is_err());
+
+        let dir = ScratchDir::new("ui-new-place").unwrap();
+        let (open, other) = (dir.path().join("a/open"), dir.path().join("b/other"));
+        for d in [&open, &other] {
+            std::fs::create_dir_all(d).unwrap();
+        }
+        assert_eq!(place_for_new(&open, std::slice::from_ref(&other)), dir.path().join("a"));
+        let demo = projects::demo_dir().unwrap();
+        assert_eq!(place_for_new(&demo, &[other]), dir.path().join("b"), "not among penumbra's data");
+
+        assert_eq!(Found::at(&open), Found::Folder);
+        assert_eq!(Found::at(&open.join("new")), Found::Nothing);
+        std::fs::write(open.join(FILE_NAME), "").unwrap();
+        assert_eq!(Found::at(&open), Found::Project);
+        assert_eq!(Found::at(&open.join(FILE_NAME)), Found::File);
     }
 
     #[test]
