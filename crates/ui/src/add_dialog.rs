@@ -39,6 +39,8 @@
 //! the active tab if that tab has a match, else opens the first tab with one: `chop to` is a tag
 //! of `tex.from_chan`, and no chan type matches. A text without a family word never switches the
 //! tab.
+//! The dialog has one size for all tabs, that of the largest ([`Room`]), and so one place: near
+//! the edge of the window a size per tab moved the tabs away from under the pointer.
 //! Escape or a click outside closes. Opened by double-click on empty canvas or Tab in the
 //! editor, on the tab of the selected node's type, and by "Replace node..." in the node menu,
 //! where choosing replaces that node.
@@ -466,6 +468,49 @@ struct Section {
     last: usize,
 }
 
+/// The room a tab needs between the row of tabs and the foot.
+#[derive(Clone, Copy, Debug, PartialEq)]
+struct Room {
+    columns: usize,
+    /// The headings or the rows of shelves, and the grid.
+    height: f32,
+}
+
+impl Room {
+    /// What these cells need; `gap`: the space between two rows of widgets.
+    fn of(cells: &[Cell], sections: &[Section], shelves: bool, gap: f32) -> Self {
+        let columns = cells.iter().map(|c| c.col + 1).max().unwrap_or(1);
+        let rows = cells.iter().map(|c| c.row + 1).max().unwrap_or(1).max(ROWS);
+        let above = if shelves {
+            2.0 * (SHELF_ROW + gap)
+        } else if sections.len() > 1 {
+            HEADING + gap
+        } else {
+            0.0
+        };
+        Self { columns, height: above + rows as f32 * CELL.y }
+    }
+
+    /// What `tab` needs without a search; `files` its component files. The library's fullest
+    /// shelf counts, so it has the same room on every shelf.
+    fn of_tab(types: &NodeTypes, tab: &Tab, files: &[Offered], gap: f32) -> Self {
+        if !tab.is_library() {
+            let (cells, sections) = cells(types, tab, files);
+            return Self::of(&cells, &sections, false, gap);
+        }
+        let most = shelves(files)
+            .iter()
+            .map(|s| s.subs.iter().map(|(_, n)| *n).max().unwrap_or(s.count))
+            .max()
+            .unwrap_or(0);
+        Self { columns: most.div_ceil(ROWS).max(1), ..Self::of(&[], &[], true, gap) }
+    }
+
+    fn max(self, other: Self) -> Self {
+        Self { columns: self.columns.max(other.columns), height: self.height.max(other.height) }
+    }
+}
+
 /// The types of a tab, each family and each block of it from a new column; empty ones take no
 /// room. `files`: the component files it shows.
 fn cells(types: &NodeTypes, tab: &Tab, files: &[Offered]) -> (Vec<Cell>, Vec<Section>) {
@@ -749,11 +794,14 @@ impl AddDialog {
             outcome = Outcome::Chosen(k.clone());
         }
 
-        let columns = cells.iter().map(|c| c.col + 1).max().unwrap_or(1);
+        let gap = ui.spacing().item_spacing.y;
+        let room = tabs.iter().zip(&files).fold(Room::of(&cells, &sections, on_library, gap), |r, (t, f)| {
+            r.max(Room::of_tab(types, t, f, gap))
+        });
         // Wide enough for the row of tabs as well, which may not wrap.
         let row: f32 = tabs.iter().map(|t| tab_widths(ui, t).iter().sum::<f32>()).sum::<f32>()
             + TAB_GAP * tabs.len().saturating_sub(1) as f32;
-        let width = (columns as f32 * CELL.x).max(MIN_WIDTH).max(row);
+        let width = (room.columns as f32 * CELL.x).max(MIN_WIDTH).max(row);
         let area = egui::Area::new(ui.scope_id().with("add_dialog"))
             .order(egui::Order::Foreground)
             .fixed_pos(self.screen)
@@ -765,6 +813,7 @@ impl AddDialog {
                     ui.add_space(2.0);
                     self.tabs(ui, &tabs, &files, active, usable, &filter, auto);
                     ui.separator();
+                    let bottom = ui.cursor().min.y + room.height;
                     if on_library {
                         self.shelf_rows(ui, &shelves, &filter, shown.len(), width, auto);
                     }
@@ -772,7 +821,7 @@ impl AddDialog {
                     let grid = Grid {
                         cells: &cells,
                         tab: current,
-                        width,
+                        size: vec2(width, bottom - ui.cursor().min.y),
                         filter: &filter,
                         first: first.as_deref(),
                         library,
@@ -785,7 +834,7 @@ impl AddDialog {
                     if on_library {
                         self.foot(ui, about, library);
                     } else {
-                        summary(ui, about, usable, library, &filter, width);
+                        summary(ui, about, usable, library, &filter);
                     }
                 });
             });
@@ -890,8 +939,7 @@ impl AddDialog {
         }
     }
 
-    /// The foot of the library tab, of one height so the dialog does not jump under the pointer:
-    /// the component `about` names, with its picture and what it says.
+    /// The foot of the library tab, as high as that of the others ([`summary`]): the component `about` names, with its picture and what it says.
     fn foot(&mut self, ui: &mut Ui, about: Option<&str>, library: &[Offered]) {
         let entry = about
             .and_then(|k| k.strip_prefix(LIBRARY_MARK))
@@ -1163,7 +1211,8 @@ fn headings(ui: &mut Ui, tab: &Tab, sections: &[Section], width: f32, auto: &mut
 struct Grid<'a> {
     cells: &'a [Cell],
     tab: &'a Tab,
-    width: f32,
+    /// The room it takes, whatever the cells need.
+    size: egui::Vec2,
     /// The search text, trimmed and lower case.
     filter: &'a str,
     /// The first match, Enter's choice.
@@ -1176,10 +1225,7 @@ impl<'a> Grid<'a> {
     /// Draws the grid; a click on a type chooses it. Returns the type under the pointer.
     fn show(&self, ui: &mut Ui, auto: &mut automation::Registry, outcome: &mut Outcome) -> Option<&'a str> {
         let on_library = self.tab.is_library();
-        // The library tab keeps its height from shelf to shelf.
-        let least = if on_library { ROWS } else { 1 };
-        let rows = self.cells.iter().map(|c| c.row + 1).max().unwrap_or(1).max(least);
-        let (grid, _) = ui.allocate_exact_size(vec2(self.width, rows as f32 * CELL.y), Sense::hover());
+        let (grid, _) = ui.allocate_exact_size(self.size, Sense::hover());
         let painter = ui.painter_at(grid);
         if self.cells.is_empty() {
             let text = if on_library && !self.filter.is_empty() {
@@ -1305,16 +1351,9 @@ impl<'a> Grid<'a> {
     }
 }
 
-/// The summary of the type or component file `about`, in one line, with the tag the search
-/// found it by.
-fn summary(
-    ui: &mut Ui,
-    about: Option<&str>,
-    usable: Usable<'_>,
-    library: &[Offered],
-    filter: &str,
-    width: f32,
-) {
+/// The summary of the type or component file `about`, with the tag the search found it by, in a
+/// foot as high as the library's.
+fn summary(ui: &mut Ui, about: Option<&str>, usable: Usable<'_>, library: &[Offered], filter: &str) {
     let text = about
         .and_then(|k| match k.strip_prefix(LIBRARY_MARK) {
             Some(name) => {
@@ -1338,8 +1377,12 @@ fn summary(
             }),
         })
         .unwrap_or_default();
-    ui.allocate_ui_with_layout(vec2(width, 20.0), egui::Layout::left_to_right(egui::Align::Center), |ui| {
-        ui.add(egui::Label::new(egui::RichText::new(text).color(theme::TEXT_WEAK)).truncate())
+    let layout = egui::Layout::top_down(egui::Align::LEFT);
+    ui.allocate_ui_with_layout(vec2(ui.available_width(), FOOT.y), layout, |ui| {
+        ui.set_min_height(FOOT.y);
+        // A long summary wraps, and ends within the foot.
+        ui.set_max_height(FOOT.y);
+        ui.label(egui::RichText::new(text).color(theme::TEXT_WEAK));
     });
 }
 
