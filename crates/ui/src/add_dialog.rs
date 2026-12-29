@@ -17,8 +17,9 @@
 //! components' colour. It shows one shelf at a time, because nobody reads through dozens of
 //! names. The shelves come from the components' own `shelf` param, one or two levels; a first
 //! level that names a topic sends the component to that topic's tab instead. The user's and the
-//! project's components are all on `mine` as well. Under the pointer the foot of the tab shows
-//! the component's `about` line and its picture, if it has one.
+//! project's components are all on `mine` as well. At the right edge
+//! the tab shows the picture of the component under the pointer, if it has one, and the foot its
+//! `about` line.
 //!
 //! Typing does not hide types: those whose name does not contain the text are greyed out, so
 //! the grid keeps its shape and the eye its places. Spaces, underscores and dots do not count.
@@ -143,8 +144,12 @@ const MINE: &str = "mine";
 const OTHER: &str = "other";
 /// Height of a row of shelves.
 const SHELF_ROW: f32 = 22.0;
-/// Height of the library tab's foot, and the room for a picture in it.
-const FOOT: egui::Vec2 = vec2(164.0, 92.0);
+/// Columns at the right edge of the library tab that the picture takes.
+const PICTURE_COLUMNS: usize = 2;
+/// Room for a component's picture.
+const PICTURE: egui::Vec2 = vec2(288.0, 162.0);
+/// Lines of the foot, the summary. A longer text ends in an ellipsis.
+const FOOT_LINES: usize = 2;
 /// Fewest characters the search looks for in shelves and `about` lines: shorter ones match
 /// nearly every line.
 const TEXT_SEARCH_MIN: usize = 3;
@@ -287,7 +292,7 @@ fn listed(
 }
 
 /// A component's picture as an image, smaller than the file. `None` for a missing, oversized or
-/// broken file: the foot then shows no picture.
+/// broken file: the tab then shows no picture.
 fn read_preview(path: &Path) -> Option<egui::ColorImage> {
     if std::fs::metadata(path).ok()?.len() > MAX_PREVIEW_BYTES {
         return None;
@@ -299,7 +304,7 @@ fn read_preview(path: &Path) -> Option<egui::ColorImage> {
     limits.max_image_height = Some(MAX_PREVIEW_SIDE);
     limits.max_alloc = Some(MAX_PREVIEW_ALLOC);
     reader.limits(limits);
-    let picture = reader.decode().ok()?.thumbnail(2 * FOOT.x as u32, 2 * FOOT.y as u32).to_rgba8();
+    let picture = reader.decode().ok()?.thumbnail(2 * PICTURE.x as u32, 2 * PICTURE.y as u32).to_rgba8();
     let size = [picture.width() as usize, picture.height() as usize];
     Some(egui::ColorImage::from_rgba_unmultiplied(size, picture.as_raw()))
 }
@@ -508,7 +513,8 @@ impl Room {
                 .iter()
                 .map(|(library, sections)| {
                     let rows = if *library { shelf_rows } else { rows };
-                    sections.iter().map(|n| n.div_ceil(rows)).sum::<usize>()
+                    let beside = if *library { PICTURE_COLUMNS } else { 0 };
+                    sections.iter().map(|n| n.div_ceil(rows)).sum::<usize>() + beside
                 })
                 .max()
                 .unwrap_or(1);
@@ -799,9 +805,10 @@ impl AddDialog {
             if on_library { listed(own, &shelves, &self.shelf, usable, &filter) } else { own.to_vec() };
         let hits = shown.len();
         let rows = if on_library { room.shelf_rows } else { room.rows };
+        let picture = if on_library { PICTURE_COLUMNS as f32 * CELL.x } else { 0.0 };
         if on_library {
             // A search can find more than there is room for; the best matches come first.
-            shown.truncate(room.columns * rows);
+            shown.truncate(room.columns.saturating_sub(PICTURE_COLUMNS) * rows);
         }
         let (cells, sections) = cells(types, current, &shown, rows);
         let first = enter_choice(cells.iter().map(|c| c.kind.as_str()), usable, &filter);
@@ -820,7 +827,11 @@ impl AddDialog {
                     ui.add_space(2.0);
                     self.tabs(ui, &tabs, &files, active, usable, &filter, auto);
                     ui.separator();
-                    let bottom = ui.cursor().min.y + room.height;
+                    let top = ui.cursor().min;
+                    let bottom = top.y + room.height;
+                    let beside =
+                        Rect::from_min_max(pos2(top.x + width - picture, top.y), pos2(top.x + width, bottom));
+                    let width = width - picture;
                     if on_library {
                         self.shelf_rows(ui, &shelves, &filter, (hits, shown.len()), width, auto);
                     }
@@ -839,10 +850,9 @@ impl AddDialog {
                     // The summary of the type under the pointer (or of Enter's choice).
                     let about = hovered.or(first.as_deref());
                     if on_library {
-                        self.foot(ui, about, library);
-                    } else {
-                        summary(ui, about, usable, library, &filter);
+                        self.picture(ui, beside, about, library);
                     }
+                    summary(ui, about, usable, library, &filter);
                 });
             });
         let outside = ui.input(|i| i.pointer.any_pressed())
@@ -948,63 +958,46 @@ impl AddDialog {
         }
     }
 
-    /// The foot of the library tab, as high as that of the others ([`summary`]): the component `about` names, with its picture and what it says.
-    fn foot(&mut self, ui: &mut Ui, about: Option<&str>, library: &[Offered]) {
+    /// The right edge of the library tab: the picture of the component `about` names, its name and
+    /// its shelf.
+    fn picture(&mut self, ui: &Ui, room: Rect, about: Option<&str>, library: &[Offered]) {
         let entry = about
             .and_then(|k| k.strip_prefix(LIBRARY_MARK))
             .and_then(|name| library.iter().find(|o| o.name == name));
-        let layout = egui::Layout::left_to_right(egui::Align::TOP);
-        ui.allocate_ui_with_layout(vec2(ui.available_width(), FOOT.y), layout, |ui| {
-            ui.set_min_height(FOOT.y);
-            let Some(entry) = entry else {
-                ui.label(
-                    egui::RichText::new("Point at an entry to see what it does.").color(theme::TEXT_WEAK),
-                );
-                return;
-            };
-            let picture = self.preview(ui, entry);
-            let (room, _) = ui.allocate_exact_size(FOOT, Sense::hover());
-            match picture {
-                Some(picture) => {
-                    let size = picture.resolution_vec2();
-                    let shown =
-                        Rect::from_center_size(room.center(), size * (FOOT.x / size.x).min(FOOT.y / size.y));
-                    let whole = Rect::from_min_max(pos2(0.0, 0.0), pos2(1.0, 1.0));
-                    ui.painter().image(picture.id(), shown, whole, Color32::WHITE);
-                }
-                None => {
-                    ui.painter().rect_stroke(
-                        room.shrink(0.5),
-                        CornerRadius::ZERO,
-                        Stroke::new(1.0, Color32::from_gray(60)),
-                        StrokeKind::Inside,
-                    );
-                    ui.painter().text(
-                        room.center(),
-                        Align2::CENTER_CENTER,
-                        "no picture",
-                        FontId::proportional(12.0),
-                        Color32::from_gray(95),
-                    );
-                }
+        let Some(entry) = entry else { return };
+        let picture = self.preview(ui, entry);
+        let painter = ui.painter_at(room);
+        let frame = Rect::from_min_size(pos2(room.max.x - PICTURE.x, room.min.y), PICTURE);
+        match picture {
+            Some(picture) => {
+                let size = picture.resolution_vec2();
+                let fit = size * (PICTURE.x / size.x).min(PICTURE.y / size.y);
+                let whole = Rect::from_min_max(pos2(0.0, 0.0), pos2(1.0, 1.0));
+                let shown = Rect::from_center_size(frame.center(), fit);
+                painter.image(picture.id(), shown, whole, Color32::WHITE);
             }
-            ui.vertical(|ui| {
-                ui.spacing_mut().item_spacing.y = 2.0;
-                ui.label(egui::RichText::new(&entry.name).color(theme::TEXT).strong());
-                let shelf = if entry.shelf.is_empty() { MINE } else { entry.shelf.as_str() };
-                ui.label(
-                    egui::RichText::new(shelf.replace('/', " / "))
-                        .small()
-                        .color(theme::family_color(LIBRARY)),
-                );
-                let about = if entry.about.is_empty() {
-                    "This component does not say what it does yet."
-                } else {
-                    &entry.about
-                };
-                ui.label(egui::RichText::new(about).color(theme::TEXT_WEAK));
-            });
-        });
+            None => {
+                let line = Stroke::new(1.0, Color32::from_gray(60));
+                painter.rect_stroke(frame.shrink(0.5), CornerRadius::ZERO, line, StrokeKind::Inside);
+                let (font, gray) = (FontId::proportional(12.0), Color32::from_gray(95));
+                painter.text(frame.center(), Align2::CENTER_CENTER, "no picture", font, gray);
+            }
+        }
+        let name = painter.text(
+            frame.left_bottom() + vec2(0.0, 6.0),
+            Align2::LEFT_TOP,
+            &entry.name,
+            FontId::proportional(14.0),
+            theme::TEXT,
+        );
+        let shelf = if entry.shelf.is_empty() { MINE } else { entry.shelf.as_str() };
+        painter.text(
+            name.left_bottom() + vec2(0.0, 2.0),
+            Align2::LEFT_TOP,
+            shelf.replace('/', " / "),
+            FontId::proportional(11.0),
+            theme::family_color(LIBRARY),
+        );
     }
 
     /// The picture of `entry`, decoded the first time it is shown.
@@ -1360,21 +1353,21 @@ impl<'a> Grid<'a> {
     }
 }
 
-/// The summary of the type or component file `about`, with the tag the search found it by, in a
-/// foot as high as the library's.
+/// The summary of the type or component file `about`, with the tag the search found it by, in
+/// [`FOOT_LINES`] lines.
 fn summary(ui: &mut Ui, about: Option<&str>, usable: Usable<'_>, library: &[Offered], filter: &str) {
     let text = about
         .and_then(|k| match k.strip_prefix(LIBRARY_MARK) {
             Some(name) => {
                 let entry = library.iter().find(|o| o.name == name);
-                let place = match entry.map_or("", |o| o.place) {
-                    "project" => "the project's components/",
-                    "penumbra" => "penumbra's own library",
-                    _ => "the library",
+                let from = match entry.map_or("", |o| o.place) {
+                    "project" => " (from the project's components/)",
+                    "penumbra" => "",
+                    _ => " (from the library)",
                 };
                 Some(match entry.map_or("", |o| o.about.as_str()) {
-                    "" => format!("{name}: a component file from {place} (comp.load)"),
-                    about => format!("{name} (a component file from {place}): {about}"),
+                    "" => format!("{name}{from}: This component does not say what it does yet"),
+                    about => format!("{name}{from}: {about}"),
                 })
             }
             None if !usable.allows(k) => Some(format!(
@@ -1386,13 +1379,13 @@ fn summary(ui: &mut Ui, about: Option<&str>, usable: Usable<'_>, library: &[Offe
             }),
         })
         .unwrap_or_default();
-    let layout = egui::Layout::top_down(egui::Align::LEFT);
-    ui.allocate_ui_with_layout(vec2(ui.available_width(), FOOT.y), layout, |ui| {
-        ui.set_min_height(FOOT.y);
-        // A long summary wraps, and ends within the foot.
-        ui.set_max_height(FOOT.y);
-        ui.label(egui::RichText::new(text).color(theme::TEXT_WEAK));
-    });
+    let font = egui::TextStyle::Body.resolve(ui.style());
+    let height = FOOT_LINES as f32 * ui.text_style_height(&egui::TextStyle::Body);
+    let (room, _) = ui.allocate_exact_size(vec2(ui.available_width(), height), Sense::hover());
+    let mut job = egui::text::LayoutJob::simple(text, font, theme::TEXT_WEAK, room.width());
+    job.wrap.max_rows = FOOT_LINES;
+    let galley = ui.painter().layout_job(job);
+    ui.painter().galley(room.min, galley, theme::TEXT_WEAK);
 }
 
 #[cfg(test)]
