@@ -1221,6 +1221,38 @@ fn the_window_closes_only_with_the_changes_saved() {
     assert!(std::fs::read_to_string(dir.path().join("project.ron")).unwrap().contains("0.75"));
 }
 
+/// The add dialog keeps its place and size from tab to tab, also where the largest tab does not
+/// fit below and beside the pointer.
+#[test]
+fn the_add_dialog_stays_put_from_tab_to_tab() {
+    let dir = ScratchDir::unborn("ui-add-size");
+    let types = Arc::new(penumbra_ops::builtin_types().unwrap());
+    let content = penumbra_project::parse(PROJECT, &types).unwrap();
+    let engine = Engine::start(Arc::new(Session::open(dir.path(), types, &content).unwrap())).unwrap();
+    let shots = std::env::var_os("PENUMBRA_KEEP_SHOTS")
+        .map_or_else(|| dir.path().to_path_buf(), std::path::PathBuf::from);
+    let tabs = ["tex", "chan", "table", "geo", "out", "mapping", "simulations", "library"];
+    let call = |method: &str, params: Json| json!({"method": method, "params": params}).to_string();
+    let mut script =
+        vec![json!({"wait": 1.0}).to_string(), call("ui.click", json!({"x": 500, "y": 700, "double": true}))];
+    for tab in tabs {
+        script.push(call("ui.click", json!({"id": format!("add.tab.{tab}")})));
+        script.push(json!({"wait": 0.3}).to_string());
+        script.push(call("ui.elements", json!({"prefix": "add.tab.tex"})));
+        script.push(call("ui.elements", json!({"prefix": "add.close"})));
+        let file = shots.join(format!("add-{tab}.png")).display().to_string();
+        script.push(call("ui.screenshot", json!({"file": file})));
+    }
+    let options = headless::Options { size: [1920.0, 1000.0], pixels_per_point: 1.0, software: true };
+    let replies = headless::run(engine, &script.join("\n"), &options).unwrap();
+    let place = |nth: usize| reply(&replies, "ui.elements", nth)["elements"][0]["rect"].clone();
+    let first = (place(0), place(1));
+    assert!(!first.0.is_null() && !first.1.is_null(), "{first:?}");
+    for (i, tab) in tabs.iter().enumerate() {
+        assert_eq!((place(2 * i), place(2 * i + 1)), first, "{tab}");
+    }
+}
+
 /// Two blurs selected together: a drag reaches both and is one undo step, a binding too; nodes of
 /// different kinds show no params.
 #[test]
