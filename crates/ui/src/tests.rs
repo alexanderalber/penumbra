@@ -1306,6 +1306,52 @@ fn the_add_dialog_stays_put_from_tab_to_tab() {
     }
 }
 
+/// A press on an empty part of the add dialog stays in the dialog: it does not pick up the wire
+/// of a port that lies behind it.
+#[test]
+fn a_port_behind_the_add_dialog_does_not_take_the_press() {
+    let call = |method: &str, params: Json| json!({"method": method, "params": params}).to_string();
+    let run = |script: &[String]| {
+        let dir = ScratchDir::unborn("ui-add-covers");
+        let types = Arc::new(penumbra_ops::builtin_types().unwrap());
+        let content = penumbra_project::parse(PROJECT, &types).unwrap();
+        let engine = Engine::start(Arc::new(Session::open(dir.path(), types, &content).unwrap())).unwrap();
+        let options = headless::Options { size: [1600.0, 1000.0], pixels_per_point: 1.0, software: true };
+        headless::run(engine, &script.join("\n"), &options).unwrap()
+    };
+    let port = "port.in./level1.0";
+    let mut script = vec![
+        json!({"wait": 1.0}).to_string(),
+        call("ui.drag", json!({"from": {"id": "node./level1"}, "to": {"x": 600, "y": 500}})),
+        call("ui.elements", json!({"prefix": port})),
+    ];
+    let found = run(&script);
+    let rect = reply(&found, "ui.elements", 0)["elements"][0]["rect"].clone();
+    let at = |i: usize| rect[i].as_f64().unwrap() + rect[i + 2].as_f64().unwrap() / 2.0;
+    let (x, y) = (at(0), at(1));
+    // The port ends up right of the search field, where the dialog's top row is empty.
+    script.push(call("ui.click", json!({"x": x - 400.0, "y": y - 16.0, "double": true})));
+    script.push(json!({"wait": 0.3}).to_string());
+    script.push(call("ui.elements", json!({"prefix": "add.filter"})));
+    script.push(call("ui.elements", json!({"prefix": "add.close"})));
+    script.push(call("ui.drag", json!({"from": {"x": x, "y": y}, "to": {"x": x + 60.0, "y": y}})));
+    script.push(call("node.info", json!({"path": "/level1"})));
+    script.push(call("ui.elements", json!({"prefix": "add.close"})));
+    // The same drag without the dialog in front does pull the wire off.
+    script.push(call("ui.key", json!({"key": "Escape"})));
+    script.push(call("ui.drag", json!({"from": {"x": x, "y": y}, "to": {"x": x - 60.0, "y": y + 90.0}})));
+    script.push(call("node.info", json!({"path": "/level1"})));
+    let replies = run(&script);
+    let edge = |nth: usize, i: usize| {
+        reply(&replies, "ui.elements", nth)["elements"][0]["rect"][i].as_f64().unwrap()
+    };
+    assert!(edge(1, 0) + edge(1, 2) < x - 10.0 && x + 10.0 < edge(2, 0), "the port is behind the gap");
+    let source = |nth: usize| reply(&replies, "node.info", nth)["inputs"][0]["from"].clone();
+    assert_eq!(source(0), "/noise1", "{}", reply(&replies, "node.info", 0));
+    assert!(!edge(3, 0).is_nan(), "the dialog is still open");
+    assert_ne!(source(1), "/noise1");
+}
+
 /// The details of a type show once the pointer has been on it for a while, and go with it.
 #[test]
 fn a_pointer_that_stays_on_a_type_shows_its_details() {
