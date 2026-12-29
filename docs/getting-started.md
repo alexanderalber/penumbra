@@ -79,6 +79,8 @@ if your scripts work with images or meshes.
   lock, processing time and video memory use. Expand a section to see related settings.
   Less common settings are under `more`. Click `?` beside the type or in the node's
   header to open [its documentation](#the-documentation-page).
+  With several nodes of one type selected, a change goes to all of them. `differs` marks a
+  setting whose values are not the same; hover over it to see them.
 - **[Viewer](#the-viewer) (middle right).** Inspect the selected node's output. Use `pin`
   to keep watching it while you edit another node, or `window` to open a separate window.
 - **Changes (bottom right).** The newest edit comes first. Each entry identifies the source

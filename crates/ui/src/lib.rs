@@ -32,6 +32,7 @@ pub mod navigate;
 mod node_controls;
 mod overview;
 pub mod params;
+mod peers;
 pub mod plot;
 mod pointer;
 pub mod projects;

@@ -12,6 +12,9 @@
 //! what each choice does, default, range and unit ([`ParamSpec::help`], the same as
 //! `node.kinds {kind, param}` returns). A click outside or Escape closes it.
 //!
+//! With several nodes of one kind selected the panel shows the first of them and what is set there
+//! goes to all of them ([`crate::peers`]); a param whose values differ says so beside its name.
+//!
 //! A component's choice with presets gets a quiet line under its row while it has something to
 //! say: the params that differ from the chosen entry with "back" (`param.<path>.back`), and the
 //! entry a binding names while the stored one is in effect (`param.<path>.binding`).
@@ -34,6 +37,8 @@ pub struct Inputs<'a> {
     pub net: &'a Network,
     pub types: &'a NodeTypes,
     pub node: NodeId,
+    /// The other selected nodes, which get every edit made here.
+    pub peers: &'a [NodeId],
     pub status: Option<&'a NodeStatus>,
     /// Every node's status: a component shows what its followers warn about.
     pub statuses: &'a BTreeMap<NodeId, NodeStatus>,
@@ -200,6 +205,8 @@ impl ParamPanel {
         actions: &mut Vec<Action>,
     ) {
         self.group_seen = false;
+        let several = !input.peers.is_empty();
+        let made_before = actions.len();
         let Some(node) = input.net.node(input.node) else { return };
         let Some(path) = input.net.path_of(input.node) else { return };
         let desc = input.types.desc(&node.kind);
@@ -208,23 +215,29 @@ impl ParamPanel {
         ui.horizontal(|ui| {
             // A name typed for the node shown before, left by selecting another node: committed
             // as focus leaving the field commits it.
-            if let Some((old, typed)) = self.rename.take_if(|(id, _)| *id != input.node)
+            if let Some((old, typed)) = self.rename.take_if(|(id, _)| several || *id != input.node)
                 && typed.text != typed.start
                 && let Some(was) = input.net.node(old).filter(|n| typed.text != n.name.as_str())
                 && let Some(old_path) = input.net.path_of(was.id)
             {
                 actions.push(rename_action(input, &old_path, &typed.text));
             }
-            let (_, typed) = self.rename.get_or_insert_with(|| (input.node, Typed::new(node.name.as_str())));
-            let r = ui.add_enabled(
-                input.can_edit,
-                egui::TextEdit::singleline(&mut typed.text)
-                    .font(egui::TextStyle::Heading)
-                    .desired_width(160.0),
-            );
-            auto.add("param.name", r.rect, "name");
-            if let Some(text) = typed.settle(&r, node.name.as_str()) {
-                actions.push(rename_action(input, &path, &text));
+            if several {
+                let r = ui.heading(format!("{} nodes", input.peers.len() + 1));
+                auto.add("param.several", r.rect, "several nodes");
+            } else {
+                let (_, typed) =
+                    self.rename.get_or_insert_with(|| (input.node, Typed::new(node.name.as_str())));
+                let r = ui.add_enabled(
+                    input.can_edit,
+                    egui::TextEdit::singleline(&mut typed.text)
+                        .font(egui::TextStyle::Heading)
+                        .desired_width(160.0),
+                );
+                auto.add("param.name", r.rect, "name");
+                if let Some(text) = typed.settle(&r, node.name.as_str()) {
+                    actions.push(rename_action(input, &path, &text));
+                }
             }
             ui.label(RichText::new(&node.kind).color(theme::TEXT_WEAK));
             // Not an edit, so allowed while Claude edits too.
@@ -237,6 +250,11 @@ impl ParamPanel {
         });
         if let Some(d) = desc {
             ui.label(RichText::new(&d.summary).color(theme::TEXT_WEAK).small());
+        }
+        if several {
+            let text =
+                format!("Values of {}. A change goes to all: {}", node.name, crate::peers::names(input));
+            ui.add(egui::Label::new(RichText::new(text).small()).wrap());
         }
         if let Some(s) = input.status {
             if let Some(e) = &s.error {
@@ -275,7 +293,9 @@ impl ParamPanel {
                 let r = ui.button("reset").on_hover_text(tip);
                 auto.add("param.reset", r.rect, "reset");
                 if r.clicked() {
-                    actions.push(Action::Reset(vec![input.node]));
+                    let mut nodes = vec![input.node];
+                    nodes.extend(input.peers);
+                    actions.push(Action::Reset(nodes));
                 }
             }
             if let Some(s) = input.status {
@@ -288,6 +308,78 @@ impl ParamPanel {
                 );
             }
         });
+        if !several {
+            self.own_rows(ui, input, node, &path, auto, actions);
+        }
+        ui.separator();
+
+        let Some(desc) = desc else {
+            ui.colored_label(theme::ERROR, format!("unknown node kind `{}`", node.kind));
+            return;
+        };
+        egui::ScrollArea::vertical().auto_shrink([false, false]).show(ui, |ui| {
+            // Numbers in a monospace font: with proportional digits a changing value (a drag, a
+            // bound live value) wobbled inside its field.
+            ui.style_mut().drag_value_text_style = egui::TextStyle::Monospace;
+            ui.add_enabled_ui(input.can_edit, |ui| {
+                // A constant's params are its rows, drawn as such below.
+                let constant = node.kind == penumbra_ops::chan::CONSTANT;
+                let general = |_: &&ParamSpec| !constant;
+                let main: Vec<&ParamSpec> =
+                    desc.params.iter().filter(|s| s.group.is_empty()).filter(general).collect();
+                self.rows(ui, input, node, "params", &main, auto, actions);
+                // A component's own rows come first; its text is edited under them, not among
+                // the kind's rarely used params.
+                let declares = penumbra_graph::declares(desc);
+                if declares {
+                    self.component_rows(ui, input, node, auto, actions);
+                }
+                if constant {
+                    self.constant_rows(ui, input, node, auto, actions);
+                } else if declares {
+                    let kind: Vec<ParamSpec> =
+                        desc.params.iter().filter(|s| s.name != penumbra_graph::PARAMS).cloned().collect();
+                    self.groups(ui, input, node, "", &kind, auto, actions);
+                } else {
+                    self.groups(ui, input, node, "", &desc.params, auto, actions);
+                }
+                if constant {
+                    // Its rows are its declared params.
+                } else if desc.extra_params {
+                    self.instance_params(ui, input, node, auto, actions);
+                } else {
+                    // Values from the project file the type no longer declares.
+                    let stray: Vec<(&penumbra_core::Name, &Value)> =
+                        node.params.iter().filter(|(n, _)| node.spec(desc, n.as_str()).is_none()).collect();
+                    let note = format!("not a param of {}", node.kind);
+                    stray_values(ui, input, node, &note, &stray, auto, actions);
+                }
+            });
+        });
+        if !self.group_seen {
+            self.group = None;
+        }
+        actions.append(&mut self.pending);
+        if several {
+            for action in actions.iter_mut().skip(made_before) {
+                if let Action::Edit { ops, .. } = action {
+                    *ops = crate::peers::spread(input, std::mem::take(ops));
+                }
+            }
+        }
+    }
+
+    /// The buttons and state rows that only some kinds have (cues, recordings, scans), for one
+    /// selected node.
+    fn own_rows(
+        &mut self,
+        ui: &mut Ui,
+        input: &Inputs<'_>,
+        node: &NodeDef,
+        path: &penumbra_core::NodePath,
+        auto: &mut automation::Registry,
+        actions: &mut Vec<Action>,
+    ) {
         if node.kind == penumbra_ops::tex::blob_track::BLOB_TRACK {
             // Not an edit (nothing in the network changes), so allowed while Claude edits too.
             ui.horizontal(|ui| {
@@ -358,55 +450,6 @@ impl ParamPanel {
             let from = self.trace_from.entry(path.to_string()).or_default();
             trace_row(ui, input, node, from, auto, actions);
         }
-        ui.separator();
-
-        let Some(desc) = desc else {
-            ui.colored_label(theme::ERROR, format!("unknown node kind `{}`", node.kind));
-            return;
-        };
-        egui::ScrollArea::vertical().auto_shrink([false, false]).show(ui, |ui| {
-            // Numbers in a monospace font: with proportional digits a changing value (a drag, a
-            // bound live value) wobbled inside its field.
-            ui.style_mut().drag_value_text_style = egui::TextStyle::Monospace;
-            ui.add_enabled_ui(input.can_edit, |ui| {
-                // A constant's params are its rows, drawn as such below.
-                let constant = node.kind == penumbra_ops::chan::CONSTANT;
-                let general = |_: &&ParamSpec| !constant;
-                let main: Vec<&ParamSpec> =
-                    desc.params.iter().filter(|s| s.group.is_empty()).filter(general).collect();
-                self.rows(ui, input, node, "params", &main, auto, actions);
-                // A component's own rows come first; its text is edited under them, not among
-                // the kind's rarely used params.
-                let declares = penumbra_graph::declares(desc);
-                if declares {
-                    self.component_rows(ui, input, node, auto, actions);
-                }
-                if constant {
-                    self.constant_rows(ui, input, node, auto, actions);
-                } else if declares {
-                    let kind: Vec<ParamSpec> =
-                        desc.params.iter().filter(|s| s.name != penumbra_graph::PARAMS).cloned().collect();
-                    self.groups(ui, input, node, "", &kind, auto, actions);
-                } else {
-                    self.groups(ui, input, node, "", &desc.params, auto, actions);
-                }
-                if constant {
-                    // Its rows are its declared params.
-                } else if desc.extra_params {
-                    self.instance_params(ui, input, node, auto, actions);
-                } else {
-                    // Values from the project file the type no longer declares.
-                    let stray: Vec<(&penumbra_core::Name, &Value)> =
-                        node.params.iter().filter(|(n, _)| node.spec(desc, n.as_str()).is_none()).collect();
-                    let note = format!("not a param of {}", node.kind);
-                    stray_values(ui, input, node, &note, &stray, auto, actions);
-                }
-            });
-        });
-        if !self.group_seen {
-            self.group = None;
-        }
-        actions.append(&mut self.pending);
     }
 
     /// A component's rows, in the order of its `params` text: the params it holds (`@param`
@@ -873,6 +916,7 @@ impl ParamPanel {
         let unused = matches!(&tag, Some(Tag::Used(list, None, _)) if list.is_empty());
         let removable = self.removable;
         let mut remove_clicked = false;
+        let compared = crate::peers::compared(input, node, spec);
         let mut label = RichText::new(self.label.as_deref().unwrap_or(&spec.name));
         let inactive = input.types.get(&node.kind).and_then(|t| t.inactive(node, &spec.name));
         let replaced = inactive.is_some();
@@ -923,6 +967,12 @@ impl ParamPanel {
                             (None, None) => None,
                         };
                         help_button(ui, spec, &key, note.as_deref(), auto);
+                        if let Some(values) = &compared.differ {
+                            let r = ui
+                                .label(RichText::new("differs").small().color(theme::WARNING))
+                                .on_hover_text(values);
+                            auto.add(format!("param.{key}.differs"), r.rect, values.clone());
+                        }
                         match &name_edit {
                             Some(name_spec) => self.name_field(ui, input, node, name_spec, auto, actions),
                             None => {
@@ -963,7 +1013,9 @@ impl ParamPanel {
                 remove_clicked = r.clicked();
             }
             let reset = ui
-                .add_visible(explicit.is_some(), |ui: &mut Ui| icons::small_button(ui, Icon::Reset))
+                .add_visible(explicit.is_some() || compared.any_set, |ui: &mut Ui| {
+                    icons::small_button(ui, Icon::Reset)
+                })
                 .on_hover_text("reset to the default");
             auto.add(format!("param.{key}.reset"), reset.rect, "reset");
             if let Some(tag) = &tag {
@@ -1003,7 +1055,8 @@ impl ParamPanel {
                 ui.label(RichText::new(text).color(theme::kind_color(kind)).small());
             }
             if spec.bindable() {
-                bind_menu(ui, input, node, &param, spec, !on_component, auto, actions);
+                let offer_component = !on_component && input.peers.is_empty();
+                bind_menu(ui, input, node, &param, spec, offer_component, auto, actions);
             }
             if is_color {
                 let lines = color_lines(ui);
@@ -2746,8 +2799,12 @@ fn bind_menu(
                 || n.kind == penumbra_ops::keyboard::KEYBOARD_IN
                 || n.kind == penumbra_ops::spacemouse::SPACEMOUSE_IN
         });
-        let needs =
-            "Needs a chan.osc_in, chan.http_in, chan.midi_in, chan.keyboard_in or chan.spacemouse_in node: Tab > chan > osc_in";
+        let listening = listening && input.peers.is_empty();
+        let needs = if !input.peers.is_empty() {
+            "Select a single node to learn from OSC"
+        } else {
+            "Needs a chan.osc_in, chan.http_in, chan.midi_in, chan.keyboard_in or chan.spacemouse_in node: Tab > chan > osc_in"
+        };
         let r = ui
             .add_enabled(listening && input.can_edit, egui::Button::new("learn from OSC"))
             .on_hover_text(if listening {
@@ -3292,7 +3349,7 @@ fn sort_refs(refs: &mut [String]) {
     refs.sort_by_key(|r| ref_order(r));
 }
 
-fn vector(c: &[f64]) -> Option<Value> {
+pub(crate) fn vector(c: &[f64]) -> Option<Value> {
     Some(match *c {
         [x, y] => Value::Vec2([x, y]),
         [x, y, z] => Value::Vec3([x, y, z]),

@@ -1220,3 +1220,59 @@ fn the_window_closes_only_with_the_changes_saved() {
     assert!(menu.may_close(&engine));
     assert!(std::fs::read_to_string(dir.path().join("project.ron")).unwrap().contains("0.75"));
 }
+
+/// Two blurs selected together: a drag reaches both and is one undo step, a binding too; nodes of
+/// different kinds show no params.
+#[test]
+fn what_is_set_with_several_nodes_selected_goes_to_all() {
+    let dir = ScratchDir::unborn("ui-several");
+    let types = Arc::new(penumbra_ops::builtin_types().unwrap());
+    let project = r#"(
+    version: 1,
+    nodes: {
+        "/noise1": (kind: "tex.noise", params: {"width": 160, "height": 90}),
+        "/level1": (kind: "tex.level", params: {"opacity": 0.9}, inputs: {"in": "/noise1"}),
+        "/level2": (kind: "tex.level", params: {"opacity": 0.4}, inputs: {"in": "/noise1"}),
+        "/c": (kind: "chan.constant", params: {"value0": 0.5}),
+    },
+)"#;
+    let content = penumbra_project::parse(project, &types).unwrap();
+    let session = Arc::new(Session::open(dir.path(), types, &content).unwrap());
+    let engine = Engine::start(session).unwrap();
+    let shot =
+        std::env::var("PENUMBRA_SHOT").unwrap_or_else(|_| dir.path().join("s.png").display().to_string());
+    let info = |p: &str| json!({"method": "node.info", "params": {"path": p}});
+    let script = [
+        json!({"wait": 1.0}),
+        json!({"method": "ui.select", "params": {"paths": ["/level1", "/level2"]}}),
+        json!({"wait": 0.3}),
+        json!({"method": "ui.elements", "params": {"prefix": "param./level1.opacity.differs"}}),
+        json!({"method": "ui.screenshot", "params": {"file": shot}}),
+        json!({"method": "ui.drag", "params": {"from": {"id": "param./level1.opacity.1"}, "to": {"id": "param./level1.opacity.0"}}}),
+        info("/level1"),
+        info("/level2"),
+        json!({"method": "ui.elements", "params": {"prefix": "param./level1.opacity.differs"}}),
+        json!({"method": "ui.click", "params": {"id": "button.undo"}}),
+        info("/level1"),
+        info("/level2"),
+        json!({"method": "ui.select", "params": {"paths": ["/level1", "/noise1"]}}),
+        json!({"wait": 0.3}),
+        json!({"method": "ui.elements", "params": {"prefix": "param."}}),
+    ];
+    let script: Vec<String> = script.iter().map(Json::to_string).collect();
+    let options = headless::Options { size: [1200.0, 800.0], pixels_per_point: 1.0, software: true };
+    let replies = headless::run(engine, &script.join("\n"), &options).unwrap();
+    let opacity = |nth: usize| {
+        let info = reply(&replies, "node.info", nth);
+        info["params"].as_array().unwrap().iter().find(|p| p["name"] == "opacity").unwrap()["value"]
+            .as_f64()
+            .unwrap()
+    };
+    let elements = |nth: usize| reply(&replies, "ui.elements", nth)["elements"].as_array().unwrap().len();
+    assert_eq!(elements(0), 1, "the values differ");
+    assert!(opacity(0) != 0.9, "the drag changed the first");
+    assert_eq!(opacity(0), opacity(1), "and the second with it");
+    assert_eq!(elements(1), 0, "now they are the same");
+    assert_eq!((opacity(2), opacity(3)), (0.9, 0.4), "one undo brings both back");
+    assert_eq!(elements(2), 0, "no params for nodes of different kinds");
+}
