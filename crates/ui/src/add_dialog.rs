@@ -39,8 +39,9 @@
 //! the active tab if that tab has a match, else opens the first tab with one: `chop to` is a tag
 //! of `tex.from_chan`, and no chan type matches. A text without a family word never switches the
 //! tab.
-//! The dialog has one size for all tabs, that of the largest ([`Room`]), and so one place: near
-//! the edge of the window a size per tab moved the tabs away from under the pointer.
+//! The dialog has one size for all tabs ([`Room`]), and so one place: near the edge of the window a
+//! size per tab moved the tabs away from under the pointer. It is as low as the widest tab allows:
+//! the others share their types out over the columns that tab takes anyway.
 //! Escape or a click outside closes. Opened by double-click on empty canvas or Tab in the
 //! editor, on the tab of the selected node's type, and by "Replace node..." in the node menu,
 //! where choosing replaces that node.
@@ -131,7 +132,8 @@ const HEADINGS: [(&str, &str); 15] = [
 ];
 /// Height of the heading row.
 const HEADING: f32 = 18.0;
-/// Types per column before the next column starts.
+/// Most types per column. The widest tab needs so many columns with it; [`Room`] then takes as few
+/// rows as fit into those.
 const ROWS: usize = 12;
 const CELL: egui::Vec2 = vec2(150.0, 22.0);
 const MIN_WIDTH: f32 = 4.0 * 150.0;
@@ -468,66 +470,74 @@ struct Section {
     last: usize,
 }
 
-/// The room a tab needs between the row of tabs and the foot.
+/// The room of every tab between the row of tabs and the foot.
 #[derive(Clone, Copy, Debug, PartialEq)]
 struct Room {
     columns: usize,
-    /// The headings or the rows of shelves, and the grid.
+    /// Rows of the grid below a row of headings.
+    rows: usize,
+    /// The same below the library's two rows of shelves, which take more room.
+    shelf_rows: usize,
     height: f32,
 }
 
 impl Room {
-    /// What these cells need; `gap`: the space between two rows of widgets.
-    fn of(cells: &[Cell], sections: &[Section], shelves: bool, gap: f32) -> Self {
-        let columns = cells.iter().map(|c| c.col + 1).max().unwrap_or(1);
-        let rows = cells.iter().map(|c| c.row + 1).max().unwrap_or(1).max(ROWS);
-        let above = if shelves {
-            2.0 * (SHELF_ROW + gap)
-        } else if sections.len() > 1 {
-            HEADING + gap
-        } else {
-            0.0
-        };
-        Self { columns, height: above + rows as f32 * CELL.y }
-    }
-
-    /// What `tab` needs without a search; `files` its component files. The library's fullest
-    /// shelf counts, so it has the same room on every shelf.
-    fn of_tab(types: &NodeTypes, tab: &Tab, files: &[Offered], gap: f32) -> Self {
-        if !tab.is_library() {
-            let (cells, sections) = cells(types, tab, files);
-            return Self::of(&cells, &sections, false, gap);
-        }
-        let most = shelves(files)
+    /// The lowest room that is no wider than the widest of `tabs` with [`ROWS`] rows, or than
+    /// `least` columns. `files`: each tab's component files. Of the library the fullest shelf
+    /// counts. `gap`: the space between two rows of widgets.
+    fn of(types: &NodeTypes, tabs: &[Tab], files: &[Vec<Offered>], least: usize, gap: f32) -> Self {
+        let sizes: Vec<(bool, Vec<usize>)> = tabs
             .iter()
-            .map(|s| s.subs.iter().map(|(_, n)| *n).max().unwrap_or(s.count))
-            .max()
-            .unwrap_or(0);
-        Self { columns: most.div_ceil(ROWS).max(1), ..Self::of(&[], &[], true, gap) }
-    }
-
-    fn max(self, other: Self) -> Self {
-        Self { columns: self.columns.max(other.columns), height: self.height.max(other.height) }
+            .zip(files)
+            .map(|(t, files)| {
+                if t.is_library() {
+                    let fullest = shelves(files)
+                        .iter()
+                        .map(|s| s.subs.iter().map(|(_, n)| *n).max().unwrap_or(s.count))
+                        .max();
+                    return (true, vec![fullest.unwrap_or(0)]);
+                }
+                let sections = t.families.iter().flat_map(|f| sections_of(types, f, t.topic, files));
+                (false, sections.map(|(_, kinds)| kinds.len()).collect())
+            })
+            .collect();
+        let with = |rows: usize| {
+            let height = HEADING + gap + rows as f32 * CELL.y;
+            let shelf_rows = (((height - 2.0 * (SHELF_ROW + gap)) / CELL.y) as usize).max(1);
+            let columns = sizes
+                .iter()
+                .map(|(library, sections)| {
+                    let rows = if *library { shelf_rows } else { rows };
+                    sections.iter().map(|n| n.div_ceil(rows)).sum::<usize>()
+                })
+                .max()
+                .unwrap_or(1);
+            Self { columns, rows, shelf_rows, height }
+        };
+        let columns = with(ROWS).columns.max(least);
+        let lowest = (1..=ROWS).map(with).find(|r| r.columns <= columns).unwrap_or_else(|| with(ROWS));
+        Self { columns, ..lowest }
     }
 }
 
-/// The types of a tab, each family and each block of it from a new column; empty ones take no
-/// room. `files`: the component files it shows.
-fn cells(types: &NodeTypes, tab: &Tab, files: &[Offered]) -> (Vec<Cell>, Vec<Section>) {
+/// The types of a tab, each family and each block of it from a new column, shared out evenly over
+/// as few columns of at most `most` rows as it needs; empty ones take no room. `files`: the
+/// component files it shows.
+fn cells(types: &NodeTypes, tab: &Tab, files: &[Offered], most: usize) -> (Vec<Cell>, Vec<Section>) {
     let all: Vec<(&String, Option<Block>, Vec<String>)> = tab
         .families
         .iter()
         .flat_map(|f| sections_of(types, f, tab.topic, files).into_iter().map(move |(b, k)| (f, b, k)))
         .collect();
-    let rows = all.iter().map(|(_, _, kinds)| rows_for(kinds)).max().unwrap_or(ROWS);
     let mut out = Vec::new();
     let mut sections = Vec::new();
     let mut col = 0;
     for (family, block, kinds) in all {
-        let columns = kinds.len().div_ceil(rows);
+        let columns = kinds.len().div_ceil(most.max(1));
         if columns == 0 {
             continue;
         }
+        let rows = kinds.len().div_ceil(columns);
         for (i, kind) in kinds.into_iter().enumerate() {
             out.push(Cell { col: col + i / rows, row: i % rows, kind, family: family.clone() });
         }
@@ -535,14 +545,6 @@ fn cells(types: &NodeTypes, tab: &Tab, files: &[Offered]) -> (Vec<Cell>, Vec<Sec
         col += columns;
     }
     (out, sections)
-}
-
-/// Rows a section needs: [`ROWS`], or a few more where the line and the component ports would
-/// otherwise spill into a column of their own.
-fn rows_for(kinds: &[String]) -> usize {
-    let types = kinds.iter().position(|k| k == GAP).unwrap_or(kinds.len());
-    let columns = types.div_ceil(ROWS).max(1);
-    kinds.len().div_ceil(columns).max(ROWS)
 }
 
 /// Everything `family` offers in the tab of `topic` (none: its own tab), in grid order.
@@ -784,24 +786,29 @@ impl AddDialog {
             outcome = Outcome::Close;
         }
 
+        // Wide enough for the row of tabs, which may not wrap.
+        let row: f32 = tabs.iter().map(|t| tab_widths(ui, t).iter().sum::<f32>()).sum::<f32>()
+            + TAB_GAP * tabs.len().saturating_sub(1) as f32;
+        let least = row.max(MIN_WIDTH);
+        let room = Room::of(types, &tabs, &files, (least / CELL.x) as usize, ui.spacing().item_spacing.y);
+        let width = (room.columns as f32 * CELL.x).max(least);
+
         let on_library = current.is_library();
         let shelves = shelves(own);
-        let shown =
+        let mut shown =
             if on_library { listed(own, &shelves, &self.shelf, usable, &filter) } else { own.to_vec() };
-        let (cells, sections) = cells(types, current, &shown);
+        let hits = shown.len();
+        let rows = if on_library { room.shelf_rows } else { room.rows };
+        if on_library {
+            // A search can find more than there is room for; the best matches come first.
+            shown.truncate(room.columns * rows);
+        }
+        let (cells, sections) = cells(types, current, &shown, rows);
         let first = enter_choice(cells.iter().map(|c| c.kind.as_str()), usable, &filter);
         if enter && let Some(k) = &first {
             outcome = Outcome::Chosen(k.clone());
         }
 
-        let gap = ui.spacing().item_spacing.y;
-        let room = tabs.iter().zip(&files).fold(Room::of(&cells, &sections, on_library, gap), |r, (t, f)| {
-            r.max(Room::of_tab(types, t, f, gap))
-        });
-        // Wide enough for the row of tabs as well, which may not wrap.
-        let row: f32 = tabs.iter().map(|t| tab_widths(ui, t).iter().sum::<f32>()).sum::<f32>()
-            + TAB_GAP * tabs.len().saturating_sub(1) as f32;
-        let width = (room.columns as f32 * CELL.x).max(MIN_WIDTH).max(row);
         let area = egui::Area::new(ui.scope_id().with("add_dialog"))
             .order(egui::Order::Foreground)
             .fixed_pos(self.screen)
@@ -815,7 +822,7 @@ impl AddDialog {
                     ui.separator();
                     let bottom = ui.cursor().min.y + room.height;
                     if on_library {
-                        self.shelf_rows(ui, &shelves, &filter, shown.len(), width, auto);
+                        self.shelf_rows(ui, &shelves, &filter, (hits, shown.len()), width, auto);
                     }
                     headings(ui, current, &sections, width, auto);
                     let grid = Grid {
@@ -877,7 +884,7 @@ impl AddDialog {
         ui: &mut Ui,
         shelves: &[Shelf],
         filter: &str,
-        hits: usize,
+        (hits, shown): (usize, usize),
         width: f32,
         auto: &mut automation::Registry,
     ) {
@@ -895,6 +902,8 @@ impl AddDialog {
         if !filter.is_empty() {
             let text = if hits == 1 {
                 "1 match on all shelves".to_string()
+            } else if shown < hits {
+                format!("{hits} matches on all shelves, the first {shown} shown")
             } else {
                 format!("{hits} matches on all shelves")
             };
@@ -1207,7 +1216,7 @@ fn headings(ui: &mut Ui, tab: &Tab, sections: &[Section], width: f32, auto: &mut
     }
 }
 
-/// The grid of the active tab: columns of [`ROWS`], top to bottom.
+/// The grid of the active tab, column by column, top to bottom.
 struct Grid<'a> {
     cells: &'a [Cell],
     tab: &'a Tab,
@@ -1424,6 +1433,28 @@ mod tests {
         let out = sections_of(&types, "out", None, &[]);
         for sender in ["out.osc", "out.midi", "out.data"] {
             assert!(out[0].1.contains(&sender.to_string()), "{sender} sits with the other outputs");
+        }
+    }
+
+    #[test]
+    fn the_dialog_is_as_low_as_its_widest_tab_allows() {
+        let types = penumbra_ops::builtin_types().unwrap();
+        let many: Vec<Offered> =
+            (0..40).map(|i| offered(&format!("c{i}"), "penumbra", "one shelf", "")).collect();
+        let tabs = tabs(&types, &many);
+        let files: Vec<Vec<Offered>> = tabs.iter().map(|t| files_of(t, &many)).collect();
+        let room = Room::of(&types, &tabs, &files, 4, 3.0);
+        assert!(room.rows <= ROWS && room.shelf_rows < room.rows, "{room:?}");
+        for (tab, files) in tabs.iter().zip(&files) {
+            let rows = if tab.is_library() { room.shelf_rows } else { room.rows };
+            let (cells, sections) = cells(&types, tab, files, rows);
+            assert!(cells.iter().all(|c| c.row < rows && c.col < room.columns), "{}", tab.key());
+            // No section leaves a column nearly empty while another is full.
+            for s in &sections {
+                let height = |col: usize| cells.iter().filter(|c| c.col == col).count();
+                let spare = height(s.first) - height(s.last);
+                assert!(spare <= s.last - s.first, "{} {}: {spare}", tab.key(), s.family);
+            }
         }
     }
 
