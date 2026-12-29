@@ -23,7 +23,7 @@ of the status bar and choose **Save copy as**. Pick a new or empty folder outsid
 project and outside the folders of the demo and the examples. penumbra
 copies the project files and the latest snapshot from `state/`, then opens the copy.
 
-**Your own projects.** Each project has a folder containing `project.ron`. Use **New project** to start in an empty folder or **Open project** to open an existing one.
+**Your own projects.** Each project has a folder containing `project.ron`. **New project** asks for a name and makes a folder with it. **Browse** changes where that folder goes. **Open project** opens an existing project.
 The folder menu also lists recent projects, the demo and the examples. You can open
 the current folder in your file manager. When you switch projects, penumbra saves the
 current one and keeps the window and outputs open.

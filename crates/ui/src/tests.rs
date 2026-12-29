@@ -1199,6 +1199,59 @@ fn changes_that_cannot_be_saved_are_asked_about_before_another_project_opens() {
     assert!(penumbra_engine::projects::same_dir(engine.session().dir(), other.path()));
 }
 
+/// A new project in a folder that does not exist yet: by its name alone.
+#[test]
+fn a_new_project_makes_its_folder() {
+    let dir = ScratchDir::new("ui-new").unwrap();
+    let types = Arc::new(penumbra_ops::builtin_types().unwrap());
+    let content = penumbra_project::parse(PROJECT, &types).unwrap();
+    let first = dir.path().join("first");
+    let engine = Engine::start(Arc::new(Session::open(&first, types, &content).unwrap())).unwrap();
+    let shot = std::env::var_os("PENUMBRA_KEEP_SHOTS")
+        .map_or_else(|| dir.path().to_path_buf(), std::path::PathBuf::from)
+        .join("new-project.png");
+    let call = |method: &str, params: Json| json!({"method": method, "params": params}).to_string();
+    let click = |id: &str| call("ui.click", json!({"id": id}));
+    let wait = || json!({"wait": 0.5}).to_string();
+    let says = || call("ui.elements", json!({"prefix": "new.says"}));
+    let script = [
+        wait(),
+        click("button.project"),
+        click("project.new"),
+        wait(),
+        call("ui.type", json!({"text": "first"})),
+        wait(),
+        says(),
+        click("new.cancel"),
+        wait(),
+        says(),
+        click("button.project"),
+        click("project.new"),
+        wait(),
+        call("ui.type", json!({"text": "second"})),
+        wait(),
+        says(),
+        call("ui.screenshot", json!({"file": shot.display().to_string()})),
+        call("ui.key", json!({"key": "Enter"})),
+        json!({"wait": 2.0}).to_string(),
+        says(),
+        call("node.list", json!({})),
+    ];
+    let options = headless::Options { size: [1200.0, 800.0], pixels_per_point: 1.0, software: true };
+    let replies = headless::run(engine.clone(), &script.join("\n"), &options).unwrap();
+    let text = |nth: usize| {
+        reply(&replies, "ui.elements", nth)["elements"][0]["label"].as_str().unwrap_or_default().to_string()
+    };
+    assert!(text(0).ends_with("is a project already."), "{}", text(0));
+    assert_eq!(text(1), "", "cancelled");
+    assert!(text(2).starts_with("Makes "), "{}", text(2));
+    assert_eq!(text(3), "", "closed once it opens");
+    assert_eq!(reply(&replies, "node.list", 0)["nodes"], json!([]));
+    let second = dir.path().join("second");
+    assert!(second.join("project.ron").is_file());
+    assert!(penumbra_engine::projects::same_dir(engine.session().dir(), &second));
+}
+
 #[test]
 fn the_window_closes_only_with_the_changes_saved() {
     let dir = ScratchDir::unborn("ui-close-unsaved");
