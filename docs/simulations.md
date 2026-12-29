@@ -8,7 +8,7 @@ image for the projectors and a few channels. `blob_bodies` on the same tab makes
 
 ## How to use one
 
-1. **Add a component** from the `simulations` tab of the add dialog or run a command
+1. **Add a component** from the `simulate` tab of the add dialog or run a command
    such as `comp.load {"file": "sand"}`. This copies the shaders and other files from
    the library into `library/<name>/` in your project.
 2. **Choose a starting point.** Use `scene` for sand and waves or `preset` for growth,

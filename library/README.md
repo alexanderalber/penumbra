@@ -367,7 +367,7 @@ jump to another time or a restart gives the same cat. A paused show pauses it.
 
 ## Simulations
 
-In the add dialog's `simulations` tab (shelf `simulations`). Each one picks its setup with one
+In the add dialog's `simulate` tab (shelf `simulations`). Each one picks its setup with one
 choice param; choosing an entry writes its values into the params, then they are yours. How
 they work and what to feed them: [Simulations](../docs/simulations.md). `blob_bodies` at the end
 is a helper for rigid bodies and has no setups.

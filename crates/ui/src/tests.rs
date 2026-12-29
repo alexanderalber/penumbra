@@ -105,11 +105,11 @@ fn build_wire_tweak_and_undo_through_the_ui() {
             "audio",
             "table",
             "pts",
-            "rendering",
+            "render",
             "out",
             "system",
             "mapping",
-            "simulations",
+            "simulate",
             "library"
         ],
         "Enter without a match in tex did nothing"
@@ -168,7 +168,7 @@ fn a_family_word_tab_past_empty_families_and_a_switch_clicked() {
         json!({"method": "ui.key", "params": {"key": "Tab"}}),
         json!({"method": "ui.type", "params": {"text": "projector"}}),
         json!({"method": "ui.elements", "params": {"prefix": "add.tab."}}),
-        // From tex, Tab passes over chan, audio and table: `rendering` holds light.projector,
+        // From tex, Tab passes over chan, audio and table: `render` holds light.projector,
         // `out` out.projector.
         json!({"method": "ui.key", "params": {"key": "Tab"}}),
         json!({"method": "ui.elements", "params": {"prefix": "add.heading."}}),
@@ -202,15 +202,15 @@ fn a_family_word_tab_past_empty_families_and_a_switch_clicked() {
             "audio",
             "table",
             "pts",
-            "rendering (match)",
+            "render (match)",
             "out (match)",
             "system",
             "mapping (match)",
-            "simulations",
+            "simulate",
             "library"
         ]
     );
-    assert!(labels(1).contains(&"lights".to_string()), "the first Tab: rendering, {:?}", labels(1));
+    assert!(labels(1).contains(&"lights".to_string()), "the first Tab: render, {:?}", labels(1));
     assert_eq!(reply(&replies, "node.info", 1)["kind"], "out.projector", "the second Tab: out");
     let borderless = |i: &Json| {
         i["params"].as_array().unwrap().iter().find(|p| p["name"] == "borderless").unwrap()["value"].clone()
@@ -1304,6 +1304,37 @@ fn the_add_dialog_stays_put_from_tab_to_tab() {
     for (i, tab) in tabs.iter().enumerate() {
         assert_eq!((place(2 * i), place(2 * i + 1)), first, "{tab}");
     }
+}
+
+/// The details of a type show once the pointer has been on it for a while, and go with it.
+#[test]
+fn a_pointer_that_stays_on_a_type_shows_its_details() {
+    let dir = ScratchDir::unborn("ui-add-detail");
+    let types = Arc::new(penumbra_ops::builtin_types().unwrap());
+    let content = penumbra_project::parse(PROJECT, &types).unwrap();
+    let engine = Engine::start(Arc::new(Session::open(dir.path(), types, &content).unwrap())).unwrap();
+    let call = |method: &str, params: Json| json!({"method": method, "params": params}).to_string();
+    let wait = |seconds: f64| json!({"wait": seconds}).to_string();
+    let detail = || call("ui.elements", json!({"prefix": "add.detail"}));
+    let script = [
+        wait(1.0),
+        call("ui.click", json!({"x": 100, "y": 60, "double": true})),
+        call("ui.click", json!({"id": "add.tab.tex"})),
+        call("ui.hover", json!({"id": "add.tex.composite"})),
+        wait(0.5),
+        detail(),
+        wait(2.5),
+        detail(),
+        call("ui.hover", json!({"id": "add.tex.blur"})),
+        wait(0.5),
+        detail(),
+    ];
+    let options = headless::Options { size: [1200.0, 800.0], pixels_per_point: 1.0, software: true };
+    let replies = headless::run(engine, &script.join("\n"), &options).unwrap();
+    let label = |nth: usize| reply(&replies, "ui.elements", nth)["elements"][0]["label"].clone();
+    assert_eq!(label(0), Json::Null, "not at once");
+    assert_eq!(label(1), "tex.composite");
+    assert_eq!(label(2), Json::Null, "the next one waits as well");
 }
 
 /// Two blurs selected together: a drag reaches both and is one undo step, a binding too; nodes of

@@ -1,7 +1,8 @@
 //! The "add node" dialog, after TouchDesigner's OP Create Dialog: a search field on top, a row
 //! of tabs below it, all types of the active tab in columns (each family from a new column in
-//! its colour, alphabetical, top to bottom, then the next column), and the summary of the type
-//! under the pointer at the bottom. Most tabs hold one family or a few small ones (nine tabs
+//! its colour, alphabetical, top to bottom, then the next column), and one line about the type
+//! under the pointer at the bottom. A pointer that stays on a type shows all there is to say
+//! about it beside it ([`DETAIL_AFTER`]). Most tabs hold one family or a few small ones (nine tabs
 //! were too many); the colours tell them apart, and a heading over each family's columns says
 //! what it holds, since the colours alone left one guessing which block was which.
 //!
@@ -113,7 +114,9 @@ pub const TOPICS: [(&str, &[&str]); 2] = [
 pub const LIBRARY: &str = "library";
 /// Names of the tabs holding several families, by their first family; a tab of one family is named
 /// by it.
-const NAMES: [(&str, &str); 2] = [("geo", "rendering"), ("script", "system")];
+const NAMES: [(&str, &str); 2] = [("geo", "render"), ("script", "system")];
+/// What a tab by topic says where that is not the topic itself: a long name costs the dialog width.
+const TOPIC_NAMES: [(&str, &str); 1] = [("simulations", "simulate")];
 /// The headings over the families of a shared tab; a family missing here is headed by its name.
 const HEADINGS: [(&str, &str); 15] = [
     ("tex", "pictures"),
@@ -160,8 +163,11 @@ const PICTURE: egui::Vec2 = vec2(288.0, 162.0);
 const PICTURE_LEAST: f32 = 192.0;
 /// Room between the grid and the picture.
 const PICTURE_GAP: f32 = 8.0;
-/// Lines of the foot, enough for the longest summary. A longer text ends in an ellipsis.
-const FOOT_LINES: usize = 3;
+/// How long the pointer stays on a type until the details show, in seconds.
+const DETAIL_AFTER: f64 = 2.0;
+const DETAIL_WIDTH: f32 = 380.0;
+/// Fewest characters that pass for a short text: the foot does not shorten to less.
+const SHORT_LEAST: usize = 24;
 /// Fewest characters the search looks for in shelves and `about` lines: shorter ones match
 /// nearly every line.
 const TEXT_SEARCH_MIN: usize = 3;
@@ -193,6 +199,8 @@ pub struct AddDialog {
     previews: BTreeMap<String, Option<egui::TextureHandle>>,
     /// The search text whose family word last opened a tab.
     jumped: String,
+    /// The type under the pointer and since when, by egui's clock.
+    hover: Option<(String, f64)>,
 }
 
 /// Which shelf the library tab shows.
@@ -352,7 +360,7 @@ impl Tab {
     /// What it says: its topic or name, else its families.
     fn name(&self) -> String {
         if let Some(topic) = self.topic {
-            return topic.to_string();
+            return topic_name(topic).to_string();
         }
         let first = self.families.first().map_or("", String::as_str);
         NAMES
@@ -376,6 +384,11 @@ impl Tab {
 pub fn topic_of(kind: &str) -> Option<&'static str> {
     let family = kind.split_once('.').map_or(kind, |(f, _)| f);
     TOPICS.iter().find(|(_, members)| members.iter().any(|m| *m == kind || *m == family)).map(|(t, _)| *t)
+}
+
+/// What the tab of `topic` says.
+pub fn topic_name(topic: &str) -> &str {
+    TOPIC_NAMES.iter().find(|(t, _)| *t == topic).map_or(topic, |(_, name)| *name)
 }
 
 /// The topic a component file's `shelf` sends it to: its first level, when that names one.
@@ -779,6 +792,7 @@ impl AddDialog {
             shelf: ShelfChoice::default(),
             previews: BTreeMap::new(),
             jumped: String::new(),
+            hover: None,
         }
     }
 
@@ -903,11 +917,12 @@ impl AddDialog {
                     let hovered = grid.show(ui, auto, &mut outcome);
                     ui.separator();
                     // The summary of the type under the pointer (or of Enter's choice).
-                    let about = hovered.or(first.as_deref());
+                    let about = hovered.map(|(kind, _)| kind).or(first.as_deref());
                     if on_library {
                         self.picture(ui, beside, about, library);
                     }
-                    summary(ui, about, usable, library, &filter);
+                    foot(ui, about, usable, library, &filter);
+                    self.detail(ui, hovered, usable, library, auto);
                 });
             });
         let outside = ui.input(|i| i.pointer.any_pressed())
@@ -1010,6 +1025,79 @@ impl AddDialog {
         if let Some(name) = picked {
             self.shelf.top = name;
             self.focus = true;
+        }
+    }
+
+    /// What there is to say about the type `hovered`, beside its cell, once the pointer has been on
+    /// it for [`DETAIL_AFTER`].
+    fn detail(
+        &mut self,
+        ui: &Ui,
+        hovered: Option<(&str, Rect)>,
+        usable: Usable<'_>,
+        library: &[Offered],
+        auto: &mut automation::Registry,
+    ) {
+        let Some((kind, cell)) = hovered else {
+            self.hover = None;
+            return;
+        };
+        let now = ui.input(|i| i.time);
+        let since = match &self.hover {
+            Some((k, since)) if k == kind => *since,
+            _ => {
+                self.hover = Some((kind.to_string(), now));
+                now
+            }
+        };
+        let left = DETAIL_AFTER - (now - since);
+        if left > 0.0 {
+            ui.ctx().request_repaint_after(std::time::Duration::from_secs_f64(left));
+            return;
+        }
+        let Some((label, text)) = about_text(kind, usable, library, "") else { return };
+        // In the library not to the right, where the picture is.
+        let (align, others) = if kind.starts_with(LIBRARY_MARK) {
+            (egui::RectAlign::BOTTOM_START, [egui::RectAlign::TOP_START, egui::RectAlign::RIGHT_START])
+        } else {
+            (egui::RectAlign::RIGHT_START, [egui::RectAlign::LEFT_START, egui::RectAlign::RIGHT_END])
+        };
+        let mut tip = egui::Tooltip::always_open(
+            ui.ctx().clone(),
+            ui.layer_id(),
+            ui.scope_id().with("add_detail"),
+            cell,
+        );
+        tip.popup = tip.popup.align(align).align_alternatives(&others).width(DETAIL_WIDTH);
+        let shown = tip.show(|ui| {
+            ui.label(egui::RichText::new(label).color(theme::TEXT).strong());
+            ui.label(egui::RichText::new(text).color(theme::TEXT));
+            let Some(desc) = usable.types.desc(kind) else { return };
+            let mut line = |what: &str, list: Vec<String>| {
+                if !list.is_empty() {
+                    let text = format!("{what}: {}", list.join(", "));
+                    ui.label(egui::RichText::new(text).color(theme::TEXT_WEAK));
+                }
+            };
+            let inputs = desc.listed_inputs().into_iter();
+            line("Inputs", inputs.map(|i| format!("{} ({})", i.name, theme::kind_name(i.kind))).collect());
+            // A run of outputs by its first and last, as the inputs are.
+            let outputs = desc.outputs.iter().enumerate().filter_map(|(k, o)| {
+                let kind = theme::kind_name(o.kind);
+                match desc.output_runs.iter().find(|r| r.contains(k)) {
+                    Some(r) if r.first == k && r.len > 1 => {
+                        let last = desc.outputs.get(r.first + r.len - 1)?;
+                        Some(format!("{} .. {} ({kind})", o.name, last.name))
+                    }
+                    Some(r) if r.first != k => None,
+                    _ => Some(format!("{} ({kind})", o.name)),
+                }
+            });
+            line("Outputs", outputs.collect());
+            line("Also found as", usable.types.tags(kind));
+        });
+        if let Some(shown) = shown {
+            auto.add("add.detail", shown.response.rect, kind);
         }
     }
 
@@ -1297,8 +1385,14 @@ struct Grid<'a> {
 }
 
 impl<'a> Grid<'a> {
-    /// Draws the grid; a click on a type chooses it. Returns the type under the pointer.
-    fn show(&self, ui: &mut Ui, auto: &mut automation::Registry, outcome: &mut Outcome) -> Option<&'a str> {
+    /// Draws the grid; a click on a type chooses it. Returns the type under the pointer and
+    /// its cell.
+    fn show(
+        &self,
+        ui: &mut Ui,
+        auto: &mut automation::Registry,
+        outcome: &mut Outcome,
+    ) -> Option<(&'a str, Rect)> {
         let on_library = self.tab.is_library();
         let (grid, _) = ui.allocate_exact_size(self.size, Sense::hover());
         let painter = ui.painter_at(grid);
@@ -1371,7 +1465,7 @@ impl<'a> Grid<'a> {
                 removing = true;
             }
             if r.hovered() {
-                hovered = Some(kind.as_str());
+                hovered = Some((kind.as_str(), cell));
             }
             if r.clicked() && allowed && !removing {
                 *outcome = Outcome::Chosen(kind.clone());
@@ -1429,37 +1523,78 @@ impl<'a> Grid<'a> {
     }
 }
 
-/// The summary of the type or component file `about`, with the tag the search found it by, in
-/// [`FOOT_LINES`] lines.
-fn summary(ui: &mut Ui, about: Option<&str>, usable: Usable<'_>, library: &[Offered], filter: &str) {
-    let text = about
-        .and_then(|k| match k.strip_prefix(LIBRARY_MARK) {
-            Some(name) => {
-                let entry = library.iter().find(|o| o.name == name);
-                let from = match entry.map_or("", |o| o.place) {
-                    "project" => " (from the project's components/)",
-                    "penumbra" => "",
-                    _ => " (from the library)",
-                };
-                Some(match entry.map_or("", |o| o.about.as_str()) {
-                    "" => format!("{name}{from}: This component does not say what it does yet"),
-                    about => format!("{name}{from}: {about}"),
-                })
+/// What to call the type or component file `kind` and what it does. The name says by which tag the
+/// search text `filter` found it and where a component file of the user's own lies.
+fn about_text(kind: &str, usable: Usable<'_>, library: &[Offered], filter: &str) -> Option<(String, String)> {
+    if let Some(name) = kind.strip_prefix(LIBRARY_MARK) {
+        let entry = library.iter().find(|o| o.name == name)?;
+        let label = match entry.place {
+            "project" => format!("{name} (from the project's components/)"),
+            "penumbra" => name.to_string(),
+            _ => format!("{name} (from the library)"),
+        };
+        let text = match entry.about.as_str() {
+            "" => "This component does not say what it does yet",
+            about => about,
+        };
+        return Some((label, text.to_string()));
+    }
+    if !usable.allows(kind) {
+        let text = "only inside a component. At the top level there is no component socket for it";
+        return Some((kind.to_string(), text.to_string()));
+    }
+    let label = match usable.tag(kind, filter) {
+        Some(tag) => format!("{kind} (tag `{tag}`)"),
+        None => kind.to_string(),
+    };
+    Some((label, usable.types.desc(kind)?.summary.clone()))
+}
+
+/// The start of `text` that `fits`, up to the end of a sentence or a clause: summaries say in
+/// their first words what a node is and explain it after. All of `text` when it fits, and when
+/// no such start is long enough to tell something; it is then cut off where the room ends.
+fn shortened(text: &str, fits: impl Fn(&str) -> bool) -> &str {
+    if fits(text) {
+        return text;
+    }
+    let mut depth = 0_i32;
+    let mut code = false;
+    let mut ends = Vec::new();
+    let mut chars = text.char_indices().peekable();
+    while let Some((i, c)) = chars.next() {
+        match c {
+            '`' => code = !code,
+            '(' if !code => depth += 1,
+            ')' if !code => depth -= 1,
+            '.' | ':' | ';' if !code && depth == 0 && chars.peek().is_some_and(|(_, n)| *n == ' ') => {
+                ends.push(i);
             }
-            None if !usable.allows(k) => Some(format!(
-                "{k}: only inside a component. At the top level there is no component socket for it"
-            )),
-            None => usable.types.desc(k).map(|d| match usable.tag(k, filter) {
-                Some(tag) => format!("{k} (tag `{tag}`): {}", d.summary),
-                None => format!("{k}: {}", d.summary),
-            }),
-        })
-        .unwrap_or_default();
+            _ => {}
+        }
+    }
+    ends.into_iter()
+        .rev()
+        .filter_map(|end| text.get(..end))
+        .take_while(|t| t.chars().count() >= SHORT_LEAST)
+        .find(|t| fits(t))
+        .unwrap_or(text)
+}
+
+/// The foot: one line about the type or component file `kind` ([`about_text`]).
+fn foot(ui: &mut Ui, kind: Option<&str>, usable: Usable<'_>, library: &[Offered], filter: &str) {
     let font = egui::TextStyle::Body.resolve(ui.style());
-    let height = FOOT_LINES as f32 * ui.text_style_height(&egui::TextStyle::Body);
+    let height = ui.text_style_height(&egui::TextStyle::Body);
     let (room, _) = ui.allocate_exact_size(vec2(ui.available_width(), height), Sense::hover());
-    let mut job = egui::text::LayoutJob::simple(text, font, theme::TEXT_WEAK, room.width());
-    job.wrap.max_rows = FOOT_LINES;
+    let Some((label, text)) = kind.and_then(|k| about_text(k, usable, library, filter)) else { return };
+    let line = |text: &str| format!("{label}: {text}");
+    let fits = |text: &str| {
+        let galley = ui.painter().layout_no_wrap(line(text), font.clone(), theme::TEXT_WEAK);
+        galley.size().x <= room.width()
+    };
+    let text = line(shortened(&text, fits));
+    let mut job = egui::text::LayoutJob::simple(text, font.clone(), theme::TEXT_WEAK, room.width());
+    job.wrap.max_rows = 1;
+    job.wrap.break_anywhere = true;
     let galley = ui.painter().layout_job(job);
     ui.painter().galley(room.min, galley, theme::TEXT_WEAK);
 }
@@ -1536,6 +1671,21 @@ mod tests {
                 assert!(spare <= s.last - s.first, "{} {}: {spare}", tab.key(), s.family);
             }
         }
+    }
+
+    #[test]
+    fn the_foot_shortens_a_text_where_a_clause_ends() {
+        let within = |n: usize| move |t: &str| t.chars().count() <= n;
+        let text = "Shapes a sound by its frequencies: removes the lows; or the highs. More follows";
+        assert_eq!(shortened(text, within(200)), text);
+        assert_eq!(shortened(text, within(70)), &text[..65]);
+        assert_eq!(shortened(text, within(60)), &text[..51]);
+        assert_eq!(shortened(text, within(40)), &text[..33]);
+        assert_eq!(shortened(text, within(20)), text, "nothing short enough: cut off by the room");
+        let growth = "Growth: frost crystals that melt where people stand";
+        assert_eq!(shortened(growth, within(30)), growth, "one word tells nothing");
+        let code = "Reads the text of a file (`a: b`, c. d) and hands it on: line by line";
+        assert_eq!(shortened(code, within(60)), &code[..55], "not inside brackets or code");
     }
 
     #[test]

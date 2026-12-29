@@ -87,6 +87,6 @@ channel of a simulation keeps that simulation running while you see another one.
 
 ## Using one in your own project
 
-Add it from the `simulations` tab of the add dialog. The files in `library/` here are copies of
+Add it from the `simulate` tab of the add dialog. The files in `library/` here are copies of
 penumbra's library, made the way the add dialog makes them. Edit the copies to change this
 project only. [Simulations](../../docs/simulations.md) describes every param, setup and input.
