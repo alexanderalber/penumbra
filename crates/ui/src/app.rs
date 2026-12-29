@@ -1107,8 +1107,13 @@ impl PenumbraApp {
         }
 
         let selected = self.selected();
-        let detail =
-            selected.and_then(|id| view.detail_params.as_ref().filter(|(d, _)| *d == id)).map(|(_, p)| p);
+        let edited = crate::peers::shown(&net, session.types(), self.editor.selection());
+        let detail = edited
+            .as_ref()
+            .ok()
+            .map(|s| s.node)
+            .and_then(|id| view.detail_params.as_ref().filter(|(d, _)| *d == id))
+            .map(|(_, p)| p);
         // A wire dragged from a chan output can be dropped onto a param to bind it. Taken before
         // the editor draws, which ends the drag on release.
         let chan_drag = self.editor.wire_source().and_then(|(node, output)| {
@@ -1305,14 +1310,16 @@ impl PenumbraApp {
                     if !sections.params {
                         return;
                     }
-                    match selected {
-                        Some(id) => {
+                    match &edited {
+                        Ok(edited) => {
+                            let id = edited.node;
                             let doc = session.doc();
                             let new_group = || doc.new_group();
                             let input = params::Inputs {
                                 net: &net,
                                 types: session.types(),
                                 node: id,
+                                peers: &edited.peers,
                                 status: view.status.get(&id),
                                 statuses: &view.status,
                                 instance: detail.map(Vec::as_slice),
@@ -1334,14 +1341,8 @@ impl PenumbraApp {
                             };
                             self.params.show(ui, &input, &mut self.auto, &mut actions);
                         }
-                        None => {
-                            let n = self.editor.selection().len();
-                            let text = if n == 0 {
-                                "Select a node to edit its parameters.".to_string()
-                            } else {
-                                format!("{n} nodes selected")
-                            };
-                            ui.label(RichText::new(text).color(theme::TEXT_WEAK));
+                        Err(text) => {
+                            ui.add(egui::Label::new(RichText::new(text).color(theme::TEXT_WEAK)).wrap());
                         }
                     }
                 });
@@ -1476,7 +1477,7 @@ impl PenumbraApp {
             shown,
             thumbnails,
             passive,
-            detail: self.selected(),
+            detail: crate::peers::shown(&net, types, self.editor.selection()).ok().map(|s| s.node),
             resolution: self.helpers.open,
             free,
         });
