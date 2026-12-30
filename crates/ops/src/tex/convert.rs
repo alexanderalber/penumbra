@@ -65,7 +65,7 @@ const HALF_MAX: f64 = 65504.0;
 
 pub fn register(types: &mut NodeTypes) -> Result<(), Error> {
     types.register(FnNodeType::new(
-        NodeDesc::new(FROM_CHAN, "Turns channels into a picture: a row per channel, a pixel per sample. Numbers for shaders and geo.tex_instance")
+        NodeDesc::new(FROM_CHAN, "Converts channel samples into pixels. Use `rows` for one grey row per channel or `rgba` to combine up to four channels into a single row of colours.")
             .param(
                 ParamSpec::choice("layout", &["auto", "rows", "rgba"])
                     .doc("How the channels become pixels")
@@ -96,7 +96,7 @@ pub fn register(types: &mut NodeTypes) -> Result<(), Error> {
     types.register(FnNodeType::new(
         NodeDesc::new(
             FROM_TEX,
-            "Turns a picture into numbers: its average colour, the sum, smallest or largest value, or how much of it is lit, as channels to drive things with. Also per area, or each texel of a small picture as a named channel",
+            "Measures pixel values and outputs them as channels. Get the average colour, sum, minimum, maximum or fraction above a threshold for each region. For small pictures, read individual pixels.",
         )
         .param(
             ParamSpec::choice("measure", &["mean", "sum", "min", "max", "coverage"])

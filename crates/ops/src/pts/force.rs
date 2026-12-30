@@ -31,7 +31,7 @@ pub fn register(types: &mut NodeTypes) -> Result<(), Error> {
         FnNodeType::new(
             NodeDesc::new(
                 KIND,
-                "A push on every point, added to its force: towards a point or away, towards a line, around a line, one way for all, or wind. For the loop of pts.particles",
+                "Adds a force to each point in a particle simulation. Attract or repel points, pull them towards an axis, spin them around it, or apply wind or a steady push.",
             )
             .param(
                 ParamSpec::choice("kind", &KINDS)

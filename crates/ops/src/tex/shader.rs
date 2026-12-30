@@ -34,7 +34,7 @@ pub fn register(types: &mut NodeTypes) -> Result<(), Error> {
     types.register(FnNodeType::new(
         NodeDesc::new(
             "tex.shader",
-            "An effect or generator of your own, written as a WGSL shader in a file; reloads when saved, its `// @param` lines become params. A compute shader writes its pixels anywhere",
+            "Runs a custom WGSL shader to create or process pictures. Save the file to reload it. Lines starting with `// @param` add controls. A compute shader can write to any pixel.",
         )
         .param(
             ParamSpec::file("file", &["wgsl"])

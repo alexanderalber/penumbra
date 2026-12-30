@@ -40,7 +40,7 @@ pub fn register(types: &mut NodeTypes) -> Result<(), Error> {
 fn desc() -> NodeDesc {
     NodeDesc::new(
         KIND,
-        "A trail behind every point: a line through the places it had over the last frames, newest first. geo.from_pts draws it in lines mode",
+        "Traces a line through each point's recent positions, newest first. Draw the trails with geo.from_pts in `lines` mode.",
     )
     .stateful()
     .time_dependent()

@@ -26,7 +26,7 @@ pub fn register(types: &mut NodeTypes) -> Result<(), Error> {
         FnNodeType::new(
             NodeDesc::new(
                 KIND,
-                "A weight per point from a shape with a soft edge: 1 inside, 0 outside. Masks forces, colours and deletions",
+                "Weights points by their distance from a shape. The weight is 1 inside the shape and falls to 0 across the outer edge. Use it to control forces, colour or deletion.",
             )
             .param(
                 ParamSpec::choice("shape", &SHAPES)

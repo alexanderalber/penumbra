@@ -38,7 +38,7 @@ pub fn register(types: &mut NodeTypes) -> Result<(), Error> {
         FnNodeType::new(
             NodeDesc::new(
                 KIND,
-                "Drops points: those an expression you type holds true for, a range of indices, those inside a box or a ball, or a random share. The rest keep their order and attributes",
+                "Removes points by condition, index, location or chance. Write an expression, select an index range, use a box or sphere, or drop a random fraction. The remaining points keep their order and attributes.",
             )
             .param(
                 ParamSpec::choice("by", &BY)

@@ -34,7 +34,7 @@ pub fn register(types: &mut NodeTypes) -> Result<(), Error> {
 fn desc() -> NodeDesc {
     NodeDesc::new(
         KIND,
-        "New points evenly spaced along each line: by a number per line or by the distance between them. Attributes are mixed from the old points around each new one",
+        "Spaces points evenly along each line. Set a point count or a distance between points. Each new point gets a blend of its neighbours' attribute values.",
     )
     .param(
         ParamSpec::choice("by", &BY)

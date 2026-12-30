@@ -136,7 +136,7 @@ fn desc() -> NodeDesc {
     let reach = f64::from(MAX_ANCHOR);
     NodeDesc::new(
         KIND,
-        "Ties bodies of a physics.rigid_bodies together, or hangs them from a point: a ball joint, a hinge, a rigid connection or a rope, for a pendulum, a whole chain or a puppet",
+        "Joins two bodies or anchors a body to a fixed point. Use a ball joint, hinge, rigid connection or rope to build a pendulum, chain or puppet in physics.rigid_bodies.",
     )
     .param(
         ParamSpec::choice("type", &TYPES)

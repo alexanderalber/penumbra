@@ -96,7 +96,7 @@ impl FaceRef {
 fn desc() -> NodeDesc {
     NodeDesc::new(
         FACE_CONTENT,
-        "Puts a picture or video delivered for one face of a scanned scene onto that face, through the scan's mapping",
+        "Fits a picture or video to one face of a scanned object. Select the face in the scan. Areas outside that face stay transparent.",
     )
     .block(penumbra_graph::Block::ScanAndShapes)
     .param(ParamSpec::text("face", "").doc(

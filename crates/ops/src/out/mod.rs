@@ -245,7 +245,7 @@ impl OutputBoard {
 
 /// Registers the `out` node types.
 pub fn register(types: &mut NodeTypes) -> Result<(), Error> {
-    let desc = NodeDesc::new(PROJECTOR, "Shows a picture fullscreen on a projector or display, or in a part of it, with colour correction to match projectors; or in a window on the desktop, as a preview")
+    let desc = NodeDesc::new(PROJECTOR, "Shows a picture on a projector or display. Fill the screen or select a region. Use colour correction to match projectors. Turn on `window` for a desktop preview.")
         .param(
             ParamSpec::text("display", "")
                 .doc("Display id from output.list, e.g. `EPSON PJ [SECA519] @ target 168194` (model and connector) or `AW3225QF [DELA246 #BY4BYZ3]` (model and serial number). The monitor name alone works when unique"),

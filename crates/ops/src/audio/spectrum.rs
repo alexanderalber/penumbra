@@ -46,7 +46,7 @@ const TEXEL: usize = 8;
 pub fn register(types: &mut NodeTypes) -> Result<(), Error> {
     let desc = NodeDesc::new(
         SPECTRUM,
-        "The spectrum of a sound: how loud each frequency band is now, as numbers and as a texture for shaders",
+        "Measures the sound level in each frequency band. Read the bands from low to high as channel samples, or use the spectrum texture in a shader.",
     )
     .stateful()
     .sampled()

@@ -21,7 +21,7 @@ pub const MAX_RATE: u32 = 192_000;
 
 pub fn register(types: &mut NodeTypes) -> Result<(), Error> {
     types.register(FnNodeType::new(
-        NodeDesc::new(OSCILLATOR, "A test tone or noise as sound: sine, saw, square, triangle, noise")
+        NodeDesc::new(OSCILLATOR, "Generates a test tone or noise. Choose a sine, sawtooth, square or triangle wave for the tone.")
             .param(
                 ParamSpec::choice("shape", &["sine", "saw", "square", "triangle", "noise"])
                     .doc("The form of the wave, from -1 to 1 before amplitude")

@@ -46,7 +46,7 @@ pub fn register(types: &mut NodeTypes) -> Result<(), Error> {
     types.register(FnNodeType::new(
         NodeDesc::new(
             KIND,
-            "A material of your own, written in WGSL in a file: pn_vertex moves the vertices, pn_surface colours the surface. Reloads when saved; its `// @param` lines become params. Shadows, copies and the data output follow",
+            "Runs a custom WGSL material shader. Use `pn_vertex` to move vertices and `pn_surface` to colour the surface. Changes also apply to copies, shadows and the data output. Save to reload the file. Lines starting with `// @param` add controls.",
         )
         .param(
             ParamSpec::file("file", &["wgsl"])

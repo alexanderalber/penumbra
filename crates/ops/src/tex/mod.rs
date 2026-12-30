@@ -152,7 +152,7 @@ fn builtins() -> Vec<Builtin> {
 fn core_builtins() -> Vec<Builtin> {
     vec![
         Builtin {
-            desc: sized(NodeDesc::new("tex.constant", "A picture in one colour: a background, a fill, a black to start from"))
+            desc: sized(NodeDesc::new("tex.constant", "Fills a picture with one solid colour. Use it as a background or start with a black frame."))
                 .param(
                     ParamSpec::color("color", [0.0, 0.0, 0.0, 1.0])
                         .doc("The colour, linear RGBA with straight alpha; above 1 is brighter than white"),
@@ -166,7 +166,7 @@ fn core_builtins() -> Vec<Builtin> {
         Builtin {
             desc: sized(NodeDesc::new(
                 "tex.noise",
-                "Cloudy or grainy random patterns, still or changing: textures, masks, organic motion for a displacement",
+                "Generates still or animated noise. Use cloudy or grainy patterns as textures, masks or displacement maps.",
             ))
             .param(
                 ParamSpec::choice("basis", &["gradient", "value", "random"])
@@ -290,7 +290,7 @@ fn core_builtins() -> Vec<Builtin> {
             fold: false,
         },
         Builtin {
-            desc: NodeDesc::new("tex.level", "Adjusts black and white, gamma, contrast and brightness, inverts, or fades a picture out")
+            desc: NodeDesc::new("tex.level", "Adjusts brightness, contrast and gamma. Set the black and white points, invert the colours or lower `opacity` to fade the picture out.")
                 .param(
                     ParamSpec::float("black", 0.0)
                         .range(0.0, 1.0)
@@ -337,7 +337,7 @@ fn core_builtins() -> Vec<Builtin> {
         Builtin {
             desc: NodeDesc::new(
                 "tex.quantize",
-                "Fewer colours and bigger pixels: posterised, banded or retro pixel looks",
+                "Reduces the number of colours or enlarges pixels. Use it for bands of colour or a pixelated look.",
             )
             .param(
                 ParamSpec::int("levels", 4)

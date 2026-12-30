@@ -32,7 +32,7 @@ const DETAIL: usize = 2;
 fn desc() -> NodeDesc {
     NodeDesc::new(
         KIND,
-        "A projector's picture weighted for a blend: all of it by the blend weight, or the small features from one projector only",
+        "Blends overlapping projections with a weight map. Use `smooth` to blend the whole picture. Use `detail` to show fine lines and text on just one projector so they stay sharp.",
     ).block(penumbra_graph::Block::ScanAndShapes)
     .param(
         ParamSpec::choice("mode", &["smooth", "detail"])

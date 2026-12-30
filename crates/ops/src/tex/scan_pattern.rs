@@ -14,7 +14,7 @@ pub(super) fn builtin() -> Builtin {
         desc: sized_keeping(
             NodeDesc::new(
                 "tex.scan_pattern",
-                "The striped pictures of a structured light scan (Gray code), one per `pattern`: for scanning with another camera by hand",
+                "Generates patterns for a manual projector scan. Step through `pattern` and photograph each frame, starting with white and black, then the Gray code stripes.",
             ).block(penumbra_graph::Block::ScanAndShapes),
             true,
         )

@@ -37,7 +37,7 @@ pub fn register(types: &mut NodeTypes) -> Result<(), Error> {
     types.register(FnNodeType::new(
         NodeDesc::new(
             HTTP_IN,
-            "A control page in the browser (a phone on the LAN) or another program sends JSON over HTTP or a WebSocket: every address a channel",
+            "Receives JSON controls over HTTP or WebSocket. Use a phone or browser to send values. Each address gives you channels you can bind to parameters.",
         )
         .block(penumbra_graph::Block::In)
         .param(

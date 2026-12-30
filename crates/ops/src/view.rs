@@ -223,7 +223,7 @@ pub fn register(types: &mut NodeTypes) -> Result<(), Error> {
     let more = penumbra_core::MORE;
     let desc = NodeDesc::new(
         CAMERA,
-        "A viewpoint into the 3D scene (position, target, lens): for tex.render, and as the lens of a light.projector",
+        "Sets the viewpoint and lens for a 3D scene. Position the camera and aim it at a target. Connect it to tex.render or light.projector.",
     )
     .param(
         ParamSpec::vec3("position", [2.4, -3.2, 1.6]).range(-10.0, 10.0).doc("Where the camera is, in metres (z up)"),
@@ -290,7 +290,7 @@ pub fn register(types: &mut NodeTypes) -> Result<(), Error> {
     .output("out", DataKind::View);
     types.register(FnNodeType::new(desc, || Box::new(CameraNode) as Box<dyn Operator>).inactive(inactive))?;
     types.register(FnNodeType::new(
-        NodeDesc::new("view.null", "Passes its input on unchanged: a fixed point to look at, or to wire on from while the chain before it changes")
+        NodeDesc::new("view.null", "Passes the camera view through unchanged. Connect other nodes here so you can replace the camera with one wire.")
             .input("in", DataKind::View)
             .output("out", DataKind::View),
         || Box::new(crate::Null) as Box<dyn Operator>,

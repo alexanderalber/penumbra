@@ -43,7 +43,7 @@ pub fn register(types: &mut NodeTypes) -> Result<(), Error> {
     types.register(FnNodeType::new(
         NodeDesc::new(
             KIND,
-            "Points from geometry: a point at every vertex of a mesh, or points scattered evenly over its surface. To emit particles from a model or a text, or to draw a model as dots",
+            "Creates points at mesh vertices or across the surface. Draw a model as dots or use the points to emit particles from a model or 3D text.",
         )
         .param(
             ParamSpec::choice("mode", &MODES)

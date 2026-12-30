@@ -100,7 +100,7 @@ pub fn register(types: &mut NodeTypes) -> Result<(), Error> {
     types.register(FnNodeType::new(
         NodeDesc::new(
             KIND,
-            "Rigid bodies that fall, collide and come to rest: every group of bodies on its inputs lives in one world, and the output shows where they are now",
+            "Simulates rigid bodies falling and colliding. Connect groups from physics.bodies to let them interact. Get the result as geometry and a table of positions.",
         )
         .param(
             ParamSpec::vec3("gravity", [0.0, 0.0, -9.81])
@@ -235,7 +235,7 @@ pub fn register(types: &mut NodeTypes) -> Result<(), Error> {
         || Box::new(RigidBodies::default()) as Box<dyn Operator>,
     ))?;
     types.register(FnNodeType::new(
-        NodeDesc::new("physics.null", "Passes its group of bodies on unchanged: a fixed point to look at, or to wire on from while the chain before it changes")
+        NodeDesc::new("physics.null", "Passes a group of bodies through unchanged. Connect the solver here so you can replace the group with one wire.")
             .input("in", DataKind::Bodies)
             .output("out", DataKind::Bodies),
         || Box::new(crate::Null) as Box<dyn Operator>,

@@ -46,7 +46,7 @@ pub const MAX_BLOCK_SECONDS: f64 = 1.0;
 
 pub fn register(types: &mut NodeTypes) -> Result<(), Error> {
     types.register(FnNodeType::new(
-        NodeDesc::new(AUDIO_FILE_OUT, "Records sound to a WAV file: its input, or everything the out.audio nodes play")
+        NodeDesc::new(AUDIO_FILE_OUT, "Records audio to a WAV file. Record the connected signal or the mix from all out.audio nodes.")
             .param(ParamSpec::bool("record", false).opens_at_default().doc(
                 "Recording while on: turning record on starts a new file, turning record off finishes the \
                  file. The record button above and audio_file_out.start / .stop switch this param; bind it to \

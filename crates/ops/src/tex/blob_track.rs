@@ -83,7 +83,7 @@ pub const COLUMNS: [&str; 17] = [
 pub const SLOT_CHANNELS: [&str; 7] = ["id", "x", "y", "area", "angle", "rect_width", "rect_height"];
 
 fn desc() -> NodeDesc {
-    NodeDesc::new(BLOB_TRACK, "Finds people, hands or spots of light in a camera picture and follows each with an id that stays: positions to drive content with")
+    NodeDesc::new(BLOB_TRACK, "Tracks people, hands or bright spots in a camera image. Each tracked region keeps its ID as it moves. Use its position to make content follow it.")
         .stateful()
         .param(
             ParamSpec::choice("mode", &["live", "capture"])

@@ -51,7 +51,7 @@ const EXPANSION_SCALE: f64 = 0.075;
 const MAX_CELLS_PER_STEP: f64 = 6.0;
 
 fn desc() -> NodeDesc {
-    NodeDesc::new(KIND, "Smoke in a box in space: emitters blow hot smoke in, it rises, swirls and fades. tex.render_volume draws it")
+    NodeDesc::new(KIND, "Simulates smoke rising, swirling and fading in 3D. Connect vol.emitter to add smoke and tex.render_volume to see the result.")
         .stateful()
         .time_dependent()
         .input_run(

@@ -57,7 +57,7 @@ pub fn register(types: &mut NodeTypes) -> Result<(), Error> {
     types.register(FnNodeType::new(
         NodeDesc::new(
             AUDIO_OUT,
-            "Plays sound on a speaker or headphones, always through a limiter that keeps it below -1 dBFS",
+            "Plays sound through speakers or headphones. A limiter keeps the output below -1 dBFS.",
         )
         .param(ParamSpec::text("device", "").doc(
             "Part of the output's name (the menu beside it lists them), e.g. `Speakers`; empty: the system's \

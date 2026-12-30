@@ -21,7 +21,7 @@ const SOURCE: &str = include_str!("denoise.wgsl");
 fn desc() -> NodeDesc {
     NodeDesc::new(
         KIND,
-        "Calms a noisy picture (a camera in the dark): averages over frames where the picture is still",
+        "Reduces noise in video, especially in low light. It averages frames in areas where the picture stays still.",
     )
     .stateful()
     .param(

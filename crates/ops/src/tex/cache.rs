@@ -24,7 +24,7 @@ pub fn register(types: &mut NodeTypes) -> Result<(), Error> {
         super::format::DOC
     ));
     types.register(FnNodeType::new(
-        NodeDesc::new(KIND, "Keeps the last frames of its input and shows one from a few frames back: a delay, or a moment held")
+        NodeDesc::new(KIND, "Delays a picture by a set number of frames. Use `index` to choose how far back to look. Turn off `record` to freeze the stored frames.")
             .stateful()
             .param(
                 ParamSpec::int("length", 30)

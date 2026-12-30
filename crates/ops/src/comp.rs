@@ -34,7 +34,7 @@ const PORT_FAMILIES: [(&str, DataKind); 11] = [
 
 pub fn register(types: &mut NodeTypes) -> Result<(), Error> {
     types.register(FnNodeType::new(
-        NodeDesc::new(COMP_KIND, "A box of nodes: groups part of a network into one node, with inputs and outputs of its own (the in and out nodes inside)")
+        NodeDesc::new(COMP_KIND, "Groups nodes into a single component. Add tex.in and tex.out inside it to create picture inputs and outputs. Other data types have their own input and output nodes.")
             .param(ParamSpec::bool(RESET, false).doc(
                 "While on, every node inside that remembers earlier frames starts over in each frame: feedback loops, simulations, trails, clocks. A held key keeps them at the start; they run again on release. Bind it to a key (a chan.keyboard_in's `key_0`) or to any channel, like a pulse. The `reset` button in the panel's header starts them over once",
             ))
@@ -55,12 +55,12 @@ pub fn register(types: &mut NodeTypes) -> Result<(), Error> {
             (
                 PortRole::In,
                 "in",
-                "Component input: one input socket of the component this node sits in. Whatever is wired to that socket outside comes out of this node. Cameras, files and streams come in through other nodes",
+                "Adds an input socket to this component. Connect a source to the new socket outside. Inside the component, connect this node's output to the nodes that need the data.",
             ),
             (
                 PortRole::Out,
                 "out",
-                "Component output: one output socket of the component this node sits in. Whatever is wired into this node comes out of that socket outside. Files, projectors and streams are written by the `out` nodes",
+                "Adds an output socket to this component. Connect the result to this node inside the component. Read it from the new socket outside.",
             ),
         ] {
             types.register(FnNodeType::new(

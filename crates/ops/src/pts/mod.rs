@@ -69,7 +69,7 @@ pub fn register(types: &mut NodeTypes) -> Result<(), Error> {
     to_table::register(types)?;
     file::register(types)?;
     types.register(FnNodeType::new(
-        NodeDesc::new("pts.null", "Passes its input on unchanged: a fixed point to look at, or to wire on from while the chain before it changes")
+        NodeDesc::new("pts.null", "Passes points through unchanged. Connect other nodes here so you can replace the source with one wire.")
             .input("in", DataKind::Pts)
             .output("out", DataKind::Pts),
         || Box::new(crate::Null) as Box<dyn Operator>,

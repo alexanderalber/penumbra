@@ -43,7 +43,7 @@ pub const SEND_PACKET: usize = 1400;
 
 pub fn register(types: &mut NodeTypes) -> Result<(), Error> {
     types.register(FnNodeType::new(
-        NodeDesc::new(OSC_IN, "OSC from apps, controllers and other programs (TouchOSC on a phone, say): every address a channel").block(penumbra_graph::Block::In)
+        NodeDesc::new(OSC_IN, "Receives OSC messages from apps and controllers such as TouchOSC. Each address gives you channels for its values. Set up triggers to get a one-frame pulse per press.").block(penumbra_graph::Block::In)
             .param(
                 ParamSpec::int("port", DEFAULT_IN_PORT)
                     .clamp(0.0, 65535.0)

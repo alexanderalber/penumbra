@@ -26,7 +26,7 @@ const MAX_KEYS: usize = 256;
 fn desc() -> NodeDesc {
     NodeDesc::new(
         KIND,
-        "A colour gradient: across, up, in rings or once around a centre, with colours at chosen positions",
+        "Draws a colour gradient with stops you can position. Choose a straight gradient, concentric rings or a sweep around the centre.",
     )
     .param(super::width_param())
     .param(super::height_param())

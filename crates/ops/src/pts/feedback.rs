@@ -23,7 +23,7 @@ pub fn register(types: &mut NodeTypes) -> Result<(), Error> {
     types.register(FnNodeType::new(
         NodeDesc::new(
             KIND,
-            "Feeds a chain's points back into it the next frame: a simulation of your own, points that drift or pile up. Wire the end of the chain into `previous`",
+            "Feeds the previous frame's points back into a loop. Connect the starting points to `initial` and the last node in your simulation to `previous`.",
         )
         .stateful()
         .param(ParamSpec::bool("reset", false).doc("Pass `initial` instead, while on"))

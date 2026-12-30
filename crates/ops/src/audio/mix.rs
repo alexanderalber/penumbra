@@ -38,7 +38,7 @@ pub const MIX_INPUTS: usize = 8;
 pub const WARN_SECONDS: f64 = 2.0;
 
 pub fn register(types: &mut NodeTypes) -> Result<(), Error> {
-    let mut desc = NodeDesc::new(MIX, "Adds sounds together, each by its own gain").param(
+    let mut desc = NodeDesc::new(MIX, "Mixes sounds with a separate volume control for each input").param(
         ParamSpec::float("gain", 1.0)
             .range(0.0, 2.0)
             .doc("Multiplies the sum of all inputs: the level of the whole mix"),

@@ -75,7 +75,7 @@ pub fn register(types: &mut NodeTypes) -> Result<(), Error> {
 fn desc() -> NodeDesc {
     NodeDesc::new(
         KIND,
-        "Particles: points born on the source points that move, age and die. Wire the end of a chain of forces back into `previous` to push them",
+        "Emits particles at source points. To add forces, wire `out` to pts.force and its output to `previous`.",
     )
     .stateful()
     .time_dependent()

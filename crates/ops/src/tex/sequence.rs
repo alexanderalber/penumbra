@@ -29,7 +29,7 @@ const WHITE_RGBA: [f64; 4] = [1.0, 1.0, 1.0, 1.0];
 pub fn register(types: &mut NodeTypes) -> Result<(), Error> {
     let desc = NodeDesc::new(
         "tex.sequence",
-        "The picture of a timed show: plays the pieces a chan.sequence lists, with cuts and fades. Only the piece on screen runs",
+        "Cuts or fades between pictures on a schedule. Connect chan.sequence to set the timing and each piece to its numbered input. Only the pieces on screen run.",
     )
     .param(
         ParamSpec::int("width", 1920)

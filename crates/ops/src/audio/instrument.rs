@@ -80,7 +80,7 @@ pub fn register(types: &mut NodeTypes) -> Result<(), Error> {
     let pitched: Vec<&str> = PRESETS.into_iter().filter(|p| Preset::parse(p).pitched()).collect();
     let mut desc = NodeDesc::new(
         INSTRUMENT,
-        "Ready-made sounds that play on a trigger and fade by themselves: pluck, mallet, bell, kick, hat. Each channel wired into play plays its own note of a scale",
+        "Plays a sound on each trigger, then lets it fade. Choose a plucked string, mallet, bell, kick drum or hi-hat. Each channel connected to `play` can trigger a different note in the scale.",
     )
     .param(
         ParamSpec::choice("preset", &PRESETS)

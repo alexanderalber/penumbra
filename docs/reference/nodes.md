@@ -20,7 +20,7 @@ Sections: [tex](#tex), [chan](#chan), [audio](#audio), [table](#table), [pts](#p
 
 ### tex.blend_weight
 
-A projector's picture weighted for a blend: all of it by the blend weight, or the small features from one projector only
+Blends overlapping projections with a weight map. Use `smooth` to blend the whole picture. Use `detail` to show fine lines and text on just one projector so they stay sharp.
 
 Inputs:
 
@@ -37,7 +37,7 @@ Outputs: `out` (tex).
 
 ### tex.blob_track
 
-Finds people, hands or spots of light in a camera picture and follows each with an id that stays: positions to drive content with
+Tracks people, hands or bright spots in a camera image. Each tracked region keeps its ID as it moves. Use its position to make content follow it.
 
 Keeps state from frame to frame. `node.reset`, the reset button or R starts the node over.
 
@@ -74,7 +74,7 @@ Outputs:
 
 ### tex.blur
 
-Softens a picture: a Gaussian blur, in every direction or only across or only up and down
+Softens a picture with a Gaussian blur. Blur in both directions or choose just the horizontal or vertical axis.
 
 Inputs:
 
@@ -91,7 +91,7 @@ Outputs: `out` (tex).
 
 ### tex.cache
 
-Keeps the last frames of its input and shows one from a few frames back: a delay, or a moment held
+Delays a picture by a set number of frames. Use `index` to choose how far back to look. Turn off `record` to freeze the stored frames.
 
 Keeps state from frame to frame. `node.reset`, the reset button or R starts the node over.
 
@@ -111,7 +111,7 @@ Outputs: `out` (tex).
 
 ### tex.channel_mix
 
-Mixes the colour channels anew: swap red and blue, make grey from one channel, turn alpha into colour
+Remixes the red, green, blue and alpha channels. Swap red and blue, use one channel as grey or turn opacity into colour.
 
 Inputs:
 
@@ -130,7 +130,7 @@ Outputs: `out` (tex).
 
 ### tex.chroma_key
 
-Cuts out a green or blue screen: pixels near a key colour become transparent
+Removes a green screen or any other key colour. Pixels close to the chosen colour become transparent.
 
 Inputs:
 
@@ -171,7 +171,7 @@ Outputs: `out` (tex).
 
 ### tex.constant
 
-A picture in one colour: a background, a fill, a black to start from
+Fills a picture with one solid colour. Use it as a background or start with a black frame.
 
 Inputs: none.
 
@@ -187,7 +187,7 @@ Outputs: `out` (tex).
 
 ### tex.contour
 
-Contour lines as on a map: a line wherever a channel (a height map, say) crosses a step of `interval`
+Draws contour lines on a height map or picture. Choose a channel and set `interval` to the difference in value between lines.
 
 Inputs:
 
@@ -224,7 +224,7 @@ Outputs: `out` (tex).
 
 ### tex.denoise
 
-Calms a noisy picture (a camera in the dark): averages over frames where the picture is still
+Reduces noise in video, especially in low light. It averages frames in areas where the picture stays still.
 
 Keeps state from frame to frame. `node.reset`, the reset button or R starts the node over.
 
@@ -245,7 +245,7 @@ Outputs: `out` (tex).
 
 ### tex.dilate
 
-Grows the bright parts of a picture: channel by channel, each pixel takes the largest value around it. Thickens lines, fills small holes in a mask
+Expands bright areas in a picture. Use it to thicken lines or fill small holes in a mask. Each channel takes the highest value among nearby pixels.
 
 Inputs:
 
@@ -261,7 +261,7 @@ Outputs: `out` (tex).
 
 ### tex.displace
 
-Warps a picture by another: each pixel is pushed by the values of a map (ripples, heat haze, flow)
+Warps a picture using a displacement map. By default, red shifts pixels horizontally and green shifts them vertically. Try noise for a heat haze.
 
 Inputs:
 
@@ -281,7 +281,7 @@ Outputs: `out` (tex).
 
 ### tex.edge
 
-Finds the edges in a picture and draws them as lines: outlines, a sketched look
+Draws lines along the edges of objects in a picture
 
 Inputs:
 
@@ -299,7 +299,7 @@ Outputs: `out` (tex).
 
 ### tex.erode
 
-Shrinks the bright parts of a picture: channel by channel, each pixel takes the smallest value around it. Thins lines, removes specks from a mask
+Shrinks bright areas in a picture. Use it to thin lines or remove specks from a mask. Each channel takes the lowest value among nearby pixels.
 
 Inputs:
 
@@ -315,7 +315,7 @@ Outputs: `out` (tex).
 
 ### tex.face_content
 
-Puts a picture or video delivered for one face of a scanned scene onto that face, through the scan's mapping
+Fits a picture or video to one face of a scanned object. Select the face in the scan. Areas outside that face stay transparent.
 
 Inputs:
 
@@ -336,7 +336,7 @@ Outputs:
 
 ### tex.feedback
 
-Feeds a chain's result back into it the next frame: trails, echoes, patterns that grow. Wire the end of the chain into `previous`
+Feeds the previous frame back into a loop for trails or echoes. Connect the last node in the loop to `previous`. Use `initial` for the starting picture.
 
 Follows the show clock: cooks again whenever time moves. Keeps state from frame to frame. `node.reset`, the reset button or R starts the node over.
 
@@ -355,7 +355,7 @@ Outputs: `out` (tex).
 
 ### tex.fit
 
-Fits a picture into a frame of another size or shape: whole with bars, cropped to fill, or stretched
+Fits a picture into a new frame. Keep the whole picture with bars, crop it to fill the frame or stretch it.
 
 Inputs:
 
@@ -393,7 +393,7 @@ Outputs: `out` (tex).
 
 ### tex.fluid
 
-A simulated fluid like smoke or ink: motion (a camera's, tracked hands) stirs it and colour flows along
+Simulates swirling ink or smoke in 2D. Connect tex.optical_flow to `force` to stir it with camera motion, or feed tracked positions from tex.blob_track into `splats`.
 
 Follows the show clock: cooks again whenever time moves. Keeps state from frame to frame. `node.reset`, the reset button or R starts the node over.
 
@@ -436,7 +436,7 @@ Outputs:
 
 ### tex.from_chan
 
-Turns channels into a picture: a row per channel, a pixel per sample. Numbers for shaders and geo.tex_instance
+Converts channel samples into pixels. Use `rows` for one grey row per channel or `rgba` to combine up to four channels into a single row of colours.
 
 Inputs:
 
@@ -452,7 +452,7 @@ Outputs: `out` (tex).
 
 ### tex.from_pts
 
-One attribute of points as a picture of 32-bit floats, one texel per point: positions, colours or any other attribute for tex.shader, tex.scatter and geo.tex_instance
+Converts a point attribute into a texture. Each pixel stores one point's values as 32-bit floats. Use positions or colours in tex.shader, tex.scatter or geo.tex_instance.
 
 Inputs:
 
@@ -470,7 +470,7 @@ Outputs:
 
 ### tex.hsv
 
-Turns the colours round the colour wheel and makes them more vivid or paler, brighter or darker
+Adjusts hue, saturation and brightness. Shift colours around the colour wheel or fade them towards grey.
 
 Inputs:
 
@@ -487,7 +487,7 @@ Outputs: `out` (tex).
 
 ### tex.image_file
 
-A picture from a file (PNG, JPEG, EXR, ...); saving the file again updates it. Files of 32-bit floats, such as a scan's maps, keep their precision. `values` data reads maps from other programs as stored
+Loads an image file and updates when you save it. Supported formats include PNG, JPEG and EXR. Set `values` to `data` for maps. 32-bit float maps keep their precision.
 
 Inputs: none.
 
@@ -500,7 +500,7 @@ Outputs: `out` (tex).
 
 ### tex.layer
 
-One layer of a Photoshop file (PSD/PSB) or of a folder of images, or the whole picture; updates when the file changes
+Loads a layer from a Photoshop file or image folder. Choose a single layer or the whole picture. PSD and PSB files reload when they change.
 
 Inputs: none.
 
@@ -518,7 +518,7 @@ Outputs:
 
 ### tex.lens_distort
 
-Bends a picture as a lens does (barrel or pincushion), or straightens what a lens bent
+Adds or corrects lens distortion. Use it to bend straight lines outwards (barrel) or inwards (pincushion).
 
 Inputs:
 
@@ -537,7 +537,7 @@ Outputs: `out` (tex).
 
 ### tex.level
 
-Adjusts black and white, gamma, contrast and brightness, inverts, or fades a picture out
+Adjusts brightness, contrast and gamma. Set the black and white points, invert the colours or lower `opacity` to fade the picture out.
 
 Inputs:
 
@@ -558,7 +558,7 @@ Outputs: `out` (tex).
 
 ### tex.limit
 
-Keeps values within a range: clips them, or wraps or mirrors them back in (a ramp becomes repeating stripes)
+Keeps pixel values within a range. Clip values at the limits or wrap or mirror them back into range to turn a gradient into stripes.
 
 Inputs:
 
@@ -576,7 +576,7 @@ Outputs: `out` (tex).
 
 ### tex.liquid
 
-A liquid, sand or snow seen from the side: it pours from emitters, falls, and pools or heaps up at the bottom of the picture or on obstacles
+Simulates falling liquid, sand or snow in 2D. Connect tex.liquid_emitter to pour material in. Use an obstacle mask to catch or redirect it.
 
 Follows the show clock: cooks again whenever time moves. Keeps state from frame to frame. `node.reset`, the reset button or R starts the node over.
 
@@ -626,7 +626,7 @@ Outputs:
 
 ### tex.liquid_emitter
 
-A place that pours liquid, sand or snow into tex.liquid: where, how wide, which way and how fast
+Pours liquid, sand or snow into tex.liquid. Set the source position, width, direction and speed.
 
 Inputs: none.
 
@@ -645,7 +645,7 @@ Outputs:
 
 ### tex.lookup
 
-Recolours a picture through a strip of colours: brightness picks the colour (a gradient map), or a curve per channel
+Recolours a picture using a gradient or palette. Use brightness to pick a colour or apply a separate curve to each channel.
 
 Inputs:
 
@@ -664,7 +664,7 @@ Outputs: `out` (tex).
 
 ### tex.mapper
 
-Fits a part of the content onto one projector: corner pinning, mesh warp, soft edges where projectors overlap
+Fits part of a picture to one projector. Align the corners, warp the mesh to match the surface and soften the edges where projections overlap.
 
 Inputs:
 
@@ -708,7 +708,7 @@ Outputs: `out` (tex).
 
 ### tex.monochrome
 
-Makes a picture grey: by brightness, by the average or the brightest channel, or from one channel
+Converts a picture to greyscale. Use brightness, the average or maximum of the colour channels, or a single channel.
 
 Inputs:
 
@@ -724,7 +724,7 @@ Outputs: `out` (tex).
 
 ### tex.ndi_in
 
-A picture (and sound) from another program or computer on the network, through NDI®; needs the NDI runtime (ndi.video)
+Receives video and audio over the network via NDI®. Choose a source from another program or computer. Requires the NDI runtime (ndi.video).
 
 Inputs: none.
 
@@ -741,7 +741,7 @@ Outputs:
 
 ### tex.noise
 
-Cloudy or grainy random patterns, still or changing: textures, masks, organic motion for a displacement
+Generates still or animated noise. Use cloudy or grainy patterns as textures, masks or displacement maps.
 
 Inputs: none.
 
@@ -769,7 +769,7 @@ Outputs: `out` (tex).
 
 ### tex.null
 
-Passes its input on unchanged: a fixed point to look at, or for other nodes to refer to while the chain before it changes
+Passes the picture through unchanged. Give this node a name so other nodes can refer to it even when you replace the source.
 
 Inputs:
 
@@ -779,7 +779,7 @@ Outputs: `out` (tex).
 
 ### tex.optical_flow
 
-Measures how each part of the picture moves from frame to frame: motion to stir a fluid or drive a displacement
+Measures motion across a picture from one frame to the next. Use the motion map to stir tex.fluid or warp a picture with tex.displace.
 
 Keeps state from frame to frame. `node.reset`, the reset button or R starts the node over.
 
@@ -828,7 +828,7 @@ Outputs: `out` (tex).
 
 ### tex.quantize
 
-Fewer colours and bigger pixels: posterised, banded or retro pixel looks
+Reduces the number of colours or enlarges pixels. Use it for bands of colour or a pixelated look.
 
 Inputs:
 
@@ -847,7 +847,7 @@ Outputs: `out` (tex).
 
 ### tex.ramp
 
-A colour gradient: across, up, in rings or once around a centre, with colours at chosen positions
+Draws a colour gradient with stops you can position. Choose a straight gradient, concentric rings or a sweep around the centre.
 
 Inputs: none.
 
@@ -866,7 +866,7 @@ Outputs: `out` (tex).
 
 ### tex.remap
 
-Rearranges a picture by a map: each pixel shows the input where the map's red and green point. Undistorts, unwraps, carries a camera's view onto a projector
+Uses a map to choose where each pixel comes from. Red gives the horizontal coordinate and green the vertical one. Use a scan map to align a camera view with a projector.
 
 Inputs:
 
@@ -882,7 +882,7 @@ Outputs: `out` (tex).
 
 ### tex.render
 
-Renders 3D geometry through a camera into a picture, with a second picture of data for shaders and masks
+Renders a 3D scene from a view.camera. The `data` output gives texture coordinates and part IDs for shaders and masks.
 
 Inputs:
 
@@ -912,7 +912,7 @@ Outputs:
 
 ### tex.render_volume
 
-Draws a volume such as vol.smoke's as seen from the front: thick smoke covers, thin smoke lets through
+Renders a 3D volume such as vol.smoke from the front. Dense smoke hides the background. Thin smoke lets it show through.
 
 Inputs:
 
@@ -943,7 +943,7 @@ Outputs:
 
 ### tex.resolution
 
-Scales a picture to another size, smaller to save work, say; shrinking stays smooth, without aliasing
+Resizes a picture to a new resolution. Reduce the size before an expensive effect to process fewer pixels.
 
 Inputs:
 
@@ -963,7 +963,7 @@ Outputs: `out` (tex).
 
 ### tex.scan
 
-Measures with a camera what a projector lights (structured light) and keeps the result until the next scan: maps to put content onto real objects
+Finds where each projector pixel lands in the camera view. A structured light scan records projected stripes with a camera. The maps stay available until the next scan.
 
 Inputs: none.
 
@@ -989,7 +989,7 @@ Outputs:
 
 ### tex.scan_pattern
 
-The striped pictures of a structured light scan (Gray code), one per `pattern`: for scanning with another camera by hand
+Generates patterns for a manual projector scan. Step through `pattern` and photograph each frame, starting with white and black, then the Gray code stripes.
 
 Inputs: none.
 
@@ -1006,7 +1006,7 @@ Outputs: `out` (tex).
 
 ### tex.scatter
 
-Points from a texture added into a picture: each texel of `positions` adds 1 into the pixel at its x and y. For particles that leave a trail, and for counting where things are
+Adds up point values at each pixel. Each pixel of `positions` gives a point's x and y in red and green. Count points or connect `values` to add their colours.
 
 Inputs:
 
@@ -1031,7 +1031,7 @@ Outputs:
 
 ### tex.screen_in
 
-A monitor or a window of this machine as a picture (Windows)
+Captures a monitor or an application window on Windows
 
 Inputs: none.
 
@@ -1049,7 +1049,7 @@ Outputs:
 
 ### tex.select
 
-Another node's output without a wire, named by its path: to reach across components or far through the network
+Reads another node's output by path, without a wire. Use it to reach a node in another component or on the far side of the canvas.
 
 Inputs: none.
 
@@ -1062,7 +1062,7 @@ Outputs: `out` (tex).
 
 ### tex.sequence
 
-The picture of a timed show: plays the pieces a chan.sequence lists, with cuts and fades. Only the piece on screen runs
+Cuts or fades between pictures on a schedule. Connect chan.sequence to set the timing and each piece to its numbered input. Only the pieces on screen run.
 
 Inputs:
 
@@ -1080,7 +1080,7 @@ Outputs: `out` (tex).
 
 ### tex.shader
 
-An effect or generator of your own, written as a WGSL shader in a file; reloads when saved, its `// @param` lines become params. A compute shader writes its pixels anywhere
+Runs a custom WGSL shader to create or process pictures. Save the file to reload it. Lines starting with `// @param` add controls. A compute shader can write to any pixel.
 
 Declares further params per node, from its file or code.
 
@@ -1108,7 +1108,7 @@ Outputs:
 
 ### tex.shape_content
 
-Animates the shapes of a tex.shapes one by one: pulses, light running along the outlines, ripples
+Animates individual shapes from tex.shapes. Connect the `id` output of tex.shapes to make shapes pulse, send light along their outlines or create ripples.
 
 Inputs:
 
@@ -1135,7 +1135,7 @@ Outputs: `out` (tex).
 
 ### tex.shapes
 
-Shapes drawn on the surface (rectangles, ellipses, polygons) with tags: masks and outlines to light parts of a facade or object on their own
+Draws tagged shapes on a projection surface. Use rectangles, ellipses and polygons as masks or outlines to light parts of a building or object separately.
 
 Inputs:
 
@@ -1168,7 +1168,7 @@ Outputs:
 
 ### tex.slope
 
-How steeply a height map or picture rises, left to right in red and top to bottom in green: relief, or a map for tex.displace
+Measures the slope of a height map or picture. Red shows the horizontal change and green the vertical change. Use the result as a map for tex.displace.
 
 Inputs:
 
@@ -1185,7 +1185,7 @@ Outputs: `out` (tex).
 
 ### tex.spout_in
 
-A picture from another program on this machine, through Spout (Windows)
+Receives Spout video from another Windows app on this PC
 
 Inputs: none.
 
@@ -1200,7 +1200,7 @@ Outputs:
 
 ### tex.switch
 
-Chooses which of its pictures goes out: cut between scenes or looks, or crossfade
+Switches or crossfades between pictures. Set `index` to select an input. Turn on `blend` to mix adjacent inputs with a fractional index.
 
 Inputs:
 
@@ -1238,7 +1238,7 @@ Outputs: `out` (tex).
 
 ### tex.threshold
 
-A mask from brightness: white where a channel is above a value, black or transparent elsewhere
+Makes a mask from brightness or a colour channel. Use `mask` for white above the threshold and black below. Choose `alpha` to keep the original colours above the threshold and make everything else transparent.
 
 Inputs:
 
@@ -1274,7 +1274,7 @@ Outputs: `out` (tex).
 
 ### tex.time_machine
 
-Shows each pixel from another moment in the past, as a map says: time smears, slit scans, echoes
+Delays each pixel by an amount set by a map. Black shows the current frame and white goes back `length` frames. Use a gradient for a slit-scan effect.
 
 Keeps state from frame to frame. `node.reset`, the reset button or R starts the node over.
 
@@ -1342,7 +1342,7 @@ Outputs:
 
 ### tex.video_in
 
-A live camera or capture card
+Captures live video from a camera or capture card
 
 Inputs: none.
 
@@ -1365,7 +1365,7 @@ Outputs:
 
 ### chan.audio_envelope
 
-How loud a sound is now, per channel, as a number to bind: rises with the sound in attack and falls in release
+Tracks the level of each audio channel over time. Use `attack` to set how fast the level rises and `release` to set how fast it falls.
 
 Keeps state from frame to frame. `node.reset`, the reset button or R starts the node over.
 
@@ -1385,7 +1385,7 @@ Outputs: `out` (chan).
 
 ### chan.audio_pitch
 
-Which tone is sounding: the note of a voice, a whistle or an instrument, held through pauses, as numbers to bind
+Detects the pitch of a voice, whistle or instrument. Read `note` as a MIDI note number or `frequency` in Hz. Both hold the last clear pitch during pauses.
 
 Keeps state from frame to frame. `node.reset`, the reset button or R starts the node over.
 
@@ -1408,7 +1408,7 @@ Outputs:
 
 ### chan.audio_spectrum
 
-The spectrum of a sound: how loud each frequency band is now, as numbers and as a texture for shaders
+Measures the sound level in each frequency band. Read the bands from low to high as channel samples, or use the spectrum texture in a shader.
 
 Keeps state from frame to frame. `node.reset`, the reset button or R starts the node over.
 
@@ -1436,7 +1436,7 @@ Outputs:
 
 ### chan.beat_analysis
 
-Listens to sound and turns it into numbers to animate with: loudness, bass, mid and treble, hits, tempo and beat
+Detects beats, hits and tempo as audio plays. Drive animations with the beat, overall level or separate bass, mid and treble levels.
 
 Keeps state from frame to frame. `node.reset`, the reset button or R starts the node over.
 
@@ -1471,7 +1471,7 @@ Outputs:
 
 ### chan.beat_grid
 
-The beats and bars of the sound file an audio.file plays, found ahead of time, as numbers to animate with
+Finds beats, bars and sections in an audio file. Connect audio.file directly to analyse the track in the background. Use `tick` for each beat and `downbeat` for the first beat of each bar.
 
 Inputs:
 
@@ -1497,7 +1497,7 @@ Outputs:
 
 ### chan.button
 
-A button on the node itself, pressed with the mouse in the editor: 1 while held, or on and off with each click
+Adds a clickable button to the node. Hold it to output 1 and release it for 0, or choose `toggle` to switch values with each click.
 
 Inputs: none.
 
@@ -1515,7 +1515,7 @@ Outputs:
 
 ### chan.clock
 
-A stopwatch: counts seconds from when `run` turns on, once, looping or on and on. Gives each piece of a show a clock that starts with it
+Counts seconds from zero each time `run` turns on. Stop at `length`, loop or keep counting. Bind `run` to a channel from chan.sequence to time one piece of a show.
 
 Follows the show clock: cooks again whenever time moves. Keeps state from frame to frame. `node.reset`, the reset button or R starts the node over. Cooks in every frame, whether anything shows it or not, so it sees every change of its params.
 
@@ -1534,7 +1534,7 @@ Outputs:
 
 ### chan.constant
 
-Numbers set by hand, each a named channel: values to bind params to, one setting that drives several things
+Sets named channel values by hand. Bind several parameters to the same channel to control them together.
 
 Declares further params per node, from its file or code.
 
@@ -1550,7 +1550,7 @@ Outputs: `out` (chan).
 
 ### chan.data_in
 
-Numbers and text from a serial port, UDP or TCP (an Arduino, a sensor, another program) as channels and a table
+Reads numbers and text over a serial port, UDP or TCP. Get the latest numbers as channels and recent messages as a table. Use it with a sensor or an Arduino.
 
 Inputs: none.
 
@@ -1577,7 +1577,7 @@ Outputs:
 
 ### chan.derivative
 
-How fast each channel changes: a position in, a speed out, for reacting to movement or to a rising level
+Measures how fast each channel changes. Feed in a position to get velocity, or a brightness level to detect a sudden flash.
 
 Follows the show clock: cooks again whenever time moves. Keeps state from frame to frame. `node.reset`, the reset button or R starts the node over.
 
@@ -1596,7 +1596,7 @@ Outputs: `out` (chan).
 
 ### chan.dmx_in
 
-DMX from a lighting desk over the network (Art-Net or sACN): each slot a channel to drive content with
+Receives DMX from a lighting desk via Art-Net or sACN. Each slot becomes a channel you can use to control the show.
 
 Inputs: none.
 
@@ -1616,7 +1616,7 @@ Outputs:
 
 ### chan.dropdown
 
-A dropdown on the node itself: one entry picked from a list. A choice bound to it takes the entry of the same name
+Adds a dropdown list to the node. The first entry has index 0. Bind a choice parameter to select the matching entry by name.
 
 Inputs: none.
 
@@ -1635,7 +1635,7 @@ Outputs:
 
 ### chan.envelope
 
-Turns a gate or a trigger into a rise and fall (attack, decay, sustain, release): a flash on a beat, a light that swells while a button is held
+Shapes a trigger or gate into a rise and fall. Use attack, decay, sustain and release to flash a light on a beat or keep it bright while a button is held.
 
 Follows the show clock: cooks again whenever time moves. Keeps state from frame to frame. `node.reset`, the reset button or R starts the node over.
 
@@ -1659,7 +1659,7 @@ Outputs:
 
 ### chan.feedback
 
-Passes on the channels its input had in the frame before. A measurement of a loop can then drive the loop: bind a tex.feedback's `reset` to it, and a simulation starts over when it has died
+Delays channels by one frame so they can feed back into a loop. Connect a measurement to `previous`. Use the delayed value to reset a simulation when motion stops.
 
 Follows the show clock: cooks again whenever time moves. Keeps state from frame to frame. `node.reset`, the reset button or R starts the node over.
 
@@ -1673,7 +1673,7 @@ Outputs:
 
 ### chan.filter
 
-Smooths jumpy numbers over time: calms a sensor, softens a jump. From a plain lag to steeper filters, averages, a speed limit and an adaptive filter for tracking
+Smooths sudden changes in channel values. Average noisy sensor readings, limit how fast a value can change or use the adaptive filter for tracking.
 
 Follows the show clock: cooks again whenever time moves. Keeps state from frame to frame. `node.reset`, the reset button or R starts the node over.
 
@@ -1696,7 +1696,7 @@ Outputs: `out` (chan).
 
 ### chan.from_pts
 
-Numbers about points as channels: how many there are (count) and may be (capacity), and an attribute's values at the first points and its mean, minimum and maximum over all of them. What the GPU keeps arrives a frame late
+Reports point counts and attribute values as channels. Read `count` and `capacity`, sample the first points or get the mean, minimum and maximum. GPU values can arrive a frame or two later.
 
 Inputs:
 
@@ -1714,7 +1714,7 @@ Outputs:
 
 ### chan.from_table
 
-Turns a table of numbers into channels, so its cells can drive params through bindings. `key` picks one row by its first cell, such as the name of a look
+Converts table cells into channels you can bind to parameters. Set `key` to select a row by the value in its first cell.
 
 Inputs:
 
@@ -1731,7 +1731,7 @@ Outputs: `out` (chan).
 
 ### chan.from_tex
 
-Turns a picture into numbers: its average colour, the sum, smallest or largest value, or how much of it is lit, as channels to drive things with. Also per area, or each texel of a small picture as a named channel
+Measures pixel values and outputs them as channels. Get the average colour, sum, minimum, maximum or fraction above a threshold for each region. For small pictures, read individual pixels.
 
 Inputs:
 
@@ -1753,7 +1753,7 @@ Outputs:
 
 ### chan.http_in
 
-A control page in the browser (a phone on the LAN) or another program sends JSON over HTTP or a WebSocket: every address a channel
+Receives JSON controls over HTTP or WebSocket. Use a phone or browser to send values. Each address gives you channels you can bind to parameters.
 
 Inputs:
 
@@ -1778,7 +1778,7 @@ Outputs:
 
 ### chan.integrator
 
-Turns a speed into a position: adds up each channel over time, for steady turning, scrolling or drifting
+Adds up each channel over time. Feed in a speed to get a position, or a rotation rate to get an angle.
 
 Follows the show clock: cooks again whenever time moves. Keeps state from frame to frame. `node.reset`, the reset button or R starts the node over.
 
@@ -1797,7 +1797,7 @@ Outputs: `out` (chan).
 
 ### chan.keyboard_in
 
-Keys of the keyboard as channels, to switch scenes or trigger things by hand during a show (while a penumbra window has the focus)
+Turns key presses into channels. Use a key to switch scenes or trigger an effect while a penumbra window has focus.
 
 Inputs: none.
 
@@ -1811,7 +1811,7 @@ Outputs:
 
 ### chan.lfo
 
-A number that swings up and down by itself (sine, triangle, square, saw): regular motion, pulsing, blinking
+Generates a repeating signal for pulses, blinks or movement. Choose a sine, triangle, square or sawtooth wave.
 
 Follows the show clock: cooks again whenever time moves.
 
@@ -1830,7 +1830,7 @@ Outputs: `out` (chan).
 
 ### chan.math
 
-Calculates with channels: adds, multiplies or compares two inputs, or one input and a number
+Calculates with channel values sample by sample. Add, multiply or compare two inputs, or leave `b` disconnected to use a fixed number.
 
 Inputs:
 
@@ -1846,7 +1846,7 @@ Outputs: `out` (chan).
 
 ### chan.merge
 
-Puts the channels of its inputs together into one
+Combines channels from several inputs. Channels keep their input order. Repeated names get a number, so a second `value` becomes `value1`.
 
 Inputs:
 
@@ -1856,7 +1856,7 @@ Outputs: `out` (chan).
 
 ### chan.midi_in
 
-A MIDI controller's faders, knobs, pads and keys, and its MIDI clock as a tempo: every control a channel
+Reads MIDI controls and clock signals. Each fader, knob, pad or key gets its own channel. Use the MIDI clock to follow the tempo.
 
 Inputs: none.
 
@@ -1873,7 +1873,7 @@ Outputs:
 
 ### chan.mouse_in
 
-The mouse pointer and its buttons as channels, anywhere on the desktop: steer or trigger things by hand during a show
+Tracks the mouse pointer, buttons and wheel across the desktop. On the selected display, x and y run from 0 to 1 starting at the bottom left.
 
 Follows the show clock: cooks again whenever time moves.
 
@@ -1889,7 +1889,7 @@ Outputs:
 
 ### chan.noise
 
-A number that wanders smoothly at random: organic motion that never repeats
+Generates a smoothly changing random value. Use it to vary a light's brightness or make an object drift.
 
 Follows the show clock: cooks again whenever time moves.
 
@@ -1909,7 +1909,7 @@ Outputs: `out` (chan).
 
 ### chan.null
 
-Passes its input on unchanged: a fixed point to look at, or to bind params to while the chain before it changes
+Passes channels through unchanged. Bind parameters to this node so you can replace the source without changing the bindings.
 
 Inputs:
 
@@ -1919,7 +1919,7 @@ Outputs: `out` (chan).
 
 ### chan.osc_in
 
-OSC from apps, controllers and other programs (TouchOSC on a phone, say): every address a channel
+Receives OSC messages from apps and controllers such as TouchOSC. Each address gives you channels for its values. Set up triggers to get a one-frame pulse per press.
 
 Inputs: none.
 
@@ -1938,7 +1938,7 @@ Outputs:
 
 ### chan.prolink_in
 
-Tempo, beat and bar from Pioneer and AlphaTheta players and mixers on the network (Pro DJ Link): CDJs, XDJs, DJM mixers
+Reads tempo, beat and bar over Pro DJ Link. Follow Pioneer or AlphaTheta players and mixers on the network, including CDJs, XDJs and DJM mixers.
 
 Inputs: none.
 
@@ -1956,7 +1956,7 @@ Outputs:
 
 ### chan.rename
 
-Renames channels by `from=to` pairs, so they match what other nodes and bindings expect
+Renames channels using `from=to` pairs. Enter `tx=x ty=y` to rename two channels, or use `pos*=p*` to rename every channel that starts with `pos`.
 
 Inputs:
 
@@ -1984,7 +1984,7 @@ Outputs: `out` (chan).
 
 ### chan.sequence
 
-A timed show: pieces one after another with cuts, fades, dips to black and flashes. Drives the tex.sequence that shows it, and a run channel per piece
+Sets the timing of a show and its transitions. Connect tex.sequence for cuts, fades, dips to black or flashes. Each piece has a channel that reads 1 while it is on screen.
 
 Follows the show clock: cooks again whenever time moves. Keeps state from frame to frame. `node.reset`, the reset button or R starts the node over. Cooks in every frame, whether anything shows it or not, so it sees every change of its params.
 
@@ -2008,7 +2008,7 @@ Outputs:
 
 ### chan.slider
 
-A slider on the node itself, dragged with the mouse in the editor: a number between min and max
+Adds a slider to the node. Drag it to set a channel value between `min` and `max`.
 
 Inputs: none.
 
@@ -2027,7 +2027,7 @@ Outputs:
 
 ### chan.spacemouse_in
 
-The 3D mouse (SpaceNavigator) as channels: six axes and two buttons, to steer things by hand during a show
+Reads a 3D mouse such as a SpaceNavigator. Use the six axes and two buttons as channels to move and rotate objects.
 
 Follows the show clock: cooks again whenever time moves.
 
@@ -2039,7 +2039,7 @@ Outputs:
 
 ### chan.trail
 
-Records the recent past of each channel: a graph over time to look at, or a history to work with
+Records recent channel values. View them as a graph or use the samples in another node. The newest sample comes last.
 
 Follows the show clock: cooks again whenever time moves. Keeps state from frame to frame. `node.reset`, the reset button or R starts the node over.
 
@@ -2065,7 +2065,7 @@ Outputs:
 
 ### audio.ambience
 
-A sound that holds without notes: a steady tone, a pad, wind-like noise, running water or rain. Its pitch, brightness and level follow the params smoothly; each channel wired into gate switches its own tone on and off
+Generates a continuous tone, pad, wind, running water or rain. Adjust pitch, brightness and level smoothly. Each channel connected to `gate` switches a tone on or off.
 
 Follows the show clock: cooks again whenever time moves.
 
@@ -2097,7 +2097,7 @@ Outputs: `out` (audio).
 
 ### audio.device_in
 
-Sound from a microphone or audio interface: one channel per input channel, at the device's rate
+Captures sound from a microphone or audio interface. Each device input has its own channel at the device's sample rate.
 
 Inputs: none.
 
@@ -2109,7 +2109,7 @@ Outputs: `out` (audio).
 
 ### audio.file
 
-Plays a sound file: music, an atmosphere or a sample, looped or once
+Plays an audio file once or in a loop. Bind a channel to `position` to scrub through the recording.
 
 Follows the show clock: cooks again whenever time moves.
 
@@ -2136,7 +2136,7 @@ Outputs:
 
 ### audio.filter
 
-Shapes a sound by frequency: removes the highs or the lows, picks out or cuts a band, or turns a range up or down. Every channel is filtered on its own
+Filters each audio channel by frequency. Cut highs or lows, isolate a band, or boost or reduce a range of frequencies.
 
 Follows the show clock: cooks again whenever time moves.
 
@@ -2157,7 +2157,7 @@ Outputs: `out` (audio).
 
 ### audio.instrument
 
-Ready-made sounds that play on a trigger and fade by themselves: pluck, mallet, bell, kick, hat. Each channel wired into play plays its own note of a scale
+Plays a sound on each trigger, then lets it fade. Choose a plucked string, mallet, bell, kick drum or hi-hat. Each channel connected to `play` can trigger a different note in the scale.
 
 Follows the show clock: cooks again whenever time moves.
 
@@ -2187,7 +2187,7 @@ Outputs: `out` (audio).
 
 ### audio.mix
 
-Adds sounds together, each by its own gain
+Mixes sounds with a separate volume control for each input
 
 Follows the show clock: cooks again whenever time moves.
 
@@ -2212,7 +2212,7 @@ Outputs: `out` (audio).
 
 ### audio.null
 
-Passes its input on unchanged: a fixed point to look at, or to wire on from while the chain before it changes
+Passes audio through unchanged. Connect several nodes here to change their sound source by replacing a single wire.
 
 Inputs:
 
@@ -2222,7 +2222,7 @@ Outputs: `out` (audio).
 
 ### audio.oscillator
 
-A test tone or noise as sound: sine, saw, square, triangle, noise
+Generates a test tone or noise. Choose a sine, sawtooth, square or triangle wave for the tone.
 
 Follows the show clock: cooks again whenever time moves.
 
@@ -2258,7 +2258,7 @@ Outputs: `out` (table).
 
 ### table.from_chan
 
-Turns channels into a table of numbers, so channels can place what a table places: the bodies of a physics.bodies, the copies of a geo.instance
+Converts channels into table rows or columns. With `numbered`, `tx1`, `ty1`, `tx2` and `ty2` make two rows with columns `tx` and `ty`. Use the rows to place objects with geo.instance or physics.bodies.
 
 Inputs:
 
@@ -2276,7 +2276,7 @@ Outputs:
 
 ### table.from_pts
 
-The first points as rows of a table, a column per number of each attribute: to look at what the points hold. Read back from the GPU a frame late
+Shows the first points and their attributes in a table. Each row describes one point, with separate columns for values such as x, y and z. GPU data can arrive a frame or two later.
 
 Inputs:
 
@@ -2293,7 +2293,7 @@ Outputs:
 
 ### table.null
 
-Passes its input on unchanged: a fixed point to refer to while the chain before it changes
+Passes the table through unchanged. Use this node as a named reference so you can replace the source without changing bindings.
 
 Inputs:
 
@@ -2316,7 +2316,7 @@ Outputs: `out` (table).
 
 ### table.web
 
-A table from a web address: JSON, CSV or text, asked for again and again while the show runs on
+Loads JSON, CSV or text from a URL into a table. Set `every` to refresh at intervals or to 0 for a single request. If a request fails, the last good table stays available.
 
 Inputs: none.
 
@@ -2342,7 +2342,7 @@ Outputs:
 
 ### pts.delete
 
-Drops points: those an expression you type holds true for, a range of indices, those inside a box or a ball, or a random share. The rest keep their order and attributes
+Removes points by condition, index, location or chance. Write an expression, select an index range, use a box or sphere, or drop a random fraction. The remaining points keep their order and attributes.
 
 Inputs:
 
@@ -2370,7 +2370,7 @@ Outputs:
 
 ### pts.feedback
 
-Feeds a chain's points back into it the next frame: a simulation of your own, points that drift or pile up. Wire the end of the chain into `previous`
+Feeds the previous frame's points back into a loop. Connect the starting points to `initial` and the last node in your simulation to `previous`.
 
 Follows the show clock: cooks again whenever time moves. Keeps state from frame to frame. `node.reset`, the reset button or R starts the node over.
 
@@ -2388,7 +2388,7 @@ Outputs: `out` (pts).
 
 ### pts.field
 
-A weight per point from a shape with a soft edge: 1 inside, 0 outside. Masks forces, colours and deletions
+Weights points by their distance from a shape. The weight is 1 inside the shape and falls to 0 across the outer edge. Use it to control forces, colour or deletion.
 
 Inputs:
 
@@ -2415,7 +2415,7 @@ Outputs:
 
 ### pts.file
 
-A point cloud from a file: .ply from a scanner or a 3D program, or .xyz and .csv text with a column per number. Updates when the file is saved
+Loads a point cloud from a PLY, XYZ or CSV file. Save changes to the file to reload the points.
 
 Inputs: none.
 
@@ -2429,7 +2429,7 @@ Outputs:
 
 ### pts.force
 
-A push on every point, added to its force: towards a point or away, towards a line, around a line, one way for all, or wind. For the loop of pts.particles
+Adds a force to each point in a particle simulation. Attract or repel points, pull them towards an axis, spin them around it, or apply wind or a steady push.
 
 Inputs:
 
@@ -2453,7 +2453,7 @@ Outputs:
 
 ### pts.from_chan
 
-Points from channels: each sample is a point, each channel one of its numbers, by the channel's name. An audio spectrum, tracked blobs or a few typed values as points
+Creates one point per channel sample. Channel names set the attributes. Use `x`, `y` and `z` for position and `r`, `g` and `b` for colour.
 
 Inputs:
 
@@ -2463,7 +2463,7 @@ Outputs: `out` (pts).
 
 ### pts.from_geo
 
-Points from geometry: a point at every vertex of a mesh, or points scattered evenly over its surface. To emit particles from a model or a text, or to draw a model as dots
+Creates points at mesh vertices or across the surface. Draw a model as dots or use the points to emit particles from a model or 3D text.
 
 Inputs:
 
@@ -2481,7 +2481,7 @@ Outputs:
 
 ### pts.from_table
 
-Points from a table: each row after the first is a point, each column one of its numbers, by the name in the first row. Typed coordinates or a list from a file as points
+Creates one point per data row in a table. The first row names the attributes. Use columns `x`, `y` and `z` to place the points.
 
 Inputs:
 
@@ -2491,7 +2491,7 @@ Outputs: `out` (pts).
 
 ### pts.from_tex
 
-One point per texel of a picture, or per cell when sampled down: coloured points on a grid, a relief lifted by brightness, positions stored in a picture, or a depth picture as a point cloud
+Converts a picture into a grid of points. Sample every pixel or use a coarser grid. Read colours, turn brightness into height, or build a point cloud from positions or depth.
 
 Inputs:
 
@@ -2519,7 +2519,7 @@ Outputs:
 
 ### pts.generate
 
-Points on a simple shape: a grid, a line, a circle, a sphere or a box, centred on the origin. On the surface or filling the inside, evenly spread or at random
+Generates points on a grid, line, circle, sphere or box. Place them evenly or at random around the origin. Use `fill` to cover the inside of a circle, sphere or box.
 
 Inputs: none.
 
@@ -2541,7 +2541,7 @@ Outputs:
 
 ### pts.lookup_tex
 
-Each point takes a value from a picture: colours from an image or a video, sizes or heights from brightness. Where it looks comes from `uv` or the point's position
+Samples a picture at each point to set an attribute. Use `uv` or the point's position to pick a pixel. Copy its colour or use brightness to set size or height.
 
 Inputs:
 
@@ -2570,7 +2570,7 @@ Outputs:
 
 ### pts.math
 
-Computes an attribute per point from an expression you type, such as position.z + sin(time) * 0.1: arithmetic, limits, ranges, trigonometry
+Calculates a point attribute with a WGSL expression. To move points up and down, set `result` to `position.z` and `expression` to `position.z + sin(time) * 0.1`.
 
 Inputs:
 
@@ -2592,7 +2592,7 @@ Outputs:
 
 ### pts.merge
 
-Puts several sets of points into one: the points of the first input, then those of the second, and so on. Each attribute any input has is there; an input without it gives its points the default
+Combines sets of points in input order. The result includes every attribute. Points missing an attribute get its default value.
 
 Inputs:
 
@@ -2604,7 +2604,7 @@ Outputs:
 
 ### pts.neighbor
 
-Counts each point's neighbours within `distance` and averages over them: the way to their middle, a push away from the nearest, the mean of an attribute. The three rules of a flock (boids)
+Counts nearby points within `distance` of each point. For flocking, use the offset to the neighbours' centre, a push away from close neighbours and the average velocity.
 
 Inputs:
 
@@ -2623,7 +2623,7 @@ Outputs:
 
 ### pts.noise
 
-Smooth random values over space and time, looked up at each point and added to an attribute: points that wobble, drift or flow, colours that vary
+Varies a point attribute with smooth noise over space and time. Make points drift, wobble or change colour.
 
 Inputs:
 
@@ -2654,7 +2654,7 @@ Outputs:
 
 ### pts.null
 
-Passes its input on unchanged: a fixed point to look at, or to wire on from while the chain before it changes
+Passes points through unchanged. Connect other nodes here so you can replace the source with one wire.
 
 Inputs:
 
@@ -2664,7 +2664,7 @@ Outputs: `out` (pts).
 
 ### pts.particles
 
-Particles: points born on the source points that move, age and die. Wire the end of a chain of forces back into `previous` to push them
+Emits particles at source points. To add forces, wire `out` to pts.force and its output to `previous`.
 
 Follows the show clock: cooks again whenever time moves. Keeps state from frame to frame. `node.reset`, the reset button or R starts the node over.
 
@@ -2701,7 +2701,7 @@ Outputs:
 
 ### pts.proximity
 
-Lines between near points: the plexus look. Each point joins up to `max_lines` of its neighbours within `distance`. geo.from_pts draws the lines in lines mode
+Connects nearby points with lines. Each point can start up to `max_lines` connections within `distance`. Draw them with geo.from_pts in `lines` mode.
 
 Inputs:
 
@@ -2725,7 +2725,7 @@ Outputs:
 
 ### pts.random
 
-A random value per point into an attribute: random colours, sizes, directions or places, the same for the same seed
+Gives each point a random attribute value. Vary colour, size, direction or position. Keep the same seed to repeat the pattern.
 
 Inputs:
 
@@ -2750,7 +2750,7 @@ Outputs:
 
 ### pts.resample
 
-New points evenly spaced along each line: by a number per line or by the distance between them. Attributes are mixed from the old points around each new one
+Spaces points evenly along each line. Set a point count or a distance between points. Each new point gets a blend of its neighbours' attribute values.
 
 Inputs:
 
@@ -2769,7 +2769,7 @@ Outputs:
 
 ### pts.shader
 
-A program of your own that runs once per point, written in WGSL in a file; reloads when saved. Its header names the attributes it reads and writes, and its params
+Runs a custom WGSL shader once per point. Declare the attributes it reads and writes and its parameters in the file header. Save the file to reload it.
 
 Declares further params per node, from its file or code.
 
@@ -2789,7 +2789,7 @@ Outputs:
 
 ### pts.smooth
 
-Smooths each line: every point moves towards its neighbours on its line, so corners round off and jitter calms down
+Rounds corners and reduces jitter along lines. Each point moves towards its neighbours on the same line.
 
 Inputs:
 
@@ -2807,7 +2807,7 @@ Outputs:
 
 ### pts.switch
 
-Chooses which of its sets of points goes out, as they are: cut between shapes or looks
+Selects one set of points and passes it through unchanged. Set `index` to 0 for the first connected input, 1 for the second and so on.
 
 Inputs:
 
@@ -2822,7 +2822,7 @@ Outputs: `out` (pts).
 
 ### pts.trail
 
-A trail behind every point: a line through the places it had over the last frames, newest first. geo.from_pts draws it in lines mode
+Traces a line through each point's recent positions, newest first. Draw the trails with geo.from_pts in `lines` mode.
 
 Follows the show clock: cooks again whenever time moves. Keeps state from frame to frame. `node.reset`, the reset button or R starts the node over.
 
@@ -2845,7 +2845,7 @@ Outputs:
 
 ### pts.transform
 
-Moves, turns and scales points about a pivot; turns their normals with them
+Moves, rotates and scales points around a pivot. By default, their surface normals rotate with them.
 
 Inputs:
 
@@ -2873,7 +2873,7 @@ Outputs:
 
 ### geo.assign_material
 
-Gives geometry a material: how it looks when rendered
+Applies a material to the surface of a 3D model
 
 Inputs:
 
@@ -2884,7 +2884,7 @@ Outputs: `out` (geo).
 
 ### geo.file
 
-A 3D model from a file (OBJ, STL, glTF/GLB, FBX) with its parts; updates when the file changes. An animated FBX plays: parts move with their models, skinned characters bend with their bones
+Loads a 3D model and its parts from a file. Supports OBJ, STL, glTF, GLB and FBX. Changes to the file reload the model. Animated FBX files can move parts and bend meshes with bones.
 
 Inputs: none.
 
@@ -2909,7 +2909,7 @@ Outputs:
 
 ### geo.from_pts
 
-Draws points with tex.render: a small disc or square facing the camera at every point, a copy of a model at every point, or ribbons along the points' lines, all on the GPU
+Turns points into sprites, model copies or ribbons. Use `sprites` for discs or squares facing the camera, `copies` for a model at each point or `lines` for trails. Connect the result to tex.render.
 
 Inputs:
 
@@ -2931,7 +2931,7 @@ Outputs: `out` (geo).
 
 ### geo.instance
 
-Many copies of a model, each placed by a row of a table: a grid, a ring, a crowd of objects
+Places a copy of a model for each row in a table. Use the rows to arrange objects in a grid, a ring or a crowd.
 
 Inputs:
 
@@ -2957,7 +2957,7 @@ Outputs:
 
 ### geo.null
 
-Passes its input on unchanged: a fixed point to look at, or to wire on from while the chain before it changes
+Passes geometry through unchanged. Connect other nodes here so you can replace the model with one wire.
 
 Inputs:
 
@@ -2967,7 +2967,7 @@ Outputs: `out` (geo).
 
 ### geo.primitive
 
-A simple shape: a box, a sphere or a plane, centred on the origin
+Creates a box, sphere or plane at the origin. Use `size` to set its dimensions.
 
 Inputs: none.
 
@@ -2982,7 +2982,7 @@ Outputs: `out` (geo).
 
 ### geo.tex_instance
 
-Thousands of copies of a model, placed, scaled, turned and coloured by pictures, all on the GPU: particles, swarms
+Places copies of a model using textures on the GPU. Each pixel in `position` places one copy. Use other textures to set its orientation, size and colour.
 
 Inputs:
 
@@ -3000,7 +3000,7 @@ Outputs: `out` (geo).
 
 ### geo.text
 
-Text as solid 3D letters: front, back and sides, with the holes in letters open. Upright, facing -y, centred on the origin
+Creates solid 3D letters with front, back and sides. Holes in letters stay open. The text stands upright at the origin and faces the negative y axis.
 
 Inputs: none.
 
@@ -3039,7 +3039,7 @@ Outputs: `out` (geo).
 
 ### geo.uv_project
 
-Sets how a texture lies on geometry: thrown on along an axis, wrapped around it or onto each side. Replaces the texture coordinates of the file
+Sets how a texture wraps around a model. Choose a flat, cylindrical, spherical or box projection. This replaces the model's texture coordinates.
 
 Inputs:
 
@@ -3064,7 +3064,7 @@ Outputs:
 
 ### mat.constant
 
-A surface in its colour as it is, unaffected by light: the usual choice for projection content
+Shows a surface in its own colour, unaffected by lights. Use it for projection content that should stay the same brightness as lighting changes.
 
 Inputs:
 
@@ -3078,7 +3078,7 @@ Outputs: `out` (mat).
 
 ### mat.null
 
-Passes its input on unchanged: a fixed point to look at, or to wire on from while the chain before it changes
+Passes a material through unchanged. Connect other nodes here so you can replace the material with one wire.
 
 Inputs:
 
@@ -3088,7 +3088,7 @@ Outputs: `out` (mat).
 
 ### mat.occluder
 
-Invisible, but hides what is behind it: a real object in front of a projection; casts shadows
+Hides geometry behind an object that can cast shadows. Show the background or black in the object's place to keep projected content off a real object.
 
 Inputs: none.
 
@@ -3101,7 +3101,7 @@ Outputs: `out` (mat).
 
 ### mat.pbr
 
-A realistic surface, metal or plastic, rough or glossy, lit by the render's lights; best with a light.environment
+Simulates materials such as metal or plastic under scene lights. Adjust roughness for a matte or glossy finish. Add light.environment for reflections.
 
 Inputs:
 
@@ -3118,7 +3118,7 @@ Outputs: `out` (mat).
 
 ### mat.phong
 
-A simple lit surface with a shiny highlight; black without lights
+Adds a shiny highlight to a lit surface. Without lights it looks black.
 
 Inputs:
 
@@ -3135,7 +3135,7 @@ Outputs: `out` (mat).
 
 ### mat.shader
 
-A material of your own, written in WGSL in a file: pn_vertex moves the vertices, pn_surface colours the surface. Reloads when saved; its `// @param` lines become params. Shadows, copies and the data output follow
+Runs a custom WGSL material shader. Use `pn_vertex` to move vertices and `pn_surface` to colour the surface. Changes also apply to copies, shadows and the data output. Save to reload the file. Lines starting with `// @param` add controls.
 
 Declares further params per node, from its file or code.
 
@@ -3159,7 +3159,7 @@ Outputs: `out` (mat).
 
 ### mat.wireframe
 
-Draws the edges of geometry as lines, the faces open, filled or hidden: a technical or retro look
+Draws the edges of a model as lines. Leave the faces open, fill them with colour or hide the lines behind them.
 
 Inputs:
 
@@ -3182,7 +3182,7 @@ Outputs: `out` (mat).
 
 ### light.ambient
 
-Even light from every side, also on surfaces that face away: lifts the shadows
+Lights a model evenly from all sides. Use it to brighten shadows, including the side facing away from the main light.
 
 Inputs: none.
 
@@ -3212,7 +3212,7 @@ Outputs: `out` (light).
 
 ### light.environment
 
-Light from a panorama picture of the surroundings (equirectangular): soft, natural light and reflections
+Lights a scene with a panoramic image. Use an equirectangular panorama for soft lighting and reflections.
 
 Inputs:
 
@@ -3239,7 +3239,7 @@ Outputs: `out` (light).
 
 ### light.null
 
-Passes its input on unchanged: a fixed point to look at, or to wire on from while the chain before it changes
+Passes lights through unchanged. Connect other nodes here so you can replace the light source with one wire.
 
 Inputs:
 
@@ -3264,7 +3264,7 @@ Outputs: `out` (light).
 
 ### light.projector
 
-A projector in the 3D scene: throws its picture onto the geometry from where a camera node stands
+Projects a picture onto geometry in a 3D scene. Connect view.camera to set the projector's position, aim and lens.
 
 Inputs:
 
@@ -3307,7 +3307,7 @@ Outputs: `out` (light).
 
 ### view.camera
 
-A viewpoint into the 3D scene (position, target, lens): for tex.render, and as the lens of a light.projector
+Sets the viewpoint and lens for a 3D scene. Position the camera and aim it at a target. Connect it to tex.render or light.projector.
 
 Inputs: none.
 
@@ -3329,7 +3329,7 @@ Outputs: `out` (view).
 
 ### view.null
 
-Passes its input on unchanged: a fixed point to look at, or to wire on from while the chain before it changes
+Passes the camera view through unchanged. Connect other nodes here so you can replace the camera with one wire.
 
 Inputs:
 
@@ -3345,7 +3345,7 @@ Outputs: `out` (view).
 
 ### vol.emitter
 
-An emitter for vol.smoke: a place in the box that blows smoke, heat and fuel in
+Adds smoke, heat and fuel to vol.smoke. Set where the smoke enters, how fast it moves and which way it flows.
 
 Inputs: none.
 
@@ -3367,7 +3367,7 @@ Outputs:
 
 ### vol.null
 
-Passes its input on unchanged: a fixed point to look at, or to wire on from while the chain before it changes
+Passes a volume through unchanged. Connect other nodes here so you can replace the source with one wire.
 
 Inputs:
 
@@ -3377,7 +3377,7 @@ Outputs: `out` (vol).
 
 ### vol.obstacle
 
-A still body for vol.smoke: the smoke flows around it
+Adds a sphere or box for smoke to flow around in vol.smoke
 
 Inputs: none.
 
@@ -3394,7 +3394,7 @@ Outputs:
 
 ### vol.smoke
 
-Smoke in a box in space: emitters blow hot smoke in, it rises, swirls and fades. tex.render_volume draws it
+Simulates smoke rising, swirling and fading in 3D. Connect vol.emitter to add smoke and tex.render_volume to see the result.
 
 Follows the show clock: cooks again whenever time moves. Keeps state from frame to frame. `node.reset`, the reset button or R starts the node over.
 
@@ -3446,7 +3446,7 @@ Outputs:
 
 ### physics.bodies
 
-One group of rigid bodies for physics.rigid_bodies: a table places them, a model shows them, the params say who moves them, what they collide as and what they are made of
+Defines a group of bodies for physics.rigid_bodies. Each table row places one body. Choose a model and collision shape. Let the simulation move the bodies, drive them from the table or fix them in place.
 
 Inputs:
 
@@ -3472,7 +3472,7 @@ Outputs:
 
 ### physics.field
 
-A field that moves the bodies of a physics.rigid_bodies: a pull to a point, a wind or a whirl that speeds up every dynamic body it reaches, and a kick on a trigger
+Pushes or pulls bodies in physics.rigid_bodies. Attract dynamic bodies to a point, blow them with wind or spin them in a vortex. Trigger a kick for a sudden push.
 
 Inputs: none.
 
@@ -3493,7 +3493,7 @@ Outputs:
 
 ### physics.joint
 
-Ties bodies of a physics.rigid_bodies together, or hangs them from a point: a ball joint, a hinge, a rigid connection or a rope, for a pendulum, a whole chain or a puppet
+Joins two bodies or anchors a body to a fixed point. Use a ball joint, hinge, rigid connection or rope to build a pendulum, chain or puppet in physics.rigid_bodies.
 
 Inputs: none.
 
@@ -3524,7 +3524,7 @@ Outputs:
 
 ### physics.null
 
-Passes its group of bodies on unchanged: a fixed point to look at, or to wire on from while the chain before it changes
+Passes a group of bodies through unchanged. Connect the solver here so you can replace the group with one wire.
 
 Inputs:
 
@@ -3534,7 +3534,7 @@ Outputs: `out` (bodies).
 
 ### physics.rigid_bodies
 
-Rigid bodies that fall, collide and come to rest: every group of bodies on its inputs lives in one world, and the output shows where they are now
+Simulates rigid bodies falling and colliding. Connect groups from physics.bodies to let them interact. Get the result as geometry and a table of positions.
 
 Follows the show clock: cooks again whenever time moves. Keeps state from frame to frame. `node.reset`, the reset button or R starts the node over.
 
@@ -3577,7 +3577,7 @@ Outputs:
 
 ### script.python
 
-Logic of your own in Python: turns channels, tables and pictures into new channels, a table, a picture and a mesh
+Runs Python code on channels, tables or pictures. Your `cook(cx)` function can produce channels, a table, a picture and a mesh.
 
 Declares further params per node, from its file or code.
 
@@ -3611,7 +3611,7 @@ Outputs:
 
 ### out.audio
 
-Plays sound on a speaker or headphones, always through a limiter that keeps it below -1 dBFS
+Plays sound through speakers or headphones. A limiter keeps the output below -1 dBFS.
 
 Follows the show clock: cooks again whenever time moves.
 
@@ -3634,7 +3634,7 @@ Outputs: none.
 
 ### out.audio_file
 
-Records sound to a WAV file: its input, or everything the out.audio nodes play
+Records audio to a WAV file. Record the connected signal or the mix from all out.audio nodes.
 
 Follows the show clock: cooks again whenever time moves.
 
@@ -3653,7 +3653,7 @@ Outputs: none.
 
 ### out.data
 
-Sends channels and table rows to a serial port, UDP or TCP, as lines, JSON or bytes
+Sends data over a serial port, UDP or TCP. Send channels and table rows as lines of text, JSON or raw bytes.
 
 Follows the show clock: cooks again whenever time moves.
 
@@ -3737,7 +3737,7 @@ Outputs: none.
 
 ### out.ndi
 
-Sends a picture, and sound if wired, over the network as an NDI® source, to other programs and computers; needs the NDI runtime (ndi.video)
+Sends video and optional audio over the network via NDI®. Other programs and computers can receive the stream. Requires the NDI runtime (ndi.video).
 
 Inputs:
 
@@ -3775,7 +3775,7 @@ Outputs: none.
 
 ### out.projector
 
-Shows a picture fullscreen on a projector or display, or in a part of it, with colour correction to match projectors; or in a window on the desktop, as a preview
+Shows a picture on a projector or display. Fill the screen or select a region. Use colour correction to match projectors. Turn on `window` for a desktop preview.
 
 Follows the show clock: cooks again whenever time moves.
 
@@ -3808,7 +3808,7 @@ Outputs: none.
 
 ### out.spout
 
-Shares a picture with other programs on this machine through Spout (Windows)
+Shares video via Spout on Windows. Other programs on this PC can receive the picture.
 
 Inputs:
 
@@ -3875,7 +3875,7 @@ Outputs: none.
 
 ### comp.base
 
-A box of nodes: groups part of a network into one node, with inputs and outputs of its own (the in and out nodes inside)
+Groups nodes into a single component. Add tex.in and tex.out inside it to create picture inputs and outputs. Other data types have their own input and output nodes.
 
 Holds nodes of its own (a component).
 
@@ -3914,7 +3914,7 @@ Outputs: none.
 
 ### ui.note
 
-A comment on the canvas: text in a box you place and size freely. It has no ports and changes nothing in the show
+Adds a text note to the canvas. Move or resize it freely. Notes have no connections and leave the show unchanged.
 
 Inputs: none.
 
@@ -3934,7 +3934,7 @@ The input and output sockets of a component, one pair per data kind. They sit in
 
 ### tex.in
 
-Component input: one input socket of the component this node sits in. Whatever is wired to that socket outside comes out of this node. Cameras, files and streams come in through other nodes
+Adds an input socket to this component. Connect a source to the new socket outside. Inside the component, connect this node's output to the nodes that need the data.
 
 Inside a component: one of its inputs.
 
@@ -3946,7 +3946,7 @@ Outputs: `out` (tex).
 
 ### tex.out
 
-Component output: one output socket of the component this node sits in. Whatever is wired into this node comes out of that socket outside. Files, projectors and streams are written by the `out` nodes
+Adds an output socket to this component. Connect the result to this node inside the component. Read it from the new socket outside.
 
 Inside a component: one of its outputs.
 
@@ -3958,7 +3958,7 @@ Outputs: `out` (tex).
 
 ### chan.in
 
-Component input: one input socket of the component this node sits in. Whatever is wired to that socket outside comes out of this node. Cameras, files and streams come in through other nodes
+Adds an input socket to this component. Connect a source to the new socket outside. Inside the component, connect this node's output to the nodes that need the data.
 
 Inside a component: one of its inputs.
 
@@ -3970,7 +3970,7 @@ Outputs: `out` (chan).
 
 ### chan.out
 
-Component output: one output socket of the component this node sits in. Whatever is wired into this node comes out of that socket outside. Files, projectors and streams are written by the `out` nodes
+Adds an output socket to this component. Connect the result to this node inside the component. Read it from the new socket outside.
 
 Inside a component: one of its outputs.
 
@@ -3982,7 +3982,7 @@ Outputs: `out` (chan).
 
 ### audio.in
 
-Component input: one input socket of the component this node sits in. Whatever is wired to that socket outside comes out of this node. Cameras, files and streams come in through other nodes
+Adds an input socket to this component. Connect a source to the new socket outside. Inside the component, connect this node's output to the nodes that need the data.
 
 Inside a component: one of its inputs.
 
@@ -3994,7 +3994,7 @@ Outputs: `out` (audio).
 
 ### audio.out
 
-Component output: one output socket of the component this node sits in. Whatever is wired into this node comes out of that socket outside. Files, projectors and streams are written by the `out` nodes
+Adds an output socket to this component. Connect the result to this node inside the component. Read it from the new socket outside.
 
 Inside a component: one of its outputs.
 
@@ -4006,7 +4006,7 @@ Outputs: `out` (audio).
 
 ### table.in
 
-Component input: one input socket of the component this node sits in. Whatever is wired to that socket outside comes out of this node. Cameras, files and streams come in through other nodes
+Adds an input socket to this component. Connect a source to the new socket outside. Inside the component, connect this node's output to the nodes that need the data.
 
 Inside a component: one of its inputs.
 
@@ -4018,7 +4018,7 @@ Outputs: `out` (table).
 
 ### table.out
 
-Component output: one output socket of the component this node sits in. Whatever is wired into this node comes out of that socket outside. Files, projectors and streams are written by the `out` nodes
+Adds an output socket to this component. Connect the result to this node inside the component. Read it from the new socket outside.
 
 Inside a component: one of its outputs.
 
@@ -4030,7 +4030,7 @@ Outputs: `out` (table).
 
 ### pts.in
 
-Component input: one input socket of the component this node sits in. Whatever is wired to that socket outside comes out of this node. Cameras, files and streams come in through other nodes
+Adds an input socket to this component. Connect a source to the new socket outside. Inside the component, connect this node's output to the nodes that need the data.
 
 Inside a component: one of its inputs.
 
@@ -4042,7 +4042,7 @@ Outputs: `out` (pts).
 
 ### pts.out
 
-Component output: one output socket of the component this node sits in. Whatever is wired into this node comes out of that socket outside. Files, projectors and streams are written by the `out` nodes
+Adds an output socket to this component. Connect the result to this node inside the component. Read it from the new socket outside.
 
 Inside a component: one of its outputs.
 
@@ -4054,7 +4054,7 @@ Outputs: `out` (pts).
 
 ### geo.in
 
-Component input: one input socket of the component this node sits in. Whatever is wired to that socket outside comes out of this node. Cameras, files and streams come in through other nodes
+Adds an input socket to this component. Connect a source to the new socket outside. Inside the component, connect this node's output to the nodes that need the data.
 
 Inside a component: one of its inputs.
 
@@ -4066,7 +4066,7 @@ Outputs: `out` (geo).
 
 ### geo.out
 
-Component output: one output socket of the component this node sits in. Whatever is wired into this node comes out of that socket outside. Files, projectors and streams are written by the `out` nodes
+Adds an output socket to this component. Connect the result to this node inside the component. Read it from the new socket outside.
 
 Inside a component: one of its outputs.
 
@@ -4078,7 +4078,7 @@ Outputs: `out` (geo).
 
 ### mat.in
 
-Component input: one input socket of the component this node sits in. Whatever is wired to that socket outside comes out of this node. Cameras, files and streams come in through other nodes
+Adds an input socket to this component. Connect a source to the new socket outside. Inside the component, connect this node's output to the nodes that need the data.
 
 Inside a component: one of its inputs.
 
@@ -4090,7 +4090,7 @@ Outputs: `out` (mat).
 
 ### mat.out
 
-Component output: one output socket of the component this node sits in. Whatever is wired into this node comes out of that socket outside. Files, projectors and streams are written by the `out` nodes
+Adds an output socket to this component. Connect the result to this node inside the component. Read it from the new socket outside.
 
 Inside a component: one of its outputs.
 
@@ -4102,7 +4102,7 @@ Outputs: `out` (mat).
 
 ### light.in
 
-Component input: one input socket of the component this node sits in. Whatever is wired to that socket outside comes out of this node. Cameras, files and streams come in through other nodes
+Adds an input socket to this component. Connect a source to the new socket outside. Inside the component, connect this node's output to the nodes that need the data.
 
 Inside a component: one of its inputs.
 
@@ -4114,7 +4114,7 @@ Outputs: `out` (light).
 
 ### light.out
 
-Component output: one output socket of the component this node sits in. Whatever is wired into this node comes out of that socket outside. Files, projectors and streams are written by the `out` nodes
+Adds an output socket to this component. Connect the result to this node inside the component. Read it from the new socket outside.
 
 Inside a component: one of its outputs.
 
@@ -4126,7 +4126,7 @@ Outputs: `out` (light).
 
 ### view.in
 
-Component input: one input socket of the component this node sits in. Whatever is wired to that socket outside comes out of this node. Cameras, files and streams come in through other nodes
+Adds an input socket to this component. Connect a source to the new socket outside. Inside the component, connect this node's output to the nodes that need the data.
 
 Inside a component: one of its inputs.
 
@@ -4138,7 +4138,7 @@ Outputs: `out` (view).
 
 ### view.out
 
-Component output: one output socket of the component this node sits in. Whatever is wired into this node comes out of that socket outside. Files, projectors and streams are written by the `out` nodes
+Adds an output socket to this component. Connect the result to this node inside the component. Read it from the new socket outside.
 
 Inside a component: one of its outputs.
 
@@ -4150,7 +4150,7 @@ Outputs: `out` (view).
 
 ### vol.in
 
-Component input: one input socket of the component this node sits in. Whatever is wired to that socket outside comes out of this node. Cameras, files and streams come in through other nodes
+Adds an input socket to this component. Connect a source to the new socket outside. Inside the component, connect this node's output to the nodes that need the data.
 
 Inside a component: one of its inputs.
 
@@ -4162,7 +4162,7 @@ Outputs: `out` (vol).
 
 ### vol.out
 
-Component output: one output socket of the component this node sits in. Whatever is wired into this node comes out of that socket outside. Files, projectors and streams are written by the `out` nodes
+Adds an output socket to this component. Connect the result to this node inside the component. Read it from the new socket outside.
 
 Inside a component: one of its outputs.
 
@@ -4174,7 +4174,7 @@ Outputs: `out` (vol).
 
 ### physics.in
 
-Component input: one input socket of the component this node sits in. Whatever is wired to that socket outside comes out of this node. Cameras, files and streams come in through other nodes
+Adds an input socket to this component. Connect a source to the new socket outside. Inside the component, connect this node's output to the nodes that need the data.
 
 Inside a component: one of its inputs.
 
@@ -4186,7 +4186,7 @@ Outputs: `out` (bodies).
 
 ### physics.out
 
-Component output: one output socket of the component this node sits in. Whatever is wired into this node comes out of that socket outside. Files, projectors and streams are written by the `out` nodes
+Adds an output socket to this component. Connect the result to this node inside the component. Read it from the new socket outside.
 
 Inside a component: one of its outputs.
 

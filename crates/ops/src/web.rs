@@ -16,7 +16,7 @@ pub const WEB: &str = "table.web";
 pub fn register(types: &mut NodeTypes) -> Result<(), Error> {
     let desc = NodeDesc::new(
         WEB,
-        "A table from a web address: JSON, CSV or text, asked for again and again while the show runs on",
+        "Loads JSON, CSV or text from a URL into a table. Set `every` to refresh at intervals or to 0 for a single request. If a request fails, the last good table stays available.",
     )
     .param(ParamSpec::text("url", "").doc(
         "The address, starting with https:// or http://. A key in it is saved in the project as it is typed here",

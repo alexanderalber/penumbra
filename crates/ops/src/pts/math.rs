@@ -27,7 +27,7 @@ const MAX_EXPRESSION: usize = 4096;
 pub fn register(types: &mut NodeTypes) -> Result<(), Error> {
     let mut desc = NodeDesc::new(
         KIND,
-        "Computes an attribute per point from an expression you type, such as position.z + sin(time) * 0.1: arithmetic, limits, ranges, trigonometry",
+        "Calculates a point attribute with a WGSL expression. To move points up and down, set `result` to `position.z` and `expression` to `position.z + sin(time) * 0.1`.",
     )
     .param(
         ParamSpec::text("expression", "position")

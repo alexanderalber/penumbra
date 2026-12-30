@@ -28,7 +28,7 @@ pub fn register(types: &mut NodeTypes) -> Result<(), Error> {
     types.register(FnNodeType::new(
         NodeDesc::new(
             PROLINK_IN,
-            "Tempo, beat and bar from Pioneer and AlphaTheta players and mixers on the network (Pro DJ Link): CDJs, XDJs, DJM mixers",
+            "Reads tempo, beat and bar over Pro DJ Link. Follow Pioneer or AlphaTheta players and mixers on the network, including CDJs, XDJs and DJM mixers.",
         )
         .block(penumbra_graph::Block::In)
         .param(ParamSpec::int("player", 0).clamp(0.0, 64.0).range(0.0, 6.0).doc(

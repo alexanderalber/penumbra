@@ -49,7 +49,7 @@ pub fn register(types: &mut NodeTypes) -> Result<(), Error> {
     types.register(FnNodeType::new(
         NodeDesc::new(
             KIND,
-            "Draws points with tex.render: a small disc or square facing the camera at every point, a copy of a model at every point, or ribbons along the points' lines, all on the GPU",
+            "Turns points into sprites, model copies or ribbons. Use `sprites` for discs or squares facing the camera, `copies` for a model at each point or `lines` for trails. Connect the result to tex.render.",
         )
         .param(
             ParamSpec::choice("mode", &MODES)

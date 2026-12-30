@@ -47,7 +47,7 @@ pub fn register(types: &mut NodeTypes) -> Result<(), Error> {
     types.register(FnNodeType::new(
         NodeDesc::new(
             KIND,
-            "Numbers about points as channels: how many there are (count) and may be (capacity), and an attribute's values at the first points and its mean, minimum and maximum over all of them. What the GPU keeps arrives a frame late",
+            "Reports point counts and attribute values as channels. Read `count` and `capacity`, sample the first points or get the mean, minimum and maximum. GPU values can arrive a frame or two later.",
         )
         .param(
             ParamSpec::text("attribute", "")

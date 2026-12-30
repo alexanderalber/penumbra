@@ -90,7 +90,7 @@ pub fn register(types: &mut NodeTypes) -> Result<(), Error> {
     types.register(FnNodeType::new(
         NodeDesc::new(
             "script.python",
-            "Logic of your own in Python: turns channels, tables and pictures into new channels, a table, a picture and a mesh",
+            "Runs Python code on channels, tables or pictures. Your `cook(cx)` function can produce channels, a table, a picture and a mesh.",
         )
         .param(
             ParamSpec::file("file", &["py"])

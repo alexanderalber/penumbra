@@ -18,7 +18,7 @@ pub const SCREEN_IN: &str = "tex.screen_in";
 
 pub fn register(types: &mut NodeTypes) -> Result<(), Error> {
     types.register(FnNodeType::new(
-        NodeDesc::new(SCREEN_IN, "A monitor or a window of this machine as a picture (Windows)")
+        NodeDesc::new(SCREEN_IN, "Captures a monitor or an application window on Windows")
             .block(penumbra_graph::Block::In)
             .param(
                 ParamSpec::choice("source", &["monitor", "window"])

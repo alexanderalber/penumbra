@@ -179,7 +179,7 @@ pub fn register(types: &mut NodeTypes) -> Result<(), Error> {
     types.register(FnNodeType::new(
         NodeDesc::new(
             BUTTON,
-            "A button on the node itself, pressed with the mouse in the editor: 1 while held, or on and off with each click",
+            "Adds a clickable button to the node. Hold it to output 1 and release it for 0, or choose `toggle` to switch values with each click.",
         )
         .param(
             ParamSpec::choice("mode", &[MOMENTARY, TOGGLE])
@@ -205,7 +205,7 @@ pub fn register(types: &mut NodeTypes) -> Result<(), Error> {
     types.register(FnNodeType::new(
         NodeDesc::new(
             SLIDER,
-            "A slider on the node itself, dragged with the mouse in the editor: a number between min and max",
+            "Adds a slider to the node. Drag it to set a channel value between `min` and `max`.",
         )
         .param(
             ParamSpec::float("value", 0.0)
@@ -226,7 +226,7 @@ pub fn register(types: &mut NodeTypes) -> Result<(), Error> {
     types.register(FnNodeType::new(
         NodeDesc::new(
             DROPDOWN,
-            "A dropdown on the node itself: one entry picked from a list. A choice bound to it takes the entry of the same name",
+            "Adds a dropdown list to the node. The first entry has index 0. Bind a choice parameter to select the matching entry by name.",
         )
         .param(
             ParamSpec::text("entries", "a\nb\nc")

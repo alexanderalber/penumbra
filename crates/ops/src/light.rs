@@ -29,7 +29,7 @@ pub fn register(types: &mut NodeTypes) -> Result<(), Error> {
     types.register(FnNodeType::new(
         NodeDesc::new(
             "light.ambient",
-            "Even light from every side, also on surfaces that face away: lifts the shadows",
+            "Lights a model evenly from all sides. Use it to brighten shadows, including the side facing away from the main light.",
         )
         .param(color())
         .param(intensity(0.2))
@@ -87,7 +87,7 @@ pub fn register(types: &mut NodeTypes) -> Result<(), Error> {
     types.register(FnNodeType::new(
         NodeDesc::new(
             "light.projector",
-            "A projector in the 3D scene: throws its picture onto the geometry from where a camera node stands",
+            "Projects a picture onto geometry in a 3D scene. Connect view.camera to set the projector's position, aim and lens.",
         )
         .input("camera", DataKind::View)
         .input("texture", DataKind::Tex)
@@ -102,7 +102,7 @@ pub fn register(types: &mut NodeTypes) -> Result<(), Error> {
     types.register(FnNodeType::new(
         NodeDesc::new(
             "light.environment",
-            "Light from a panorama picture of the surroundings (equirectangular): soft, natural light and reflections",
+            "Lights a scene with a panoramic image. Use an equirectangular panorama for soft lighting and reflections.",
         )
         .input("texture", DataKind::Tex)
         .param(color())
@@ -130,7 +130,7 @@ pub fn register(types: &mut NodeTypes) -> Result<(), Error> {
         || Box::new(Merge) as Box<dyn Operator>,
     ))?;
     types.register(FnNodeType::new(
-        NodeDesc::new("light.null", "Passes its input on unchanged: a fixed point to look at, or to wire on from while the chain before it changes")
+        NodeDesc::new("light.null", "Passes lights through unchanged. Connect other nodes here so you can replace the light source with one wire.")
             .input("in", DataKind::Light)
             .output("out", DataKind::Light),
         || Box::new(crate::Null) as Box<dyn Operator>,

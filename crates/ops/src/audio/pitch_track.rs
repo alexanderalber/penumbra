@@ -26,7 +26,7 @@ pub const CHANNELS: [&str; 7] =
 pub fn register(types: &mut NodeTypes) -> Result<(), Error> {
     let desc = NodeDesc::new(
         PITCH,
-        "Which tone is sounding: the note of a voice, a whistle or an instrument, held through pauses, as numbers to bind",
+        "Detects the pitch of a voice, whistle or instrument. Read `note` as a MIDI note number or `frequency` in Hz. Both hold the last clear pitch during pauses.",
     )
     .stateful()
     .param(ParamSpec::text("channel", "").doc("The channel to listen to, e.g. `ch1`; empty: all mixed"))

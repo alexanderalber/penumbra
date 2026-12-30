@@ -26,7 +26,7 @@ pub fn register(types: &mut NodeTypes) -> Result<(), Error> {
     types.register(FnNodeType::new(
         NodeDesc::new(
             KIND,
-            "One attribute of points as a picture of 32-bit floats, one texel per point: positions, colours or any other attribute for tex.shader, tex.scatter and geo.tex_instance",
+            "Converts a point attribute into a texture. Each pixel stores one point's values as 32-bit floats. Use positions or colours in tex.shader, tex.scatter or geo.tex_instance.",
         )
         .param(
             ParamSpec::text("attribute", "position")

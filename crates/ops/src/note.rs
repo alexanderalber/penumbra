@@ -24,7 +24,7 @@ pub fn register(types: &mut NodeTypes) -> Result<(), Error> {
     types.register(FnNodeType::new(
         NodeDesc::new(
             NOTE,
-            "A comment on the canvas: text in a box you place and size freely. It has no ports and changes nothing in the show",
+            "Adds a text note to the canvas. Move or resize it freely. Notes have no connections and leave the show unchanged.",
         )
         .param(ParamSpec::text(TEXT, "").lines(8).doc(
             "What the note says. A line starting with \"# \" is a heading, one starting with \"- \" a bullet. \

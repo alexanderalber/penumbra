@@ -13,7 +13,7 @@ pub fn register(types: &mut NodeTypes) -> Result<(), Error> {
     obstacle::register(types)?;
     smoke::register(types)?;
     types.register(FnNodeType::new(
-        NodeDesc::new("vol.null", "Passes its input on unchanged: a fixed point to look at, or to wire on from while the chain before it changes")
+        NodeDesc::new("vol.null", "Passes a volume through unchanged. Connect other nodes here so you can replace the source with one wire.")
             .input("in", DataKind::Vol)
             .output("out", DataKind::Vol),
         || Box::new(crate::Null) as Box<dyn Operator>,

@@ -32,8 +32,8 @@ pub(super) fn register(types: &mut NodeTypes) -> Result<(), Error> {
         FnNodeType::new(
             NodeDesc::new(
                 ENVELOPE,
-                "Turns a gate or a trigger into a rise and fall (attack, decay, sustain, release): a \
-                 flash on a beat, a light that swells while a button is held",
+                "Shapes a trigger or gate into a rise and fall. Use attack, decay, sustain and release to \
+                 flash a light on a beat or keep it bright while a button is held.",
             )
             .stateful()
             .param(

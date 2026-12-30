@@ -25,7 +25,7 @@ const MAX_QUALITY: f64 = 8.0;
 const MAX_SHAPES: usize = 128;
 
 fn desc() -> NodeDesc {
-    NodeDesc::new(KIND, "Draws a volume such as vol.smoke's as seen from the front: thick smoke covers, thin smoke lets through")
+    NodeDesc::new(KIND, "Renders a 3D volume such as vol.smoke from the front. Dense smoke hides the background. Thin smoke lets it show through.")
         .param(width_param())
         .param(height_param())
         .param(keep_size())

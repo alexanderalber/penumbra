@@ -81,7 +81,7 @@ pub fn register(types: &mut NodeTypes) -> Result<(), Error> {
     types.register(FnNodeType::new(
         NodeDesc::new(
             KIND,
-            "One group of rigid bodies for physics.rigid_bodies: a table places them, a model shows them, the params say who moves them, what they collide as and what they are made of",
+            "Defines a group of bodies for physics.rigid_bodies. Each table row places one body. Choose a model and collision shape. Let the simulation move the bodies, drive them from the table or fix them in place.",
         )
         .param(
             ParamSpec::choice("mode", &MODES)

@@ -22,7 +22,7 @@ pub const MEANINGS: [&str; 2] = ["point", "direction"];
 
 pub fn register(types: &mut NodeTypes) -> Result<(), Error> {
     types.register(FnNodeType::new(
-        NodeDesc::new(KIND, "Moves, turns and scales points about a pivot; turns their normals with them")
+        NodeDesc::new(KIND, "Moves, rotates and scales points around a pivot. By default, their surface normals rotate with them.")
             .param(
                 ParamSpec::vec3("translate", [0.0; 3])
                     .range(-10.0, 10.0)

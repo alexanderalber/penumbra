@@ -215,7 +215,7 @@ pub fn register(types: &mut NodeTypes) -> Result<(), Error> {
     let boosts = ["peak", "low_shelf", "high_shelf"];
     let desc = NodeDesc::new(
         FILTER,
-        "Shapes a sound by frequency: removes the highs or the lows, picks out or cuts a band, or turns a range up or down. Every channel is filtered on its own",
+        "Filters each audio channel by frequency. Cut highs or lows, isolate a band, or boost or reduce a range of frequencies.",
     )
     .param(
         ParamSpec::choice("type", &TYPES)

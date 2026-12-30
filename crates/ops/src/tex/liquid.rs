@@ -198,8 +198,8 @@ const DRAW_FIXED: f64 = 2048.0;
 fn desc() -> NodeDesc {
     NodeDesc::new(
         KIND,
-        "A liquid, sand or snow seen from the side: it pours from emitters, falls, and pools or heaps up at the \
-         bottom of the picture or on obstacles",
+        "Simulates falling liquid, sand or snow in 2D. Connect tex.liquid_emitter to pour material in. Use \
+         an obstacle mask to catch or redirect it.",
     )
     .stateful()
     .time_dependent()

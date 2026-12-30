@@ -65,7 +65,7 @@ pub fn register(types: &mut NodeTypes) -> Result<(), Error> {
     types.register(FnNodeType::new(
         NodeDesc::new(
             "table.null",
-            "Passes its input on unchanged: a fixed point to refer to while the chain before it changes",
+            "Passes the table through unchanged. Use this node as a named reference so you can replace the source without changing bindings.",
         )
         .input("in", DataKind::Table)
         .output("out", DataKind::Table),
@@ -74,7 +74,7 @@ pub fn register(types: &mut NodeTypes) -> Result<(), Error> {
     types.register(FnNodeType::new(
         NodeDesc::new(
             FROM_TABLE,
-            "Turns a table of numbers into channels, so its cells can drive params through bindings. `key` picks one row by its first cell, such as the name of a look",
+            "Converts table cells into channels you can bind to parameters. Set `key` to select a row by the value in its first cell.",
         )
         .param(
             ParamSpec::choice("layout", &["columns", "rows"])
@@ -104,7 +104,7 @@ pub fn register(types: &mut NodeTypes) -> Result<(), Error> {
     types.register(FnNodeType::new(
         NodeDesc::new(
             FROM_CHAN,
-            "Turns channels into a table of numbers, so channels can place what a table places: the bodies of a physics.bodies, the copies of a geo.instance",
+            "Converts channels into table rows or columns. With `numbered`, `tx1`, `ty1`, `tx2` and `ty2` make two rows with columns `tx` and `ty`. Use the rows to place objects with geo.instance or physics.bodies.",
         )
         .param(
             ParamSpec::choice("layout", &["columns", "rows", "numbered"])

@@ -28,7 +28,7 @@ pub fn register(types: &mut NodeTypes) -> Result<(), Error> {
 fn desc() -> NodeDesc {
     NodeDesc::new(
         KIND,
-        "Smooths each line: every point moves towards its neighbours on its line, so corners round off and jitter calms down",
+        "Rounds corners and reduces jitter along lines. Each point moves towards its neighbours on the same line.",
     )
     .param(
         ParamSpec::int("iterations", 4)
