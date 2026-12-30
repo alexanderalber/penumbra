@@ -225,6 +225,15 @@ project an image through a virtual camera onto a model of the room.
   playback. Posing runs on the CPU and costs about 20 ns per vertex per frame.
   If a file requests dual quaternion skinning, penumbra warns and uses linear blending.
   Twisted joints may look thinner. The importer skips blend shapes, cameras and lights.
+- **Shapes.** `geo.primitive` makes a box, sphere, plane, cylinder, cone, torus or disc, each
+  with texture coordinates.
+- **More triangles.** A material can only move the vertices a model has, and a box has 24.
+  `geo.subdivide` splits the triangles and keeps the shape. `levels` halves every edge that
+  many times. `max_edge` leaves edges alone that are short enough already, measured with the
+  size the model has at this node. Set `normals` to `smooth` to keep hard edges closed when the
+  surface moves. The split runs on the CPU, once for each change of the model. A model that is
+  animated from a file is split again for every pose and shows a little late when that takes
+  longer than a frame. All models at one node may have 4 Mi triangles together after the split.
 - **Export.** `out.mesh` writes OBJ, STL or GLB with each model in its scene position.
   OBJ stores parts as objects and glTF stores them as nodes. Only GLB retains material
   colours. No format exports textures. File naming, `overwrite` and the `changes` and

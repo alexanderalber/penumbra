@@ -449,6 +449,10 @@ mark { background: var(--mark); color: inherit; }
 </li>
 <li><strong>Animation.</strong> Each part follows the animation stored in the file. For skinned models, linear blend skinning combines the effects of each bone using the vertex weights. Pick an animation with <code>take</code> from the list in <code>takes</code>. The <code>play</code>, <code>speed</code> and <code>loop</code> controls work as for video. With <code>play</code> off, bind a channel to <code>time</code> to control playback. Posing runs on the CPU and costs about 20 ns per vertex per frame. If a file requests dual quaternion skinning, penumbra warns and uses linear blending. Twisted joints may look thinner. The importer skips blend shapes, cameras and lights.
 </li>
+<li><strong>Shapes.</strong> <a class="ref" href="#geo.primitive"><code>geo.primitive</code></a> makes a box, sphere, plane, cylinder, cone, torus or disc, each with texture coordinates.
+</li>
+<li><strong>More triangles.</strong> A material can only move the vertices a model has, and a box has 24. <a class="ref" href="#geo.subdivide"><code>geo.subdivide</code></a> splits the triangles and keeps the shape. <code>levels</code> halves every edge that many times. <code>max_edge</code> leaves edges alone that are short enough already, measured with the size the model has at this node. Set <code>normals</code> to <code>smooth</code> to keep hard edges closed when the surface moves. The split runs on the CPU, once for each change of the model. A model that is animated from a file is split again for every pose and shows a little late when that takes longer than a frame. All models at one node may have 4 Mi triangles together after the split.
+</li>
 <li><strong>Export.</strong> <a class="ref" href="#out.mesh"><code>out.mesh</code></a> writes OBJ, STL or GLB with each model in its scene position. OBJ stores parts as objects and glTF stores them as nodes. Only GLB retains material colours. No format exports textures. File naming, <code>overwrite</code> and the <code>changes</code> and <code>manual</code> modes work as for <a class="ref" href="#out.table"><code>out.table</code></a>. Use <a class="ref" href="#mesh_out.write"><code>mesh_out.write</code></a> for manual export.
 </li>
 <li><strong>Instances.</strong> With <code>instances</code> set to <code>expand</code>, penumbra reads <a class="ref" href="#geo.tex_instance"><code>geo.tex_instance</code></a> copies back from the GPU and writes them individually. Use <code>manual</code> for animated instances or <code>changes</code> will write a file every frame. With <code>skip</code>, each model is written once without copies. If the file would exceed 4 Mi triangles or 256 MiB, the node reports an error and writes nothing.
@@ -7874,7 +7878,7 @@ claude mcp add penumbra -- C:\penumbra\penumbra-cli.exe --port 9881 mcp
 </div>
 <div class="group" id="family-geo">
 <h3>geo</h3>
-<p class="kinds"><a href="#geo.assign_material">geo.assign_material</a> <a href="#geo.file">geo.file</a> <a href="#geo.from_pts">geo.from_pts</a> <a href="#geo.instance">geo.instance</a> <a href="#geo.merge">geo.merge</a> <a href="#geo.null">geo.null</a> <a href="#geo.primitive">geo.primitive</a> <a href="#geo.tex_instance">geo.tex_instance</a> <a href="#geo.text">geo.text</a> <a href="#geo.transform">geo.transform</a> <a href="#geo.uv_project">geo.uv_project</a></p>
+<p class="kinds"><a href="#geo.assign_material">geo.assign_material</a> <a href="#geo.file">geo.file</a> <a href="#geo.from_pts">geo.from_pts</a> <a href="#geo.instance">geo.instance</a> <a href="#geo.merge">geo.merge</a> <a href="#geo.null">geo.null</a> <a href="#geo.primitive">geo.primitive</a> <a href="#geo.subdivide">geo.subdivide</a> <a href="#geo.tex_instance">geo.tex_instance</a> <a href="#geo.text">geo.text</a> <a href="#geo.transform">geo.transform</a> <a href="#geo.uv_project">geo.uv_project</a></p>
 <details class="entry node" id="geo.assign_material"><summary><code class="name">geo.assign_material</code><span class="sum">Applies a material to the surface of a 3D model</span></summary>
 <div class="body">
 <p>Applies a material to the surface of a 3D model</p>
@@ -7987,9 +7991,9 @@ claude mcp add penumbra -- C:\penumbra\penumbra-cli.exe --port 9881 mcp
 <li><code>out</code> <span class="kind">geo</span></li>
 </ul>
 </div></details>
-<details class="entry node" id="geo.primitive"><summary><code class="name">geo.primitive</code><span class="sum">Creates a box, sphere or plane at the origin. Use <code>size</code> to set its dimensions.</span></summary>
+<details class="entry node" id="geo.primitive"><summary><code class="name">geo.primitive</code><span class="sum">Creates a simple shape at the origin: a box, sphere, plane, cylinder, cone, torus or disc. Use <code>size</code> to set its dimensions.</span></summary>
 <div class="body">
-<p>Creates a box, sphere or plane at the origin. Use <code>size</code> to set its dimensions.</p>
+<p>Creates a simple shape at the origin: a box, sphere, plane, cylinder, cone, torus or disc. Use <code>size</code> to set its dimensions.</p>
 <h4>Inputs</h4>
 <p>none</p>
 <h4>Outputs</h4>
@@ -8000,13 +8004,37 @@ claude mcp add penumbra -- C:\penumbra\penumbra-cli.exe --port 9881 mcp
 <table class="params">
 <thead><tr><th>param</th><th>type</th><th>default</th><th>range</th><th>meaning</th></tr></thead>
 <tbody>
-<tr><td><code>shape</code></td><td>box | sphere | plane</td><td><code>&quot;box&quot;</code></td><td></td><td>Which shape, centred on the origin; size sets its measures<ul><li><code>box</code>: a cuboid of size x by y by z</li><li><code>sphere</code>: a ball as wide as size x</li><li><code>plane</code>: an upright rectangle facing -y, size x wide and size z high</li></ul></td></tr>
-<tr><td><code>size</code></td><td>vec3</td><td><code>[1, 1, 1]</code></td><td>0 to 10 (soft)</td><td>Box: x, y, z; sphere: the diameter is x; plane (upright, facing -y): x wide, z high</td></tr>
-<tr><td><code>cells</code></td><td>int</td><td><code>1</code></td><td>1 to 128 (soft, held within 1 to 1024)</td><td>Plane: quads along each side; with mat.wireframe a grid of lines (a floor to fly over)</td></tr>
+<tr><td><code>shape</code></td><td>box | sphere | plane | cylinder | cone | torus | disc</td><td><code>&quot;box&quot;</code></td><td></td><td>Which shape, centred on the origin; size sets its measures<ul><li><code>box</code>: a cuboid of size x by y by z</li><li><code>sphere</code>: a ball as wide as size x</li><li><code>plane</code>: an upright rectangle facing -y, size x wide and size z high</li><li><code>cylinder</code>: an upright tube closed at both ends, size x wide and size z high</li><li><code>cone</code>: a cone standing on its base, the tip up, size x wide and size z high</li><li><code>torus</code>: a ring lying flat, size x wide from edge to edge, its tube <code>thickness</code> across</li><li><code>disc</code>: an upright round plane facing -y, size x wide</li></ul></td></tr>
+<tr><td><code>size</code></td><td>vec3</td><td><code>[1, 1, 1]</code></td><td>0 to 10 (soft)</td><td>Box: x, y, z. Sphere, torus and disc: the diameter is x. Plane (upright, facing -y): x wide, z high. Cylinder and cone: the diameter is x, the height z</td></tr>
+<tr><td><code>thickness</code></td><td>float</td><td><code>0.25</code></td><td>0 to 1 (soft, held within 0 to 1000000)</td><td>Torus: the diameter of its tube, in metres. The hole closes at half of size x, and the tube gets no thicker than that</td></tr>
+<tr><td><code>cells</code></td><td>int</td><td><code>1</code></td><td>1 to 128 (soft, held within 1 to 1024)</td><td>Plane: quads along each side; with mat.wireframe a grid of lines (a floor to fly over). Cylinder and cone: rows along the height and rings across the ends. Disc: rings from the middle to the edge</td></tr>
 <tr class="section"><th colspan="5">more</th></tr>
-<tr><td><code>segments</code></td><td>int</td><td><code>48</code></td><td>3 to 128 (soft, held within 3 to 1024)</td><td>Steps around the sphere (half as many from pole to pole); more is rounder and costs more</td></tr>
+<tr><td><code>segments</code></td><td>int</td><td><code>48</code></td><td>3 to 128 (soft, held within 3 to 1024)</td><td>Steps around the round shapes. A sphere has half as many from pole to pole, a torus half as many around its tube. More is rounder and costs more</td></tr>
 </tbody>
 </table>
+<p class="mentions">Mentioned in: <a href="#concepts-nodes-families-and-data-kinds">Concepts › Nodes, families and data kinds</a></p>
+</div></details>
+<details class="entry node" id="geo.subdivide"><summary><code class="name">geo.subdivide</code><span class="sum">Splits the triangles of a model into smaller ones. The shape stays the same. Use it before a material that moves the surface, which needs many vertices.</span></summary>
+<div class="body">
+<p>Splits the triangles of a model into smaller ones. The shape stays the same. Use it before a material that moves the surface, which needs many vertices.</p>
+<h4>Inputs</h4>
+<ul>
+<li><code>in</code> <span class="kind">geo</span>: The geometry to split. Sprites and lines pass through as they are</li>
+</ul>
+<h4>Outputs</h4>
+<ul>
+<li><code>out</code> <span class="kind">geo</span>: The same geometry with more triangles; parts, materials, texture coordinates and placement stay</li>
+</ul>
+<h4>Params</h4>
+<table class="params">
+<thead><tr><th>param</th><th>type</th><th>default</th><th>range</th><th>meaning</th></tr></thead>
+<tbody>
+<tr><td><code>levels</code></td><td>int</td><td><code>3</code></td><td>0 to 6 (soft, held within 0 to 10)</td><td>How many times each edge is halved. Every level makes four triangles of one: 3 makes 64. 0 passes the geometry through</td></tr>
+<tr><td><code>max_edge</code></td><td>float</td><td><code>0</code></td><td>0 to 1 m (soft, held within 0 to 1000000 m)</td><td>Splits only edges longer than this, up to <code>levels</code> times. Large faces get more triangles, small ones stay. 0 splits every edge</td></tr>
+<tr><td><code>normals</code></td><td>keep | smooth</td><td><code>&quot;keep&quot;</code></td><td></td><td>Which way the vertices face, for the shading and for a material that moves them<ul><li><code>keep</code>: as in the model. A hard edge, as on a box, tears open when a material moves the surface</li><li><code>smooth</code>: one direction for all vertices at the same place. Hard edges stay closed when the surface moves, and their shading gets a little rounder</li></ul></td></tr>
+</tbody>
+</table>
+<p class="mentions">Mentioned in: <a href="#concepts-nodes-families-and-data-kinds">Concepts › Nodes, families and data kinds</a></p>
 </div></details>
 <details class="entry node" id="geo.tex_instance"><summary><code class="name">geo.tex_instance</code><span class="sum">Places copies of a model using textures on the GPU. Each pixel in <code>position</code> places one copy. Use other textures to set its orientation, size and colour.</span></summary>
 <div class="body">

@@ -9,6 +9,7 @@ pub mod dmx;
 mod file_place;
 pub mod freeview;
 pub mod geo;
+pub mod geo_subdivide;
 pub mod geo_text;
 pub mod http;
 pub mod keyboard;
@@ -57,6 +58,7 @@ pub fn register(types: &mut NodeTypes) -> Result<(), Error> {
     data_io::register(types)?;
     dmx::register(types)?;
     geo::register(types)?;
+    geo_subdivide::register(types)?;
     geo_text::register(types)?;
     http::register(types)?;
     keyboard::register(types)?;
@@ -271,7 +273,36 @@ pub const TAGS: &[(&str, &[&str])] = &[
         ],
     ),
     ("geo.instance", &["instancing", "copy"]),
-    ("geo.primitive", &["box", "sphere", "grid", "rectangle"]),
+    (
+        "geo.primitive",
+        &[
+            "box",
+            "cube",
+            "sphere",
+            "plane",
+            "grid",
+            "rectangle",
+            "tube",
+            "cylinder",
+            "cone",
+            "torus",
+            "circle",
+            "disc",
+        ],
+    ),
+    (
+        "geo.subdivide",
+        &[
+            "divide",
+            "subdivide sop",
+            "tessellate",
+            "tessellation",
+            "refine",
+            "remesh",
+            "split",
+            "displacement",
+        ],
+    ),
     ("geo.text", &["text 3d", "3d text", "lettering", "extrude"]),
     ("geo.tex_instance", &["instancing"]),
     (
