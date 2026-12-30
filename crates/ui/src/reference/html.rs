@@ -281,10 +281,10 @@ pub fn page(types: &NodeTypes, sources: &Sources<'_>) -> Result<String, String> 
     out.push_str("</style>\n</head>\n<body>\n");
     out.push_str(
         "<header class=\"bar\"><a class=\"home\" href=\"#\">penumbra</a>\
-         <input id=\"filter\" type=\"search\" placeholder=\"Filter: a node, a command, any words\" autocomplete=\"off\" spellcheck=\"false\">\
+         <input id=\"filter\" type=\"search\" placeholder=\"Search: a node, a command, any words\" autocomplete=\"off\" spellcheck=\"false\">\
          <span id=\"count\"></span>\
          <button id=\"expand\" type=\"button\">Expand all</button>\
-         <button id=\"collapse\" type=\"button\">Collapse all</button></header>\n<main>\n",
+         <button id=\"collapse\" type=\"button\">Collapse all</button></header>\n<main>\n<div id=\"results\" hidden></div>\n",
     );
     let _ = write!(out, "<section id=\"{INTRO}\">\n{}</section>\n", intro.html);
     let _ = write!(
@@ -488,43 +488,195 @@ details.target { outline: 2px solid var(--accent); }
 .more { border-top: 1px dashed var(--line); margin-top: 0.6em; }
 .more h5 { font-size: 1.15em; margin: 1.8em 0 0.4em; }
 .more h6 { font-size: 1em; margin: 1.6em 0 0.3em; }
+.result { display: block; padding: 0.5em 0.7em; border-bottom: 1px solid var(--line); color: var(--fg); }
+.result:hover, .result:focus { background: var(--panel); text-decoration: none; }
+.result code { color: var(--accent); }
+.result .kind { margin-left: 0.7em; color: var(--weak); }
+.excerpt { color: var(--weak); font-size: 0.93em; }
+mark { background: var(--mark); color: inherit; }
 [hidden] { display: none !important; }
 "#;
 
-const SCRIPT: &str = r#"(function () {
+const SCRIPT: &str = r##"(function () {
   "use strict";
+  var MOST = 60; // results listed at once
   var filter = document.getElementById("filter");
   var count = document.getElementById("count");
+  var results = document.getElementById("results");
+  var expand = document.getElementById("expand");
+  var collapse = document.getElementById("collapse");
   var entries = Array.prototype.slice.call(document.querySelectorAll("details.entry"));
-  var groups = Array.prototype.slice.call(document.querySelectorAll(".group, #guides"));
-  var intro = [document.getElementById("intro"), document.querySelector("nav.toc")];
-  var texts = entries.map(function (e) { return (e.id + " " + e.textContent).toLowerCase(); });
+  var rest = Array.prototype.slice.call(document.querySelectorAll("main > *")).filter(function (e) {
+    return e !== results;
+  });
+  var index = null;
+
+  // A name without its dots, underscores and spaces: `softlight` finds `soft_light`.
+  function flat(name) { return name.toLowerCase().replace(/[._\s-]+/g, ""); }
+
+  // Everything a search can lead to: each entry, and each heading in it with the text up to the
+  // next one. Built at the first search.
+  function build() {
+    index = [];
+    entries.forEach(function (e) {
+      var node = e.classList.contains("node"), command = e.classList.contains("command");
+      var name = e.querySelector("summary .name"), sum = e.querySelector("summary .sum");
+      var title = (name || e.querySelector("summary")).textContent.trim();
+      var entry = {
+        id: e.id, title: title, parent: "", sum: sum ? sum.textContent : "",
+        kind: node ? "node" : command ? "command" : "guide", text: ""
+      };
+      var parts = [entry], part = entry;
+      var walk = document.createTreeWalker(e.querySelector(".body") || e, NodeFilter.SHOW_ELEMENT | NodeFilter.SHOW_TEXT);
+      var heading = null;
+      while (walk.nextNode()) {
+        var n = walk.currentNode;
+        if (n.nodeType === 1) {
+          if (/^H[1-6]$/.test(n.tagName) && n.id) {
+            heading = n;
+            part = { id: n.id, title: n.textContent.trim(), parent: title, sum: "", kind: entry.kind, text: "" };
+            parts.push(part);
+          } else if (/^(P|LI|TD|TH|PRE|H[1-6]|DIV)$/.test(n.tagName)) {
+            part.text += " ";
+          }
+        } else if (!(heading && heading.contains(n))) {
+          part.text += n.data;
+        }
+      }
+      parts.forEach(function (p) {
+        p.text = p.text.replace(/\s+/g, " ").trim();
+        p.flat = flat(p.title);
+        p.low = { title: p.title.toLowerCase(), parent: p.parent.toLowerCase(), sum: p.sum.toLowerCase(), text: p.text.toLowerCase() };
+        index.push(p);
+      });
+      entry.all = parts.map(function (p) { return p.low.title + " " + p.low.text; }).join(" ");
+    });
+  }
+
+  // How well one word fits: the whole name (or a part of it, as `composite` in `tex.composite`),
+  // the start of a word in it, anywhere in it, the summary, the text.
+  function fit(p, t) {
+    var at = p.low.title.indexOf(t);
+    if (at >= 0) {
+      if (p.low.title === t) { return 120; }
+      if (p.low.title.split(/[._\s]+/).indexOf(t) >= 0) { return 100; }
+      return at === 0 || /[^a-z0-9]/.test(p.low.title.charAt(at - 1)) ? 60 : 40;
+    }
+    if (p.flat.indexOf(flat(t) || t) >= 0) { return 40; }
+    if (p.low.sum.indexOf(t) >= 0) { return 20; }
+    return p.low.text.indexOf(t) >= 0 ? 5 : 0;
+  }
+
+  function search(terms) {
+    var found = [], sections = {}, whole = flat(terms.join(""));
+    index.forEach(function (p, i) {
+      var score = 0, own = false;
+      for (var k = 0; k < terms.length; k++) {
+        var s = fit(p, terms[k]);
+        if (s > 0) { own = true; }
+        else if (p.parent && p.low.parent.indexOf(terms[k]) >= 0) { s = 3; }
+        else { return; }
+        score += s;
+      }
+      if (!own) { return; }
+      // All the words together are the name, or stand in it side by side.
+      if (whole && p.flat === whole) { score += 400; }
+      else if (whole && terms.length > 1 && p.flat.indexOf(whole) >= 0) { score += 100; }
+      // An entry goes before a heading of the same name.
+      if (!p.parent) { score += p.kind === "guide" ? 1 : 2; }
+      else { sections[p.parent] = true; }
+      found.push({ p: p, score: score, i: i });
+    });
+    // Entries that hold all the words, but in different sections.
+    index.forEach(function (p, i) {
+      if (!p.all || sections[p.title] || found.some(function (f) { return f.p === p; })) { return; }
+      if (terms.every(function (t) { return p.all.indexOf(t) >= 0; })) { found.push({ p: p, score: 0, i: i }); }
+    });
+    return found.sort(function (a, b) { return b.score - a.score || a.i - b.i; });
+  }
+
+  // `text` appended to `el`, the searched words marked.
+  function marked(el, text, terms) {
+    var low = text.toLowerCase(), at = 0;
+    while (at < text.length) {
+      var next = -1, len = 0;
+      terms.forEach(function (t) {
+        var i = low.indexOf(t, at);
+        if (i >= 0 && (next < 0 || i < next || (i === next && t.length > len))) { next = i; len = t.length; }
+      });
+      if (next < 0) { break; }
+      el.appendChild(document.createTextNode(text.slice(at, next)));
+      var m = document.createElement("mark");
+      m.textContent = text.slice(next, next + len);
+      el.appendChild(m);
+      at = next + len;
+    }
+    el.appendChild(document.createTextNode(text.slice(at)));
+  }
+
+  // The text around the first of the words in it, or its start.
+  function excerpt(p, terms) {
+    var at = -1;
+    terms.forEach(function (t) {
+      var i = p.low.text.indexOf(t);
+      if (i >= 0 && (at < 0 || i < at)) { at = i; }
+    });
+    if (p.sum && (at < 0 || terms.some(function (t) { return p.low.title.indexOf(t) >= 0 || p.low.sum.indexOf(t) >= 0; }))) {
+      return p.sum;
+    }
+    var from = Math.max(0, at - 60);
+    if (from > 0) { from = p.text.indexOf(" ", from) + 1; }
+    var to = Math.min(p.text.length, from + 200);
+    if (to < p.text.length) { to = Math.max(p.text.lastIndexOf(" ", to), from + 1); }
+    return (from > 0 ? "\u2026 " : "") + p.text.slice(from, to) + (to < p.text.length ? " \u2026" : "");
+  }
+
+  function show(searching) {
+    results.hidden = !searching;
+    expand.hidden = collapse.hidden = searching;
+    rest.forEach(function (e) { e.hidden = searching; });
+  }
 
   function apply() {
     var terms = filter.value.toLowerCase().split(/\s+/).filter(Boolean);
-    var shown = 0;
-    entries.forEach(function (e, i) {
-      var hit = terms.every(function (t) { return texts[i].indexOf(t) >= 0; });
-      e.hidden = terms.length > 0 && !hit;
-      if (terms.length > 0) { e.open = hit; }
-      if (hit) { shown += 1; }
+    results.textContent = "";
+    show(terms.length > 0);
+    if (terms.length === 0) { count.textContent = ""; return; }
+    if (!index) { build(); }
+    var found = search(terms);
+    count.textContent = found.length === 0 ? "nothing found" : found.length > MOST ? "best " + MOST + " of " + found.length : found.length + " found";
+    found.slice(0, MOST).forEach(function (f) {
+      var a = document.createElement("a"), head = document.createElement("div"), kind = document.createElement("span");
+      a.href = "#" + f.p.id;
+      a.className = "result";
+      var name = document.createElement(f.p.kind === "guide" || f.p.parent ? "b" : "code");
+      marked(name, f.p.title, terms);
+      head.appendChild(name);
+      kind.className = "kind";
+      kind.textContent = f.p.parent ? f.p.kind + " \u203a " + f.p.parent : f.p.kind;
+      head.appendChild(kind);
+      a.appendChild(head);
+      var text = document.createElement("div");
+      text.className = "excerpt";
+      marked(text, excerpt(f.p, terms), terms);
+      a.appendChild(text);
+      results.appendChild(a);
     });
-    groups.forEach(function (g) {
-      g.hidden = terms.length > 0 && !g.querySelector("details.entry:not([hidden])");
-    });
-    // The introduction and the contents make way for what was found.
-    intro.forEach(function (el) { el.hidden = terms.length > 0; });
-    count.textContent = terms.length > 0 ? shown + " found" : "";
+    window.scrollTo(0, 0);
   }
 
-  // The entry or heading the address names: unfolded, shown and scrolled to.
+  // The entry or heading the address names: unfolded, shown and scrolled to. The search keeps
+  // its words, so going back or a click into the box shows the results again.
   function reveal() {
     var id = "";
     try { id = decodeURIComponent(location.hash.slice(1)); } catch (err) { id = location.hash.slice(1); }
-    if (!id) { return; }
-    var el = document.getElementById(id);
-    if (!el) { return; }
-    if (filter.value) { filter.value = ""; apply(); }
+    var el = id ? document.getElementById(id) : null;
+    if (!el) {
+      if (!id && filter.value) { apply(); }
+      return;
+    }
+    show(false);
+    count.textContent = "";
     for (var p = el; p; p = p.parentElement) {
       if (p.tagName === "DETAILS") { p.open = true; }
     }
@@ -533,21 +685,35 @@ const SCRIPT: &str = r#"(function () {
     el.scrollIntoView({ block: "start" });
   }
 
+  function follow(a) {
+    filter.blur();
+    var hash = a.getAttribute("href");
+    // The same address again raises no event.
+    if (location.hash === hash) { reveal(); } else { location.hash = hash; }
+  }
+
   filter.addEventListener("input", apply);
+  filter.addEventListener("focus", function () { if (filter.value && results.hidden) { apply(); } });
   filter.addEventListener("keydown", function (ev) {
     if (ev.key === "Escape") { filter.value = ""; apply(); }
-    if (ev.key === "Enter") {
-      var first = entries.filter(function (e) { return !e.hidden; })[0];
-      if (first) { first.scrollIntoView({ block: "start" }); }
-    }
+    var first = results.hidden ? null : results.querySelector("a");
+    if (first && ev.key === "Enter") { ev.preventDefault(); follow(first); }
+    if (first && ev.key === "ArrowDown") { ev.preventDefault(); first.focus(); }
   });
-  document.getElementById("expand").addEventListener("click", function () {
-    entries.forEach(function (e) { if (!e.hidden) { e.open = true; } });
+  results.addEventListener("keydown", function (ev) {
+    var a = document.activeElement;
+    if (ev.key === "ArrowDown" && a.nextElementSibling) { ev.preventDefault(); a.nextElementSibling.focus(); }
+    if (ev.key === "ArrowUp") { ev.preventDefault(); (a.previousElementSibling || filter).focus(); }
   });
-  document.getElementById("collapse").addEventListener("click", function () {
-    entries.forEach(function (e) { e.open = false; });
+  results.addEventListener("click", function (ev) {
+    var a = ev.target.closest("a");
+    if (!a || ev.ctrlKey || ev.metaKey || ev.shiftKey) { return; }
+    ev.preventDefault();
+    follow(a);
   });
+  expand.addEventListener("click", function () { entries.forEach(function (e) { e.open = true; }); });
+  collapse.addEventListener("click", function () { entries.forEach(function (e) { e.open = false; }); });
   window.addEventListener("hashchange", reveal);
   reveal();
 })();
-"#;
+"##;
