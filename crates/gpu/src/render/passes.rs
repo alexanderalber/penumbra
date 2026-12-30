@@ -50,7 +50,7 @@ pub(super) struct DrawCall {
     /// params (0: the slot of zeros).
     program: Option<usize>,
     program_slot: u32,
-    /// The program's pictures.
+    /// The program's pictures, or a built-in material's maps: the height map in the first.
     pictures: [Option<Tex>; PICTURES],
 }
 
@@ -169,7 +169,10 @@ impl Calls {
                     }
                     None => 0,
                 };
-                let pictures = used.map(|u| u.pictures.clone()).unwrap_or_default();
+                let pictures = match used {
+                    Some(u) => u.pictures.clone(),
+                    None => [m.relief().cloned(), None, None, None],
+                };
                 let surface_hook = shows_material && used.is_some_and(|u| u.program.has_surface());
                 let wire = m.wire.is_some();
                 let occluder = m.shading == Shading::Occluder && !look.shade_all;
@@ -275,7 +278,7 @@ impl Calls {
         })
     }
 
-    /// The textures the draws sample, programs' pictures included, a texture as often as draws
+    /// The textures the draws sample, maps and programs' pictures included, a texture as often as draws
     /// name it.
     pub(super) fn textures(&self) -> impl Iterator<Item = &Tex> {
         self.calls.iter().flat_map(|c| c.texture.iter().chain(c.pictures.iter().flatten()))
@@ -603,7 +606,7 @@ pub(super) fn frame_group(
 }
 
 /// One texture group per draw (white without a texture, white for missing instance
-/// textures and program pictures), made once per distinct texture, instances and pictures; the
+/// textures, maps and program pictures), made once per distinct texture, instances and pictures; the
 /// texture and the pictures through their mip chains.
 pub(super) fn texture_groups(
     device: &wgpu::Device,

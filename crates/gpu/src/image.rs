@@ -67,13 +67,15 @@ impl FloatImage {
 /// them.
 pub enum Picture {
     Half(Decoded),
+    /// Half floats decoded from a file of sRGB values (8- and 16-bit).
+    Coded(Decoded),
     Float(FloatImage),
 }
 
 impl Picture {
     pub fn size(&self) -> (u32, u32) {
         match self {
-            Picture::Half(d) => (d.width, d.height),
+            Picture::Half(d) | Picture::Coded(d) => (d.width, d.height),
             Picture::Float(f) => (f.width, f.height),
         }
     }
@@ -99,13 +101,16 @@ pub fn decode_file_picture(path: &std::path::Path, max_side: u32) -> Result<Pict
     decode_picture(&bytes, max_side).map_err(|e| e.context(path.display()))
 }
 
-/// [`decode`], keeping 32-bit float samples as they are ([`Picture::Float`]).
+/// [`decode`], keeping 32-bit float samples as they are ([`Picture::Float`]) and saying which
+/// files held sRGB values ([`Picture::Coded`]).
 pub fn decode_picture(bytes: &[u8], max_side: u32) -> Result<Picture, Error> {
     let opts = DecodeOptions { limits: limits(max_side), keep_orientation: false };
     let image = craft_image_codecs::decode_with(bytes, &opts).map_err(|e| Error::new(e.to_string()))?;
     let premultiplied = stored_premultiplied(bytes, &image);
     if image.sample_type() != SampleType::F32 {
-        return Ok(Picture::Half(to_linear(&image, premultiplied)?));
+        let picture = to_linear(&image, premultiplied)?;
+        let coded = matches!(image.sample_type(), SampleType::U8 | SampleType::U16);
+        return Ok(if coded { Picture::Coded(picture) } else { Picture::Half(picture) });
     }
     let (width, height) = image.dimensions();
     let source = format!("{} float", format!("{:?}", image.layout()).to_lowercase());
@@ -385,11 +390,12 @@ pub fn shrink_png(png: &[u8], max_side: u32) -> Result<Vec<u8>, Error> {
 
 impl Gpu {
     /// A texture holding `picture`: [`crate::FLOAT_FORMAT`] for 32-bit floats where the device
-    /// filters it ([`Gpu::float_textures`]), else [`crate::FORMAT`]. Safe to call off the cook
-    /// thread.
+    /// filters it ([`Gpu::float_textures`]), else [`crate::FORMAT`]. [`Picture::Coded`] gives it
+    /// the mark of [`Tex::decoded_from_srgb`]. Safe to call off the cook thread.
     pub fn upload_picture(&self, picture: &Picture, label: &str) -> Result<Tex, Error> {
         match picture {
             Picture::Half(d) => self.upload(d, label),
+            Picture::Coded(d) => self.upload(d, label).map(Tex::decoded_from_srgb),
             Picture::Float(f) if self.float_textures() => self.upload_float(f, label),
             Picture::Float(f) => self.upload(&f.to_half(), label),
         }
@@ -472,6 +478,20 @@ mod tests {
         assert!((v[2] - 0.5).abs() < 1e-3);
         assert!((v[3] - 0.5).abs() < 1e-3);
         assert_eq!(d.source, "rgba 16-bit");
+    }
+
+    #[test]
+    fn only_files_of_srgb_values_are_marked_as_decoded() {
+        let png = png16(1, 1, &[32768, 32768, 32768, 65535]);
+        let exr = encode_exr_rgba32f(1, 1, &[[0.5, 0.5, 0.5, 1.0]]).unwrap();
+        assert!(matches!(decode_picture(&png, 64).unwrap(), Picture::Coded(_)));
+        assert!(matches!(decode_picture(&exr, 64).unwrap(), Picture::Float(_)));
+        assert!(matches!(decode_data(&png, 64).unwrap(), Picture::Float(_)), "data: as stored");
+        let Some(gpu) = gpu() else { return };
+        let mark = |p: Picture| gpu.upload_picture(&p, "p").unwrap().is_from_srgb();
+        assert!(mark(decode_picture(&png, 64).unwrap()));
+        assert!(!mark(decode_picture(&exr, 64).unwrap()));
+        assert!(!mark(decode_data(&png, 64).unwrap()));
     }
 
     #[test]

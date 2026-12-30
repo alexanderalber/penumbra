@@ -18,7 +18,11 @@ struct Inner {
 /// state of a simulation that asked for 32-bit floats; or [`crate::BYTE_FORMAT`] where a node asked for
 /// 8 bits): linear light, premultiplied alpha, origin top left. Cloning is an `Arc` clone. This is the payload of `tex` data in the graph.
 #[derive(Clone)]
-pub struct Tex(Arc<Inner>);
+pub struct Tex {
+    inner: Arc<Inner>,
+    /// [`Tex::decoded_from_srgb`].
+    from_srgb: bool,
+}
 
 impl Tex {
     /// A new texture, contents undefined until rendered to. Sizes are checked against the
@@ -111,63 +115,76 @@ impl Tex {
             return Err(Error::new(format!("cannot create a {width}x{height} texture: {e}")));
         }
         let view = texture.create_view(&wgpu::TextureViewDescriptor::default());
-        Ok(Self(Arc::new(Inner { texture, view, width, height, format })))
+        let inner = Arc::new(Inner { texture, view, width, height, format });
+        Ok(Self { inner, from_srgb: false })
     }
 
     pub fn width(&self) -> u32 {
-        self.0.width
+        self.inner.width
     }
 
     pub fn height(&self) -> u32 {
-        self.0.height
+        self.inner.height
     }
 
     pub fn size(&self) -> (u32, u32) {
-        (self.0.width, self.0.height)
+        (self.inner.width, self.inner.height)
     }
 
     pub fn texture(&self) -> &wgpu::Texture {
-        &self.0.texture
+        &self.inner.texture
     }
 
     pub fn view(&self) -> &wgpu::TextureView {
-        &self.0.view
+        &self.inner.view
     }
 
     /// [`FORMAT`], [`FLOAT_FORMAT`] for a picture of 32-bit floats, or [`crate::BYTE_FORMAT`].
     pub fn format(&self) -> wgpu::TextureFormat {
-        self.0.format
+        self.inner.format
     }
 
     /// Whether compute programs can write it ([`Tex::new_storage`]).
     pub fn is_storage(&self) -> bool {
-        self.0.texture.usage().contains(wgpu::TextureUsages::STORAGE_BINDING)
+        self.inner.texture.usage().contains(wgpu::TextureUsages::STORAGE_BINDING)
     }
 
     /// Bytes per pixel: 8, 16 for [`FLOAT_FORMAT`], 4 for [`crate::BYTE_FORMAT`].
     pub fn pixel_bytes(&self) -> u32 {
         // Every format of [`FORMATS`] has one; 8 stands for anything else.
-        self.0.format.block_copy_size(None).unwrap_or(8)
+        self.inner.format.block_copy_size(None).unwrap_or(8)
     }
 
     /// Bytes on the GPU.
     pub fn bytes(&self) -> u64 {
-        u64::from(self.0.width) * u64::from(self.0.height) * u64::from(self.pixel_bytes())
+        u64::from(self.inner.width) * u64::from(self.inner.height) * u64::from(self.pixel_bytes())
+    }
+
+    /// This texture, marked as decoded from sRGB: the file's or video's own values, brought to
+    /// linear light. A reader that wants those values, such as a height map, undoes the decoding.
+    /// The mark goes with this handle and its clones; what a pass draws from it has none.
+    pub fn decoded_from_srgb(self) -> Self {
+        Self { from_srgb: true, ..self }
+    }
+
+    /// Whether it carries the mark of [`Tex::decoded_from_srgb`].
+    pub fn is_from_srgb(&self) -> bool {
+        self.from_srgb
     }
 
     /// Whether both are the same texture.
     pub fn same(&self, other: &Tex) -> bool {
-        Arc::ptr_eq(&self.0, &other.0)
+        Arc::ptr_eq(&self.inner, &other.inner)
     }
 
     /// Names this texture without holding it.
     pub(crate) fn key(&self) -> TexKey {
-        TexKey(Arc::downgrade(&self.0))
+        TexKey(Arc::downgrade(&self.inner))
     }
 
     /// Held by someone besides the one asking (downstream data, the UI, a snapshot).
     pub fn shared(&self) -> bool {
-        Arc::strong_count(&self.0) > 1
+        Arc::strong_count(&self.inner) > 1
     }
 }
 
@@ -178,7 +195,7 @@ impl TexKey {
     /// Whether this names `tex`. The weak reference keeps the allocation, so no other texture
     /// can come to live at the same address.
     pub(crate) fn is(&self, tex: &Tex) -> bool {
-        std::ptr::eq(self.0.as_ptr(), Arc::as_ptr(&tex.0))
+        std::ptr::eq(self.0.as_ptr(), Arc::as_ptr(&tex.inner))
     }
 
     /// Whether the texture still exists.
@@ -361,6 +378,20 @@ mod tests {
         let other = ring.next(&gpu, 4, 4, "resized").unwrap();
         assert_eq!(other.size(), (4, 4));
         assert_eq!(ring.textures.len(), 1);
+    }
+
+    #[test]
+    fn the_srgb_mark_goes_with_clones_and_not_with_the_ring() {
+        let Some(gpu) = gpu() else { return };
+        let mut ring = TexRing::new();
+        let plain = ring.next(&gpu, 8, 4, "a").unwrap();
+        assert!(!plain.is_from_srgb());
+        let marked = plain.clone().decoded_from_srgb();
+        assert!(marked.is_from_srgb() && marked.clone().is_from_srgb());
+        assert!(marked.same(&plain) && !plain.is_from_srgb(), "one texture, two handles");
+        // Drawn into again for something else: no mark.
+        drop((plain, marked));
+        assert!(!ring.next(&gpu, 8, 4, "b").unwrap().is_from_srgb());
     }
 
     #[test]

@@ -75,6 +75,8 @@ pub mod program;
 mod program_tests;
 #[cfg(test)]
 mod refused_tests;
+#[cfg(test)]
+mod relief_tests;
 
 use passes::{AllPipes, Calls, Encoding, MeasureTargets, Shared, Wanted};
 use program::TIME_BYTES;
@@ -97,7 +99,7 @@ pub const MAX_SHADOWS: usize = 8;
 pub const MAX_PROJECTORS: usize = 4;
 const LIGHT_BYTES: u64 = 128;
 const FRAME_BYTES: u64 = 160 + MAX_LIGHTS as u64 * LIGHT_BYTES;
-const DRAW_BYTES: u64 = 256;
+const DRAW_BYTES: u64 = 288;
 const AO_BYTES: u64 = 96;
 /// Most draws (runs of one part and material, over all models) in one render.
 pub const MAX_DRAWS: usize = 1 << 16;
@@ -497,69 +499,71 @@ impl Layouts {
                 wgpu::BindGroupLayoutEntry { binding: 2, ..uniform_entry(true, PARAM_BYTES) },
             ],
         });
-        // The surface's texture, the copies' textures, and a material program's pictures and
-        // samplers, which both stages may read.
-        let both = |binding: u32| wgpu::BindGroupLayoutEntry {
-            visibility: wgpu::ShaderStages::VERTEX_FRAGMENT,
-            ..picture_entry(binding)
-        };
-        let sampler_both = |binding: u32| wgpu::BindGroupLayoutEntry {
-            visibility: wgpu::ShaderStages::VERTEX_FRAGMENT,
-            ..sampler_entry(binding, wgpu::SamplerBindingType::Filtering)
-        };
         let tex = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
             label: Some("render texture"),
-            entries: &[
-                picture_entry(0),
-                instance_entry(1),
-                instance_entry(2),
-                instance_entry(3),
-                instance_entry(4),
-                both(5),
-                both(6),
-                both(7),
-                both(8),
-                sampler_both(9),
-                sampler_both(10),
-            ],
+            entries: &texture_entries(),
         });
         let light = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
             label: Some("render lights"),
-            entries: &[
-                wgpu::BindGroupLayoutEntry {
-                    binding: 0,
-                    visibility: wgpu::ShaderStages::FRAGMENT,
-                    ty: wgpu::BindingType::Texture {
-                        sample_type: wgpu::TextureSampleType::Depth,
-                        view_dimension: wgpu::TextureViewDimension::D2Array,
-                        multisampled: false,
-                    },
-                    count: None,
-                },
-                sampler_entry(1, wgpu::SamplerBindingType::Comparison),
-                picture_entry(2),
-                picture_entry(3),
-                picture_entry(4),
-                picture_entry(5),
-                sampler_entry(6, wgpu::SamplerBindingType::Filtering),
-                picture_entry(8),
-                picture_entry(9),
-                sampler_entry(10, wgpu::SamplerBindingType::Filtering),
-                loaded_entry(11),
-                wgpu::BindGroupLayoutEntry {
-                    binding: 7,
-                    visibility: wgpu::ShaderStages::FRAGMENT,
-                    ty: wgpu::BindingType::Texture {
-                        sample_type: wgpu::TextureSampleType::Float { filterable: false },
-                        view_dimension: wgpu::TextureViewDimension::D2Array,
-                        multisampled: false,
-                    },
-                    count: None,
-                },
-            ],
+            entries: &light_entries(),
         });
         Self { frame, draw, tex, light }
     }
+}
+
+/// The texture group: the surface's texture, the copies' textures, and a material program's
+/// pictures (a built-in material's maps) and samplers, which both stages may read.
+fn texture_entries() -> [wgpu::BindGroupLayoutEntry; 11] {
+    let both = |binding: u32| wgpu::BindGroupLayoutEntry {
+        visibility: wgpu::ShaderStages::VERTEX_FRAGMENT,
+        ..picture_entry(binding)
+    };
+    let sampler_both = |binding: u32| wgpu::BindGroupLayoutEntry {
+        visibility: wgpu::ShaderStages::VERTEX_FRAGMENT,
+        ..sampler_entry(binding, wgpu::SamplerBindingType::Filtering)
+    };
+    [
+        picture_entry(0),
+        instance_entry(1),
+        instance_entry(2),
+        instance_entry(3),
+        instance_entry(4),
+        both(5),
+        both(6),
+        both(7),
+        both(8),
+        sampler_both(9),
+        sampler_both(10),
+    ]
+}
+
+/// The colour pass's light group: shadow and tint maps, projector pictures, the environment's
+/// maps and ambient occlusion.
+fn light_entries() -> [wgpu::BindGroupLayoutEntry; 12] {
+    let layers = |binding: u32, sample_type: wgpu::TextureSampleType| wgpu::BindGroupLayoutEntry {
+        binding,
+        visibility: wgpu::ShaderStages::FRAGMENT,
+        ty: wgpu::BindingType::Texture {
+            sample_type,
+            view_dimension: wgpu::TextureViewDimension::D2Array,
+            multisampled: false,
+        },
+        count: None,
+    };
+    [
+        layers(0, wgpu::TextureSampleType::Depth),
+        sampler_entry(1, wgpu::SamplerBindingType::Comparison),
+        picture_entry(2),
+        picture_entry(3),
+        picture_entry(4),
+        picture_entry(5),
+        sampler_entry(6, wgpu::SamplerBindingType::Filtering),
+        layers(7, wgpu::TextureSampleType::Float { filterable: false }),
+        picture_entry(8),
+        picture_entry(9),
+        sampler_entry(10, wgpu::SamplerBindingType::Filtering),
+        loaded_entry(11),
+    ]
 }
 
 /// A uniform buffer at binding 0, for both stages.
@@ -1711,6 +1715,13 @@ fn light_bytes(l: &Light, p: &Placed) -> Vec<u8> {
     b
 }
 
+/// `Draw::maps.x` in render.wgsl: the bit of the height map. A map's bit moved up by
+/// [`FROM_SRGB`] says that its picture was decoded from sRGB.
+const HEIGHT_MAP: u32 = 1;
+const FROM_SRGB: u32 = 8;
+/// Farthest a height map's white may stand out, in metres either way.
+pub const MAX_HEIGHT: f32 = 1000.0;
+
 /// render.wgsl's `Draw`; `occluder` where `m` hides what is behind it in this render.
 fn draw_slot(
     world: &Mat4,
@@ -1815,6 +1826,16 @@ fn draw_slot(
         [flag(i.round), soft, flag(i.add), 0.0]
     });
     for v in sprite {
+        b.extend_from_slice(&v.to_le_bytes());
+    }
+    // The material's maps, and the height map's reach.
+    let relief = m.relief();
+    let maps = relief.map_or(0, |t| HEIGHT_MAP | if t.is_from_srgb() { HEIGHT_MAP << FROM_SRGB } else { 0 });
+    for v in [maps, 0, 0, 0] {
+        b.extend_from_slice(&v.to_le_bytes());
+    }
+    let height = relief.map_or(0.0, |_| m.height.clamp(-MAX_HEIGHT, MAX_HEIGHT));
+    for v in [height, 0.0, 0.0, 0.0] {
         b.extend_from_slice(&v.to_le_bytes());
     }
     b.resize(DRAW_BYTES as usize, 0);

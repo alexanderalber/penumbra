@@ -143,6 +143,56 @@ fn draw_layout_matches_the_shader() {
     assert_eq!(at("fill", 0), 0.625);
     assert_eq!(u32_at(&b, member(&m, "inst").offset), 0);
     assert_eq!(u32_at(&b, member(&m, "lines").offset), 0);
+    assert_eq!(u32_at(&b, member(&m, "maps").offset), 0);
+    assert_eq!(at("relief", 0), 0.0);
+}
+
+#[test]
+fn the_height_map_reaches_the_shader() {
+    let Some(gpu) = crate::testing::gpu() else { return };
+    let (_, m) = wgsl_struct(RENDER, "Draw");
+    let slot = |material: &Material| {
+        let normals = [[1.0, 0.0, 0.0], [0.0, 1.0, 0.0], [0.0, 0.0, 1.0]];
+        let b = draw_slot(&mat(1.0), &normals, [1.0; 4], material, false, 0, None);
+        (u32_at(&b, member(&m, "maps").offset), f32_at(&b, member(&m, "relief").offset))
+    };
+    let picture = crate::Tex::new(&gpu, 2, 2, "height").unwrap();
+    let with = |height: f32, t: &crate::Tex| Material {
+        shading: Shading::Phong,
+        height,
+        height_map: Some(t.clone()),
+        ..Material::constant()
+    };
+    assert_eq!(slot(&with(0.25, &picture)), (HEIGHT_MAP, 0.25));
+    let coded = picture.clone().decoded_from_srgb();
+    assert_eq!(slot(&with(-0.5, &coded)), (HEIGHT_MAP | HEIGHT_MAP << FROM_SRGB, -0.5));
+    assert_eq!(slot(&with(1e9, &picture)).1, MAX_HEIGHT);
+    // No height: the draw is that of a material without the map.
+    for none in [0.0, f32::NAN, f32::INFINITY] {
+        assert_eq!(slot(&with(none, &picture)), (0, 0.0), "{none}");
+    }
+    let bits = |name: &str| {
+        let line = RENDER.lines().find(|l| l.starts_with(&format!("const {name}: u32"))).unwrap();
+        let value = line.split(" = ").nth(1).unwrap();
+        value.trim_end_matches("u;").parse::<u32>().unwrap()
+    };
+    assert_eq!(bits("PN_HEIGHT_MAP"), HEIGHT_MAP);
+    assert_eq!(bits("PN_HEIGHT_FROM_SRGB"), HEIGHT_MAP << FROM_SRGB);
+}
+
+/// Every device allows 16 sampled textures per stage; the colour pass's fragment stage uses all
+/// groups.
+#[test]
+fn the_colour_pass_samples_at_most_16_textures() {
+    let count = |stage: wgpu::ShaderStages| {
+        texture_entries()
+            .iter()
+            .chain(&light_entries())
+            .filter(|e| e.visibility.contains(stage) && matches!(e.ty, wgpu::BindingType::Texture { .. }))
+            .count()
+    };
+    let (vertex, fragment) = (count(wgpu::ShaderStages::VERTEX), count(wgpu::ShaderStages::FRAGMENT));
+    assert!(vertex <= 16 && fragment <= 16, "{vertex} in the vertex stage, {fragment} in the fragment stage");
 }
 
 #[test]

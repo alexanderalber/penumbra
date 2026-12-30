@@ -3357,6 +3357,7 @@ mod pts_programs;
 mod pts_sprites;
 mod pts_trails;
 mod reduce;
+mod relief;
 mod resample;
 mod scatter;
 mod shader_compute;

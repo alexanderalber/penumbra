@@ -8227,6 +8227,7 @@ claude mcp add penumbra -- C:\penumbra\penumbra-cli.exe --port 9881 mcp
 <h4>Inputs</h4>
 <ul>
 <li><code>texture</code> <span class="kind">tex</span></li>
+<li><code>height_map</code> <span class="kind">tex</span>: A picture that gives the surface a relief, still or moving: white stands out by <code>height</code>, black stays. Only light and shade change, so it needs a light, and outlines and shadows stay as the model has them. The model needs texture coordinates</li>
 </ul>
 <h4>Outputs</h4>
 <ul>
@@ -8239,6 +8240,7 @@ claude mcp add penumbra -- C:\penumbra\penumbra-cli.exe --port 9881 mcp
 <tr><td><code>color</code></td><td>colour</td><td><code>[1, 1, 1, 1]</code></td><td></td><td>Linear RGBA, straight alpha; replaces the file's colour; times the texture input</td></tr>
 <tr><td><code>metallic</code></td><td>float</td><td><code>0</code></td><td>0 to 1</td><td>0: plastic, paint, glass; 1: metal, whose colour tints its reflections</td></tr>
 <tr><td><code>roughness</code></td><td>float</td><td><code>0.5</code></td><td>0 to 1</td><td>0: a mirror; 1: matte</td></tr>
+<tr><td><code>height</code></td><td>float</td><td><code>0.1</code></td><td>-1 to 1 m (soft, held within -1000 to 1000 m)</td><td>How far white in the height map stands out, measured at the model's own size: scaling the model scales it too. Below 0 white goes in; 0 is flat</td></tr>
 <tr class="section"><th colspan="5">more</th></tr>
 <tr><td><code>emit</code></td><td>colour</td><td><code>[0, 0, 0, 1]</code></td><td></td><td>Light the surface gives off by itself; alpha is unused</td></tr>
 </tbody>
@@ -8250,6 +8252,7 @@ claude mcp add penumbra -- C:\penumbra\penumbra-cli.exe --port 9881 mcp
 <h4>Inputs</h4>
 <ul>
 <li><code>texture</code> <span class="kind">tex</span></li>
+<li><code>height_map</code> <span class="kind">tex</span>: A picture that gives the surface a relief, still or moving: white stands out by <code>height</code>, black stays. Only light and shade change, so it needs a light, and outlines and shadows stay as the model has them. The model needs texture coordinates</li>
 </ul>
 <h4>Outputs</h4>
 <ul>
@@ -8262,6 +8265,7 @@ claude mcp add penumbra -- C:\penumbra\penumbra-cli.exe --port 9881 mcp
 <tr><td><code>color</code></td><td>colour</td><td><code>[1, 1, 1, 1]</code></td><td></td><td>Linear RGBA, straight alpha; replaces the file's colour; times the texture input</td></tr>
 <tr><td><code>specular</code></td><td>colour</td><td><code>[0.5, 0.5, 0.5, 1]</code></td><td></td><td>The highlight's colour; alpha is unused</td></tr>
 <tr><td><code>shininess</code></td><td>float</td><td><code>32</code></td><td>1 to 512 (soft, held within 1 to 4096)</td><td>Higher: a smaller, sharper highlight</td></tr>
+<tr><td><code>height</code></td><td>float</td><td><code>0.1</code></td><td>-1 to 1 m (soft, held within -1000 to 1000 m)</td><td>How far white in the height map stands out, measured at the model's own size: scaling the model scales it too. Below 0 white goes in; 0 is flat</td></tr>
 <tr class="section"><th colspan="5">more</th></tr>
 <tr><td><code>emit</code></td><td>colour</td><td><code>[0, 0, 0, 1]</code></td><td></td><td>Light the surface gives off by itself; alpha is unused</td></tr>
 </tbody>

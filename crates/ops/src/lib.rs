@@ -89,6 +89,9 @@ pub fn register(types: &mut NodeTypes) -> Result<(), Error> {
     Ok(())
 }
 
+/// What the lit materials are found by for their height map.
+const RELIEF_TAGS: &[&str] = &["displacement", "height map", "bump map", "relief", "emboss"];
+
 /// Words the add dialog's search also finds a kind by, from their start. Mostly the
 /// TouchDesigner names of nodes that do the same under another name here, so someone who knows
 /// TouchDesigner finds their way. A name that already contains the TouchDesigner name needs no
@@ -312,6 +315,8 @@ pub const TAGS: &[(&str, &[&str])] = &[
     ("light.ambient", &["ambient light"]),
     ("light.environment", &["environment light"]),
     ("light.projector", &["projection mapping", "projector light"]),
+    ("mat.pbr", RELIEF_TAGS),
+    ("mat.phong", RELIEF_TAGS),
     ("mat.shader", &["glsl mat", "glsl", "material shader", "vertex shader", "custom"]),
     ("physics.bodies", &["actor", "simulation", "collision shape", "physics material"]),
     ("physics.field", &["force comp", "force", "wind", "attractor", "vortex", "impulse force", "simulation"]),
