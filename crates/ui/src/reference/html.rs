@@ -213,9 +213,9 @@ pub fn page(types: &NodeTypes, sources: &Sources<'_>) -> Result<String, String> 
                     &Options { id_prefix: &prefix, shift: 3, entries: &entries, link: &link },
                 );
                 ids.extend(r.headings.iter().map(|h| h.id.clone()));
-                r.html
+                (jump_links(&r.headings), r.html)
             });
-            node_entry(&mut nodes_html, desc, &inline, page.as_deref(), mentions.get(&desc.kind));
+            node_entry(&mut nodes_html, desc, &inline, page.as_ref(), mentions.get(&desc.kind));
         }
         nodes_html.push_str("</div>\n");
     }
@@ -322,11 +322,25 @@ fn mentioned(out: &mut String, mentions: Option<&Vec<Mention>>) {
     let _ = writeln!(out, "<p class=\"mentions\">Mentioned in: {}</p>", links.join(", "));
 }
 
+/// Links to the sections of a node's longer text, which starts below the params, out of sight.
+fn jump_links(headings: &[markdown::Heading]) -> String {
+    let links: Vec<String> = headings
+        .iter()
+        .filter(|h| h.level == 2)
+        .map(|h| format!("<a href=\"#{}\">{}</a>", escape(&h.id), escape(&h.text)))
+        .collect();
+    if links.is_empty() {
+        return String::new();
+    }
+    format!("<p class=\"jump\">In detail: {}</p>\n", links.join(" \u{b7} "))
+}
+
+/// `page`: the links to the sections of the kind's longer text, and that text.
 fn node_entry(
     out: &mut String,
     desc: &NodeDesc,
     inline: &dyn Fn(&str) -> String,
-    page: Option<&str>,
+    page: Option<&(String, String)>,
     mentions: Option<&Vec<Mention>>,
 ) {
     let _ = write!(
@@ -336,6 +350,9 @@ fn node_entry(
         k = escape(&desc.kind),
         s = inline(&desc.summary),
     );
+    if let Some((jump, _)) = page {
+        out.push_str(jump);
+    }
     let notes = super::node_notes(desc);
     if !notes.is_empty() {
         let _ = writeln!(out, "<p class=\"note\">{}</p>", inline(&notes.join(" ")));
@@ -423,7 +440,7 @@ fn node_entry(
         }
         out.push_str("</tbody>\n</table>\n");
     }
-    if let Some(page) = page {
+    if let Some((_, page)) = page {
         let _ = write!(out, "<div class=\"more\">\n{page}</div>\n");
     }
     mentioned(out, mentions);
@@ -485,6 +502,7 @@ details.target { outline: 2px solid var(--accent); }
 .note, .mentions, .kind { color: var(--weak); }
 .kind { font-size: 0.9em; }
 .mentions { font-size: 0.9em; }
+.jump { font-size: 0.95em; }
 .more { border-top: 1px dashed var(--line); margin-top: 0.6em; }
 .more h5 { font-size: 1.15em; margin: 1.8em 0 0.4em; }
 .more h6 { font-size: 1em; margin: 1.6em 0 0.3em; }
@@ -539,7 +557,7 @@ const SCRIPT: &str = r##"(function () {
           } else if (/^(P|LI|TD|TH|PRE|H[1-6]|DIV)$/.test(n.tagName)) {
             part.text += " ";
           }
-        } else if (!(heading && heading.contains(n))) {
+        } else if (!(heading && heading.contains(n)) && !n.parentElement.closest(".jump")) {
           part.text += n.data;
         }
       }
