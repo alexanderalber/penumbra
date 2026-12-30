@@ -2297,3 +2297,165 @@ fn a_material_picture_follows_its_colour_at_once_and_a_texture_later() {
     rig.edit(&[set("/m.color", Value::Vec4([0.0, 1.0, 0.0, 1.0]))]);
     assert!(!mat(&mut rig).preview.unwrap().same(&shown));
 }
+
+/// The geometry of `path` once a version after `after` is there and no job runs any more.
+fn settled(rig: &mut Rig, path: &str, after: u64) -> Geo {
+    let id = rig.id(path);
+    let deadline = Instant::now() + Duration::from_secs(30);
+    loop {
+        rig.clock.advance(1);
+        rig.cook(path);
+        let s = rig.cooker.status(id).unwrap();
+        assert_eq!(s.error, None);
+        if s.version != after
+            && matches!(s.job, Some(penumbra_graph::JobStatus::Done))
+            && let Some(d) = rig.cooker.output(Port { node: id, output: 0 })
+        {
+            return d.get::<Geo>().unwrap().clone();
+        }
+        assert!(Instant::now() < deadline, "{path} did not settle: {s:?}");
+        std::thread::sleep(Duration::from_millis(5));
+    }
+}
+
+#[test]
+fn subdivide_splits_each_model_once_and_keeps_the_items() {
+    let Some(gpu) = gpu() else { return };
+    let rows = "tx,ty,sx\n0,0,1\n3,0,1\n0,3,4";
+    let ops = [
+        create("/box", "geo.primitive", &[]),
+        create("/red", "mat.constant", &[]),
+        create("/painted", "geo.assign_material", &[]),
+        connect("/box", "/painted", 0),
+        connect("/red", "/painted", 1),
+        create("/rows", "table.text", &[("text", rows.into()), ("format", "csv".into())]),
+        create("/copies", "geo.instance", &[]),
+        connect("/painted", "/copies", 0),
+        connect("/rows", "/copies", 1),
+        create("/fine", "geo.subdivide", &[("levels", Value::Int(2))]),
+        connect("/copies", "/fine", 0),
+    ];
+    let mut rig = Rig::new(gpu, None, &ops);
+    let g = settled(&mut rig, "/fine", 0);
+    let source =
+        rig.cooker.output(Port { node: rig.id("/copies"), output: 0 }).unwrap().get::<Geo>().unwrap().clone();
+    assert_eq!(g.items.len(), 3);
+    for (a, b) in g.items.iter().zip(&source.items) {
+        assert_eq!(a.model.mesh.triangle_count(), 12 * 16);
+        assert!(std::sync::Arc::ptr_eq(&a.model, &g.items[0].model), "split once");
+        assert_eq!((a.world, a.part_offset), (b.world, b.part_offset));
+        assert!(std::sync::Arc::ptr_eq(a.material.as_ref().unwrap(), b.material.as_ref().unwrap()));
+    }
+    // Lengths are measured as placed, by the largest scale of all copies: 4, so the diagonal of a
+    // side counts as 5.7 m.
+    let v = rig.version("/fine");
+    rig.edit(&[set("/fine.max_edge", Value::Float(5.8))]);
+    let g = settled(&mut rig, "/fine", v);
+    assert!(std::sync::Arc::ptr_eq(&g.items[0].model, &source.items[0].model), "nothing to split");
+    let v = rig.version("/fine");
+    rig.edit(&[set("/fine.max_edge", Value::Float(5.5))]);
+    let g = settled(&mut rig, "/fine", v);
+    assert!(g.items[0].model.mesh.triangle_count() > 12);
+    // No levels: the input as it is.
+    let v = rig.version("/fine");
+    rig.edit(&[set("/fine.levels", Value::Int(0))]);
+    rig.cook("/fine");
+    assert_ne!(rig.version("/fine"), v);
+    let g = rig.cooker.output(Port { node: rig.id("/fine"), output: 0 }).unwrap().get::<Geo>().unwrap();
+    assert!(std::sync::Arc::ptr_eq(&g.items[0].model, &source.items[0].model));
+    assert_eq!(rig.gpu.errors().count, 0, "{:?}", rig.gpu.errors().last);
+}
+
+#[test]
+fn subdivide_moves_with_its_input_without_a_new_job() {
+    let Some(gpu) = gpu() else { return };
+    let ops = [
+        create("/box", "geo.primitive", &[]),
+        create("/moved", "geo.transform", &[]),
+        connect("/box", "/moved", 0),
+        create("/fine", "geo.subdivide", &[]),
+        connect("/moved", "/fine", 0),
+    ];
+    let mut rig = Rig::new(gpu, None, &ops);
+    let model = settled(&mut rig, "/fine", 0).items[0].model.clone();
+    for k in 1..5 {
+        rig.edit(&[set("/moved.translate", Value::Vec3([f64::from(k), 0.0, 0.0]))]);
+        rig.cook("/fine");
+        let g = rig.cooker.output(Port { node: rig.id("/fine"), output: 0 }).unwrap().get::<Geo>().unwrap();
+        assert_eq!(g.items[0].world[0][3], f64::from(k), "in the same frame");
+        assert!(std::sync::Arc::ptr_eq(&g.items[0].model, &model));
+    }
+}
+
+#[test]
+fn subdivide_leaves_sprites_alone_and_refuses_too_much() {
+    let Some(gpu) = gpu() else { return };
+    let ops = [
+        create("/dots", "pts.generate", &[]),
+        create("/sprites", "geo.from_pts", &[]),
+        connect("/dots", "/sprites", 0),
+        create("/fine", "geo.subdivide", &[]),
+        connect("/sprites", "/fine", 0),
+        create("/ball", "geo.primitive", &[("shape", "torus".into())]),
+        create("/much", "geo.subdivide", &[("levels", Value::Int(10))]),
+        connect("/ball", "/much", 0),
+    ];
+    let mut rig = Rig::new(gpu, None, &ops);
+    let g = settled(&mut rig, "/fine", 0);
+    assert_eq!(g.items[0].model.mesh.triangle_count(), 2);
+    let s = rig.cooker.status(rig.id("/fine")).unwrap();
+    assert!(s.warning.as_deref().is_some_and(|w| w.contains("sprites")), "{s:?}");
+    let deadline = Instant::now() + Duration::from_secs(30);
+    let error = loop {
+        rig.clock.advance(1);
+        rig.cook("/much");
+        if let Some(e) = rig.cooker.status(rig.id("/much")).unwrap().error {
+            break e;
+        }
+        assert!(Instant::now() < deadline);
+        std::thread::sleep(Duration::from_millis(5));
+    };
+    assert!(error.contains("lower `levels`"), "{error}");
+}
+
+/// A model that changes every frame: under exact frames each frame has its own pose split; live
+/// new poses keep arriving, each of them whole.
+#[test]
+fn subdivide_follows_an_animated_model() {
+    let Some(gpu) = gpu() else { return };
+    let dir = scratch("geo-subdivide-anim");
+    let scene = fbx_reader::write::to_bytes(7400, &fbx_reader::write::animated_scene(), true);
+    std::fs::write(dir.join("towers.fbx"), scene).unwrap();
+    let ops = [
+        create("/fbx", "geo.file", &[("file", "towers.fbx".into()), ("play", Value::Bool(false))]),
+        create("/fine", "geo.subdivide", &[("levels", Value::Int(2))]),
+        connect("/fbx", "/fine", 0),
+    ];
+    let mut rig = Rig::new(gpu, Some(&dir), &ops);
+    settled(&mut rig, "/fine", 0);
+    let output = |rig: &Rig, path: &str| {
+        rig.cooker.output(Port { node: rig.id(path), output: 0 }).unwrap().get::<Geo>().unwrap().clone()
+    };
+    let pose = |rig: &mut Rig, k: i32| {
+        rig.edit(&[set("/fbx.time", Value::Float(0.05 * f64::from(k)))]);
+        rig.clock.advance(1);
+        rig.cook("/fine");
+    };
+    let mut seen = 0;
+    let mut version = rig.version("/fine");
+    for k in 1..30 {
+        pose(&mut rig, k);
+        let (coarse, fine) = (output(&rig, "/fbx"), output(&rig, "/fine"));
+        assert_eq!(fine.triangle_count(), 16 * coarse.triangle_count());
+        seen += u32::from(rig.version("/fine") != version);
+        version = rig.version("/fine");
+        std::thread::sleep(Duration::from_millis(15));
+    }
+    assert!(seen >= 5, "a new pose came out on {seen} of 29 frames");
+    rig.cooker.set_exact_frames(true);
+    for k in 30..35 {
+        pose(&mut rig, k);
+        assert_eq!(output(&rig, "/fine").bounds(), output(&rig, "/fbx").bounds(), "frame {k}");
+    }
+    assert_eq!(rig.gpu.errors().count, 0, "{:?}", rig.gpu.errors().last);
+}

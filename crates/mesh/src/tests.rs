@@ -86,6 +86,307 @@ fn a_grid_keeps_its_cell_edges_and_hides_the_diagonals() {
     assert_eq!(one.triangle_count(), prim::plane([4.0, 2.0]).unwrap().triangle_count());
 }
 
+type Place = [u32; 3];
+
+/// Where a vertex is, to the bit; -0 counts as 0.
+fn place(m: &Mesh, i: u32) -> Place {
+    m.vertices[i as usize].position.map(|x| (x + 0.0).to_bits())
+}
+
+/// Every edge from one place to another with how many triangles run along it that way.
+fn directed_edges(m: &Mesh) -> HashMap<(Place, Place), u32> {
+    let mut edges = HashMap::new();
+    for t in m.indices.as_chunks::<3>().0 {
+        for (a, b) in [(t[0], t[1]), (t[1], t[2]), (t[2], t[0])] {
+            *edges.entry((place(m, a), place(m, b))).or_insert(0) += 1;
+        }
+    }
+    edges
+}
+
+/// Whether every edge has one triangle on either side, turned the same way: no hole, no crack and
+/// no vertex in the middle of a neighbour's edge.
+fn closed(m: &Mesh) -> bool {
+    let edges = directed_edges(m);
+    edges.iter().all(|((a, b), n)| *n == 1 && a != b && edges.get(&(*b, *a)) == Some(&1))
+}
+
+fn corners(m: &Mesh) -> impl Iterator<Item = [Vertex; 3]> + '_ {
+    m.indices.as_chunks::<3>().0.iter().map(|t| t.map(|i| m.vertices[i as usize]))
+}
+
+fn area(m: &Mesh) -> f64 {
+    corners(m)
+        .map(|[a, b, c]| {
+            let n = cross(sub(b.position, a.position), sub(c.position, a.position)).map(f64::from);
+            0.5 * (n[0] * n[0] + n[1] * n[1] + n[2] * n[2]).sqrt()
+        })
+        .sum()
+}
+
+/// The volume inside, positive when the triangles face outwards.
+fn volume(m: &Mesh) -> f64 {
+    corners(m)
+        .map(|[a, b, c]| {
+            let n = cross(b.position, c.position);
+            (0..3).map(|k| f64::from(a.position[k]) * f64::from(n[k])).sum::<f64>() / 6.0
+        })
+        .sum()
+}
+
+#[test]
+fn round_primitives_are_closed_and_face_outwards() {
+    let pi = std::f64::consts::PI;
+    for (segments, cells) in [(3, 1), (48, 1), (17, 4), (96, 3)] {
+        // The share of a circle its polygon covers.
+        let round = f64::from(segments) / (2.0 * pi) * (2.0 * pi / f64::from(segments)).sin();
+        let solids = [
+            (prim::cylinder(0.5, 2.0, segments, cells).unwrap(), 0.5 * pi * round),
+            (prim::cone(0.5, 3.0, segments, cells).unwrap(), 0.25 * pi * round),
+        ];
+        for (m, inside) in solids {
+            let name = format!("{} {segments} {cells}", m.parts[0]);
+            assert!(closed(&m), "{name}");
+            assert!((volume(&m) - inside).abs() < 1e-4, "{name}: {} for {inside}", volume(&m));
+        }
+        let m = prim::torus(1.0, 0.5, segments).unwrap();
+        assert!(closed(&m), "torus {segments}");
+        assert!(volume(&m) > 0.0);
+        for m in [
+            prim::cylinder(0.5, 2.0, segments, cells).unwrap(),
+            prim::cone(0.5, 3.0, segments, cells).unwrap(),
+            prim::torus(1.0, 0.5, segments).unwrap(),
+            prim::disc(0.5, segments, cells).unwrap(),
+        ] {
+            let name = format!("{} {segments} {cells}", m.parts[0]);
+            m.check().unwrap();
+            for t in corners(&m) {
+                let n = face_normal(t.map(|v| v.position));
+                for v in t {
+                    let length = v.normal.iter().map(|x| x * x).sum::<f32>().sqrt();
+                    assert!((length - 1.0).abs() < 1e-5, "{name}");
+                    let d: f32 = v.normal.iter().zip(n).map(|(a, b)| a * b).sum();
+                    // Around three steps a corner looks away from its faces by up to 90 degrees.
+                    assert!(
+                        d > if segments == 3 { -1e-5 } else { 0.3 },
+                        "{name}: {:?} on a face to {n:?}",
+                        v.normal
+                    );
+                    assert!(v.uv.iter().all(|c| (0.0..=1.0).contains(c)), "{name}: {:?}", v.uv);
+                }
+                // No triangle runs back across the whole texture where it wraps around.
+                let u = t.map(|v| v.uv[0]);
+                let wide = u.iter().fold(0.0, |w: f32, a| u.iter().fold(w, |w, b| w.max(a - b)));
+                assert!(wide < 0.99, "{name}: {u:?}");
+            }
+        }
+    }
+    let size = |m: Mesh| m.bounds().unwrap().size();
+    assert!(close(size(prim::cylinder(0.5, 2.0, 48, 1).unwrap()), [1.0, 1.0, 2.0]));
+    assert!(close(size(prim::cone(0.5, 2.0, 48, 1).unwrap()), [1.0, 1.0, 2.0]));
+    assert!(close(size(prim::torus(0.5, 0.25, 48).unwrap()), [1.0, 1.0, 0.25]));
+    // A tube thicker than the hole allows closes it, no more.
+    assert!(close(size(prim::torus(0.5, 9.0, 48).unwrap()), [1.0, 1.0, 0.5]));
+    // The disc is a round plane: upright, to the front, the texture the same way up.
+    let disc = prim::disc(0.5, 48, 2).unwrap();
+    assert!(close(size(disc.clone()), [1.0, 0.0, 1.0]));
+    for v in &disc.vertices {
+        assert_eq!(v.normal, [0.0, -1.0, 0.0]);
+        let [x, _, z] = v.position;
+        assert!((v.uv[0] - 0.5 - x).abs() < 1e-6 && (v.uv[1] - 0.5 + z).abs() < 1e-6, "{v:?}");
+    }
+    // The slant of a cone as wide as high looks up by atan(1 / 2).
+    let cone = prim::cone(0.5, 1.0, 4, 1).unwrap();
+    assert!((cone.vertices[0].normal[2] - 0.2f32.sqrt()).abs() < 1e-6, "{:?}", cone.vertices[0]);
+}
+
+#[test]
+fn primitives_of_no_size_are_finite_and_huge_ones_are_refused() {
+    for (r, h) in [(0.0, 0.0), (0.0, 1.0), (1.0, 0.0)] {
+        for m in [
+            prim::cylinder(r, h, 8, 2).unwrap(),
+            prim::cone(r, h, 8, 2).unwrap(),
+            prim::torus(r, h, 8).unwrap(),
+            prim::disc(r, 8, 2).unwrap(),
+        ] {
+            m.check().unwrap();
+            assert!(m.vertices.iter().all(|v| v.normal != [0.0; 3]), "{:?} {r} {h}", m.parts);
+        }
+    }
+    let e = prim::cylinder(1.0, 1.0, 1024, 1024).unwrap_err().to_string();
+    assert!(e.contains("triangles"), "{e}");
+}
+
+#[test]
+fn subdividing_keeps_the_surface_and_what_belongs_to_it() {
+    use crate::subdivide::subdivide;
+    let limits = Limits::default();
+    let mut m = scene();
+    m.append(&prim::grid([1.0, 1.0], 2).unwrap());
+    m.images = vec![Image { name: "i".into(), bytes: Arc::from([1u8, 2, 3]) }];
+    m.materials[1].texture = Some(0);
+    m.check().unwrap();
+    for (levels, max_edge) in [(1, None), (3, None), (4, Some(0.3))] {
+        let s = subdivide(&m, levels, max_edge, &limits).unwrap().unwrap();
+        s.check().unwrap();
+        if max_edge.is_none() {
+            assert_eq!(s.triangle_count(), m.triangle_count() << (2 * levels));
+        }
+        assert!((area(&s) / area(&m) - 1.0).abs() < 1e-5);
+        assert_eq!((&s.parts, &s.materials, &s.images), (&m.parts, &m.materials, &m.images));
+        let runs = |m: &Mesh| m.ranges.iter().map(|r| (r.part, r.material)).collect::<Vec<_>>();
+        assert_eq!(runs(&s), runs(&m));
+        for (a, b) in s.part_info().iter().zip(m.part_info()) {
+            assert_eq!(a.bounds, b.bounds, "{}", b.name);
+        }
+        for v in &s.vertices {
+            let length = v.normal.iter().map(|x| x * x).sum::<f32>().sqrt();
+            assert!((length - 1.0).abs() < 1e-5);
+        }
+    }
+    // Nothing longer than asked for: nothing to do.
+    assert_eq!(subdivide(&m, 5, Some(100.0), &limits).unwrap(), None);
+    assert_eq!(subdivide(&m, 0, None, &limits).unwrap(), None);
+    // Texture coordinates and positions stay in step: on the plane one follows from the other.
+    let s = subdivide(&prim::plane([1.0, 1.0]).unwrap(), 4, None, &limits).unwrap().unwrap();
+    assert_eq!(s.vertices.len(), 17 * 17, "vertices are shared");
+    for v in &s.vertices {
+        assert_eq!(v.uv, [v.position[0] + 0.5, 0.5 - v.position[2]]);
+    }
+}
+
+#[test]
+fn subdividing_leaves_no_cracks() {
+    use crate::subdivide::subdivide;
+    let limits = Limits::default();
+    // Long thin triangles beside short ones, vertices doubled at hard edges and texture seams.
+    let meshes = [
+        prim::cuboid([3.0, 1.0, 0.1]).unwrap(),
+        prim::cylinder(0.5, 2.0, 24, 1).unwrap(),
+        prim::cone(0.7, 2.0, 11, 2).unwrap(),
+        prim::torus(1.0, 0.3, 16).unwrap(),
+    ];
+    for m in &meshes {
+        for (levels, max_edge) in [(3, None), (6, Some(0.21)), (2, Some(0.1)), (6, Some(0.5))] {
+            let name = format!("{} {levels} {max_edge:?}", m.parts[0]);
+            let Some(s) = subdivide(m, levels, max_edge, &limits).unwrap() else { continue };
+            assert!(closed(&s), "{name}");
+            if levels == 6 {
+                let longest = corners(&s)
+                    .flat_map(|[a, b, c]| [(a, b), (b, c), (c, a)])
+                    .map(|(a, b)| {
+                        let d = sub(a.position, b.position);
+                        (d[0] * d[0] + d[1] * d[1] + d[2] * d[2]).sqrt()
+                    })
+                    .fold(0.0, f32::max);
+                assert!(f64::from(longest) <= max_edge.unwrap() + 1e-6, "{name}: {longest}");
+            }
+        }
+        // The same triangles in reverse, each from another corner: the same vertices.
+        let mut turned = m.clone();
+        turned.inner_edges.clear();
+        turned.indices =
+            m.indices.as_chunks::<3>().0.iter().rev().flat_map(|[a, b, c]| [*b, *c, *a]).collect();
+        let places = |m: &Mesh| {
+            let s = subdivide(m, 5, Some(0.2), &limits).unwrap().unwrap();
+            (0..s.vertices.len() as u32).map(|i| place(&s, i)).collect::<std::collections::BTreeSet<_>>()
+        };
+        assert_eq!(places(m), places(&turned), "{}", m.parts[0]);
+    }
+}
+
+#[test]
+fn subdividing_marks_new_edges_as_inside_their_polygon() {
+    use crate::subdivide::subdivide;
+    let limits = Limits::default();
+    let m = prim::grid([4.0, 4.0], 2).unwrap();
+    // One, two and three cuts per triangle: only the lines of the grid stay unmarked.
+    for max_edge in [None, Some(2.5), Some(1.5), Some(0.8)] {
+        let s = subdivide(&m, 3, max_edge, &limits).unwrap().unwrap();
+        assert_eq!(s.inner_edges.len(), s.triangle_count());
+        let mut length = 0.0;
+        for (t, mask) in corners(&s).zip(&s.inner_edges) {
+            for k in 0..3 {
+                let (a, b) = (t[(k + 1) % 3].position, t[(k + 2) % 3].position);
+                let line = (0..3).any(|k| k != 1 && a[k] == b[k] && a[k] % 2.0 == 0.0);
+                assert_eq!(mask & (1 << k) == 0, line, "{a:?} {b:?}");
+                if line {
+                    length += (a[0] - b[0]).abs() + (a[2] - b[2]).abs();
+                }
+            }
+        }
+        // Six lines of 4 m, the two in the middle seen from both sides.
+        assert!((length - 32.0).abs() < 1e-4, "{length}");
+    }
+    let m = prim::cuboid([1.0; 3]).unwrap();
+    assert!(
+        subdivide(&m, 1, None, &limits).unwrap().unwrap().inner_edges.is_empty() == m.inner_edges.is_empty()
+    );
+}
+
+#[test]
+fn subdividing_past_the_limits_is_refused() {
+    use crate::subdivide::subdivide;
+    let m = prim::cuboid([1.0; 3]).unwrap();
+    let small = Limits { max_triangles: 12 * 64, max_vertices: 1000, ..Limits::default() };
+    assert!(subdivide(&m, 3, None, &small).is_ok());
+    let e = subdivide(&m, 4, None, &small).unwrap_err().to_string();
+    assert!(e.contains("3072") && e.contains("768") && e.contains("levels"), "{e}");
+    let e = subdivide(&m, 10, Some(0.001), &small).unwrap_err().to_string();
+    assert!(e.contains("max_edge"), "{e}");
+    let few = Limits { max_vertices: 30, ..Limits::default() };
+    let e = subdivide(&m, 1, None, &few).unwrap_err().to_string();
+    assert!(e.contains("30 vertices"), "{e}");
+    assert!(subdivide(&m, 10, None, &Limits::default()).is_err());
+}
+
+#[test]
+fn joined_normals_close_hard_edges_and_leave_flat_faces() {
+    use crate::subdivide::{join_normals, subdivide};
+    let limits = Limits::default();
+    for m in [prim::cuboid([1.0; 3]).unwrap(), prim::cone(0.5, 1.0, 16, 1).unwrap()] {
+        let mut s = subdivide(&m, 3, None, &limits).unwrap().unwrap();
+        join_normals(&mut s);
+        let mut moved = s.clone();
+        for v in &mut moved.vertices {
+            v.position = [0, 1, 2].map(|k| v.position[k] + 0.1 * v.normal[k]);
+        }
+        assert!(!closed(&{
+            let mut torn = subdivide(&m, 3, None, &limits).unwrap().unwrap();
+            for v in &mut torn.vertices {
+                v.position = [0, 1, 2].map(|k| v.position[k] + 0.1 * v.normal[k]);
+            }
+            torn
+        }));
+        assert!(closed(&moved), "{}", m.parts[0]);
+    }
+    let mut s = subdivide(&prim::cuboid([1.0; 3]).unwrap(), 2, None, &limits).unwrap().unwrap();
+    join_normals(&mut s);
+    for v in &s.vertices {
+        // On one face its own normal, on an edge between two, at a corner between three.
+        let on = v.position.map(|x| if x.abs() == 0.5 { x.signum() } else { 0.0 });
+        assert!(close(v.normal, normalize(on)), "{v:?}");
+    }
+    // A smooth surface shades as before.
+    let ball = subdivide(&prim::sphere(1.0, 16).unwrap(), 2, None, &limits).unwrap().unwrap();
+    let mut joined = ball.clone();
+    join_normals(&mut joined);
+    assert!(joined.vertices.iter().zip(&ball.vertices).all(|(a, b)| close(a.normal, b.normal)));
+    // Both sides of a sheet have no direction in common: each keeps its own.
+    let mut sheet = prim::plane([1.0, 1.0]).unwrap();
+    let mut back = sheet.transformed(&[
+        [-1.0, 0.0, 0.0, 0.0],
+        [0.0, -1.0, 0.0, 0.0],
+        [0.0, 0.0, 1.0, 0.0],
+        [0.0, 0.0, 0.0, 1.0],
+    ]);
+    back.parts = vec!["back".into()];
+    sheet.append(&back);
+    let before = sheet.clone();
+    join_normals(&mut sheet);
+    assert_eq!(sheet, before);
+}
+
 #[test]
 fn y_up_turns_into_z_up() {
     // A y-up triangle facing +z (glTF's front) faces -y afterwards, its top at +z.

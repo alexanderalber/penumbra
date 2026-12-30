@@ -27,6 +27,9 @@ pub const UP: [&str; 3] = ["auto", "y", "z"];
 /// Choices of `geo.file`'s `normals`.
 pub const NORMALS: [&str; 2] = ["file", "smooth"];
 
+/// Choices of `geo.primitive`'s `shape`.
+pub const SHAPES: [&str; 7] = ["box", "sphere", "plane", "cylinder", "cone", "torus", "disc"];
+
 /// Size of the picture a `geo` node shows of itself.
 pub const PREVIEW: (u32, u32) = (512, 288);
 
@@ -97,18 +100,29 @@ pub fn register(types: &mut NodeTypes) -> Result<(), Error> {
         || Box::new(GeoFile::default()) as Box<dyn Operator>,
     ))?;
     types.register(FnNodeType::new(
-        NodeDesc::new("geo.primitive", "Creates a box, sphere or plane at the origin. Use `size` to set its dimensions.")
+        NodeDesc::new("geo.primitive", "Creates a simple shape at the origin: a box, sphere, plane, cylinder, cone, torus or disc. Use `size` to set its dimensions.")
             .param(
-                ParamSpec::choice("shape", &["box", "sphere", "plane"])
+                ParamSpec::choice("shape", &SHAPES)
                     .doc("Which shape, centred on the origin; size sets its measures")
                     .choice_doc("box", "a cuboid of size x by y by z")
                     .choice_doc("sphere", "a ball as wide as size x")
-                    .choice_doc("plane", "an upright rectangle facing -y, size x wide and size z high"),
+                    .choice_doc("plane", "an upright rectangle facing -y, size x wide and size z high")
+                    .choice_doc("cylinder", "an upright tube closed at both ends, size x wide and size z high")
+                    .choice_doc("cone", "a cone standing on its base, the tip up, size x wide and size z high")
+                    .choice_doc("torus", "a ring lying flat, size x wide from edge to edge, its tube `thickness` across")
+                    .choice_doc("disc", "an upright round plane facing -y, size x wide"),
             )
             .param(
                 ParamSpec::vec3("size", [1.0; 3]).range(0.0, 10.0).doc(
-                    "Box: x, y, z; sphere: the diameter is x; plane (upright, facing -y): x wide, z high",
+                    "Box: x, y, z. Sphere, torus and disc: the diameter is x. Plane (upright, facing -y): x wide, z high. Cylinder and cone: the diameter is x, the height z",
                 ),
+            )
+            .param(
+                ParamSpec::float("thickness", 0.25)
+                    .clamp(0.0, 1e6)
+                    .range(0.0, 1.0)
+                    .doc("Torus: the diameter of its tube, in metres. The hole closes at half of size x, and the tube gets no thicker than that")
+                    .applies_when("shape", &["torus"]),
             )
             .param(
                 ParamSpec::int("segments", 48)
@@ -116,14 +130,16 @@ pub fn register(types: &mut NodeTypes) -> Result<(), Error> {
                     .range(3.0, 128.0)
                     .curve(Curve::Log)
                     .more()
-                    .doc("Steps around the sphere (half as many from pole to pole); more is rounder and costs more"),
+                    .doc("Steps around the round shapes. A sphere has half as many from pole to pole, a torus half as many around its tube. More is rounder and costs more")
+                    .applies_when("shape", &["sphere", "cylinder", "cone", "torus", "disc"]),
             )
             .param(
                 ParamSpec::int("cells", 1)
                     .clamp(1.0, f64::from(prim::MAX_CELLS))
                     .range(1.0, 128.0)
                     .curve(Curve::Log)
-                    .doc("Plane: quads along each side; with mat.wireframe a grid of lines (a floor to fly over)"),
+                    .doc("Plane: quads along each side; with mat.wireframe a grid of lines (a floor to fly over). Cylinder and cone: rows along the height and rings across the ends. Disc: rings from the middle to the edge")
+                    .applies_when("shape", &["plane", "cylinder", "cone", "disc"]),
             )
             .output("out", DataKind::Geo),
         || Box::new(Primitive::default()) as Box<dyn Operator>,
@@ -621,9 +637,17 @@ impl Operator for Primitive {
     fn cook(&mut self, cx: &CookContext<'_>) -> Result<Cooked, CookError> {
         let gpu = gpu(cx)?;
         let size = vec3(cx, "size")?.map(|v| v.abs() as f32);
+        let [width, _, height] = size;
+        let radius = 0.5 * width;
+        let segments = u32::try_from(cx.int("segments")?).unwrap_or(48);
+        let cells = u32::try_from(cx.int("cells")?).unwrap_or(1);
         let mesh = match cx.text("shape")? {
-            "sphere" => prim::sphere(0.5 * size[0], u32::try_from(cx.int("segments")?).unwrap_or(48))?,
-            "plane" => prim::grid([size[0], size[2]], u32::try_from(cx.int("cells")?).unwrap_or(1))?,
+            "sphere" => prim::sphere(radius, segments)?,
+            "plane" => prim::grid([width, height], cells)?,
+            "cylinder" => prim::cylinder(radius, height, segments, cells)?,
+            "cone" => prim::cone(radius, height, segments, cells)?,
+            "torus" => prim::torus(radius, cx.float("thickness")?.abs() as f32, segments)?,
+            "disc" => prim::disc(radius, segments, cells)?,
             _ => prim::cuboid(size)?,
         };
         let (model, _) = Model::upload(gpu, mesh, "primitive")?;

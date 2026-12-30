@@ -136,20 +136,7 @@ impl Model {
             };
             textures.push(tex);
         }
-        let centers = mesh
-            .ranges
-            .iter()
-            .map(|r| {
-                let corners = mesh
-                    .indices
-                    .get(r.first as usize..(r.first as usize).saturating_add(r.count as usize))
-                    .unwrap_or(&[])
-                    .iter()
-                    .filter_map(|i| mesh.vertices.get(*i as usize).map(|v| v.position));
-                Bounds::of(corners).map_or([0.0; 3], |b| b.center())
-            })
-            .collect();
-        let bounds = mesh.bounds();
+        let (centers, bounds) = (centers(&mesh), mesh.bounds());
         let id = next_id();
         let wire = Mutex::new(None);
         Ok((Model { mesh, id, vertices, indices, textures, centers, bounds, wire }, warnings))
@@ -182,20 +169,7 @@ impl Model {
             return Err(Error::new(format!("cannot upload the vertices: {e}")));
         }
         let mesh = Mesh { vertices, ..self.mesh.clone() };
-        let centers = mesh
-            .ranges
-            .iter()
-            .map(|r| {
-                let corners = mesh
-                    .indices
-                    .get(r.first as usize..(r.first as usize).saturating_add(r.count as usize))
-                    .unwrap_or(&[])
-                    .iter()
-                    .filter_map(|i| mesh.vertices.get(*i as usize).map(|v| v.position));
-                Bounds::of(corners).map_or([0.0; 3], |b| b.center())
-            })
-            .collect();
-        let bounds = mesh.bounds();
+        let (centers, bounds) = (centers(&mesh), mesh.bounds());
         Ok(Model {
             mesh,
             id: next_id(),
@@ -219,8 +193,16 @@ impl Model {
         if vertices.len() == self.mesh.vertices.len() && indices == self.mesh.indices {
             return self.with_vertices(gpu, vertices);
         }
-        let mesh = Mesh { vertices, indices, ..self.mesh.clone() };
+        self.with_mesh(gpu, Mesh { vertices, indices, ..self.mesh.clone() })
+    }
+
+    /// Another mesh with the same materials and images: a finer split of this one. Shares the
+    /// textures. Safe to call off the cook thread.
+    pub fn with_mesh(&self, gpu: &Gpu, mesh: Mesh) -> Result<Model, Error> {
         mesh.check()?;
+        if mesh.images.len() != self.textures.len() {
+            return Err(Error::new("the new mesh does not have the model's images"));
+        }
         let mut v = Vec::with_capacity(mesh.vertices.len() * VERTEX_BYTES as usize);
         for x in &mesh.vertices {
             for f in x.position.iter().chain(&x.normal).chain(&x.uv) {
@@ -237,7 +219,7 @@ impl Model {
         let buffer = |bytes: &[u8], usage: wgpu::BufferUsages, what: &str| -> Result<wgpu::Buffer, Error> {
             let (b, error) = gpu.scoped(|| {
                 let b = gpu.device().create_buffer(&wgpu::BufferDescriptor {
-                    label: Some("projected model"),
+                    label: Some("derived model"),
                     size: bytes.len() as u64,
                     usage: usage | wgpu::BufferUsages::COPY_DST,
                     mapped_at_creation: false,
@@ -252,14 +234,15 @@ impl Model {
         };
         let vertices = buffer(&v, wgpu::BufferUsages::VERTEX, "vertices")?;
         let indices = buffer(&i, wgpu::BufferUsages::INDEX, "indices")?;
+        let (centers, bounds) = (centers(&mesh), mesh.bounds());
         Ok(Model {
             mesh,
             id: next_id(),
             vertices,
             indices,
             textures: self.textures.clone(),
-            centers: self.centers.clone(),
-            bounds: self.bounds,
+            centers,
+            bounds,
             wire: Mutex::new(None),
         })
     }
@@ -340,6 +323,22 @@ impl Model {
             + self.textures.iter().flatten().map(Tex::bytes).sum::<u64>()
             + lock(&self.wire).as_ref().map_or(0, wgpu::Buffer::size)
     }
+}
+
+/// Per range of `mesh`, the middle of its triangles' box ([`Model::centers`]).
+fn centers(mesh: &Mesh) -> Vec<[f32; 3]> {
+    mesh.ranges
+        .iter()
+        .map(|r| {
+            let corners = mesh
+                .indices
+                .get(r.first as usize..(r.first as usize).saturating_add(r.count as usize))
+                .unwrap_or(&[])
+                .iter()
+                .filter_map(|i| mesh.vertices.get(*i as usize).map(|v| v.position));
+            Bounds::of(corners).map_or([0.0; 3], |b| b.center())
+        })
+        .collect()
 }
 
 /// A model id not given out before.

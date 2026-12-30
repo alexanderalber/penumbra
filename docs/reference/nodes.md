@@ -2869,7 +2869,7 @@ Outputs:
 
 ## geo
 
-[geo.assign_material](#geoassign_material), [geo.file](#geofile), [geo.from_pts](#geofrom_pts), [geo.instance](#geoinstance), [geo.merge](#geomerge), [geo.null](#geonull), [geo.primitive](#geoprimitive), [geo.tex_instance](#geotex_instance), [geo.text](#geotext), [geo.transform](#geotransform), [geo.uv_project](#geouv_project)
+[geo.assign_material](#geoassign_material), [geo.file](#geofile), [geo.from_pts](#geofrom_pts), [geo.instance](#geoinstance), [geo.merge](#geomerge), [geo.null](#geonull), [geo.primitive](#geoprimitive), [geo.subdivide](#geosubdivide), [geo.tex_instance](#geotex_instance), [geo.text](#geotext), [geo.transform](#geotransform), [geo.uv_project](#geouv_project)
 
 ### geo.assign_material
 
@@ -2967,7 +2967,7 @@ Outputs: `out` (geo).
 
 ### geo.primitive
 
-Creates a box, sphere or plane at the origin. Use `size` to set its dimensions.
+Creates a simple shape at the origin: a box, sphere, plane, cylinder, cone, torus or disc. Use `size` to set its dimensions.
 
 Inputs: none.
 
@@ -2975,10 +2975,29 @@ Outputs: `out` (geo).
 
 | param | type | default | range | meaning |
 |---|---|---|---|---|
-| `shape` | box \| sphere \| plane | `"box"` |  | Which shape, centred on the origin; size sets its measures; box: a cuboid of size x by y by z; sphere: a ball as wide as size x; plane: an upright rectangle facing -y, size x wide and size z high |
-| `size` | vec3 | `[1, 1, 1]` | 0 to 10 (soft) | Box: x, y, z; sphere: the diameter is x; plane (upright, facing -y): x wide, z high |
-| `segments` *(more)* | int | `48` | 3 to 128 (soft, held within 3 to 1024) | Steps around the sphere (half as many from pole to pole); more is rounder and costs more |
-| `cells` | int | `1` | 1 to 128 (soft, held within 1 to 1024) | Plane: quads along each side; with mat.wireframe a grid of lines (a floor to fly over) |
+| `shape` | box \| sphere \| plane \| cylinder \| cone \| torus \| disc | `"box"` |  | Which shape, centred on the origin; size sets its measures; box: a cuboid of size x by y by z; sphere: a ball as wide as size x; plane: an upright rectangle facing -y, size x wide and size z high; cylinder: an upright tube closed at both ends, size x wide and size z high; cone: a cone standing on its base, the tip up, size x wide and size z high; torus: a ring lying flat, size x wide from edge to edge, its tube `thickness` across; disc: an upright round plane facing -y, size x wide |
+| `size` | vec3 | `[1, 1, 1]` | 0 to 10 (soft) | Box: x, y, z. Sphere, torus and disc: the diameter is x. Plane (upright, facing -y): x wide, z high. Cylinder and cone: the diameter is x, the height z |
+| `thickness` | float | `0.25` | 0 to 1 (soft, held within 0 to 1000000) | Torus: the diameter of its tube, in metres. The hole closes at half of size x, and the tube gets no thicker than that. Does something only with shape torus. |
+| `segments` *(more)* | int | `48` | 3 to 128 (soft, held within 3 to 1024) | Steps around the round shapes. A sphere has half as many from pole to pole, a torus half as many around its tube. More is rounder and costs more. Does something only with shape sphere, cylinder, cone, torus or disc. |
+| `cells` | int | `1` | 1 to 128 (soft, held within 1 to 1024) | Plane: quads along each side; with mat.wireframe a grid of lines (a floor to fly over). Cylinder and cone: rows along the height and rings across the ends. Disc: rings from the middle to the edge. Does something only with shape plane, cylinder, cone or disc. |
+
+### geo.subdivide
+
+Splits the triangles of a model into smaller ones. The shape stays the same. Use it before a material that moves the surface, which needs many vertices.
+
+Inputs:
+
+- `in` (geo): The geometry to split. Sprites and lines pass through as they are
+
+Outputs:
+
+- `out` (geo): The same geometry with more triangles; parts, materials, texture coordinates and placement stay
+
+| param | type | default | range | meaning |
+|---|---|---|---|---|
+| `levels` | int | `3` | 0 to 6 (soft, held within 0 to 10) | How many times each edge is halved. Every level makes four triangles of one: 3 makes 64. 0 passes the geometry through |
+| `max_edge` | float | `0` | 0 to 1 m (soft, held within 0 to 1000000 m) | Splits only edges longer than this, up to `levels` times. Large faces get more triangles, small ones stay. 0 splits every edge |
+| `normals` | keep \| smooth | `"keep"` |  | Which way the vertices face, for the shading and for a material that moves them; keep: as in the model. A hard edge, as on a box, tears open when a material moves the surface; smooth: one direction for all vertices at the same place. Hard edges stay closed when the surface moves, and their shading gets a little rounder |
 
 ### geo.tex_instance
 
