@@ -171,6 +171,24 @@ fn files_are_never_overwritten_and_bad_paths_are_errors() {
     assert!(hub.start(NodeId(3), settings(&dir.join("tiny.mp4"), Codec::H264, 8, 8)).is_err());
 }
 
+/// The status of a recording moves on while its file is finished, so a changed status alone does
+/// not say that the next one has started.
+#[test]
+fn a_new_recording_is_told_from_the_last_one_finishing() {
+    let dir = scratch("takes");
+    let hub = Hub::new();
+    let node = NodeId(1);
+    let start = || hub.start(node, settings(&dir.join("take.mov"), Codec::Prores422, 32, 32)).unwrap();
+    let first = start();
+    let running = hub.status(node).unwrap();
+    drop(first);
+    let done = wait_done(&hub, node);
+    assert_ne!(running, done);
+    assert_eq!(running.take, done.take);
+    let _second = start();
+    assert_ne!(hub.status(node).unwrap().take, done.take);
+}
+
 /// Planes that take their time, like a readback the GPU is slow to deliver: the queue fills.
 struct Slow(Vec<u8>);
 

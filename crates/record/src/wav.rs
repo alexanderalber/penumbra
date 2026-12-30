@@ -115,6 +115,10 @@ pub struct WavSettings {
 pub struct SoundStatus {
     /// The node recording: its name here, its path from the engine's commands.
     pub node: String,
+    /// Which recording of the hub this is: every one started gets a number of its own, so a new one
+    /// is told from the last, whose status still moves while its file is finished.
+    #[serde(skip)]
+    pub take: u64,
     /// Taking sound.
     pub recording: bool,
     /// Stopped; the queued sound is being written and the file finished.
@@ -195,7 +199,7 @@ impl Shared {
         s
     }
 
-    fn update(&self, f: impl FnOnce(&mut SoundStatus)) {
+    pub(crate) fn update(&self, f: impl FnOnce(&mut SoundStatus)) {
         f(&mut lock(&self.status));
     }
 }
