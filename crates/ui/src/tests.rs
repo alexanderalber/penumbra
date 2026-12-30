@@ -1369,7 +1369,8 @@ fn a_pointer_that_stays_on_a_type_shows_its_details() {
         call("ui.hover", json!({"id": "add.tex.composite"})),
         wait(0.5),
         detail(),
-        wait(2.5),
+        // The two seconds are egui's, which pass slower than the clock's where frames take long.
+        json!({"wait_for": "add.detail", "timeout": 120}).to_string(),
         detail(),
         call("ui.hover", json!({"id": "add.tex.blur"})),
         wait(0.5),
