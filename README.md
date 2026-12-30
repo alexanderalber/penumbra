@@ -184,7 +184,8 @@ once a second. You only need one screen.
 The [documentation](docs/README.md) includes a [glossary](docs/glossary.md),
 a [node reference](docs/reference/nodes.md), and a [command reference](docs/reference/commands.md).
 
-Click `?` on a node to open its entry in the [offline manual](docs/penumbra.html).
+The [manual](https://alber.me/penumbra/) puts the guides and both references on one page
+with a search box. Click `?` on a node to open its entry in the offline copy.
 
 ## Compared with TouchDesigner
 
