@@ -168,8 +168,11 @@ Click `?` in a node header or beside the node type in the parameter panel. Your 
 opens the node's entry in `docs/penumbra.html`, the offline manual in the release zip.
 
 The page includes all the guides, node types and commands. Expand an entry to see its
-details and links to the guides that mention it. The filter keeps entries that contain
-all your search terms. Press Enter to jump to the first match or Escape to clear the filter.
+details and links to the guides that mention it.
+
+The search box lists the places that contain all your search terms, names first. Click a
+result to jump there, or press Enter for the first one. The browser's Back button returns to
+the results. Escape clears the search.
 
 Use `help.open {kind}` to open a node, command or guide such as `scanning` from the
 control channel. It returns the file path and URL. With `open: false` or in a headless
