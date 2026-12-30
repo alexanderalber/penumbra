@@ -154,7 +154,7 @@ impl Shared {
         s
     }
 
-    fn update(&self, f: impl FnOnce(&mut Status)) {
+    pub(crate) fn update(&self, f: impl FnOnce(&mut Status)) {
         f(&mut lock(&self.status));
     }
 }

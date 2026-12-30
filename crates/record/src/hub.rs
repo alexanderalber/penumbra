@@ -28,6 +28,10 @@ use crate::writer::{self, Recording, Settings, Shared};
 pub struct Status {
     /// The node recording: its name here, its path from the engine's commands.
     pub node: String,
+    /// Which recording of the hub this is: every one started gets a number of its own, so a new one
+    /// is told from the last, whose status still moves while its file is finished.
+    #[serde(skip)]
+    pub take: u64,
     /// Taking frames.
     pub recording: bool,
     /// Stopped; the queued frames are being encoded and the file finished.
@@ -110,6 +114,8 @@ struct Inner {
     sounds: BTreeMap<NodeId, SoundEntry>,
     /// Recording threads not yet joined.
     threads: Vec<JoinHandle<()>>,
+    /// Recordings started so far, with and without pictures.
+    takes: u64,
     /// Shut down: no new recordings.
     closed: bool,
     /// How long a recording waits for a frame's planes; [`writer::PLANES_TIMEOUT`] when `None`.
@@ -213,6 +219,8 @@ impl Hub {
         let timeout = inner.planes_timeout.unwrap_or(writer::PLANES_TIMEOUT);
         let (recording, shared, handle) =
             writer::start(&path, settings, timeout, self.loops.clone(), self.disks.clone())?;
+        inner.takes += 1;
+        shared.update(|s| s.take = inner.takes);
         inner.threads.push(handle);
         inner.nodes.entry(node).or_default().current = Some(shared);
         Ok(recording)
@@ -252,6 +260,8 @@ impl Hub {
         reap(&mut inner);
         let path = inner.sounds.get(&node).map(|e| e.path.clone()).unwrap_or_default();
         let (recording, shared, handle) = wav::start(&path, settings, self.disks.clone())?;
+        inner.takes += 1;
+        shared.update(|s| s.take = inner.takes);
         inner.threads.push(handle);
         inner.sounds.entry(node).or_default().current = Some(shared);
         Ok(recording)

@@ -82,6 +82,8 @@ fn switch(e: &Engine, p: &Json, on: bool) -> CmdResult<Json> {
     }
     let before = hub.sound_status(id);
     let recording = before.as_ref().is_some_and(|s| s.recording);
+    // The recording before may still be finishing its file: its status moves too, but is no answer.
+    let last = before.as_ref().map(|s| s.take);
     if stored == on {
         if on && !recording {
             let why = before.and_then(|s| s.error).unwrap_or_else(|| "see node.info".into());
@@ -93,8 +95,8 @@ fn switch(e: &Engine, p: &Json, on: bool) -> CmdResult<Json> {
     } else {
         set_record(e, &a.path, on)?;
     }
-    // The node acts at its next cook: wait until its status moves, and for a new recording
-    // until its file is created, so the answer names the file actually written.
+    // The node acts at its next cook: wait for its new recording, and until
+    // the file of that is created, so the answer names the file actually written.
     let already = stored && recording;
     let deadline = Instant::now() + ANSWER;
     loop {
@@ -102,7 +104,7 @@ fn switch(e: &Engine, p: &Json, on: bool) -> CmdResult<Json> {
         let settled = if on {
             now.as_ref().is_some_and(|s| {
                 let ended = s.error.is_some() || s.done;
-                (already || now != before) && (ended || (s.recording && s.opened))
+                (already || Some(s.take) != last) && (ended || (s.recording && s.opened))
             })
         } else {
             now.as_ref().is_none_or(|s| !s.recording)
