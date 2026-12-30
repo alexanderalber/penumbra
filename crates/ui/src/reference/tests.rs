@@ -103,7 +103,10 @@ fn sample_page() -> String {
         },
     ];
     let mut pages = BTreeMap::new();
-    pages.insert("tex.noise".to_string(), "Longer text, see [scanning](../scanning.md#faces).\n".to_string());
+    pages.insert(
+        "tex.noise".to_string(),
+        "Longer text, see [scanning](../scanning.md#faces).\n\n## Loops & seams\n\n### Smaller\n".to_string(),
+    );
     let commands = vec![
         ("ping".to_string(), "Is it alive".to_string()),
         ("node.set".to_string(), "Set params; {path, params}".to_string()),
@@ -156,6 +159,11 @@ fn links_between_documents_become_anchors() {
     // From docs/nodes/, a level down.
     let noise = page.split("id=\"tex.noise\"").nth(1).unwrap().split("</details>").next().unwrap();
     assert!(noise.contains("<div class=\"more\">") && noise.contains("href=\"#scanning-faces\""), "{noise}");
+    // Its sections are linked above the params, the smaller headings are not.
+    let jump = noise.split("<p class=\"jump\">").nth(1).unwrap().split("</p>").next().unwrap();
+    assert!(jump.contains("<a href=\"#tex.noise-") && jump.contains(">Loops &amp; seams</a>"), "{jump}");
+    assert!(!jump.contains("Smaller"), "{jump}");
+    assert!(noise.find("class=\"jump\"").unwrap() < noise.find("<h4>Params</h4>").unwrap());
     assert!(page.contains("Text with &lt;angle&gt; &amp; ampersand."));
 }
 

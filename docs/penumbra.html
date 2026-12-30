@@ -61,6 +61,7 @@ details.target { outline: 2px solid var(--accent); }
 .note, .mentions, .kind { color: var(--weak); }
 .kind { font-size: 0.9em; }
 .mentions { font-size: 0.9em; }
+.jump { font-size: 0.95em; }
 .more { border-top: 1px dashed var(--line); margin-top: 0.6em; }
 .more h5 { font-size: 1.15em; margin: 1.8em 0 0.4em; }
 .more h6 { font-size: 1em; margin: 1.6em 0 0.3em; }
@@ -3582,6 +3583,7 @@ claude mcp add penumbra -- C:\penumbra\penumbra-cli.exe --port 9881 mcp
 <details class="entry node" id="tex.blend_weight"><summary><code class="name">tex.blend_weight</code><span class="sum">Blends overlapping projections with a weight map. Use <code>smooth</code> to blend the whole picture. Use <code>detail</code> to show fine lines and text on just one projector so they stay sharp.</span></summary>
 <div class="body">
 <p>Blends overlapping projections with a weight map. Use <code>smooth</code> to blend the whole picture. Use <code>detail</code> to show fine lines and text on just one projector so they stay sharp.</p>
+<p class="jump">In detail: <a href="#tex.blend_weight-what-it-is-for">What it is for</a> · <a href="#tex.blend_weight-smooth-and-detail">Smooth and detail</a> · <a href="#tex.blend_weight-choosing-size">Choosing size</a></p>
 <h4>Inputs</h4>
 <ul>
 <li><code>in</code> <span class="kind">tex</span>: The picture, in the projector's pixels</li>
@@ -3765,6 +3767,7 @@ claude mcp add penumbra -- C:\penumbra\penumbra-cli.exe --port 9881 mcp
 <details class="entry node" id="tex.composite"><summary><code class="name">tex.composite</code><span class="sum">Lays pictures on top of each other: over, add, multiply, screen and other blend modes</span></summary>
 <div class="body">
 <p>Lays pictures on top of each other: over, add, multiply, screen and other blend modes</p>
+<p class="jump">In detail: <a href="#tex.composite-the-blend-modes-in-pictures">The blend modes in pictures</a> · <a href="#tex.composite-cover-and-cut-out">Cover and cut out</a> · <a href="#tex.composite-brighten">Brighten</a> · <a href="#tex.composite-darken">Darken</a> · <a href="#tex.composite-contrast">Contrast</a> · <a href="#tex.composite-compare-and-calculate">Compare and calculate</a> · <a href="#tex.composite-take-over-the-colour">Take over the colour</a> · <a href="#tex.composite-linear-light-and-values-above-1">Linear light and values above 1</a></p>
 <h4>Inputs</h4>
 <ul>
 <li><code>in0 .. in63</code> <span class="kind">tex</span>: The layers, in0 at the bottom. The output has the size of the first connected layer Any number, up to 64: each one wired adds a free slot below it.</li>
@@ -4232,6 +4235,7 @@ claude mcp add penumbra -- C:\penumbra\penumbra-cli.exe --port 9881 mcp
 <details class="entry node" id="tex.feedback"><summary><code class="name">tex.feedback</code><span class="sum">Feeds the previous frame back into a loop for trails or echoes. Connect the last node in the loop to <code>previous</code>. Use <code>initial</code> for the starting picture.</span></summary>
 <div class="body">
 <p>Feeds the previous frame back into a loop for trails or echoes. Connect the last node in the loop to <code>previous</code>. Use <code>initial</code> for the starting picture.</p>
+<p class="jump">In detail: <a href="#tex.feedback-what-it-is-for">What it is for</a> · <a href="#tex.feedback-wiring-it">Wiring it</a> · <a href="#tex.feedback-keeping-it-in-check">Keeping it in check</a> · <a href="#tex.feedback-several-runs-per-frame">Several runs per frame</a> · <a href="#tex.feedback-example">Example</a></p>
 <p class="note">Follows the show clock: cooks again whenever time moves. Keeps state from frame to frame. <a class="ref" href="#node.reset"><code>node.reset</code></a>, the reset button or R starts the node over.</p>
 <h4>Inputs</h4>
 <ul>
@@ -4330,6 +4334,7 @@ claude mcp add penumbra -- C:\penumbra\penumbra-cli.exe --port 9881 mcp
 <details class="entry node" id="tex.fluid"><summary><code class="name">tex.fluid</code><span class="sum">Simulates swirling ink or smoke in 2D. Connect tex.optical_flow to <code>force</code> to stir it with camera motion, or feed tracked positions from tex.blob_track into <code>splats</code>.</span></summary>
 <div class="body">
 <p>Simulates swirling ink or smoke in 2D. Connect tex.optical_flow to <code>force</code> to stir it with camera motion, or feed tracked positions from tex.blob_track into <code>splats</code>.</p>
+<p class="jump">In detail: <a href="#tex.fluid-how-it-works">How it works</a> · <a href="#tex.fluid-time-and-state">Time and state</a> · <a href="#tex.fluid-typical-networks">Typical networks</a> · <a href="#tex.fluid-texfluid-or-texliquid">tex.fluid or tex.liquid</a></p>
 <p class="note">Follows the show clock: cooks again whenever time moves. Keeps state from frame to frame. <a class="ref" href="#node.reset"><code>node.reset</code></a>, the reset button or R starts the node over.</p>
 <h4>Inputs</h4>
 <ul>
@@ -4584,6 +4589,7 @@ claude mcp add penumbra -- C:\penumbra\penumbra-cli.exe --port 9881 mcp
 <details class="entry node" id="tex.liquid"><summary><code class="name">tex.liquid</code><span class="sum">Simulates falling liquid, sand or snow in 2D. Connect tex.liquid_emitter to pour material in. Use an obstacle mask to catch or redirect it.</span></summary>
 <div class="body">
 <p>Simulates falling liquid, sand or snow in 2D. Connect tex.liquid_emitter to pour material in. Use an obstacle mask to catch or redirect it.</p>
+<p class="jump">In detail: <a href="#tex.liquid-what-it-is-for">What it is for</a> · <a href="#tex.liquid-a-first-network">A first network</a> · <a href="#tex.liquid-units">Units</a> · <a href="#tex.liquid-inputs">Inputs</a> · <a href="#tex.liquid-pushes">Pushes</a> · <a href="#tex.liquid-obstacles">Obstacles</a> · <a href="#tex.liquid-rigid-bodies">Rigid bodies</a> · <a href="#tex.liquid-sand-and-snow">Sand and snow</a> · <a href="#tex.liquid-particles-grid-and-cost">Particles, grid and cost</a> · <a href="#tex.liquid-time-and-state">Time and state</a> · <a href="#tex.liquid-drawing">Drawing</a> · <a href="#tex.liquid-outputs">Outputs</a> · <a href="#tex.liquid-what-it-cannot-do-yet">What it cannot do yet</a></p>
 <p class="note">Follows the show clock: cooks again whenever time moves. Keeps state from frame to frame. <a class="ref" href="#node.reset"><code>node.reset</code></a>, the reset button or R starts the node over.</p>
 <h4>Inputs</h4>
 <ul>
@@ -4766,6 +4772,7 @@ claude mcp add penumbra -- C:\penumbra\penumbra-cli.exe --port 9881 mcp
 <details class="entry node" id="tex.liquid_emitter"><summary><code class="name">tex.liquid_emitter</code><span class="sum">Pours liquid, sand or snow into tex.liquid. Set the source position, width, direction and speed.</span></summary>
 <div class="body">
 <p>Pours liquid, sand or snow into tex.liquid. Set the source position, width, direction and speed.</p>
+<p class="jump">In detail: <a href="#tex.liquid_emitter-how-it-pours">How it pours</a> · <a href="#tex.liquid_emitter-emitters-from-a-table">Emitters from a table</a></p>
 <h4>Inputs</h4>
 <p>none</p>
 <h4>Outputs</h4>
@@ -4971,6 +4978,7 @@ claude mcp add penumbra -- C:\penumbra\penumbra-cli.exe --port 9881 mcp
 <details class="entry node" id="tex.null"><summary><code class="name">tex.null</code><span class="sum">Passes the picture through unchanged. Give this node a name so other nodes can refer to it even when you replace the source.</span></summary>
 <div class="body">
 <p>Passes the picture through unchanged. Give this node a name so other nodes can refer to it even when you replace the source.</p>
+<p class="jump">In detail: <a href="#tex.null-what-it-is-for">What it is for</a></p>
 <h4>Inputs</h4>
 <ul>
 <li><code>in</code> <span class="kind">tex</span></li>
@@ -5289,6 +5297,7 @@ claude mcp add penumbra -- C:\penumbra\penumbra-cli.exe --port 9881 mcp
 <details class="entry node" id="tex.scatter"><summary><code class="name">tex.scatter</code><span class="sum">Adds up point values at each pixel. Each pixel of <code>positions</code> gives a point's x and y in red and green. Count points or connect <code>values</code> to add their colours.</span></summary>
 <div class="body">
 <p>Adds up point values at each pixel. Each pixel of <code>positions</code> gives a point's x and y in red and green. Count points or connect <code>values</code> to add their colours.</p>
+<p class="jump">In detail: <a href="#tex.scatter-what-it-is-for">What it is for</a> · <a href="#tex.scatter-positions">Positions</a> · <a href="#tex.scatter-values">Values</a> · <a href="#tex.scatter-dead-points-and-the-edge">Dead points and the edge</a> · <a href="#tex.scatter-exact-sums">Exact sums</a> · <a href="#tex.scatter-cost">Cost</a> · <a href="#tex.scatter-recipe-particles-in-a-texture-deposit-into-a-trail">Recipe: particles in a texture, deposit into a trail</a></p>
 <h4>Inputs</h4>
 <ul>
 <li><code>positions</code> <span class="kind">tex</span>: One point per texel: red is x, green is y. Make it with a tex.shader with <code>format</code> 32f, so positions keep fractions of a pixel</li>
@@ -5384,6 +5393,7 @@ claude mcp add penumbra -- C:\penumbra\penumbra-cli.exe --port 9881 mcp
 <details class="entry node" id="tex.select"><summary><code class="name">tex.select</code><span class="sum">Reads another node's output by path, without a wire. Use it to reach a node in another component or on the far side of the canvas.</span></summary>
 <div class="body">
 <p>Reads another node's output by path, without a wire. Use it to reach a node in another component or on the far side of the canvas.</p>
+<p class="jump">In detail: <a href="#tex.select-what-it-is-for">What it is for</a> · <a href="#tex.select-naming-the-node">Naming the node</a></p>
 <h4>Inputs</h4>
 <p>none</p>
 <h4>Outputs</h4>
@@ -5592,6 +5602,7 @@ claude mcp add penumbra -- C:\penumbra\penumbra-cli.exe --port 9881 mcp
 <details class="entry node" id="tex.switch"><summary><code class="name">tex.switch</code><span class="sum">Switches or crossfades between pictures. Set <code>index</code> to select an input. Turn on <code>blend</code> to mix adjacent inputs with a fractional index.</span></summary>
 <div class="body">
 <p>Switches or crossfades between pictures. Set <code>index</code> to select an input. Turn on <code>blend</code> to mix adjacent inputs with a fractional index.</p>
+<p class="jump">In detail: <a href="#tex.switch-what-it-is-for">What it is for</a> · <a href="#tex.switch-which-input">Which input</a> · <a href="#tex.switch-cut-or-crossfade">Cut or crossfade</a> · <a href="#tex.switch-the-inputs-not-shown">The inputs not shown</a> · <a href="#tex.switch-example">Example</a></p>
 <h4>Inputs</h4>
 <ul>
 <li><code>in0 .. in63</code> <span class="kind">tex</span>: The pictures to choose from Any number, up to 64: each one wired adds a free slot below it.</li>
@@ -6070,6 +6081,7 @@ claude mcp add penumbra -- C:\penumbra\penumbra-cli.exe --port 9881 mcp
 <details class="entry node" id="chan.derivative"><summary><code class="name">chan.derivative</code><span class="sum">Measures how fast each channel changes. Feed in a position to get velocity, or a brightness level to detect a sudden flash.</span></summary>
 <div class="body">
 <p>Measures how fast each channel changes. Feed in a position to get velocity, or a brightness level to detect a sudden flash.</p>
+<p class="jump">In detail: <a href="#chan.derivative-what-it-counts">What it counts</a> · <a href="#chan.derivative-spikes">Spikes</a></p>
 <p class="note">Follows the show clock: cooks again whenever time moves. Keeps state from frame to frame. <a class="ref" href="#node.reset"><code>node.reset</code></a>, the reset button or R starts the node over.</p>
 <h4>Inputs</h4>
 <ul>
@@ -6175,6 +6187,7 @@ claude mcp add penumbra -- C:\penumbra\penumbra-cli.exe --port 9881 mcp
 <details class="entry node" id="chan.feedback"><summary><code class="name">chan.feedback</code><span class="sum">Delays channels by one frame so they can feed back into a loop. Connect a measurement to <code>previous</code>. Use the delayed value to reset a simulation when motion stops.</span></summary>
 <div class="body">
 <p>Delays channels by one frame so they can feed back into a loop. Connect a measurement to <code>previous</code>. Use the delayed value to reset a simulation when motion stops.</p>
+<p class="jump">In detail: <a href="#chan.feedback-what-it-is-for">What it is for</a> · <a href="#chan.feedback-wiring-it">Wiring it</a></p>
 <p class="note">Follows the show clock: cooks again whenever time moves. Keeps state from frame to frame. <a class="ref" href="#node.reset"><code>node.reset</code></a>, the reset button or R starts the node over.</p>
 <h4>Inputs</h4>
 <ul>
@@ -6202,6 +6215,7 @@ claude mcp add penumbra -- C:\penumbra\penumbra-cli.exe --port 9881 mcp
 <details class="entry node" id="chan.filter"><summary><code class="name">chan.filter</code><span class="sum">Smooths sudden changes in channel values. Average noisy sensor readings, limit how fast a value can change or use the adaptive filter for tracking.</span></summary>
 <div class="body">
 <p>Smooths sudden changes in channel values. Average noisy sensor readings, limit how fast a value can change or use the adaptive filter for tracking.</p>
+<p class="jump">In detail: <a href="#chan.filter-which-type-for-what">Which type for what</a> · <a href="#chan.filter-same-speed-across-types">Same speed across types</a> · <a href="#chan.filter-averages">Averages</a> · <a href="#chan.filter-one_euro">one_euro</a> · <a href="#chan.filter-timing">Timing</a></p>
 <p class="note">Follows the show clock: cooks again whenever time moves. Keeps state from frame to frame. <a class="ref" href="#node.reset"><code>node.reset</code></a>, the reset button or R starts the node over.</p>
 <h4>Inputs</h4>
 <ul>
@@ -6280,6 +6294,7 @@ claude mcp add penumbra -- C:\penumbra\penumbra-cli.exe --port 9881 mcp
 <details class="entry node" id="chan.from_table"><summary><code class="name">chan.from_table</code><span class="sum">Converts table cells into channels you can bind to parameters. Set <code>key</code> to select a row by the value in its first cell.</span></summary>
 <div class="body">
 <p>Converts table cells into channels you can bind to parameters. Set <code>key</code> to select a row by the value in its first cell.</p>
+<p class="jump">In detail: <a href="#chan.from_table-a-row-of-numbers-per-entry-of-a-choice">A row of numbers per entry of a choice</a> · <a href="#chan.from_table-example">Example</a></p>
 <h4>Inputs</h4>
 <ul>
 <li><code>in</code> <span class="kind">table</span></li>
@@ -6325,6 +6340,7 @@ claude mcp add penumbra -- C:\penumbra\penumbra-cli.exe --port 9881 mcp
 <details class="entry node" id="chan.from_tex"><summary><code class="name">chan.from_tex</code><span class="sum">Measures pixel values and outputs them as channels. Get the average colour, sum, minimum, maximum or fraction above a threshold for each region. For small pictures, read individual pixels.</span></summary>
 <div class="body">
 <p>Measures pixel values and outputs them as channels. Get the average colour, sum, minimum, maximum or fraction above a threshold for each region. For small pictures, read individual pixels.</p>
+<p class="jump">In detail: <a href="#chan.from_tex-what-it-is-for">What it is for</a> · <a href="#chan.from_tex-names">Names</a> · <a href="#chan.from_tex-every-texel-as-a-channel">Every texel as a channel</a> · <a href="#chan.from_tex-exact-counts">Exact counts</a> · <a href="#chan.from_tex-when-the-numbers-arrive">When the numbers arrive</a> · <a href="#chan.from_tex-driving-the-loop-it-measures">Driving the loop it measures</a> · <a href="#chan.from_tex-example">Example</a></p>
 <h4>Inputs</h4>
 <ul>
 <li><code>in</code> <span class="kind">tex</span></li>
@@ -6437,6 +6453,7 @@ claude mcp add penumbra -- C:\penumbra\penumbra-cli.exe --port 9881 mcp
 <details class="entry node" id="chan.integrator"><summary><code class="name">chan.integrator</code><span class="sum">Adds up each channel over time. Feed in a speed to get a position, or a rotation rate to get an angle.</span></summary>
 <div class="body">
 <p>Adds up each channel over time. Feed in a speed to get a position, or a rotation rate to get an angle.</p>
+<p class="jump">In detail: <a href="#chan.integrator-what-it-adds-up">What it adds up</a> · <a href="#chan.integrator-limits">Limits</a> · <a href="#chan.integrator-example">Example</a></p>
 <p class="note">Follows the show clock: cooks again whenever time moves. Keeps state from frame to frame. <a class="ref" href="#node.reset"><code>node.reset</code></a>, the reset button or R starts the node over.</p>
 <h4>Inputs</h4>
 <ul>
@@ -6521,6 +6538,7 @@ claude mcp add penumbra -- C:\penumbra\penumbra-cli.exe --port 9881 mcp
 <details class="entry node" id="chan.math"><summary><code class="name">chan.math</code><span class="sum">Calculates with channel values sample by sample. Add, multiply or compare two inputs, or leave <code>b</code> disconnected to use a fixed number.</span></summary>
 <div class="body">
 <p>Calculates with channel values sample by sample. Add, multiply or compare two inputs, or leave <code>b</code> disconnected to use a fixed number.</p>
+<p class="jump">In detail: <a href="#chan.math-what-it-is-for">What it is for</a> · <a href="#chan.math-two-inputs-or-one-and-a-number">Two inputs, or one and a number</a> · <a href="#chan.math-which-op-for-what">Which op for what</a> · <a href="#chan.math-example">Example</a></p>
 <h4>Inputs</h4>
 <ul>
 <li><code>a</code> <span class="kind">chan</span></li>
@@ -7085,6 +7103,7 @@ claude mcp add penumbra -- C:\penumbra\penumbra-cli.exe --port 9881 mcp
 <details class="entry node" id="table.from_chan"><summary><code class="name">table.from_chan</code><span class="sum">Converts channels into table rows or columns. With <code>numbered</code>, <code>tx1</code>, <code>ty1</code>, <code>tx2</code> and <code>ty2</code> make two rows with columns <code>tx</code> and <code>ty</code>. Use the rows to place objects with geo.instance or physics.bodies.</span></summary>
 <div class="body">
 <p>Converts channels into table rows or columns. With <code>numbered</code>, <code>tx1</code>, <code>ty1</code>, <code>tx2</code> and <code>ty2</code> make two rows with columns <code>tx</code> and <code>ty</code>. Use the rows to place objects with geo.instance or physics.bodies.</p>
+<p class="jump">In detail: <a href="#table.from_chan-what-it-is-for">What it is for</a> · <a href="#table.from_chan-the-three-layouts">The three layouts</a> · <a href="#table.from_chan-example">Example</a></p>
 <h4>Inputs</h4>
 <ul>
 <li><code>in</code> <span class="kind">chan</span></li>
@@ -7992,6 +8011,7 @@ claude mcp add penumbra -- C:\penumbra\penumbra-cli.exe --port 9881 mcp
 <details class="entry node" id="geo.tex_instance"><summary><code class="name">geo.tex_instance</code><span class="sum">Places copies of a model using textures on the GPU. Each pixel in <code>position</code> places one copy. Use other textures to set its orientation, size and colour.</span></summary>
 <div class="body">
 <p>Places copies of a model using textures on the GPU. Each pixel in <code>position</code> places one copy. Use other textures to set its orientation, size and colour.</p>
+<p class="jump">In detail: <a href="#geo.tex_instance-copies-from-pictures">Copies from pictures</a> · <a href="#geo.tex_instance-the-extent-box">The extent box</a></p>
 <h4>Inputs</h4>
 <ul>
 <li><code>in</code> <span class="kind">geo</span></li>
@@ -8035,6 +8055,7 @@ claude mcp add penumbra -- C:\penumbra\penumbra-cli.exe --port 9881 mcp
 <details class="entry node" id="geo.text"><summary><code class="name">geo.text</code><span class="sum">Creates solid 3D letters with front, back and sides. Holes in letters stay open. The text stands upright at the origin and faces the negative y axis.</span></summary>
 <div class="body">
 <p>Creates solid 3D letters with front, back and sides. Holes in letters stay open. The text stands upright at the origin and faces the negative y axis.</p>
+<p class="jump">In detail: <a href="#geo.text-lettering-you-can-fly-around">Lettering you can fly around</a></p>
 <h4>Inputs</h4>
 <p>none</p>
 <h4>Outputs</h4>
@@ -8151,6 +8172,7 @@ claude mcp add penumbra -- C:\penumbra\penumbra-cli.exe --port 9881 mcp
 <details class="entry node" id="mat.occluder"><summary><code class="name">mat.occluder</code><span class="sum">Hides geometry behind an object that can cast shadows. Show the background or black in the object's place to keep projected content off a real object.</span></summary>
 <div class="body">
 <p>Hides geometry behind an object that can cast shadows. Show the background or black in the object's place to keep projected content off a real object.</p>
+<p class="jump">In detail: <a href="#mat.occluder-a-stand-in-for-a-real-object">A stand-in for a real object</a></p>
 <h4>Inputs</h4>
 <p>none</p>
 <h4>Outputs</h4>
@@ -8548,6 +8570,7 @@ claude mcp add penumbra -- C:\penumbra\penumbra-cli.exe --port 9881 mcp
 <details class="entry node" id="vol.smoke"><summary><code class="name">vol.smoke</code><span class="sum">Simulates smoke rising, swirling and fading in 3D. Connect vol.emitter to add smoke and tex.render_volume to see the result.</span></summary>
 <div class="body">
 <p>Simulates smoke rising, swirling and fading in 3D. Connect vol.emitter to add smoke and tex.render_volume to see the result.</p>
+<p class="jump">In detail: <a href="#vol.smoke-smoke-with-several-emitters">Smoke with several emitters</a> · <a href="#vol.smoke-obstacles">Obstacles</a> · <a href="#vol.smoke-emitters-from-a-table">Emitters from a table</a> · <a href="#vol.smoke-driving-emitters-from-a-tracker">Driving emitters from a tracker</a></p>
 <p class="note">Follows the show clock: cooks again whenever time moves. Keeps state from frame to frame. <a class="ref" href="#node.reset"><code>node.reset</code></a>, the reset button or R starts the node over.</p>
 <h4>Inputs</h4>
 <ul>
@@ -8649,6 +8672,7 @@ def cook(cx):
 <details class="entry node" id="physics.bodies"><summary><code class="name">physics.bodies</code><span class="sum">Defines a group of bodies for physics.rigid_bodies. Each table row places one body. Choose a model and collision shape. Let the simulation move the bodies, drive them from the table or fix them in place.</span></summary>
 <div class="body">
 <p>Defines a group of bodies for physics.rigid_bodies. Each table row places one body. Choose a model and collision shape. Let the simulation move the bodies, drive them from the table or fix them in place.</p>
+<p class="jump">In detail: <a href="#physics.bodies-what-it-is-for">What it is for</a> · <a href="#physics.bodies-the-table-of-a-group">The table of a group</a> · <a href="#physics.bodies-bodies-that-follow-a-table">Bodies that follow a table</a> · <a href="#physics.bodies-a-driven-group-from-channels">A driven group from channels</a> · <a href="#physics.bodies-a-trackers-blobs-as-a-driven-group">A tracker's blobs as a driven group</a> · <a href="#physics.bodies-a-push-per-body">A push per body</a> · <a href="#physics.bodies-bodies-pulled-into-a-figure">Bodies pulled into a figure</a> · <a href="#physics.bodies-bodies-that-hang-on-each-other">Bodies that hang on each other</a> · <a href="#physics.bodies-what-a-body-collides-as">What a body collides as</a> · <a href="#physics.bodies-what-a-body-is-made-of">What a body is made of</a></p>
 <h4>Inputs</h4>
 <ul>
 <li><code>table</code> <span class="kind">table</span>: One row per body: row k is body k. The first row names the columns: tx ty tz to place, rx ry rz to turn (degrees), sx sy sz to scale, vx vy vz for a speed at the start (metres per second), wx wy wz for a spin (degrees per second). With mode dynamic a change puts the bodies of this group back to their start. With driven and fixed the bodies follow the table, and the speed and spin columns do nothing. A cell that is not a number counts as 0 (1 for a scale), and a driven or fixed body stays where it is while its row holds one</li>
@@ -8830,6 +8854,7 @@ def cook(cx):
 <details class="entry node" id="physics.field"><summary><code class="name">physics.field</code><span class="sum">Pushes or pulls bodies in physics.rigid_bodies. Attract dynamic bodies to a point, blow them with wind or spin them in a vortex. Trigger a kick for a sudden push.</span></summary>
 <div class="body">
 <p>Pushes or pulls bodies in physics.rigid_bodies. Attract dynamic bodies to a point, blow them with wind or spin them in a vortex. Trigger a kick for a sudden push.</p>
+<p class="jump">In detail: <a href="#physics.field-what-it-is-for">What it is for</a> · <a href="#physics.field-the-three-types">The three types</a> · <a href="#physics.field-how-strong">How strong</a> · <a href="#physics.field-where-it-reaches">Where it reaches</a> · <a href="#physics.field-a-kick-on-a-trigger">A kick on a trigger</a> · <a href="#physics.field-recipes">Recipes</a> · <a href="#physics.field-a-table-of-fields">A table of fields</a></p>
 <h4>Inputs</h4>
 <p>none</p>
 <h4>Outputs</h4>
@@ -8902,6 +8927,7 @@ def cook(cx):
 <details class="entry node" id="physics.joint"><summary><code class="name">physics.joint</code><span class="sum">Joins two bodies or anchors a body to a fixed point. Use a ball joint, hinge, rigid connection or rope to build a pendulum, chain or puppet in physics.rigid_bodies.</span></summary>
 <div class="body">
 <p>Joins two bodies or anchors a body to a fixed point. Use a ball joint, hinge, rigid connection or rope to build a pendulum, chain or puppet in physics.rigid_bodies.</p>
+<p class="jump">In detail: <a href="#physics.joint-what-it-is-for">What it is for</a> · <a href="#physics.joint-the-four-types">The four types</a> · <a href="#physics.joint-which-body">Which body</a> · <a href="#physics.joint-where-the-joint-holds-a-body">Where the joint holds a body</a> · <a href="#physics.joint-a-pendulum">A pendulum</a> · <a href="#physics.joint-a-chain">A chain</a> · <a href="#physics.joint-a-puppet">A puppet</a> · <a href="#physics.joint-angles-of-a-hinge">Angles of a hinge</a> · <a href="#physics.joint-bodies-that-your-table-moves">Bodies that your table moves</a> · <a href="#physics.joint-when-bodies-come-and-go">When bodies come and go</a> · <a href="#physics.joint-what-else-acts-on-tied-bodies">What else acts on tied bodies</a> · <a href="#physics.joint-how-firm-a-joint-is">How firm a joint is</a> · <a href="#physics.joint-a-table-of-joints">A table of joints</a> · <a href="#physics.joint-limits">Limits</a></p>
 <h4>Inputs</h4>
 <p>none</p>
 <h4>Outputs</h4>
@@ -9144,6 +9170,7 @@ rope,1,1,0,6,0.5,-0.5,-0.5,,,,1.8
 <details class="entry node" id="physics.rigid_bodies"><summary><code class="name">physics.rigid_bodies</code><span class="sum">Simulates rigid bodies falling and colliding. Connect groups from physics.bodies to let them interact. Get the result as geometry and a table of positions.</span></summary>
 <div class="body">
 <p>Simulates rigid bodies falling and colliding. Connect groups from physics.bodies to let them interact. Get the result as geometry and a table of positions.</p>
+<p class="jump">In detail: <a href="#physics.rigid_bodies-a-pile-of-boxes-in-six-nodes">A pile of boxes in six nodes</a> · <a href="#physics.rigid_bodies-several-groups-in-one-world">Several groups in one world</a> · <a href="#physics.rigid_bodies-the-groups">The groups</a> · <a href="#physics.rigid_bodies-what-starts-a-group-over">What starts a group over</a> · <a href="#physics.rigid_bodies-after-a-restart">After a restart</a> · <a href="#physics.rigid_bodies-the-outputs">The outputs</a> · <a href="#physics.rigid_bodies-obstacles">Obstacles</a> · <a href="#physics.rigid_bodies-fields">Fields</a> · <a href="#physics.rigid_bodies-joints">Joints</a> · <a href="#physics.rigid_bodies-bodies-in-one-plane-2d">Bodies in one plane (2D)</a> · <a href="#physics.rigid_bodies-balls-that-bounce-off-tracked-blobs-on-a-wall">Balls that bounce off tracked blobs on a wall</a> · <a href="#physics.rigid_bodies-time">Time</a> · <a href="#physics.rigid_bodies-limits">Limits</a></p>
 <p class="note">Follows the show clock: cooks again whenever time moves. Keeps state from frame to frame. <a class="ref" href="#node.reset"><code>node.reset</code></a>, the reset button or R starts the node over.</p>
 <h4>Inputs</h4>
 <ul>
@@ -9664,6 +9691,7 @@ rope,1,1,0,6,0.5,-0.5,-0.5,,,,1.8
 <details class="entry node" id="comp.base"><summary><code class="name">comp.base</code><span class="sum">Groups nodes into a single component. Add tex.in and tex.out inside it to create picture inputs and outputs. Other data types have their own input and output nodes.</span></summary>
 <div class="body">
 <p>Groups nodes into a single component. Add tex.in and tex.out inside it to create picture inputs and outputs. Other data types have their own input and output nodes.</p>
+<p class="jump">In detail: <a href="#comp.base-what-it-is-for">What it is for</a> · <a href="#comp.base-making-one">Making one</a> · <a href="#comp.base-ports">Ports</a> · <a href="#comp.base-when-a-node-inside-fails">When a node inside fails</a> · <a href="#comp.base-params-of-its-own">Params of its own</a> · <a href="#comp.base-inner-nodes-follow">Inner nodes follow</a> · <a href="#comp.base-presets">Presets</a> · <a href="#comp.base-starting-over">Starting over</a></p>
 <p class="note">Holds nodes of its own (a component).</p>
 <h4>Inputs</h4>
 <p>none</p>
@@ -11305,7 +11333,7 @@ node.bind {param: &quot;/sim.reset&quot;, from: &quot;/keys&quot;, channel: &quo
           } else if (/^(P|LI|TD|TH|PRE|H[1-6]|DIV)$/.test(n.tagName)) {
             part.text += " ";
           }
-        } else if (!(heading && heading.contains(n))) {
+        } else if (!(heading && heading.contains(n)) && !n.parentElement.closest(".jump")) {
           part.text += n.data;
         }
       }
