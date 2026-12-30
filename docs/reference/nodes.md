@@ -3125,6 +3125,7 @@ Simulates materials such as metal or plastic under scene lights. Adjust roughnes
 Inputs:
 
 - `texture` (tex)
+- `height_map` (tex): A picture that gives the surface a relief, still or moving: white stands out by `height`, black stays. Only light and shade change, so it needs a light, and outlines and shadows stay as the model has them. The model needs texture coordinates
 
 Outputs: `out` (mat).
 
@@ -3133,6 +3134,7 @@ Outputs: `out` (mat).
 | `color` | colour | `[1, 1, 1, 1]` |  | Linear RGBA, straight alpha; replaces the file's colour; times the texture input |
 | `metallic` | float | `0` | 0 to 1 | 0: plastic, paint, glass; 1: metal, whose colour tints its reflections |
 | `roughness` | float | `0.5` | 0 to 1 | 0: a mirror; 1: matte |
+| `height` | float | `0.1` | -1 to 1 m (soft, held within -1000 to 1000 m) | How far white in the height map stands out, measured at the model's own size: scaling the model scales it too. Below 0 white goes in; 0 is flat. Does something only while height_map is wired. |
 | `emit` *(more)* | colour | `[0, 0, 0, 1]` |  | Light the surface gives off by itself; alpha is unused |
 
 ### mat.phong
@@ -3142,6 +3144,7 @@ Adds a shiny highlight to a lit surface. Without lights it looks black.
 Inputs:
 
 - `texture` (tex)
+- `height_map` (tex): A picture that gives the surface a relief, still or moving: white stands out by `height`, black stays. Only light and shade change, so it needs a light, and outlines and shadows stay as the model has them. The model needs texture coordinates
 
 Outputs: `out` (mat).
 
@@ -3150,6 +3153,7 @@ Outputs: `out` (mat).
 | `color` | colour | `[1, 1, 1, 1]` |  | Linear RGBA, straight alpha; replaces the file's colour; times the texture input |
 | `specular` | colour | `[0.5, 0.5, 0.5, 1]` |  | The highlight's colour; alpha is unused |
 | `shininess` | float | `32` | 1 to 512 (soft, held within 1 to 4096) | Higher: a smaller, sharper highlight |
+| `height` | float | `0.1` | -1 to 1 m (soft, held within -1000 to 1000 m) | How far white in the height map stands out, measured at the model's own size: scaling the model scales it too. Below 0 white goes in; 0 is flat. Does something only while height_map is wired. |
 | `emit` *(more)* | colour | `[0, 0, 0, 1]` |  | Light the surface gives off by itself; alpha is unused |
 
 ### mat.shader

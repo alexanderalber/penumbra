@@ -10,7 +10,8 @@
 //!
 //! A material with a wired texture waits until the picture exists, so its geometry never shows
 //! plain white for the frames a shader takes to compile. A texture input that has failed does
-//! not hold the geometry back: the material then draws without the picture and warns.
+//! not hold the geometry back: the material then draws without the picture and warns. The same
+//! holds for a height map, whose brightness says how far a lit surface stands out.
 
 use std::sync::Arc;
 use std::time::{Duration, Instant};
@@ -20,7 +21,7 @@ use penumbra_core::{Curve, Error, ParamSpec, Unit};
 use penumbra_gpu::environment::EnvironmentMaps;
 use penumbra_gpu::geo::{Faces, Material, Model, Shading, Wire};
 use penumbra_gpu::image::Decoded;
-use penumbra_gpu::render::{Environment, Light, LightKind, Renderer};
+use penumbra_gpu::render::{Environment, Light, LightKind, MAX_HEIGHT, Renderer};
 use penumbra_gpu::{Geo, Gpu, Mat, Tex};
 use penumbra_graph::{
     CookContext, CookError, Cooked, Data, DataKind, FnNodeType, NodeDesc, NodeTypes, Operator,
@@ -52,8 +53,11 @@ pub fn register(types: &mut NodeTypes) -> Result<(), Error> {
                 .doc("0: plastic, paint, glass; 1: metal, whose colour tints its reflections"),
         )
         .param(ParamSpec::float("roughness", 0.5).clamp(0.0, 1.0).doc("0: a mirror; 1: matte"))
+        .param(height())
         .param(emit())
         .input("texture", DataKind::Tex)
+        .input("height_map", DataKind::Tex)
+        .describe_input("height_map", HEIGHT_MAP_DOC)
         .output("out", DataKind::Mat),
         || Box::new(MatNode::new(Shading::Pbr)) as Box<dyn Operator>,
     ))?;
@@ -71,8 +75,11 @@ pub fn register(types: &mut NodeTypes) -> Result<(), Error> {
                     .curve(Curve::Log)
                     .doc("Higher: a smaller, sharper highlight"),
             )
+            .param(height())
             .param(emit())
             .input("texture", DataKind::Tex)
+            .input("height_map", DataKind::Tex)
+            .describe_input("height_map", HEIGHT_MAP_DOC)
             .output("out", DataKind::Mat),
         || Box::new(MatNode::new(Shading::Phong)) as Box<dyn Operator>,
     ))?;
@@ -146,6 +153,20 @@ pub fn register(types: &mut NodeTypes) -> Result<(), Error> {
         || Box::new(crate::Null) as Box<dyn Operator>,
     ))?;
     shader::register(types)
+}
+
+/// Input of the height map on the lit materials.
+const HEIGHT_MAP: usize = 1;
+
+const HEIGHT_MAP_DOC: &str = "A picture that gives the surface a relief, still or moving: white stands out by `height`, black stays. Only light and shade change, so it needs a light, and outlines and shadows stay as the model has them. The model needs texture coordinates";
+
+fn height() -> ParamSpec {
+    ParamSpec::float("height", 0.1)
+        .clamp(-f64::from(MAX_HEIGHT), f64::from(MAX_HEIGHT))
+        .range(-1.0, 1.0)
+        .unit(Unit::Metres)
+        .applies_when_wired("height_map")
+        .doc("How far white in the height map stands out, measured at the model's own size: scaling the model scales it too. Below 0 white goes in; 0 is flat")
 }
 
 fn emit() -> ParamSpec {
@@ -288,23 +309,33 @@ impl Operator for MatNode {
             material.emit = [r, g, b];
         }
         texture(cx, &mut material)?;
+        if matches!(self.shading, Shading::Phong | Shading::Pbr) {
+            material.height = cx.float("height")? as f32;
+            material.height_map = wired_picture(cx, HEIGHT_MAP, "height_map")?;
+        }
         self.publish(cx, gpu, Arc::new(material), false, false)
     }
 }
 
-/// Takes the picture on input 0 (`texture`) into `material`. Pending while a wired picture is
-/// still on its way, so geometry never shows plain white for the frames a shader takes to
-/// compile.
+/// Takes the picture on input 0 (`texture`) into `material`, as [`wired_picture`].
 fn texture(cx: &CookContext<'_>, material: &mut Material) -> Result<(), CookError> {
-    material.texture = cx.input_as::<Tex>(0).cloned();
-    if material.texture.is_none() && cx.def().inputs.first().is_some_and(Option::is_some) {
-        if !cx.input_stuck(0) {
-            cx.warn("waiting for the picture on `texture`: geometry with this material stays hidden until it arrives");
+    material.texture = wired_picture(cx, 0, "texture")?;
+    Ok(())
+}
+
+/// The picture on `input`, called `name`. Pending while a wired picture is still on its way, so
+/// geometry never shows plain white, or flat, for the frames a shader takes to compile. `None`
+/// with a warning where it failed.
+fn wired_picture(cx: &CookContext<'_>, input: usize, name: &str) -> Result<Option<Tex>, CookError> {
+    let picture = cx.input_as::<Tex>(input).cloned();
+    if picture.is_none() && cx.def().inputs.get(input).is_some_and(Option::is_some) {
+        if !cx.input_stuck(input) {
+            cx.warn(format!("waiting for the picture on `{name}`: geometry with this material stays hidden until it arrives"));
             return Err(CookError::Pending);
         }
-        cx.warn("the picture on `texture` failed upstream: this material draws without it");
+        cx.warn(format!("the picture on `{name}` failed upstream: this material draws without it"));
     }
-    Ok(())
+    Ok(picture)
 }
 
 impl MatNode {

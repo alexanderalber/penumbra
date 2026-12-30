@@ -51,6 +51,8 @@ pub struct Model {
     /// The mesh's box, measured once: a render asks for it on every cook, and walking millions
     /// of vertices each time cost a frame's budget several times over.
     pub(crate) bounds: Option<Bounds>,
+    /// Some vertices have other texture coordinates than others ([`Model::has_uvs`]).
+    uvs: bool,
     /// Every triangle's corners on their own, for wireframes: made on the first wireframe draw,
     /// since it takes three times the vertices.
     wire: Mutex<Option<wgpu::Buffer>>,
@@ -136,10 +138,10 @@ impl Model {
             };
             textures.push(tex);
         }
-        let (centers, bounds) = (centers(&mesh), mesh.bounds());
+        let (centers, bounds, uvs) = (centers(&mesh), mesh.bounds(), spread_uvs(&mesh));
         let id = next_id();
         let wire = Mutex::new(None);
-        Ok((Model { mesh, id, vertices, indices, textures, centers, bounds, wire }, warnings))
+        Ok((Model { mesh, id, vertices, indices, textures, centers, bounds, uvs, wire }, warnings))
     }
 
     /// The same model with other vertices, as many as before: an animated mesh at a new time.
@@ -169,7 +171,7 @@ impl Model {
             return Err(Error::new(format!("cannot upload the vertices: {e}")));
         }
         let mesh = Mesh { vertices, ..self.mesh.clone() };
-        let (centers, bounds) = (centers(&mesh), mesh.bounds());
+        let (centers, bounds, uvs) = (centers(&mesh), mesh.bounds(), spread_uvs(&mesh));
         Ok(Model {
             mesh,
             id: next_id(),
@@ -178,6 +180,7 @@ impl Model {
             textures: self.textures.clone(),
             centers,
             bounds,
+            uvs,
             wire: Mutex::new(None),
         })
     }
@@ -234,7 +237,7 @@ impl Model {
         };
         let vertices = buffer(&v, wgpu::BufferUsages::VERTEX, "vertices")?;
         let indices = buffer(&i, wgpu::BufferUsages::INDEX, "indices")?;
-        let (centers, bounds) = (centers(&mesh), mesh.bounds());
+        let (centers, bounds, uvs) = (centers(&mesh), mesh.bounds(), spread_uvs(&mesh));
         Ok(Model {
             mesh,
             id: next_id(),
@@ -243,6 +246,7 @@ impl Model {
             textures: self.textures.clone(),
             centers,
             bounds,
+            uvs,
             wire: Mutex::new(None),
         })
     }
@@ -304,6 +308,12 @@ impl Model {
         Ok(buffer)
     }
 
+    /// Whether the model has texture coordinates a picture can lie on. A file without any gives
+    /// every vertex the same.
+    pub fn has_uvs(&self) -> bool {
+        self.uvs
+    }
+
     /// GPU memory of the vertex buffer alone: what a model posed by [`Model::with_vertices`]
     /// adds to the one it was posed from.
     pub fn vertex_bytes(&self) -> u64 {
@@ -323,6 +333,12 @@ impl Model {
             + self.textures.iter().flatten().map(Tex::bytes).sum::<u64>()
             + lock(&self.wire).as_ref().map_or(0, wgpu::Buffer::size)
     }
+}
+
+/// Whether the vertices' texture coordinates differ at all. Stops at the first that does, so only
+/// a mesh without any is walked to its end.
+fn spread_uvs(mesh: &Mesh) -> bool {
+    mesh.vertices.first().is_some_and(|a| mesh.vertices.iter().any(|v| v.uv != a.uv))
 }
 
 /// Per range of `mesh`, the middle of its triangles' box ([`Model::centers`]).
@@ -652,6 +668,12 @@ pub struct Material {
     pub roughness: f32,
     /// Replaces the file's textures where given.
     pub texture: Option<Tex>,
+    /// A picture whose brightness, 0 to 1, says how far the surface stands out: the lights see
+    /// its slopes (phong, pbr). Without texture coordinates it does nothing.
+    pub height_map: Option<Tex>,
+    /// How far white stands out along the normal, in the model's own units (metres, before the
+    /// model is placed); below 0 it goes in.
+    pub height: f32,
     /// Only the triangles' edges show; `None`: the whole surface.
     pub wire: Option<Wire>,
     /// Casts shadows from the lights that cast them, and tints their light where see-through.
@@ -681,12 +703,21 @@ impl Material {
             metallic: 0.0,
             roughness: 0.5,
             texture: None,
+            height_map: None,
+            height: 0.0,
             wire: None,
             shadows: true,
             cover: false,
             opacity: 1.0,
             program: None,
         }
+    }
+
+    /// The height map, where it shows. A material with a program looks as the program says, and
+    /// draws without the map while the program's pipelines are built.
+    pub fn relief(&self) -> Option<&Tex> {
+        let shows = self.program.is_none() && self.height.is_finite() && self.height != 0.0;
+        self.height_map.as_ref().filter(|_| shows)
     }
 }
 

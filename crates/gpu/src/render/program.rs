@@ -57,6 +57,9 @@ pub(super) const TIME_BYTES: u64 = 16;
 /// The render shader after the shared helpers, without the built-in hooks.
 const BODY: &str = concat!(include_str!("../common.wgsl"), include_str!("../render.wgsl"));
 const VERTEX_STUB: &str = "fn pn_vertex(v: PnModelVertex) -> PnModelVertex { return v; }\n";
+/// A program has its own pictures in the slots of the built-in materials' maps.
+const HEIGHT_STUB: &str =
+    "fn pn_height_change(uv: vec2f, dx: vec2f, dy: vec2f) -> vec2f { return vec2f(0.0); }\n";
 const SURFACE_STUB: &str = "fn pn_surface(s: PnSurfaceIn) -> PnSurface { return pn_material(s); }\n";
 
 /// What a program gets besides the render shader: its time, params and pictures.
@@ -133,6 +136,7 @@ pub(crate) fn full_source(source: &str, params: &[ParamSpec]) -> String {
     if !defines(source, "pn_surface") {
         full.push_str(SURFACE_STUB);
     }
+    full.push_str(HEIGHT_STUB);
     full.push_str(BODY);
     full.push_str(PRELUDE);
     full.push_str(SHARED);

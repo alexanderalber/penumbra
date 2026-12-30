@@ -322,6 +322,7 @@ impl Operator for Video {
                     Frame::Pixels(f) => convert(gpu, &mut self.converter, f, &target)?,
                     Frame::Hap(f) => convert_hap(gpu, &mut self.bc, f, &target)?,
                 }
+                let target = if coded_as_srgb(&frame) { target.decoded_from_srgb() } else { target };
                 self.has_output = true;
                 let info = info(player, cx.rate().as_f64())?;
                 Ok(Cooked::Outputs(vec![Data::new(DataKind::Tex, target), Data::new(DataKind::Chan, info)]))
@@ -384,6 +385,17 @@ fn info(player: &mut Player, rate: f64) -> Result<Chans, CookError> {
         channels.push(Channel { name: Name::new(name)?, samples: vec![v] });
     }
     Ok(Chans::new(rate, channels)?)
+}
+
+/// Whether the frame's own values are sRGB, or video's curve, which is decoded as sRGB: all but
+/// linear and HDR video.
+fn coded_as_srgb(frame: &Frame) -> bool {
+    match frame {
+        Frame::Pixels(f) => {
+            matches!(f.color.transfer, penumbra_video::Transfer::Bt709 | penumbra_video::Transfer::Srgb)
+        }
+        Frame::Hap(f) => f.color != HapColor::Alpha,
+    }
 }
 
 /// Uploads a decoded frame and converts it into `target`.

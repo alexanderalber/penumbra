@@ -1031,6 +1031,15 @@ impl Operator for PutMaterial {
                 CookError::failed("connect a material (a mat node)")
             });
         };
+        // Lines bring texture coordinates of their own.
+        let bare = |i: &Item| !i.model.has_uvs() && i.instances.as_ref().is_none_or(|n| n.lines.is_none());
+        if mat.material.relief().is_some() && input.items.iter().any(bare) {
+            cx.warn(if input.items.iter().all(bare) {
+                "the height map does not show: the model has no texture coordinates. Put a geo.uv_project before this node"
+            } else {
+                "the height map does not show on every model: some have no texture coordinates. Put a geo.uv_project before this node"
+            });
+        }
         let items =
             input.items.iter().map(|i| Item { material: Some(mat.material.clone()), ..i.clone() }).collect();
         let geo = Geo { items, preview: None };

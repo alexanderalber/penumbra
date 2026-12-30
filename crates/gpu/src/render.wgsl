@@ -108,7 +108,16 @@ struct Draw {
     // outline it fades (0 a hard edge, 1 from the centre); z 1 where the copies add their colour
     // to what lies behind them (fs_add).
     sprite: vec4f,
+    // x: the maps the material has, one bit each: bit 0 the height map. The same bit 8 higher:
+    // that map's picture was decoded from sRGB. yzw: free.
+    maps: vec4u,
+    // The height map: x how far white stands out along the normal, in the model's units. yzw:
+    // free.
+    relief: vec4f,
 };
+
+const PN_HEIGHT_MAP: u32 = 1u;
+const PN_HEIGHT_FROM_SRGB: u32 = 256u;
 
 @group(0) @binding(0) var<uniform> frame: Frame;
 @group(0) @binding(1) var samp: sampler;
@@ -149,6 +158,9 @@ struct VOut {
     @location(3) edge: vec4f,
     // An instance's colour, multiplying the surface's; white without instances.
     @location(4) tint: vec3f,
+    // Where the surface goes in the world when it rises by one unit of the model along its
+    // normal. Not the normal: that one leans the other way under an uneven scale.
+    @location(5) rise: vec3f,
 };
 
 @vertex
@@ -405,6 +417,7 @@ fn line_vertex(p: vec3f, i: u32) -> VOut {
     o.world = world;
     o.pos = frame.clip * vec4f(world, 1.0);
     o.normal = v;
+    o.rise = v;
     return o;
 }
 
@@ -427,6 +440,8 @@ fn place(p_model: vec3f, n_model: vec3f, uv_model: vec2f, i: u32) -> VOut {
     }
     var model = p;
     var normal = n;
+    let n_length = length(n);
+    var rise = select(vec3f(0.0), n / n_length, n_length > 1e-12);
     var tint = vec3f(1.0);
     if draw.inst.x == 1u {
         let has = draw.inst.y;
@@ -464,6 +479,7 @@ fn place(p_model: vec3f, n_model: vec3f, uv_model: vec2f, i: u32) -> VOut {
             o.world = centre + back + facing * (p * scale);
             o.pos = frame.clip * vec4f(o.world, 1.0);
             o.normal = facing * (n * inverse);
+            o.rise = facing * (rise * scale);
             o.uv = uv;
             o.edge = vec4f(1.0, 1.0, 1.0, 0.0);
             o.tint = tint;
@@ -473,12 +489,14 @@ fn place(p_model: vec3f, n_model: vec3f, uv_model: vec2f, i: u32) -> VOut {
         // A flat scale squashes the normal to zero; the fragment stages then face the viewer.
         let inverse = select(vec3f(0.0), 1.0 / scale, abs(scale) > vec3f(1e-12));
         normal = turn * (n * inverse);
+        rise = turn * (rise * scale);
     }
     let w = draw.world * vec4f(model, 1.0);
     var o: VOut;
     o.pos = frame.clip * w;
     o.world = w.xyz;
     o.normal = mat3x3f(draw.n0.xyz, draw.n1.xyz, draw.n2.xyz) * normal;
+    o.rise = (draw.world * vec4f(rise, 0.0)).xyz;
     o.uv = uv;
     o.edge = vec4f(1.0, 1.0, 1.0, 0.0);
     o.tint = tint;
@@ -825,6 +843,9 @@ fn density(uv: vec2f) -> f32 {
 // pictures is not.
 var<private> world_dx: vec3f;
 var<private> world_dy: vec3f;
+// The normal of the surface itself, facing the viewer, where the lights get that of a height
+// map's relief: shadows and the horizon are the surface's. The lights' own normal otherwise.
+var<private> pn_own_normal: vec3f;
 
 // Where `light`'s picture lands at `p`: 0..1 from the top left, and the picture's clip w (not
 // in front of the projector where it is not above zero).
@@ -957,7 +978,13 @@ fn incoming(light: Light, kind: u32, p: vec3f, n: vec3f) -> Incoming {
     if dot(n, out.l) <= 0.0 {
         return out;
     }
-    out.rgb = light.color.rgb * tint * (reach * unshadowed(light, p, n));
+    // A relief's slope may face a light that stands behind the surface: it fades out just below
+    // the horizon.
+    let above = dot(pn_own_normal, out.l);
+    if above < 0.0 {
+        reach *= smoothstep(-0.1, 0.0, above);
+    }
+    out.rgb = light.color.rgb * tint * (reach * unshadowed(light, p, pn_own_normal));
     return out;
 }
 
@@ -1179,6 +1206,33 @@ fn fs_add(v: VOut) -> Colour {
     return Colour(c, line.mask);
 }
 
+// The normal of the surface with the height map's relief on it, from the change of position
+// (`world_dx`, `world_dy`) and of height to the next pixels: no tangents needed. `n`: the
+// surface's normal, unit; `rise`: where one unit of height goes; `change`: the height's change
+// across and down.
+//
+// The raised surface is p + h rise. With its change px + hx rise across and py + hy rise down, it
+// has the normal cross(px, py) + hx cross(rise, py) + hy cross(px, rise), which points to the side
+// cross(px, py) does. `n` takes the place of the first term, so a round surface stays round.
+fn pn_relief(n: vec3f, rise: vec3f, change: vec2f) -> vec3f {
+    if all(change == vec2f(0.0)) {
+        return n;
+    }
+    // Measured in pixels, so neither tiny nor huge scenes lose digits.
+    let k = 1.0 / max(max(length(world_dx), length(world_dy)), 1e-30);
+    let px = world_dx * k;
+    let py = world_dy * k;
+    let h = change * k;
+    let across = cross(px, py);
+    let side = select(-1.0, 1.0, dot(across, n) >= 0.0);
+    let r = n * length(across) + side * (h.x * cross(rise, py) + h.y * cross(px, rise));
+    let len2 = dot(r, r);
+    if !(len2 > 1e-24) || !(len2 < 1e30) {
+        return n;
+    }
+    return r * inverseSqrt(len2);
+}
+
 // `open`: what ambient occlusion leaves of ambient and environment light; `line`: the lines'
 // opacity at the fragment (coverage), 1 on a whole surface.
 fn shade(v: VOut, open: f32, line: f32) -> vec4f {
@@ -1186,6 +1240,8 @@ fn shade(v: VOut, open: f32, line: f32) -> vec4f {
     // Derivatives in uniform control flow, before any branch.
     world_dx = dpdx(v.world);
     world_dy = dpdy(v.world);
+    let uv_dx = dpdx(v.uv);
+    let uv_dy = dpdy(v.uv);
     let r = density(v.uv);
     var n = v.normal;
     if dot(n, n) < 1e-12 {
@@ -1216,7 +1272,15 @@ fn shade(v: VOut, open: f32, line: f32) -> vec4f {
     // reflections, and those pictures are about shape). Both sides answer alike: the normal is
     // turned to the viewer.
     let phong = draw.shading == 1u && frame.mode <= 1u;
-    let facing = select(-n, n, dot(n, to_viewer(v.world)) >= 0.0);
+    let front = dot(n, to_viewer(v.world)) >= 0.0;
+    pn_own_normal = select(-n, n, front);
+    var facing = pn_own_normal;
+    if (draw.maps.x & PN_HEIGHT_MAP) != 0u {
+        // White stands out on the side the model's normal points to; from behind it goes in.
+        let change = pn_height_change(v.uv, uv_dx, uv_dy) * draw.relief.x;
+        let raised = pn_relief(n, v.rise, change);
+        facing = select(-raised, raised, front);
+    }
     if draw.shading == 2u && frame.mode <= 1u && frame.shade_all == 0u {
         let albedo = clamp(base.rgb / max(base.a, 1e-6), vec3f(0.0), vec3f(1e4));
         let rgb = pbr(v.world, facing, albedo, base.a, open, draw.roughness, draw.metallic) + draw.emit.rgb * base.a;
@@ -1456,6 +1520,7 @@ fn shade_program(v: VOut, t: vec4f, facing: vec3f, open: f32, line: f32, r: f32)
     } else if abs(len2 - 1.0) > 1e-5 {
         n = n * inverseSqrt(len2);
     }
+    pn_own_normal = n;
     let phong = s.lighting == PN_PHONG;
     // As shade(): in the pictures geo and mat nodes show of themselves everything answers the
     // lights as phong without a highlight.
