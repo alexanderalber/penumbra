@@ -57,6 +57,9 @@ pub struct Helpers {
     audio_outputs: Option<Result<Vec<penumbra_audio::DeviceInfo>, String>>,
     /// The "Blend and match" section.
     blend_match: crate::blend_match::BlendMatch,
+    /// Frames left in which the window scrolls to the show-machine checks. More than one, since
+    /// a window that just opened lays out its content before it can scroll.
+    scroll_to_checks: u8,
 }
 
 impl Helpers {
@@ -78,8 +81,8 @@ impl Helpers {
         self.checks = None;
     }
 
-    /// The status bar entry: outputs, pacing, problems. Only shown, the window opens from the
-    /// editor's options (right-click on empty canvas).
+    /// The status bar entry: outputs, pacing, problems. A click on the problems opens the window
+    /// at the checks.
     pub fn status(
         &mut self,
         ui: &mut Ui,
@@ -109,7 +112,16 @@ impl Helpers {
         );
         auto.add("status.outputs", r.rect, "outputs");
         if problems > 0 {
-            ui.colored_label(theme::WARNING, if problems == 1 { "1 to fix" } else { "some to fix" });
+            let text = if problems == 1 { "1 to fix" } else { "some to fix" };
+            let hint = problems_hint(self.checks(Instant::now(), RECHECK));
+            let button =
+                egui::Button::new(RichText::new(text).color(theme::WARNING)).frame_when_inactive(false);
+            let r = ui.add(button).on_hover_text(hint);
+            auto.add("status.problems", r.rect, text);
+            if r.clicked() {
+                self.open();
+                self.scroll_to_checks = 3;
+            }
         }
     }
 
@@ -671,7 +683,12 @@ impl Helpers {
     }
 
     fn machine(&mut self, ui: &mut Ui, auto: &mut automation::Registry) {
-        ui.heading("Show machine");
+        let heading = ui.heading("Show machine");
+        if self.scroll_to_checks > 0 {
+            self.scroll_to_checks -= 1;
+            heading.scroll_to_me(Some(egui::Align::TOP));
+            ui.ctx().request_repaint();
+        }
         let checks = self.checks(Instant::now(), RECHECK).to_vec();
         if checks.is_empty() {
             ui.label(RichText::new("No checks on this platform yet.").color(theme::TEXT_WEAK));
@@ -723,6 +740,16 @@ impl Helpers {
             self.checks = None;
         }
     }
+}
+
+/// The hover text of the status bar's problem count: what each failed check found.
+fn problems_hint(checks: &[Check]) -> String {
+    let mut hint = "Windows settings that can disturb a show:".to_string();
+    for c in checks.iter().filter(|c| c.status == CheckStatus::Problem) {
+        hint.push_str(&format!("\n{}: {}", c.title, c.detail));
+    }
+    hint.push_str("\n\nClick to see the checks and fix them");
+    hint
 }
 
 /// One row of buttons that switch the test pattern of every projector (`projector.test`): off,
@@ -1040,4 +1067,27 @@ fn meter(ui: &mut Ui, db: f64) {
     fill.set_width(rect.width() * t);
     let color = if db > -1.0 { theme::ERROR } else { theme::kind_color(penumbra_graph::DataKind::Chan) };
     painter.rect_filled(fill, 2.0, color);
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_problem_hint_names_only_what_failed() {
+        let check = |title, status, detail: &str| Check {
+            id: "test",
+            title,
+            status,
+            detail: detail.into(),
+            explanation: "",
+            values: Vec::new(),
+        };
+        let hint = problems_hint(&[
+            check("Gaming overlay", CheckStatus::Ok, "off"),
+            check("Notifications", CheckStatus::Problem, "on"),
+        ]);
+        assert!(hint.contains("Notifications: on"));
+        assert!(!hint.contains("Gaming overlay"));
+    }
 }
