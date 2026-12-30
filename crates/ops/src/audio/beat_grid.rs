@@ -203,7 +203,7 @@ pub fn register(types: &mut NodeTypes) -> Result<(), Error> {
     types.register(FnNodeType::new(
         NodeDesc::new(
             BEAT_GRID,
-            "The beats and bars of the sound file an audio.file plays, found ahead of time, as numbers to animate with",
+            "Finds beats, bars and sections in an audio file. Connect audio.file directly to analyse the track in the background. Use `tick` for each beat and `downbeat` for the first beat of each bar.",
         )
         .param(
             ParamSpec::float("offset", 0.0)

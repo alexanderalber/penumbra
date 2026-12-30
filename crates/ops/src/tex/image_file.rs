@@ -18,7 +18,7 @@ pub fn register(types: &mut NodeTypes) -> Result<(), Error> {
     types.register(FnNodeType::new(
         NodeDesc::new(
             "tex.image_file",
-            "A picture from a file (PNG, JPEG, EXR, ...); saving the file again updates it. Files of 32-bit floats, such as a scan's maps, keep their precision. `values` data reads maps from other programs as stored",
+            "Loads an image file and updates when you save it. Supported formats include PNG, JPEG and EXR. Set `values` to `data` for maps. 32-bit float maps keep their precision.",
         )
         .param(
             ParamSpec::file("file", EXTENSIONS)

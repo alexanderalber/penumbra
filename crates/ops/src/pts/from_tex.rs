@@ -39,7 +39,7 @@ pub fn register(types: &mut NodeTypes) -> Result<(), Error> {
     types.register(FnNodeType::new(
         NodeDesc::new(
             KIND,
-            "One point per texel of a picture, or per cell when sampled down: coloured points on a grid, a relief lifted by brightness, positions stored in a picture, or a depth picture as a point cloud",
+            "Converts a picture into a grid of points. Sample every pixel or use a coarser grid. Read colours, turn brightness into height, or build a point cloud from positions or depth.",
         )
         .param(
             ParamSpec::choice("mode", &MODES)

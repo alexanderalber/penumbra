@@ -32,7 +32,7 @@ pub fn register(types: &mut NodeTypes) -> Result<(), Error> {
     types.register(FnNodeType::new(
         NodeDesc::new(
             KIND,
-            "Each point takes a value from a picture: colours from an image or a video, sizes or heights from brightness. Where it looks comes from `uv` or the point's position",
+            "Samples a picture at each point to set an attribute. Use `uv` or the point's position to pick a pixel. Copy its colour or use brightness to set size or height.",
         )
         .param(
             ParamSpec::text("lookup", "uv")

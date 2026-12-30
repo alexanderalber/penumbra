@@ -56,7 +56,7 @@ const DENSITY: i64 = 10;
 const COLUMNS: [&str; 8] = ["x", "y", "vx", "vy", "r", "g", "b", "radius"];
 
 fn desc() -> NodeDesc {
-    NodeDesc::new(KIND, "A simulated fluid like smoke or ink: motion (a camera's, tracked hands) stirs it and colour flows along")
+    NodeDesc::new(KIND, "Simulates swirling ink or smoke in 2D. Connect tex.optical_flow to `force` to stir it with camera motion, or feed tracked positions from tex.blob_track into `splats`.")
         .stateful()
         .time_dependent()
         .param(width_param())

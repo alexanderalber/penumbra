@@ -44,7 +44,7 @@ pub fn register(types: &mut NodeTypes) -> Result<(), Error> {
 fn desc() -> NodeDesc {
     NodeDesc::new(
         KIND,
-        "Counts each point's neighbours within `distance` and averages over them: the way to their middle, a push away from the nearest, the mean of an attribute. The three rules of a flock (boids)",
+        "Counts nearby points within `distance` of each point. For flocking, use the offset to the neighbours' centre, a push away from close neighbours and the average velocity.",
     )
     .param(
         ParamSpec::float("distance", super::proximity::DEFAULT_DISTANCE)

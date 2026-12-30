@@ -125,7 +125,7 @@ pub fn register(types: &mut NodeTypes) -> Result<(), Error> {
     types.register(FnNodeType::new(
         NodeDesc::new(
             AUDIO_IN,
-            "Sound from a microphone or audio interface: one channel per input channel, at the device's rate",
+            "Captures sound from a microphone or audio interface. Each device input has its own channel at the device's sample rate.",
         )
         .block(penumbra_graph::Block::In)
         .sampled()
@@ -140,7 +140,7 @@ pub fn register(types: &mut NodeTypes) -> Result<(), Error> {
     types.register(FnNodeType::new(
         NodeDesc::new(
             BEAT_ANALYSIS,
-            "Listens to sound and turns it into numbers to animate with: loudness, bass, mid and treble, hits, tempo and beat",
+            "Detects beats, hits and tempo as audio plays. Drive animations with the beat, overall level or separate bass, mid and treble levels.",
         )
         .stateful()
         .param(ParamSpec::text("channel", "").doc("The channel to analyse, e.g. `ch1`; empty: all mixed"))
@@ -251,7 +251,7 @@ pub fn register(types: &mut NodeTypes) -> Result<(), Error> {
     spectrum::register(types)?;
     pitch_track::register(types)?;
     types.register(FnNodeType::new(
-        NodeDesc::new("audio.null", "Passes its input on unchanged: a fixed point to look at, or to wire on from while the chain before it changes")
+        NodeDesc::new("audio.null", "Passes audio through unchanged. Connect several nodes here to change their sound source by replacing a single wire.")
             .input("in", DataKind::Audio)
             .output("out", DataKind::Audio)
             .sampled(),

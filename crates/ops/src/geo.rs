@@ -34,7 +34,7 @@ pub fn register(types: &mut NodeTypes) -> Result<(), Error> {
     types.register(FnNodeType::new(
         NodeDesc::new(
             "geo.file",
-            "A 3D model from a file (OBJ, STL, glTF/GLB, FBX) with its parts; updates when the file changes. An animated FBX plays: parts move with their models, skinned characters bend with their bones",
+            "Loads a 3D model and its parts from a file. Supports OBJ, STL, glTF, GLB and FBX. Changes to the file reload the model. Animated FBX files can move parts and bend meshes with bones.",
         )
         .param(
             ParamSpec::file("file", penumbra_mesh::EXTENSIONS)
@@ -97,7 +97,7 @@ pub fn register(types: &mut NodeTypes) -> Result<(), Error> {
         || Box::new(GeoFile::default()) as Box<dyn Operator>,
     ))?;
     types.register(FnNodeType::new(
-        NodeDesc::new("geo.primitive", "A simple shape: a box, a sphere or a plane, centred on the origin")
+        NodeDesc::new("geo.primitive", "Creates a box, sphere or plane at the origin. Use `size` to set its dimensions.")
             .param(
                 ParamSpec::choice("shape", &["box", "sphere", "plane"])
                     .doc("Which shape, centred on the origin; size sets its measures")
@@ -160,7 +160,7 @@ pub fn register(types: &mut NodeTypes) -> Result<(), Error> {
     types.register(FnNodeType::new(
         NodeDesc::new(
             "geo.uv_project",
-            "Sets how a texture lies on geometry: thrown on along an axis, wrapped around it or onto each side. Replaces the texture coordinates of the file",
+            "Sets how a texture wraps around a model. Choose a flat, cylindrical, spherical or box projection. This replaces the model's texture coordinates.",
         )
         .param(
             ParamSpec::choice("shape", &UV_SHAPES)
@@ -207,7 +207,7 @@ pub fn register(types: &mut NodeTypes) -> Result<(), Error> {
         || Box::new(UvProject::default()) as Box<dyn Operator>,
     ))?;
     types.register(FnNodeType::new(
-        NodeDesc::new("geo.assign_material", "Gives geometry a material: how it looks when rendered")
+        NodeDesc::new("geo.assign_material", "Applies a material to the surface of a 3D model")
             .input("in", DataKind::Geo)
             .input("mat", DataKind::Mat)
             .output("out", DataKind::Geo),
@@ -231,7 +231,7 @@ pub fn register(types: &mut NodeTypes) -> Result<(), Error> {
     types.register(FnNodeType::new(
         NodeDesc::new(
             "geo.instance",
-            "Many copies of a model, each placed by a row of a table: a grid, a ring, a crowd of objects",
+            "Places a copy of a model for each row in a table. Use the rows to arrange objects in a grid, a ring or a crowd.",
         )
         .input("in", DataKind::Geo)
         .input("table", DataKind::Table)
@@ -243,7 +243,7 @@ pub fn register(types: &mut NodeTypes) -> Result<(), Error> {
     types.register(FnNodeType::new(
         NodeDesc::new(
             "geo.tex_instance",
-            "Thousands of copies of a model, placed, scaled, turned and coloured by pictures, all on the GPU: particles, swarms",
+            "Places copies of a model using textures on the GPU. Each pixel in `position` places one copy. Use other textures to set its orientation, size and colour.",
         )
         .param(
             ParamSpec::float("extent", 10.0)
@@ -266,7 +266,7 @@ pub fn register(types: &mut NodeTypes) -> Result<(), Error> {
         || Box::new(TexInstance) as Box<dyn Operator>,
     ))?;
     types.register(FnNodeType::new(
-        NodeDesc::new("geo.null", "Passes its input on unchanged: a fixed point to look at, or to wire on from while the chain before it changes")
+        NodeDesc::new("geo.null", "Passes geometry through unchanged. Connect other nodes here so you can replace the model with one wire.")
             .input("in", DataKind::Geo)
             .output("out", DataKind::Geo),
         || Box::new(crate::Null) as Box<dyn Operator>,

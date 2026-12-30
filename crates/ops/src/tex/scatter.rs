@@ -20,7 +20,7 @@ pub const SCATTER: &str = "tex.scatter";
 fn desc() -> NodeDesc {
     NodeDesc::new(
         SCATTER,
-        "Points from a texture added into a picture: each texel of `positions` adds 1 into the pixel at its x and y. For particles that leave a trail, and for counting where things are",
+        "Adds up point values at each pixel. Each pixel of `positions` gives a point's x and y in red and green. Count points or connect `values` to add their colours.",
     )
     .param(super::width_param())
     .param(super::height_param())

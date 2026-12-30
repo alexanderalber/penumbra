@@ -29,7 +29,7 @@ pub fn register(types: &mut NodeTypes) -> Result<(), Error> {
     types.register(FnNodeType::new(
         NodeDesc::new(
             KIND,
-            "The first points as rows of a table, a column per number of each attribute: to look at what the points hold. Read back from the GPU a frame late",
+            "Shows the first points and their attributes in a table. Each row describes one point, with separate columns for values such as x, y and z. GPU data can arrive a frame or two later.",
         )
         .param(
             ParamSpec::int("points", 100)

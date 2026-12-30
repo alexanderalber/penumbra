@@ -21,7 +21,7 @@ mod filter;
 /// Registers the `chan` node types.
 pub fn register(types: &mut NodeTypes) -> Result<(), Error> {
     types.register(FnNodeType::new(
-        NodeDesc::new("chan.constant", "Numbers set by hand, each a named channel: values to bind params to, one setting that drives several things")
+        NodeDesc::new("chan.constant", "Sets named channel values by hand. Bind several parameters to the same channel to control them together.")
             .param(constant_value("value0"))
             .param(ParamSpec::text("name0", "chan0").doc(CONSTANT_NAME_DOC))
             .param(
@@ -36,7 +36,7 @@ pub fn register(types: &mut NodeTypes) -> Result<(), Error> {
     ))?;
     phased(
         types,
-        NodeDesc::new("chan.lfo", "A number that swings up and down by itself (sine, triangle, square, saw): regular motion, pulsing, blinking")
+        NodeDesc::new("chan.lfo", "Generates a repeating signal for pulses, blinks or movement. Choose a sine, triangle, square or sawtooth wave.")
             .param(
                 ParamSpec::float("rate", 1.0).range(0.01, 100.0).curve(Curve::Log).unit(Unit::Hertz).doc(
                     "Full waves per second: 1 Hz is one up and down each second, 0.1 one every ten seconds",
@@ -89,7 +89,7 @@ pub fn register(types: &mut NodeTypes) -> Result<(), Error> {
         types,
         NodeDesc::new(
             "chan.noise",
-            "A number that wanders smoothly at random: organic motion that never repeats",
+            "Generates a smoothly changing random value. Use it to vary a light's brightness or make an object drift.",
         )
         .param(
             ParamSpec::float("frequency", 1.0)
@@ -136,7 +136,7 @@ pub fn register(types: &mut NodeTypes) -> Result<(), Error> {
     types.register(FnNodeType::new(
         NodeDesc::new(
             "chan.math",
-            "Calculates with channels: adds, multiplies or compares two inputs, or one input and a number",
+            "Calculates with channel values sample by sample. Add, multiply or compare two inputs, or leave `b` disconnected to use a fixed number.",
         )
         .param(
             ParamSpec::choice("op", &[MATH_BINARY, MATH_UNARY, MATH_COMPARE, MATH_ROUNDING].concat())
@@ -182,7 +182,7 @@ pub fn register(types: &mut NodeTypes) -> Result<(), Error> {
     types.register(FnNodeType::new(
         NodeDesc::new(
             "chan.integrator",
-            "Turns a speed into a position: adds up each channel over time, for steady turning, scrolling or drifting",
+            "Adds up each channel over time. Feed in a speed to get a position, or a rotation rate to get an angle.",
         )
         .stateful()
         .param(
@@ -215,7 +215,7 @@ pub fn register(types: &mut NodeTypes) -> Result<(), Error> {
         FnNodeType::new(
             NodeDesc::new(
                 "chan.derivative",
-                "How fast each channel changes: a position in, a speed out, for reacting to movement or to a rising level",
+                "Measures how fast each channel changes. Feed in a position to get velocity, or a brightness level to detect a sudden flash.",
             )
             .stateful()
             .param(
@@ -248,8 +248,8 @@ pub fn register(types: &mut NodeTypes) -> Result<(), Error> {
     types.register(FnNodeType::new(
         NodeDesc::new(
             CLOCK,
-            "A stopwatch: counts seconds from when `run` turns on, once, looping or on and on. Gives each \
-             piece of a show a clock that starts with it",
+            "Counts seconds from zero each time `run` turns on. Stop at `length`, loop or keep counting. \
+             Bind `run` to a channel from chan.sequence to time one piece of a show.",
         )
         .stateful()
         .param(ParamSpec::float("run", 1.0).range(0.0, 1.0).doc(
@@ -292,7 +292,7 @@ pub fn register(types: &mut NodeTypes) -> Result<(), Error> {
     types.register(FnNodeType::new(
         NodeDesc::new(
             "chan.trail",
-            "Records the recent past of each channel: a graph over time to look at, or a history to work with",
+            "Records recent channel values. View them as a graph or use the samples in another node. The newest sample comes last.",
         )
         .stateful()
         .sampled()
@@ -334,7 +334,7 @@ pub fn register(types: &mut NodeTypes) -> Result<(), Error> {
         || Box::new(Trail::default()) as Box<dyn Operator>,
     ))?;
     types.register(FnNodeType::new(
-        NodeDesc::new("chan.merge", "Puts the channels of its inputs together into one")
+        NodeDesc::new("chan.merge", "Combines channels from several inputs. Channels keep their input order. Repeated names get a number, so a second `value` becomes `value1`.")
             .input_run(
                 "in",
                 DataKind::Chan,
@@ -364,7 +364,7 @@ pub fn register(types: &mut NodeTypes) -> Result<(), Error> {
     types.register(FnNodeType::new(
         NodeDesc::new(
             "chan.rename",
-            "Renames channels by `from=to` pairs, so they match what other nodes and bindings expect",
+            "Renames channels using `from=to` pairs. Enter `tx=x ty=y` to rename two channels, or use `pos*=p*` to rename every channel that starts with `pos`.",
         )
         .param(ParamSpec::text("names", "").doc(
             "Space-separated `from=to` pairs, the first match wins: `tx=x ty=y`. With one `*` \
@@ -375,7 +375,7 @@ pub fn register(types: &mut NodeTypes) -> Result<(), Error> {
         || Box::new(Rename) as Box<dyn Operator>,
     ))?;
     types.register(FnNodeType::new(
-        NodeDesc::new("chan.null", "Passes its input on unchanged: a fixed point to look at, or to bind params to while the chain before it changes")
+        NodeDesc::new("chan.null", "Passes channels through unchanged. Bind parameters to this node so you can replace the source without changing the bindings.")
             .input("in", DataKind::Chan)
             .output("out", DataKind::Chan),
         || Box::new(Null) as Box<dyn Operator>,
@@ -383,8 +383,8 @@ pub fn register(types: &mut NodeTypes) -> Result<(), Error> {
     types.register(FnNodeType::new(
         NodeDesc::new(
             FEEDBACK,
-            "Passes on the channels its input had in the frame before. A measurement of a loop can then \
-             drive the loop: bind a tex.feedback's `reset` to it, and a simulation starts over when it has died",
+            "Delays channels by one frame so they can feed back into a loop. Connect a measurement to \
+             `previous`. Use the delayed value to reset a simulation when motion stops.",
         )
         .stateful()
         .input_previous("previous", DataKind::Chan)

@@ -43,8 +43,8 @@ pub fn register(types: &mut NodeTypes) -> Result<(), Error> {
     types.register(FnNodeType::new(
         NodeDesc::new(
             SCAN,
-            "Measures with a camera what a projector lights (structured light) and keeps the result until the \
-             next scan: maps to put content onto real objects",
+            "Finds where each projector pixel lands in the camera view. A structured light scan records \
+             projected stripes with a camera. The maps stay available until the next scan.",
         ).block(penumbra_graph::Block::ScanAndShapes)
         .param(ParamSpec::text("projector", "").doc("The out.projector scanned (a path, or a name beside this node)"))
         .param(ParamSpec::text("camera", "").doc(

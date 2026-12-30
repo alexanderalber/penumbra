@@ -36,7 +36,7 @@ pub fn register(types: &mut NodeTypes) -> Result<(), Error> {
     types.register(FnNodeType::new(
         NodeDesc::new(
             KIND,
-            "Points on a simple shape: a grid, a line, a circle, a sphere or a box, centred on the origin. On the surface or filling the inside, evenly spread or at random",
+            "Generates points on a grid, line, circle, sphere or box. Place them evenly or at random around the origin. Use `fill` to cover the inside of a circle, sphere or box.",
         )
         .param(
             ParamSpec::choice("shape", &SHAPES)

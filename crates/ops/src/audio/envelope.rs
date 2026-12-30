@@ -88,7 +88,7 @@ pub(crate) fn time_param(name: &str, default: f64, doc: &str) -> ParamSpec {
 pub fn register(types: &mut NodeTypes) -> Result<(), Error> {
     let desc = NodeDesc::new(
         ENVELOPE,
-        "How loud a sound is now, per channel, as a number to bind: rises with the sound in attack and falls in release",
+        "Tracks the level of each audio channel over time. Use `attack` to set how fast the level rises and `release` to set how fast it falls.",
     )
     .stateful()
     .param(

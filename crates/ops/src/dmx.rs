@@ -81,7 +81,7 @@ pub fn register(types: &mut NodeTypes) -> Result<(), Error> {
     types.register(FnNodeType::new(
         NodeDesc::new(
             DMX_IN,
-            "DMX from a lighting desk over the network (Art-Net or sACN): each slot a channel to drive content with",
+            "Receives DMX from a lighting desk via Art-Net or sACN. Each slot becomes a channel you can use to control the show.",
         ).block(penumbra_graph::Block::In)
         .param(
             ParamSpec::choice("protocol", &["art_net", "sacn"])

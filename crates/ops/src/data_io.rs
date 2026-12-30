@@ -97,7 +97,7 @@ fn common(desc: NodeDesc, out: bool) -> NodeDesc {
 pub fn register(types: &mut NodeTypes) -> Result<(), Error> {
     let desc = NodeDesc::new(
         DATA_IN,
-        "Numbers and text from a serial port, UDP or TCP (an Arduino, a sensor, another program) as channels and a table",
+        "Reads numbers and text over a serial port, UDP or TCP. Get the latest numbers as channels and recent messages as a table. Use it with a sensor or an Arduino.",
     )
     .block(penumbra_graph::Block::In)
     .param(transport_param(&IN_TRANSPORTS, false));
@@ -146,7 +146,7 @@ pub fn register(types: &mut NodeTypes) -> Result<(), Error> {
 
     let desc = NodeDesc::new(
         DATA_OUT,
-        "Sends channels and table rows to a serial port, UDP or TCP, as lines, JSON or bytes",
+        "Sends data over a serial port, UDP or TCP. Send channels and table rows as lines of text, JSON or raw bytes.",
     )
     .param(transport_param(&OUT_TRANSPORTS, true));
     let desc = common(desc, true)

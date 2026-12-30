@@ -122,7 +122,7 @@ pub fn register(types: &mut NodeTypes) -> Result<(), Error> {
     types.register(FnNodeType::new(
         NodeDesc::new(
             MOUSE_IN,
-            "The mouse pointer and its buttons as channels, anywhere on the desktop: steer or trigger things by hand during a show",
+            "Tracks the mouse pointer, buttons and wheel across the desktop. On the selected display, x and y run from 0 to 1 starting at the bottom left.",
         ).block(penumbra_graph::Block::In)
         .param(ParamSpec::text("display", "").doc(
             "The display `x` and `y` are shares of, named as an output's `display` (or `\\\\.\\DISPLAY2`); \

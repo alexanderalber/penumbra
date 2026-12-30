@@ -3,7 +3,7 @@
 (
     version: 2,
     nodes: {
-        "/stage_synthwave": (kind: "comp.base", params: {"about": "A world: the camera flies over a wireframe floor towards a nebula.", "params": "@expose warmth = palette.cross\n@expose lift = energy_lift.b\n@expose energy_curve = energy_curve.b\n@expose bars_per_turn = lane_map.bars_per_turn\n@expose swing = lane_map.swing\n@expose turn = lane_map.turn\n@expose step = controls.value0\n@expose beats_per_bar = lane_map.beats_per_bar\n@expose start = fade.start\n@expose end = shape.value4\n@expose dim = nebula_dim.brightness\n@expose camera = preset.row\n@expose glide = glide.rise\n@expose presets = presets.text
+        "/stage_synthwave": (kind: "comp.base", params: {"about": "The camera flies over a wireframe floor towards a nebula. The world moves one grid cell per beat. The bass brightens the nebula.", "params": "@expose warmth = palette.cross\n@expose lift = energy_lift.b\n@expose energy_curve = energy_curve.b\n@expose bars_per_turn = lane_map.bars_per_turn\n@expose swing = lane_map.swing\n@expose turn = lane_map.turn\n@expose step = controls.value0\n@expose beats_per_bar = lane_map.beats_per_bar\n@expose start = fade.start\n@expose end = shape.value4\n@expose dim = nebula_dim.brightness\n@expose camera = preset.row\n@expose glide = glide.rise\n@expose presets = presets.text
 @expose gap = gap_memory.gap
 @expose gap_length = lane_map.gap_length
 @expose ground = ground.ground\n@expose roll_up = controls.value1", "shelf": "music stage/stages"}),

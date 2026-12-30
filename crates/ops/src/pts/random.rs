@@ -24,7 +24,7 @@ pub fn register(types: &mut NodeTypes) -> Result<(), Error> {
     types.register(FnNodeType::new(
         NodeDesc::new(
             KIND,
-            "A random value per point into an attribute: random colours, sizes, directions or places, the same for the same seed",
+            "Gives each point a random attribute value. Vary colour, size, direction or position. Keep the same seed to repeat the pattern.",
         )
         .param(
             ParamSpec::text("attribute", "color")

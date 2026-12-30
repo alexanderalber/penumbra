@@ -3,7 +3,7 @@
 (
     version: 2,
     nodes: {
-        "/sky_figure_dancer": (kind: "comp.base", params: {"about": "A slim dancer with a cloak of lines that swing with the mids.", "params": "@expose presence = figure.presence
+        "/sky_figure_dancer": (kind: "comp.base", params: {"about": "A dancer whose cloak of lines sways with the midrange frequencies.", "params": "@expose presence = figure.presence
 @expose brightness = figure.brightness
 @expose warmth = figure.warmth
 @expose tall = figure.tall

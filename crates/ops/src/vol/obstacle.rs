@@ -18,7 +18,7 @@ pub(crate) const MAX_OBSTACLES: usize = 64;
 const COLUMNS: [&str; 8] = ["x", "y", "z", "type", "size_x", "size_y", "size_z", "radius"];
 
 fn desc() -> NodeDesc {
-    NodeDesc::new(KIND, "A still body for vol.smoke: the smoke flows around it")
+    NodeDesc::new(KIND, "Adds a sphere or box for smoke to flow around in vol.smoke")
         .param(
             ParamSpec::vec3("position", [0.0, 0.0, 0.0])
                 .unit(Unit::Metres)

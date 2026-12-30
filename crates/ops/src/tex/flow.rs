@@ -20,7 +20,7 @@ pub const SWITCH_INPUTS: usize = penumbra_graph::MAX_RUN;
 
 pub fn register(types: &mut NodeTypes) -> Result<(), Error> {
     types.register(FnNodeType::new(
-        NodeDesc::new("tex.null", "Passes its input on unchanged: a fixed point to look at, or for other nodes to refer to while the chain before it changes")
+        NodeDesc::new("tex.null", "Passes the picture through unchanged. Give this node a name so other nodes can refer to it even when you replace the source.")
             .input("in", DataKind::Tex)
             .output("out", DataKind::Tex),
         || Box::new(Null) as Box<dyn Operator>,
@@ -28,7 +28,7 @@ pub fn register(types: &mut NodeTypes) -> Result<(), Error> {
 
     let switch = NodeDesc::new(
         "tex.switch",
-        "Chooses which of its pictures goes out: cut between scenes or looks, or crossfade",
+        "Switches or crossfades between pictures. Set `index` to select an input. Turn on `blend` to mix adjacent inputs with a fractional index.",
     )
         .param(
             ParamSpec::float("index", 0.0)
@@ -59,7 +59,7 @@ pub fn register(types: &mut NodeTypes) -> Result<(), Error> {
     )?;
 
     types.register(FnNodeType::new(
-        NodeDesc::new("tex.select", "Another node's output without a wire, named by its path: to reach across components or far through the network")
+        NodeDesc::new("tex.select", "Reads another node's output by path, without a wire. Use it to reach a node in another component or on the far side of the canvas.")
             .param(
                 ParamSpec::node("node")
                     .doc("Path of the node (/name), or the name of a node beside this one"),
@@ -77,7 +77,7 @@ pub fn register(types: &mut NodeTypes) -> Result<(), Error> {
     types.register(FnNodeType::new(
         NodeDesc::new(
             "tex.feedback",
-            "Feeds a chain's result back into it the next frame: trails, echoes, patterns that grow. Wire the end of the chain into `previous`",
+            "Feeds the previous frame back into a loop for trails or echoes. Connect the last node in the loop to `previous`. Use `initial` for the starting picture.",
         )
         .stateful()
         .param(ParamSpec::bool("reset", false).doc("Pass `initial` instead, while on"))

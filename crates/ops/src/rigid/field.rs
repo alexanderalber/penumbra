@@ -59,7 +59,7 @@ fn desc() -> NodeDesc {
     let d = DEFAULT.field;
     NodeDesc::new(
         KIND,
-        "A field that moves the bodies of a physics.rigid_bodies: a pull to a point, a wind or a whirl that speeds up every dynamic body it reaches, and a kick on a trigger",
+        "Pushes or pulls bodies in physics.rigid_bodies. Attract dynamic bodies to a point, blow them with wind or spin them in a vortex. Trigger a kick for a sudden push.",
     )
     .param(
         ParamSpec::choice("type", &TYPES)

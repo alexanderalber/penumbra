@@ -109,7 +109,7 @@ pub(super) fn builtins() -> Vec<Builtin> {
             )
         },
         pass(
-            filter("tex.channel_mix", "Mixes the colour channels anew: swap red and blue, make grey from one channel, turn alpha into colour")
+            filter("tex.channel_mix", "Remixes the red, green, blue and alpha channels. Swap red and blue, use one channel as grey or turn opacity into colour.")
                 .param(
                     ParamSpec::vec4("red", [1.0, 0.0, 0.0, 0.0])
                         .range(-2.0, 2.0)
@@ -139,7 +139,7 @@ pub(super) fn builtins() -> Vec<Builtin> {
             include_str!("channel_mix.wgsl"),
         ),
         pass(
-            filter("tex.chroma_key", "Cuts out a green or blue screen: pixels near a key colour become transparent")
+            filter("tex.chroma_key", "Removes a green screen or any other key colour. Pixels close to the chosen colour become transparent.")
                 .param(
                     ParamSpec::color("key", [0.0, 1.0, 0.0, 1.0])
                         .doc("The screen's colour; its hue is matched, its saturation is what saturation is measured against"),
@@ -212,7 +212,7 @@ pub(super) fn builtins() -> Vec<Builtin> {
             include_str!("cross.wgsl"),
         ),
         pass(
-            NodeDesc::new("tex.displace", "Warps a picture by another: each pixel is pushed by the values of a map (ripples, heat haze, flow)")
+            NodeDesc::new("tex.displace", "Warps a picture using a displacement map. By default, red shifts pixels horizontally and green shifts them vertically. Try noise for a heat haze.")
                 .param(push(
                     "horizontal",
                     "red",
@@ -236,7 +236,7 @@ pub(super) fn builtins() -> Vec<Builtin> {
             include_str!("displace.wgsl"),
         ),
         pass(
-            filter("tex.edge", "Finds the edges in a picture and draws them as lines: outlines, a sketched look")
+            filter("tex.edge", "Draws lines along the edges of objects in a picture")
                 .param(
                     ParamSpec::float("strength", 2.0)
                         .range(0.0, 10.0)
@@ -264,7 +264,7 @@ pub(super) fn builtins() -> Vec<Builtin> {
             fold: false,
             ..pass(
                 size_params(
-                    filter("tex.fit", "Fits a picture into a frame of another size or shape: whole with bars, cropped to fill, or stretched"),
+                    filter("tex.fit", "Fits a picture into a new frame. Keep the whole picture with bars, crop it to fill the frame or stretch it."),
                     false,
                     "",
                 )
@@ -294,7 +294,7 @@ pub(super) fn builtins() -> Vec<Builtin> {
             )
         },
         pass(
-            filter("tex.lens_distort", "Bends a picture as a lens does (barrel or pincushion), or straightens what a lens bent")
+            filter("tex.lens_distort", "Adds or corrects lens distortion. Use it to bend straight lines outwards (barrel) or inwards (pincushion).")
                 .param(
                     ParamSpec::float("k1", 0.1)
                         .range(-1.0, 1.0)
@@ -319,7 +319,7 @@ pub(super) fn builtins() -> Vec<Builtin> {
             include_str!("lens_distort.wgsl"),
         ),
         pass(
-            filter("tex.limit", "Keeps values within a range: clips them, or wraps or mirrors them back in (a ramp becomes repeating stripes)")
+            filter("tex.limit", "Keeps pixel values within a range. Clip values at the limits or wrap or mirror them back into range to turn a gradient into stripes.")
                 .param(
                     ParamSpec::float("min", 0.0)
                         .range(-1.0, 2.0)
@@ -347,7 +347,7 @@ pub(super) fn builtins() -> Vec<Builtin> {
             // The lookup texture is read along a row by value, not shown.
             density: |_, _, input, _| if input == 1 { Density::Unrelated } else { Density::SAME },
             ..pass(
-                NodeDesc::new("tex.lookup", "Recolours a picture through a strip of colours: brightness picks the colour (a gradient map), or a curve per channel")
+                NodeDesc::new("tex.lookup", "Recolours a picture using a gradient or palette. Use brightness to pick a colour or apply a separate curve to each channel.")
                     .param(
                         ParamSpec::choice("index", &["luminance", "channels"])
                             .doc("Which input values pick the place in the lookup row (0 its left end, 1 its right)")
@@ -389,7 +389,7 @@ pub(super) fn builtins() -> Vec<Builtin> {
             include_str!("matte.wgsl"),
         ),
         pass(
-            filter("tex.monochrome", "Makes a picture grey: by brightness, by the average or the brightest channel, or from one channel")
+            filter("tex.monochrome", "Converts a picture to greyscale. Use brightness, the average or maximum of the colour channels, or a single channel.")
                 .param(
                     ParamSpec::choice("method", &["luminance", "average", "maximum", "red", "green", "blue", "alpha"])
                         .doc("How the grey is made from the colour")
@@ -405,7 +405,7 @@ pub(super) fn builtins() -> Vec<Builtin> {
             include_str!("monochrome.wgsl"),
         ),
         pass(
-            filter("tex.hsv", "Turns the colours round the colour wheel and makes them more vivid or paler, brighter or darker")
+            filter("tex.hsv", "Adjusts hue, saturation and brightness. Shift colours around the colour wheel or fade them towards grey.")
                 .param(
                     ParamSpec::float("hue", 0.0)
                         .range(-180.0, 180.0)
@@ -425,7 +425,7 @@ pub(super) fn builtins() -> Vec<Builtin> {
             include_str!("hsv.wgsl"),
         ),
         pass(
-            NodeDesc::new("tex.remap", "Rearranges a picture by a map: each pixel shows the input where the map's red and green point. Undistorts, unwraps, carries a camera's view onto a projector")
+            NodeDesc::new("tex.remap", "Uses a map to choose where each pixel comes from. Red gives the horizontal coordinate and green the vertical one. Use a scan map to align a camera view with a projector.")
                 .param(extend("hold").doc("What shows where the map points outside 0 to 1"))
                 .input("in", DataKind::Tex)
                 .input("map", DataKind::Tex)
@@ -462,7 +462,7 @@ pub(super) fn builtins() -> Vec<Builtin> {
                 size_params(
                     filter(
                         "tex.resolution",
-                        "Scales a picture to another size, smaller to save work, say; shrinking stays smooth, without aliasing",
+                        "Resizes a picture to a new resolution. Reduce the size before an expensive effect to process fewer pixels.",
                     )
                     .param(
                         ParamSpec::choice("mode", &["multiply", "custom"])
@@ -486,7 +486,7 @@ pub(super) fn builtins() -> Vec<Builtin> {
             )
         },
         pass(
-            filter("tex.slope", "How steeply a height map or picture rises, left to right in red and top to bottom in green: relief, or a map for tex.displace")
+            filter("tex.slope", "Measures the slope of a height map or picture. Red shows the horizontal change and green the vertical change. Use the result as a map for tex.displace.")
                 .param(channel("Channel whose slope is measured"))
                 .param(
                     ParamSpec::float("strength", 4.0)
@@ -504,7 +504,7 @@ pub(super) fn builtins() -> Vec<Builtin> {
         pass(
             filter(
                 "tex.threshold",
-                "A mask from brightness: white where a channel is above a value, black or transparent elsewhere",
+                "Makes a mask from brightness or a colour channel. Use `mask` for white above the threshold and black below. Choose `alpha` to keep the original colours above the threshold and make everything else transparent.",
             )
             .param(
                 ParamSpec::float("threshold", 0.5)

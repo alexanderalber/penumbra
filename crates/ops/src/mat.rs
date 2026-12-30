@@ -33,7 +33,7 @@ pub fn register(types: &mut NodeTypes) -> Result<(), Error> {
     types.register(FnNodeType::new(
         NodeDesc::new(
             "mat.constant",
-            "A surface in its colour as it is, unaffected by light: the usual choice for projection content",
+            "Shows a surface in its own colour, unaffected by lights. Use it for projection content that should stay the same brightness as lighting changes.",
         )
         .param(color())
         .input("texture", DataKind::Tex)
@@ -43,7 +43,7 @@ pub fn register(types: &mut NodeTypes) -> Result<(), Error> {
     types.register(FnNodeType::new(
         NodeDesc::new(
             "mat.pbr",
-            "A realistic surface, metal or plastic, rough or glossy, lit by the render's lights; best with a light.environment",
+            "Simulates materials such as metal or plastic under scene lights. Adjust roughness for a matte or glossy finish. Add light.environment for reflections.",
         )
         .param(color())
         .param(
@@ -58,7 +58,7 @@ pub fn register(types: &mut NodeTypes) -> Result<(), Error> {
         || Box::new(MatNode::new(Shading::Pbr)) as Box<dyn Operator>,
     ))?;
     types.register(FnNodeType::new(
-        NodeDesc::new("mat.phong", "A simple lit surface with a shiny highlight; black without lights")
+        NodeDesc::new("mat.phong", "Adds a shiny highlight to a lit surface. Without lights it looks black.")
             .param(color())
             .param(
                 ParamSpec::color("specular", [0.5, 0.5, 0.5, 1.0])
@@ -77,7 +77,7 @@ pub fn register(types: &mut NodeTypes) -> Result<(), Error> {
         || Box::new(MatNode::new(Shading::Phong)) as Box<dyn Operator>,
     ))?;
     types.register(FnNodeType::new(
-        NodeDesc::new("mat.wireframe", "Draws the edges of geometry as lines, the faces open, filled or hidden: a technical or retro look")
+        NodeDesc::new("mat.wireframe", "Draws the edges of a model as lines. Leave the faces open, fill them with colour or hide the lines behind them.")
             .param(
                 ParamSpec::color("color", [1.0; 4])
                     .doc("The lines' colour: linear RGBA, straight alpha; times the texture input"),
@@ -120,7 +120,7 @@ pub fn register(types: &mut NodeTypes) -> Result<(), Error> {
     types.register(FnNodeType::new(
         NodeDesc::new(
             "mat.occluder",
-            "Invisible, but hides what is behind it: a real object in front of a projection; casts shadows",
+            "Hides geometry behind an object that can cast shadows. Show the background or black in the object's place to keep projected content off a real object.",
         )
         .param(
             ParamSpec::choice("shows", &["background", "black"])
@@ -140,7 +140,7 @@ pub fn register(types: &mut NodeTypes) -> Result<(), Error> {
         || Box::new(MatNode::new(Shading::Occluder)) as Box<dyn Operator>,
     ))?;
     types.register(FnNodeType::new(
-        NodeDesc::new("mat.null", "Passes its input on unchanged: a fixed point to look at, or to wire on from while the chain before it changes")
+        NodeDesc::new("mat.null", "Passes a material through unchanged. Connect other nodes here so you can replace the material with one wire.")
             .input("in", DataKind::Mat)
             .output("out", DataKind::Mat),
         || Box::new(crate::Null) as Box<dyn Operator>,

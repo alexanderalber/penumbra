@@ -28,8 +28,8 @@ pub fn register(types: &mut NodeTypes) -> Result<(), Error> {
     types.register(FnNodeType::new(
         NodeDesc::new(
             NDI_IN,
-            "A picture (and sound) from another program or computer on the network, through NDI\u{ae}; needs \
-             the NDI runtime (ndi.video)",
+            "Receives video and audio over the network via NDI\u{ae}. Choose a source from another program \
+             or computer. Requires the NDI runtime (ndi.video).",
         )
         .block(penumbra_graph::Block::In)
         .param(ParamSpec::text("source", "").doc(

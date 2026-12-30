@@ -50,7 +50,7 @@ fn warm_up(gpu: &Gpu) -> Result<(), Error> {
 fn desc() -> NodeDesc {
     NodeDesc::new(
         KIND,
-        "Lines between near points: the plexus look. Each point joins up to `max_lines` of its neighbours within `distance`. geo.from_pts draws the lines in lines mode",
+        "Connects nearby points with lines. Each point can start up to `max_lines` connections within `distance`. Draw them with geo.from_pts in `lines` mode.",
     )
     .param(
         ParamSpec::float("distance", DEFAULT_DISTANCE)

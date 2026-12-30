@@ -21,7 +21,7 @@ pub fn register(types: &mut NodeTypes) -> Result<(), Error> {
     types.register(FnNodeType::new(
         NodeDesc::new(
             MERGE,
-            "Puts several sets of points into one: the points of the first input, then those of the second, and so on. Each attribute any input has is there; an input without it gives its points the default",
+            "Combines sets of points in input order. The result includes every attribute. Points missing an attribute get its default value.",
         )
         .input_run("in", DataKind::Pts, 2, "The sets of points, in order")
         .output("out", DataKind::Pts)
@@ -33,7 +33,7 @@ pub fn register(types: &mut NodeTypes) -> Result<(), Error> {
     ))?;
     types.register(
         FnNodeType::new(
-            NodeDesc::new(SWITCH, "Chooses which of its sets of points goes out, as they are: cut between shapes or looks")
+            NodeDesc::new(SWITCH, "Selects one set of points and passes it through unchanged. Set `index` to 0 for the first connected input, 1 for the second and so on.")
                 .param(
                     ParamSpec::int("index", 0)
                         .clamp(0.0, (MAX_RUN - 1) as f64)

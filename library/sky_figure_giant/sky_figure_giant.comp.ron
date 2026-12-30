@@ -3,7 +3,7 @@
 (
     version: 2,
     nodes: {
-        "/sky_figure_giant": (kind: "comp.base", params: {"about": "A giant seen from below: huge legs, a small head, a filled silhouette.", "params": "@expose presence = figure.presence
+        "/sky_figure_giant": (kind: "comp.base", params: {"about": "Shows a giant in silhouette from below. The figure narrows from huge legs to a small head. Dark bands move down the silhouette.", "params": "@expose presence = figure.presence
 @expose brightness = figure.brightness
 @expose warmth = figure.warmth
 @expose tall = figure.tall

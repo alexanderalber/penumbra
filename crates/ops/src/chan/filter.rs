@@ -41,8 +41,8 @@ pub(super) fn register(types: &mut NodeTypes) -> Result<(), Error> {
         FnNodeType::new(
             NodeDesc::new(
                 FILTER,
-                "Smooths jumpy numbers over time: calms a sensor, softens a jump. From a plain lag to \
-                 steeper filters, averages, a speed limit and an adaptive filter for tracking",
+                "Smooths sudden changes in channel values. Average noisy sensor readings, limit how fast a \
+                 value can change or use the adaptive filter for tracking.",
             )
             .stateful()
             .param(

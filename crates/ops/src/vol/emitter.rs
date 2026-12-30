@@ -71,7 +71,7 @@ pub(crate) const DEFAULT: Emitter = Emitter {
 };
 
 fn desc() -> NodeDesc {
-    NodeDesc::new(KIND, "An emitter for vol.smoke: a place in the box that blows smoke, heat and fuel in")
+    NodeDesc::new(KIND, "Adds smoke, heat and fuel to vol.smoke. Set where the smoke enters, how fast it moves and which way it flows.")
         .param(
             ParamSpec::vec3("position", DEFAULT.position)
                 .unit(Unit::Metres)

@@ -45,7 +45,7 @@ pub fn register(types: &mut NodeTypes) -> Result<(), Error> {
     types.register(FnNodeType::new(
         NodeDesc::new(
             KIND,
-            "A point cloud from a file: .ply from a scanner or a 3D program, or .xyz and .csv text with a column per number. Updates when the file is saved",
+            "Loads a point cloud from a PLY, XYZ or CSV file. Save changes to the file to reload the points.",
         )
         .param(ParamSpec::file("file", EXTENSIONS).doc(
             "The file, relative to the project directory. .ply: ASCII or binary little endian; x y z place the points, nx ny nz, red green blue (alpha) and every other number of a vertex become attributes. .xyz, .csv, .txt, .pts: a number per column. A file uses one separator: tabs, semicolons, commas or spaces, found in its first lines. With tabs or semicolons a decimal comma reads as a point (1,5 is 1.5). An empty cell takes the attribute's default. A first line of names says what each column is (x y z, r g b, nx ny nz, any name). Without names the columns are x y z r g b; four or seven columns are x y z intensity (r g b), as laser scanners write them, and a first line holding only the number of points is skipped",

@@ -87,7 +87,7 @@ pub const MAX_SCRUB_SPEED: f64 = 4.0;
 
 pub fn register(types: &mut NodeTypes) -> Result<(), Error> {
     types.register(FnNodeType::new(
-        NodeDesc::new(FILE, "Plays a sound file: music, an atmosphere or a sample, looped or once")
+        NodeDesc::new(FILE, "Plays an audio file once or in a loop. Bind a channel to `position` to scrub through the recording.")
             .param(ParamSpec::file("file", EXTENSIONS).doc("WAV, FLAC, MP3, Ogg Vorbis, or the AAC sound of an MP4, MOV or M4A"))
             .param(ParamSpec::bool("play", true).applies_unless_bound("position").doc("Off fades the sound out and holds the place; on plays on from there"))
             .param(ParamSpec::bool("wait_for_grid", false).applies_unless_bound("position").doc("On: the file starts when the analysis of its beats ends, so the first open of a file plays from its start with the grid ready. While a chan.beat_grid analyses this file the playhead holds; a file analysed before plays at once"))

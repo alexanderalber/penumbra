@@ -36,7 +36,7 @@ pub fn register(types: &mut NodeTypes) -> Result<(), Error> {
     types.register(FnNodeType::new(
         NodeDesc::new(
             FROM_CHAN,
-            "Points from channels: each sample is a point, each channel one of its numbers, by the channel's name. An audio spectrum, tracked blobs or a few typed values as points",
+            "Creates one point per channel sample. Channel names set the attributes. Use `x`, `y` and `z` for position and `r`, `g` and `b` for colour.",
         )
         .input("in", DataKind::Chan)
         .describe_input("in", NAMES_DOC)
@@ -46,7 +46,7 @@ pub fn register(types: &mut NodeTypes) -> Result<(), Error> {
     types.register(FnNodeType::new(
         NodeDesc::new(
             FROM_TABLE,
-            "Points from a table: each row after the first is a point, each column one of its numbers, by the name in the first row. Typed coordinates or a list from a file as points",
+            "Creates one point per data row in a table. The first row names the attributes. Use columns `x`, `y` and `z` to place the points.",
         )
         .input("in", DataKind::Table)
         .describe_input("in", NAMES_DOC)

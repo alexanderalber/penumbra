@@ -55,7 +55,7 @@ pub(crate) const DEFAULT: Emitter =
 fn desc() -> NodeDesc {
     NodeDesc::new(
         KIND,
-        "A place that pours liquid, sand or snow into tex.liquid: where, how wide, which way and how fast",
+        "Pours liquid, sand or snow into tex.liquid. Set the source position, width, direction and speed.",
     )
     .param(ParamSpec::vec2("position", DEFAULT.position).range(0.0, 1.0).doc(
         "Middle of the stream where it leaves the emitter, as shares of the picture: 0, 0 is the top left, \

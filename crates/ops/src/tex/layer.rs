@@ -19,7 +19,7 @@ pub fn register(types: &mut NodeTypes) -> Result<(), Error> {
     types.register(FnNodeType::new(
         NodeDesc::new(
             "tex.layer",
-            "One layer of a Photoshop file (PSD/PSB) or of a folder of images, or the whole picture; updates when the file changes",
+            "Loads a layer from a Photoshop file or image folder. Choose a single layer or the whole picture. PSD and PSB files reload when they change.",
         )
         .param(
             ParamSpec::file("file", &["psd", "psb"])

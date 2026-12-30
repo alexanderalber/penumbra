@@ -51,7 +51,7 @@ const MAX_CURVE_STEPS: usize = 256;
 
 pub fn register(types: &mut NodeTypes) -> Result<(), Error> {
     types.register(FnNodeType::new(
-        NodeDesc::new(GEO_TEXT, "Text as solid 3D letters: front, back and sides, with the holes in letters open. Upright, facing -y, centred on the origin")
+        NodeDesc::new(GEO_TEXT, "Creates solid 3D letters with front, back and sides. Holes in letters stay open. The text stands upright at the origin and faces the negative y axis.")
             .param(
                 ParamSpec::text("text", "Text")
                     .multiline()

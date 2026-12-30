@@ -45,7 +45,7 @@ pub fn register(types: &mut NodeTypes) -> Result<(), Error> {
     types.register(FnNodeType::new(
         NodeDesc::new(
             MIDI_IN,
-            "A MIDI controller's faders, knobs, pads and keys, and its MIDI clock as a tempo: every control a channel",
+            "Reads MIDI controls and clock signals. Each fader, knob, pad or key gets its own channel. Use the MIDI clock to follow the tempo.",
         )
         .block(penumbra_graph::Block::In)
         .param(ParamSpec::text("device", "").doc(

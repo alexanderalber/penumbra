@@ -24,13 +24,13 @@ const MAX_RADIUS: f64 = 256.0;
 fn desc(kind: &str) -> NodeDesc {
     let (summary, size_doc, extend_doc) = if kind == DILATE {
         (
-            "Grows the bright parts of a picture: channel by channel, each pixel takes the largest value around it. Thickens lines, fills small holes in a mask",
+            "Expands bright areas in a picture. Use it to thicken lines or fill small holes in a mask. Each channel takes the highest value among nearby pixels.",
             "How far bright parts grow, in pixels across and down, at most 256: each pixel takes the largest value within this distance. 0 on one side leaves that direction as it is. A fraction such as 1.5 takes the outermost pixel in by half",
             "What the dilate reads beyond the input's edges; hold keeps the edges as they are",
         )
     } else {
         (
-            "Shrinks the bright parts of a picture: channel by channel, each pixel takes the smallest value around it. Thins lines, removes specks from a mask",
+            "Shrinks bright areas in a picture. Use it to thin lines or remove specks from a mask. Each channel takes the lowest value among nearby pixels.",
             "How far bright parts shrink, in pixels across and down, at most 256: each pixel takes the smallest value within this distance. 0 on one side leaves that direction as it is. A fraction such as 1.5 takes the outermost pixel in by half",
             "What the erode reads beyond the input's edges; hold keeps shapes that touch the edge from shrinking away from it",
         )

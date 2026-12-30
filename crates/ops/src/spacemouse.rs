@@ -26,7 +26,7 @@ pub fn register(types: &mut NodeTypes) -> Result<(), Error> {
     types.register(FnNodeType::new(
         NodeDesc::new(
             SPACEMOUSE_IN,
-            "The 3D mouse (SpaceNavigator) as channels: six axes and two buttons, to steer things by hand during a show",
+            "Reads a 3D mouse such as a SpaceNavigator. Use the six axes and two buttons as channels to move and rotate objects.",
         ).block(penumbra_graph::Block::In)
         .output("out", DataKind::Chan)
         .describe_output(

@@ -47,7 +47,7 @@ pub fn register(types: &mut NodeTypes) -> Result<(), Error> {
     types.register(FnNodeType::new(
         NodeDesc::new(
             KIND,
-            "Smooth random values over space and time, looked up at each point and added to an attribute: points that wobble, drift or flow, colours that vary",
+            "Varies a point attribute with smooth noise over space and time. Make points drift, wobble or change colour.",
         )
         .param(
             ParamSpec::choice("flavour", &FLAVOURS)

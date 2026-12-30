@@ -311,7 +311,7 @@ fn field_key(geo: &Geo, view: &View, cull: bool, size: (u32, u32)) -> u64 {
 pub fn register(types: &mut NodeTypes) -> Result<(), Error> {
     let desc = super::sized(NodeDesc::new(
         RENDER,
-        "Renders 3D geometry through a camera into a picture, with a second picture of data for shaders and masks",
+        "Renders a 3D scene from a view.camera. The `data` output gives texture coordinates and part IDs for shaders and masks.",
     ))
     .output("data", DataKind::Tex)
     .input("geo", DataKind::Geo)

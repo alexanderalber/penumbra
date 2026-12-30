@@ -44,8 +44,8 @@ pub fn register(types: &mut NodeTypes) -> Result<(), Error> {
     types.register(FnNodeType::new(
         NodeDesc::new(
             NDI_OUT,
-            "Sends a picture, and sound if wired, over the network as an NDI\u{ae} source, to other programs \
-             and computers; needs the NDI runtime (ndi.video)",
+            "Sends video and optional audio over the network via NDI\u{ae}. Other programs and computers can \
+             receive the stream. Requires the NDI runtime (ndi.video).",
         )
         .param(ParamSpec::text("name", "").doc(
             "The source name receivers pick. NDI puts the machine's name before the source name, as in \

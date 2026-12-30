@@ -43,7 +43,7 @@ pub fn register(types: &mut NodeTypes) -> Result<(), Error> {
         FnNodeType::new(
             NodeDesc::new(
                 KIND,
-                "Shows each pixel from another moment in the past, as a map says: time smears, slit scans, echoes",
+                "Delays each pixel by an amount set by a map. Black shows the current frame and white goes back `length` frames. Use a gradient for a slit-scan effect.",
             )
             .stateful()
             .param(

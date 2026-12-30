@@ -87,7 +87,7 @@ impl Preset {
 pub fn register(types: &mut NodeTypes) -> Result<(), Error> {
     let mut desc = NodeDesc::new(
         AMBIENCE,
-        "A sound that holds without notes: a steady tone, a pad, wind-like noise, running water or rain. Its pitch, brightness and level follow the params smoothly; each channel wired into gate switches its own tone on and off",
+        "Generates a continuous tone, pad, wind, running water or rain. Adjust pitch, brightness and level smoothly. Each channel connected to `gate` switches a tone on or off.",
     )
     .param(
         ParamSpec::choice("preset", &PRESETS)

@@ -1534,13 +1534,13 @@ fn about_text(kind: &str, usable: Usable<'_>, library: &[Offered], filter: &str)
             _ => format!("{name} (from the library)"),
         };
         let text = match entry.about.as_str() {
-            "" => "This component does not say what it does yet",
+            "" => "This component has no description yet.",
             about => about,
         };
         return Some((label, text.to_string()));
     }
     if !usable.allows(kind) {
-        let text = "only inside a component. At the top level there is no component socket for it";
+        let text = "Open a component to add an input or output socket.";
         return Some((kind.to_string(), text.to_string()));
     }
     let label = match usable.tag(kind, filter) {

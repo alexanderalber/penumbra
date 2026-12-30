@@ -54,8 +54,8 @@ pub fn register(types: &mut NodeTypes) -> Result<(), Error> {
     types.register(FnNodeType::new(
         NodeDesc::new(
             SEQUENCE,
-            "A timed show: pieces one after another with cuts, fades, dips to black and flashes. Drives \
-             the tex.sequence that shows it, and a run channel per piece",
+            "Sets the timing of a show and its transitions. Connect tex.sequence for cuts, fades, dips to \
+             black or flashes. Each piece has a channel that reads 1 while it is on screen.",
         )
         .stateful()
         .param(ParamSpec::text("steps", "").multiline().doc(

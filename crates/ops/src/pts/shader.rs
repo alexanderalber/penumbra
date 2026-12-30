@@ -33,7 +33,7 @@ pub fn register(types: &mut NodeTypes) -> Result<(), Error> {
     types.register(FnNodeType::new(
         NodeDesc::new(
             KIND,
-            "A program of your own that runs once per point, written in WGSL in a file; reloads when saved. Its header names the attributes it reads and writes, and its params",
+            "Runs a custom WGSL shader once per point. Declare the attributes it reads and writes and its parameters in the file header. Save the file to reload it.",
         )
         .param(
             ParamSpec::file("file", &["wgsl"])

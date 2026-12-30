@@ -40,7 +40,7 @@ pub(crate) const TINTS: [[f32; 3]; 6] = [
 fn desc() -> NodeDesc {
     let desc = sized(NodeDesc::new(
         MAPPER,
-        "Fits a part of the content onto one projector: corner pinning, mesh warp, soft edges where projectors overlap",
+        "Fits part of a picture to one projector. Align the corners, warp the mesh to match the surface and soften the edges where projections overlap.",
     ))
     .param(ParamSpec::vec4("region", [0.0, 0.0, 1.0, 1.0]).clamp(0.0, 1.0).doc(
         "The part of the input (the surface) shown: x, y, width, height in input sizes",
