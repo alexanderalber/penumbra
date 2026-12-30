@@ -486,6 +486,8 @@ details.target { outline: 2px solid var(--accent); }
 .kind { font-size: 0.9em; }
 .mentions { font-size: 0.9em; }
 .more { border-top: 1px dashed var(--line); margin-top: 0.6em; }
+.more h5 { font-size: 1.15em; margin: 1.8em 0 0.4em; }
+.more h6 { font-size: 1em; margin: 1.6em 0 0.3em; }
 [hidden] { display: none !important; }
 "#;
 

@@ -1957,6 +1957,128 @@ fn color_and_luminosity_trade_hue_and_brightness() {
     assert!(l.iter().take(3).all(|v| (v - orange).abs() < 0.01), "grey at the orange's brightness: {l:?}");
 }
 
+/// `op`, the colour below, the layer's colour (both straight), the expected output (premultiplied).
+type CompositeCase = (&'static str, [f64; 4], [f64; 4], [f32; 4]);
+
+/// Cooks one composite per case and compares its output.
+fn check_composites(cases: &[CompositeCase]) {
+    let Some(gpu) = gpu() else { return };
+    let mut ops = Vec::new();
+    for (i, (op, below, layer, _)) in cases.iter().enumerate() {
+        let (u, o, out) = (format!("/u{i}"), format!("/o{i}"), format!("/out{i}"));
+        for (path, c) in [(&u, below), (&o, layer)] {
+            ops.push(create(
+                path,
+                "tex.constant",
+                &[("width", Value::Int(8)), ("height", Value::Int(4)), ("color", Value::Vec4(*c))],
+            ));
+        }
+        ops.push(create(&out, "tex.composite", &[("op", (*op).into())]));
+        ops.push(connect(&u, &out, 0));
+        ops.push(connect(&o, &out, 1));
+    }
+    let mut rig = Rig::new(gpu, None, &ops);
+    for (i, (op, below, layer, want)) in cases.iter().enumerate() {
+        let path = format!("/out{i}");
+        rig.cook(&path);
+        let tex = rig.tex(&path).unwrap();
+        let got = rig.gpu.read(&tex).unwrap().get(0, 0).unwrap();
+        let close = got.iter().zip(want).all(|(g, w)| (g - w).abs() < 0.01);
+        assert!(close, "{op}: {layer:?} onto {below:?} gave {got:?}, not {want:?}");
+    }
+}
+
+const BLACK: [f64; 4] = [0.0, 0.0, 0.0, 1.0];
+const WHITE: [f64; 4] = [1.0, 1.0, 1.0, 1.0];
+
+#[test]
+fn the_colour_modes_of_composite_follow_their_formulas() {
+    // sRGB 0.5 in linear light, and sRGB 0.25, 0.75 likewise.
+    const MID: f64 = 0.21404;
+    let grey = |v: f64| [v, v, v, 1.0];
+    let out = |v: f32| [v, v, v, 1.0];
+    let orange = [0.8, 0.4, 0.1, 1.0];
+    check_composites(&[
+        // Mid grey leaves the picture below alone; the values are sRGB's.
+        ("overlay", grey(0.05088), grey(MID), out(0.05088)),
+        ("soft_light", orange, grey(MID), [0.8, 0.4, 0.1, 1.0]),
+        // sRGB 0.5 under white: the square root of 0.5, 0.7071.
+        ("soft_light", grey(MID), WHITE, out(0.4580)),
+        // sRGB 0.5 under black: 0.25.
+        ("soft_light", grey(MID), BLACK, out(0.05088)),
+        // sRGB 0.25 / (1 - 0.5) and 1 - (1 - 0.75) / 0.5, both 0.5.
+        ("dodge", grey(0.05088), grey(MID), out(0.21404)),
+        ("dodge", BLACK, grey(0.9), out(0.0)),
+        ("dodge", orange, BLACK, [0.8, 0.4, 0.1, 1.0]),
+        ("burn", grey(0.52252), grey(MID), out(0.21404)),
+        ("burn", orange, WHITE, [0.8, 0.4, 0.1, 1.0]),
+        ("exclude", orange, WHITE, [0.2, 0.6, 0.9, 1.0]),
+        ("exclude", orange, BLACK, [0.8, 0.4, 0.1, 1.0]),
+        ("divide", grey(0.2), grey(0.5), out(0.4)),
+        ("divide", grey(0.8), grey(0.4), out(2.0)),
+        // Whole pixels: red stays red where maximum would make yellow.
+        ("lighter_color", [1.0, 0.0, 0.0, 1.0], [0.0, 1.0, 0.0, 1.0], [0.0, 1.0, 0.0, 1.0]),
+        ("darker_color", [1.0, 0.0, 0.0, 1.0], [0.0, 1.0, 0.0, 1.0], [1.0, 0.0, 0.0, 1.0]),
+        // A grey picture has no saturation for the layer's hue; a grey layer takes it away.
+        ("hue", grey(0.4), orange, out(0.4)),
+        ("saturation", orange, grey(0.7), out(0.487)),
+        ("saturation", orange, [0.0, 0.0, 0.7, 1.0], [0.8, 0.4, 0.1, 1.0]),
+    ]);
+}
+
+#[test]
+fn hue_keeps_the_brightness_and_saturation_below() {
+    // Pure blue's hue on an orange of saturation 0.3 and luminance 0.445.
+    check_composites(&[("hue", [0.6, 0.4, 0.3, 1.0], [0.0, 0.0, 1.0, 1.0], [0.416, 0.416, 0.716, 1.0])]);
+}
+
+#[test]
+fn composite_stays_finite_and_keeps_highlights_beyond_0_to_1() {
+    let bright = [3.0, 3.0, 3.0, 1.0];
+    let out = |v: f32| [v, v, v, 1.0];
+    check_composites(&[
+        // The neutral layer of each mode keeps values above 1.
+        ("dodge", bright, BLACK, out(3.0)),
+        ("burn", bright, WHITE, out(3.0)),
+        ("exclude", bright, BLACK, out(3.0)),
+        ("overlay", bright, WHITE, out(3.0)),
+        ("soft_light", bright, BLACK, out(3.0)),
+        // Neither infinite nor negative.
+        ("dodge", [0.5, 0.5, 0.5, 1.0], WHITE, out(1.0)),
+        ("dodge", [0.5, 0.5, 0.5, 1.0], bright, out(1.0)),
+        ("burn", [0.5, 0.5, 0.5, 1.0], BLACK, out(0.0)),
+        ("exclude", bright, bright, out(0.0)),
+        ("divide", bright, BLACK, out(0.0)),
+    ]);
+}
+
+#[test]
+fn composite_modes_leave_each_picture_alone_where_the_other_is_not() {
+    let clear = [0.0, 0.0, 0.0, 0.0];
+    let red = [1.0, 0.0, 0.0, 1.0];
+    let mut cases = vec![
+        ("xor", red, WHITE, [0.0; 4]),
+        // Half of each: 0.5 * 0.5 from either.
+        ("xor", [1.0, 0.0, 0.0, 0.5], [0.0, 1.0, 0.0, 0.5], [0.25, 0.25, 0.0, 0.5]),
+    ];
+    for op in [
+        "xor",
+        "exclude",
+        "divide",
+        "soft_light",
+        "dodge",
+        "burn",
+        "hue",
+        "saturation",
+        "darker_color",
+        "lighter_color",
+    ] {
+        cases.push((op, red, clear, [1.0, 0.0, 0.0, 1.0]));
+        cases.push((op, clear, red, [1.0, 0.0, 0.0, 1.0]));
+    }
+    check_composites(&cases);
+}
+
 #[test]
 fn chroma_key_takes_shadows_on_the_screen_but_not_neighbouring_hues() {
     let Some(gpu) = gpu() else { return };

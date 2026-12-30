@@ -401,9 +401,19 @@ fn core_builtins() -> Vec<Builtin> {
                     "inside",
                     "outside",
                     "atop",
+                    "xor",
+                    "exclude",
+                    "divide",
                     "overlay",
+                    "soft_light",
+                    "dodge",
+                    "burn",
+                    "hue",
+                    "saturation",
                     "color",
                     "luminosity",
+                    "darker_color",
+                    "lighter_color",
                 ],
             )
             .doc("How each layer goes onto what lies below it: in1 onto in0, then in2 onto that, ...")
@@ -419,12 +429,25 @@ fn core_builtins() -> Vec<Builtin> {
             .choice_doc("inside", "the layer only where the picture below is (its alpha)")
             .choice_doc("outside", "the layer only where the picture below is not")
             .choice_doc("atop", "the layer over the picture below, only where that is")
+            .choice_doc("xor", "each picture only where the other is not: the overlap becomes a hole")
+            .choice_doc("exclude", "like difference, softer: white inverts the picture below, black changes nothing")
+            .choice_doc(
+                "divide",
+                "the picture below divided by the layer: undoes multiply, white changes nothing, black gives black",
+            )
             .choice_doc(
                 "overlay",
-                "darkens the dark and brightens the bright parts of the picture below by the layer",
+                "darkens the dark and brightens the bright parts of the picture below by the layer. Hard light is overlay with swap on",
             )
+            .choice_doc("soft_light", "a gentler overlay: a layer lighter than mid grey brightens, a darker one darkens")
+            .choice_doc("dodge", "the layer brightens the picture below until it burns out; black stays black")
+            .choice_doc("burn", "the layer darkens the picture below and raises its contrast; white changes nothing")
+            .choice_doc("hue", "the layer's hue with the saturation and brightness below; grey stays grey")
+            .choice_doc("saturation", "the layer's saturation with the hue and brightness below; a grey layer removes the colour")
             .choice_doc("color", "the layer's hue and saturation at the brightness below (tinting a grey picture)")
-            .choice_doc("luminosity", "the layer's brightness with the hue and saturation below"))
+            .choice_doc("luminosity", "the layer's brightness with the hue and saturation below")
+            .choice_doc("darker_color", "the darker of both, whole pixels: no mixed colours")
+            .choice_doc("lighter_color", "the brighter of both, whole pixels: no mixed colours"))
             .param(
                 ParamSpec::bool("swap", false)
                     .doc("Swap the order of each step: the picture below onto the layer (TouchDesigner's Swap Operation Order)"),

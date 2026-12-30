@@ -62,6 +62,8 @@ details.target { outline: 2px solid var(--accent); }
 .kind { font-size: 0.9em; }
 .mentions { font-size: 0.9em; }
 .more { border-top: 1px dashed var(--line); margin-top: 0.6em; }
+.more h5 { font-size: 1.15em; margin: 1.8em 0 0.4em; }
+.more h6 { font-size: 1em; margin: 1.6em 0 0.3em; }
 [hidden] { display: none !important; }
 </style>
 </head>
@@ -3768,12 +3770,231 @@ claude mcp add penumbra -- C:\penumbra\penumbra-cli.exe --port 9881 mcp
 <table class="params">
 <thead><tr><th>param</th><th>type</th><th>default</th><th>range</th><th>meaning</th></tr></thead>
 <tbody>
-<tr><td><code>op</code></td><td>over | add | multiply | screen | subtract | difference | maximum | minimum | average | inside | outside | atop | overlay | color | luminosity</td><td><code>&quot;over&quot;</code></td><td></td><td>How each layer goes onto what lies below it: in1 onto in0, then in2 onto that, ...<ul><li><code>over</code>: the layer in front, covering by its alpha</li><li><code>add</code>: both summed: brighter, black adds nothing</li><li><code>multiply</code>: both multiplied: darker, white changes nothing</li><li><code>screen</code>: the opposite of multiply: lighter, black changes nothing</li><li><code>subtract</code>: the picture below minus the layer's colour</li><li><code>difference</code>: how far the colours differ, per channel</li><li><code>maximum</code>: the brighter of both, per channel</li><li><code>minimum</code>: the darker of both, per channel</li><li><code>average</code>: half of each</li><li><code>inside</code>: the layer only where the picture below is (its alpha)</li><li><code>outside</code>: the layer only where the picture below is not</li><li><code>atop</code>: the layer over the picture below, only where that is</li><li><code>overlay</code>: darkens the dark and brightens the bright parts of the picture below by the layer</li><li><code>color</code>: the layer's hue and saturation at the brightness below (tinting a grey picture)</li><li><code>luminosity</code>: the layer's brightness with the hue and saturation below</li></ul></td></tr>
+<tr><td><code>op</code></td><td>over | add | multiply | screen | subtract | difference | maximum | minimum | average | inside | outside | atop | xor | exclude | divide | overlay | soft_light | dodge | burn | hue | saturation | color | luminosity | darker_color | lighter_color</td><td><code>&quot;over&quot;</code></td><td></td><td>How each layer goes onto what lies below it: in1 onto in0, then in2 onto that, ...<ul><li><code>over</code>: the layer in front, covering by its alpha</li><li><code>add</code>: both summed: brighter, black adds nothing</li><li><code>multiply</code>: both multiplied: darker, white changes nothing</li><li><code>screen</code>: the opposite of multiply: lighter, black changes nothing</li><li><code>subtract</code>: the picture below minus the layer's colour</li><li><code>difference</code>: how far the colours differ, per channel</li><li><code>maximum</code>: the brighter of both, per channel</li><li><code>minimum</code>: the darker of both, per channel</li><li><code>average</code>: half of each</li><li><code>inside</code>: the layer only where the picture below is (its alpha)</li><li><code>outside</code>: the layer only where the picture below is not</li><li><code>atop</code>: the layer over the picture below, only where that is</li><li><code>xor</code>: each picture only where the other is not: the overlap becomes a hole</li><li><code>exclude</code>: like difference, softer: white inverts the picture below, black changes nothing</li><li><code>divide</code>: the picture below divided by the layer: undoes multiply, white changes nothing, black gives black</li><li><code>overlay</code>: darkens the dark and brightens the bright parts of the picture below by the layer. Hard light is overlay with swap on</li><li><code>soft_light</code>: a gentler overlay: a layer lighter than mid grey brightens, a darker one darkens</li><li><code>dodge</code>: the layer brightens the picture below until it burns out; black stays black</li><li><code>burn</code>: the layer darkens the picture below and raises its contrast; white changes nothing</li><li><code>hue</code>: the layer's hue with the saturation and brightness below; grey stays grey</li><li><code>saturation</code>: the layer's saturation with the hue and brightness below; a grey layer removes the colour</li><li><code>color</code>: the layer's hue and saturation at the brightness below (tinting a grey picture)</li><li><code>luminosity</code>: the layer's brightness with the hue and saturation below</li><li><code>darker_color</code>: the darker of both, whole pixels: no mixed colours</li><li><code>lighter_color</code>: the brighter of both, whole pixels: no mixed colours</li></ul></td></tr>
 <tr><td><code>swap</code></td><td>bool</td><td><code>false</code></td><td></td><td>Swap the order of each step: the picture below onto the layer (TouchDesigner's Swap Operation Order)</td></tr>
 <tr class="section"><th colspan="5">more</th></tr>
 <tr><td><code>format</code></td><td>8 | 16f | 32f</td><td><code>&quot;16f&quot;</code></td><td></td><td>Number format of the output, TouchDesigner's Pixel Format. 16f suits most pictures. 8 takes half the memory and clips values to 0 to 1. 32f takes twice the memory<ul><li><code>8</code>: 8 bits per channel, sRGB-encoded so dark tones keep fine steps. Values below 0 and above 1 are clipped: brighter than white, negative values and data such as positions or displacement maps get lost</li><li><code>16f</code>: half floats, about 3 decimal digits, like every other picture</li><li><code>32f</code>: 32-bit floats, about 7 decimal digits. A GPU that cannot filter 32-bit floats gets 16f and a warning</li></ul></td></tr>
 </tbody>
 </table>
+<div class="more">
+<h5 id="tex.composite-the-blend-modes-in-pictures">The blend modes in pictures</h5>
+<p><code>op</code> sets how the layer (<code>in1</code>) goes onto the picture below (<code>in0</code>). With more inputs, <code>in2</code> goes onto that result, then <code>in3</code>, and so on. <code>swap</code> exchanges the two pictures in each step.</p>
+<p>Each row shows the picture below, the layer and the result. penumbra rendered all of them.</p>
+<h5 id="tex.composite-cover-and-cut-out">Cover and cut out</h5>
+<p>These modes go by alpha. The chequered ground stands for transparent parts.</p>
+<h6 id="tex.composite-over">over</h6>
+<p>The layer covers the picture below. Where the layer is transparent, the picture below shows. Use it for titles, cut-out figures and anything with an alpha channel. For TouchDesigner's Under, turn on <code>swap</code>.</p>
+<table>
+<thead><tr><th>below (<code>in0</code>)</th><th>layer (<code>in1</code>)</th><th><code>over</code></th></tr></thead>
+<tbody>
+<tr><td><img src="nodes/composite/disc_blue.jpg" alt="a blue disc"></td><td><img src="nodes/composite/disc_orange.jpg" alt="an orange disc"></td><td><img src="nodes/composite/over.jpg" alt="The result of over"></td></tr>
+</tbody>
+</table>
+<h6 id="tex.composite-atop">atop</h6>
+<p>The layer covers the picture below, but only where that picture is. Use it to put a texture on a shape.</p>
+<table>
+<thead><tr><th>below (<code>in0</code>)</th><th>layer (<code>in1</code>)</th><th><code>atop</code></th></tr></thead>
+<tbody>
+<tr><td><img src="nodes/composite/disc_blue.jpg" alt="a blue disc"></td><td><img src="nodes/composite/disc_orange.jpg" alt="an orange disc"></td><td><img src="nodes/composite/atop.jpg" alt="The result of atop"></td></tr>
+</tbody>
+</table>
+<h6 id="tex.composite-inside">inside</h6>
+<p>The layer shows only where the picture below is. The picture below only gives the shape.</p>
+<table>
+<thead><tr><th>below (<code>in0</code>)</th><th>layer (<code>in1</code>)</th><th><code>inside</code></th></tr></thead>
+<tbody>
+<tr><td><img src="nodes/composite/disc_blue.jpg" alt="a blue disc"></td><td><img src="nodes/composite/disc_orange.jpg" alt="an orange disc"></td><td><img src="nodes/composite/inside.jpg" alt="The result of inside"></td></tr>
+</tbody>
+</table>
+<h6 id="tex.composite-outside">outside</h6>
+<p>The layer shows only where the picture below is not. Use it to keep an area free.</p>
+<table>
+<thead><tr><th>below (<code>in0</code>)</th><th>layer (<code>in1</code>)</th><th><code>outside</code></th></tr></thead>
+<tbody>
+<tr><td><img src="nodes/composite/disc_blue.jpg" alt="a blue disc"></td><td><img src="nodes/composite/disc_orange.jpg" alt="an orange disc"></td><td><img src="nodes/composite/outside.jpg" alt="The result of outside"></td></tr>
+</tbody>
+</table>
+<h6 id="tex.composite-xor">xor</h6>
+<p>Each picture shows only where the other is not. The overlap becomes a hole. Use it for shapes that punch each other out and for patterns of overlapping rings or stripes.</p>
+<table>
+<thead><tr><th>below (<code>in0</code>)</th><th>layer (<code>in1</code>)</th><th><code>xor</code></th></tr></thead>
+<tbody>
+<tr><td><img src="nodes/composite/disc_blue.jpg" alt="a blue disc"></td><td><img src="nodes/composite/disc_orange.jpg" alt="an orange disc"></td><td><img src="nodes/composite/xor.jpg" alt="The result of xor"></td></tr>
+</tbody>
+</table>
+<h5 id="tex.composite-brighten">Brighten</h5>
+<p>Black in the layer changes nothing. These modes suit clips on a black background.</p>
+<h6 id="tex.composite-add">add</h6>
+<p>Sums both pictures, as two projectors on one wall do. Bright areas can go above 1.</p>
+<table>
+<thead><tr><th>below (<code>in0</code>)</th><th>layer (<code>in1</code>)</th><th><code>add</code></th></tr></thead>
+<tbody>
+<tr><td><img src="nodes/composite/city.jpg" alt="a city at dusk"></td><td><img src="nodes/composite/lights.jpg" alt="coloured lights on black"></td><td><img src="nodes/composite/add.jpg" alt="The result of add"></td></tr>
+</tbody>
+</table>
+<h6 id="tex.composite-screen">screen</h6>
+<p>Brightens like <code>add</code>, but two values between 0 and 1 never go above 1.</p>
+<table>
+<thead><tr><th>below (<code>in0</code>)</th><th>layer (<code>in1</code>)</th><th><code>screen</code></th></tr></thead>
+<tbody>
+<tr><td><img src="nodes/composite/city.jpg" alt="a city at dusk"></td><td><img src="nodes/composite/lights.jpg" alt="coloured lights on black"></td><td><img src="nodes/composite/screen.jpg" alt="The result of screen"></td></tr>
+</tbody>
+</table>
+<h6 id="tex.composite-dodge">dodge</h6>
+<p>The layer brightens the picture below until it burns out. Black areas below stay black. Use it for glows, flashes and sparks that take on the colour below. TouchDesigner calls it Dodge, Photoshop Color Dodge.</p>
+<table>
+<thead><tr><th>below (<code>in0</code>)</th><th>layer (<code>in1</code>)</th><th><code>dodge</code></th></tr></thead>
+<tbody>
+<tr><td><img src="nodes/composite/city.jpg" alt="a city at dusk"></td><td><img src="nodes/composite/lights.jpg" alt="coloured lights on black"></td><td><img src="nodes/composite/dodge.jpg" alt="The result of dodge"></td></tr>
+</tbody>
+</table>
+<h6 id="tex.composite-maximum">maximum</h6>
+<p>Keeps the higher value of each colour channel. Red and green together become yellow.</p>
+<table>
+<thead><tr><th>below (<code>in0</code>)</th><th>layer (<code>in1</code>)</th><th><code>maximum</code></th></tr></thead>
+<tbody>
+<tr><td><img src="nodes/composite/city.jpg" alt="a city at dusk"></td><td><img src="nodes/composite/lights.jpg" alt="coloured lights on black"></td><td><img src="nodes/composite/maximum.jpg" alt="The result of maximum"></td></tr>
+</tbody>
+</table>
+<h6 id="tex.composite-lighter_color">lighter_color</h6>
+<p>Keeps the brighter of the two pixels as it is. No mixed colours appear, but edges are hard.</p>
+<table>
+<thead><tr><th>below (<code>in0</code>)</th><th>layer (<code>in1</code>)</th><th><code>lighter_color</code></th></tr></thead>
+<tbody>
+<tr><td><img src="nodes/composite/city.jpg" alt="a city at dusk"></td><td><img src="nodes/composite/lights.jpg" alt="coloured lights on black"></td><td><img src="nodes/composite/lighter_color.jpg" alt="The result of lighter_color"></td></tr>
+</tbody>
+</table>
+<h5 id="tex.composite-darken">Darken</h5>
+<p>White in the layer changes nothing.</p>
+<h6 id="tex.composite-multiply">multiply</h6>
+<p>Darkens the picture below by the layer. Use it for shadows, masks and tints.</p>
+<table>
+<thead><tr><th>below (<code>in0</code>)</th><th>layer (<code>in1</code>)</th><th><code>multiply</code></th></tr></thead>
+<tbody>
+<tr><td><img src="nodes/composite/city.jpg" alt="a city at dusk"></td><td><img src="nodes/composite/spots.jpg" alt="coloured spots on white"></td><td><img src="nodes/composite/multiply.jpg" alt="The result of multiply"></td></tr>
+</tbody>
+</table>
+<h6 id="tex.composite-burn">burn</h6>
+<p>Darkens and raises contrast and saturation. Use it for heavy shadows and scorched edges. TouchDesigner calls it Burn Color, Photoshop Color Burn.</p>
+<table>
+<thead><tr><th>below (<code>in0</code>)</th><th>layer (<code>in1</code>)</th><th><code>burn</code></th></tr></thead>
+<tbody>
+<tr><td><img src="nodes/composite/city.jpg" alt="a city at dusk"></td><td><img src="nodes/composite/spots.jpg" alt="coloured spots on white"></td><td><img src="nodes/composite/burn.jpg" alt="The result of burn"></td></tr>
+</tbody>
+</table>
+<h6 id="tex.composite-minimum">minimum</h6>
+<p>Keeps the lower value of each colour channel.</p>
+<table>
+<thead><tr><th>below (<code>in0</code>)</th><th>layer (<code>in1</code>)</th><th><code>minimum</code></th></tr></thead>
+<tbody>
+<tr><td><img src="nodes/composite/gradient.jpg" alt="a colour gradient"></td><td><img src="nodes/composite/ink.jpg" alt="dark blots of ink on white"></td><td><img src="nodes/composite/minimum.jpg" alt="The result of minimum"></td></tr>
+</tbody>
+</table>
+<h6 id="tex.composite-darker_color">darker_color</h6>
+<p>Keeps the darker of the two pixels as it is. No mixed colours appear, but edges are hard. Use it for a dark drawing on a light background.</p>
+<table>
+<thead><tr><th>below (<code>in0</code>)</th><th>layer (<code>in1</code>)</th><th><code>darker_color</code></th></tr></thead>
+<tbody>
+<tr><td><img src="nodes/composite/gradient.jpg" alt="a colour gradient"></td><td><img src="nodes/composite/ink.jpg" alt="dark blots of ink on white"></td><td><img src="nodes/composite/darker_color.jpg" alt="The result of darker_color"></td></tr>
+</tbody>
+</table>
+<h5 id="tex.composite-contrast">Contrast</h5>
+<p>A mid grey layer changes nothing in <code>overlay</code> and <code>soft_light</code>.</p>
+<h6 id="tex.composite-overlay">overlay</h6>
+<p>Dark parts of the picture below get darker and bright parts brighter, coloured by the layer. For Hard Light, turn on <code>swap</code>: then the layer decides what gets darker or brighter.</p>
+<table>
+<thead><tr><th>below (<code>in0</code>)</th><th>layer (<code>in1</code>)</th><th><code>overlay</code></th></tr></thead>
+<tbody>
+<tr><td><img src="nodes/composite/city.jpg" alt="a city at dusk"></td><td><img src="nodes/composite/gradient.jpg" alt="a colour gradient"></td><td><img src="nodes/composite/overlay.jpg" alt="The result of overlay"></td></tr>
+</tbody>
+</table>
+<h6 id="tex.composite-soft_light">soft_light</h6>
+<p>A gentle <code>overlay</code>. A layer lighter than mid grey brightens, a darker one darkens. Use it to lay grain, texture or a colour mood over a finished picture.</p>
+<table>
+<thead><tr><th>below (<code>in0</code>)</th><th>layer (<code>in1</code>)</th><th><code>soft_light</code></th></tr></thead>
+<tbody>
+<tr><td><img src="nodes/composite/city.jpg" alt="a city at dusk"></td><td><img src="nodes/composite/gradient.jpg" alt="a colour gradient"></td><td><img src="nodes/composite/soft_light.jpg" alt="The result of soft_light"></td></tr>
+</tbody>
+</table>
+<h6 id="tex.composite-average">average</h6>
+<p>Half of each picture. For another ratio use <a class="ref" href="#tex.cross"><code>tex.cross</code></a>.</p>
+<table>
+<thead><tr><th>below (<code>in0</code>)</th><th>layer (<code>in1</code>)</th><th><code>average</code></th></tr></thead>
+<tbody>
+<tr><td><img src="nodes/composite/city.jpg" alt="a city at dusk"></td><td><img src="nodes/composite/gradient.jpg" alt="a colour gradient"></td><td><img src="nodes/composite/average.jpg" alt="The result of average"></td></tr>
+</tbody>
+</table>
+<h5 id="tex.composite-compare-and-calculate">Compare and calculate</h5>
+<h6 id="tex.composite-subtract">subtract</h6>
+<p>The picture below minus the layer. The result can go below 0. It looks black, but later nodes calculate with the negative value. Add <a class="ref" href="#tex.limit"><code>tex.limit</code></a> after it to cut at 0.</p>
+<table>
+<thead><tr><th>below (<code>in0</code>)</th><th>layer (<code>in1</code>)</th><th><code>subtract</code></th></tr></thead>
+<tbody>
+<tr><td><img src="nodes/composite/city.jpg" alt="a city at dusk"></td><td><img src="nodes/composite/lights.jpg" alt="coloured lights on black"></td><td><img src="nodes/composite/subtract.jpg" alt="The result of subtract"></td></tr>
+</tbody>
+</table>
+<h6 id="tex.composite-difference">difference</h6>
+<p>How far the two pictures differ. Equal pictures give black. Use it to see what changed between two frames.</p>
+<table>
+<thead><tr><th>below (<code>in0</code>)</th><th>layer (<code>in1</code>)</th><th><code>difference</code></th></tr></thead>
+<tbody>
+<tr><td><img src="nodes/composite/gradient.jpg" alt="a colour gradient"></td><td><img src="nodes/composite/mask.jpg" alt="a soft white disc on black"></td><td><img src="nodes/composite/difference.jpg" alt="The result of difference"></td></tr>
+</tbody>
+</table>
+<h6 id="tex.composite-exclude">exclude</h6>
+<p>A softer <code>difference</code>. White in the layer inverts the picture below, black changes nothing. Use a black and white layer to invert part of a picture.</p>
+<table>
+<thead><tr><th>below (<code>in0</code>)</th><th>layer (<code>in1</code>)</th><th><code>exclude</code></th></tr></thead>
+<tbody>
+<tr><td><img src="nodes/composite/gradient.jpg" alt="a colour gradient"></td><td><img src="nodes/composite/mask.jpg" alt="a soft white disc on black"></td><td><img src="nodes/composite/exclude.jpg" alt="The result of exclude"></td></tr>
+</tbody>
+</table>
+<h6 id="tex.composite-divide">divide</h6>
+<p>The picture below divided by the layer. It undoes a <code>multiply</code>. Use it to take uneven light out of a camera picture: connect a picture of the light alone as the layer. Black in the layer gives black.</p>
+<table>
+<thead><tr><th>below (<code>in0</code>)</th><th>layer (<code>in1</code>)</th><th><code>divide</code></th></tr></thead>
+<tbody>
+<tr><td><img src="nodes/composite/city_uneven.jpg" alt="the city, unevenly lit"></td><td><img src="nodes/composite/shade.jpg" alt="uneven grey light"></td><td><img src="nodes/composite/divide.jpg" alt="The result of divide"></td></tr>
+</tbody>
+</table>
+<h5 id="tex.composite-take-over-the-colour">Take over the colour</h5>
+<p>These modes split a picture into hue, saturation and brightness and take each part from one of the two pictures.</p>
+<h6 id="tex.composite-hue">hue</h6>
+<p>The layer's hue, with the saturation and brightness below. Grey areas stay grey. Use it to recolour a clip without tinting its whites.</p>
+<table>
+<thead><tr><th>below (<code>in0</code>)</th><th>layer (<code>in1</code>)</th><th><code>hue</code></th></tr></thead>
+<tbody>
+<tr><td><img src="nodes/composite/city.jpg" alt="a city at dusk"></td><td><img src="nodes/composite/gradient.jpg" alt="a colour gradient"></td><td><img src="nodes/composite/hue.jpg" alt="The result of hue"></td></tr>
+</tbody>
+</table>
+<h6 id="tex.composite-saturation">saturation</h6>
+<p>The layer's saturation, with the hue and brightness below. A grey, black or white layer removes the colour. Use it to show colour only in chosen places.</p>
+<table>
+<thead><tr><th>below (<code>in0</code>)</th><th>layer (<code>in1</code>)</th><th><code>saturation</code></th></tr></thead>
+<tbody>
+<tr><td><img src="nodes/composite/city.jpg" alt="a city at dusk"></td><td><img src="nodes/composite/lights.jpg" alt="coloured lights on black"></td><td><img src="nodes/composite/saturation.jpg" alt="The result of saturation"></td></tr>
+</tbody>
+</table>
+<h6 id="tex.composite-color">color</h6>
+<p>The layer's hue and saturation, with the brightness below. Grey areas are tinted too. Use it to colour a black and white picture.</p>
+<table>
+<thead><tr><th>below (<code>in0</code>)</th><th>layer (<code>in1</code>)</th><th><code>color</code></th></tr></thead>
+<tbody>
+<tr><td><img src="nodes/composite/city.jpg" alt="a city at dusk"></td><td><img src="nodes/composite/gradient.jpg" alt="a colour gradient"></td><td><img src="nodes/composite/color.jpg" alt="The result of color"></td></tr>
+</tbody>
+</table>
+<h6 id="tex.composite-luminosity">luminosity</h6>
+<p>The layer's brightness, with the hue and saturation below. It is <code>color</code> with the two pictures exchanged.</p>
+<table>
+<thead><tr><th>below (<code>in0</code>)</th><th>layer (<code>in1</code>)</th><th><code>luminosity</code></th></tr></thead>
+<tbody>
+<tr><td><img src="nodes/composite/gradient.jpg" alt="a colour gradient"></td><td><img src="nodes/composite/city.jpg" alt="a city at dusk"></td><td><img src="nodes/composite/luminosity.jpg" alt="The result of luminosity"></td></tr>
+</tbody>
+</table>
+<h5 id="tex.composite-linear-light-and-values-above-1">Linear light and values above 1</h5>
+<p>Pictures in penumbra hold linear light, and most modes calculate with it directly. <code>overlay</code>, <code>soft_light</code>, <code>dodge</code> and <code>burn</code> convert to sRGB values, blend and convert back. Their formulas are made for sRGB values, where 0.5 is the grey that looks halfway between black and white. The results match what these modes do in most image editors.</p>
+<p>These four modes read the layer from 0 to 1. Whatever the picture below has above 1 is added back after blending, so its highlights stay.</p>
+</div>
 <p class="mentions">Mentioned in: <a href="#concepts-inputs-and-nodes-that-cook-differently">Concepts › Inputs and nodes that cook differently</a>, <a href="#concepts-nodes-families-and-data-kinds">Concepts › Nodes, families and data kinds</a>, <a href="#mapping-without-camera-masks-light-only-part-of-the-surface">Mapping without a camera › Masks: light only part of the surface</a>, <a href="#scanning-4-relief-scanrelief">Scanning › 4. Relief: scan.relief</a>, <a href="#scanning-7-the-network">Scanning › 7. The network</a>, <a href="#scanning-8-content-delivered-per-face">Scanning › 8. Content delivered per face</a>, <a href="#audio-the-meters-as-a-picture">Audio › The meters as a picture</a>, <a href="#points-points-on-screen">Points › Points on screen</a>, <a href="#points-soft-glowing-particles">Points › Soft, glowing particles</a>, <a href="#shaders-precision-8-16f-or-32f">Shaders › Precision: 8, 16f or 32f</a>, <a href="#shaders-from-a-snippet-to-a-loop-that-moves-with-the-music">Shaders › From a snippet to a loop that moves with the music</a></p>
 </div></details>
 <details class="entry node" id="tex.constant"><summary><code class="name">tex.constant</code><span class="sum">Fills a picture with one solid colour. Use it as a background or start with a black frame.</span></summary>

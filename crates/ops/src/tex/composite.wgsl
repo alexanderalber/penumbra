@@ -7,6 +7,9 @@ fn main(v: PnVertex) -> @location(0) vec4f {
     let upper = pn_pixel(in1, v);
     let a = select(lower, upper, params.swap != 0u);
     let b = select(upper, lower, params.swap != 0u);
+    // Straight colours, for the modes that blend colours.
+    let x = pn_unpremultiply(a).rgb;
+    let y = pn_unpremultiply(b).rgb;
     switch params.op {
         case op_add: {
             return a + b;
@@ -38,19 +41,57 @@ fn main(v: PnVertex) -> @location(0) vec4f {
         case op_outside: {
             return b * (1.0 - a.a);
         }
+        case op_xor: {
+            return b * (1.0 - a.a) + a * (1.0 - b.a);
+        }
+        case op_exclude: {
+            // Written as a mix towards the inverse, which stays at or above 0 for x above 1.
+            let k = clamp(y, vec3f(0.0), vec3f(1.0));
+            return blended(mix(x, max(1.0 - x, vec3f(0.0)), k), a, b);
+        }
+        case op_divide: {
+            // Black in the layer gives black: the quotient would leave the range of half floats.
+            return blended(select(vec3f(0.0), x / max(y, vec3f(1e-4)), y > vec3f(1e-4)), a, b);
+        }
         case op_overlay: {
-            // The separable blend over straight colours, where both are; each alone elsewhere.
-            let x = pn_unpremultiply(a).rgb;
-            let y = pn_unpremultiply(b).rgb;
-            let o = select(1.0 - 2.0 * (1.0 - x) * (1.0 - y), 2.0 * x * y, x < vec3f(0.5));
-            let rgb = o * a.a * b.a + y * b.a * (1.0 - a.a) + x * a.a * (1.0 - b.a);
-            return vec4f(rgb, b.a + a.a * (1.0 - b.a));
+            let u = encoded(x);
+            let o = encoded(y);
+            let c = select(1.0 - 2.0 * (1.0 - u) * (1.0 - o), 2.0 * u * o, u < vec3f(0.5));
+            return blended(decoded(c, x), a, b);
+        }
+        case op_soft_light: {
+            let u = encoded(x);
+            let o = encoded(y);
+            let d = select(sqrt(u), ((16.0 * u - 12.0) * u + 4.0) * u, u <= vec3f(0.25));
+            let dark = u - (1.0 - 2.0 * o) * u * (1.0 - u);
+            let light = u + (2.0 * o - 1.0) * (d - u);
+            return blended(decoded(select(light, dark, o <= vec3f(0.5)), x), a, b);
+        }
+        case op_dodge: {
+            let c = min(encoded(x) / max(1.0 - encoded(y), vec3f(1e-4)), vec3f(1.0));
+            return blended(decoded(c, x), a, b);
+        }
+        case op_burn: {
+            let c = 1.0 - min((1.0 - encoded(x)) / max(encoded(y), vec3f(1e-4)), vec3f(1.0));
+            return blended(decoded(c, x), a, b);
+        }
+        case op_hue: {
+            return blended(set_lum(set_sat(y, sat(x)), lum(x)), a, b);
+        }
+        case op_saturation: {
+            return blended(set_lum(set_sat(x, sat(y)), lum(x)), a, b);
         }
         case op_color: {
-            return non_separable(pn_unpremultiply(a).rgb, a.a, pn_unpremultiply(b).rgb, b.a, false);
+            return blended(set_lum(y, lum(x)), a, b);
         }
         case op_luminosity: {
-            return non_separable(pn_unpremultiply(a).rgb, a.a, pn_unpremultiply(b).rgb, b.a, true);
+            return blended(set_lum(x, lum(y)), a, b);
+        }
+        case op_darker_color: {
+            return blended(select(x, y, lum(y) < lum(x)), a, b);
+        }
+        case op_lighter_color: {
+            return blended(select(x, y, lum(y) > lum(x)), a, b);
         }
         case op_atop: {
             return b * a.a + a * (1.0 - b.a);
@@ -82,10 +123,37 @@ fn set_lum(c: vec3f, l: f32) -> vec3f {
     return o;
 }
 
-// color (or luminosity with `swap_roles`): the top's colour at the bottom's luminance where both
-// are, each alone elsewhere; straight colours `x` (bottom) and `y` (top) in, premultiplied out.
-fn non_separable(x: vec3f, xa: f32, y: vec3f, ya: f32, swap_roles: bool) -> vec4f {
-    let o = select(set_lum(y, lum(x)), set_lum(x, lum(y)), swap_roles);
-    let rgb = o * xa * ya + y * ya * (1.0 - xa) + x * xa * (1.0 - ya);
-    return vec4f(rgb, ya + xa * (1.0 - ya));
+fn sat(c: vec3f) -> f32 {
+    return max(c.r, max(c.g, c.b)) - min(c.r, min(c.g, c.b));
+}
+
+// `c` stretched to saturation `s` with its darkest channel at 0 (the W3C compositing spec's
+// SetSat). A grey has no hue to stretch and gives black.
+fn set_sat(c: vec3f, s: f32) -> vec3f {
+    let lo = min(c.r, min(c.g, c.b));
+    let range = sat(c);
+    if range < 1e-6 {
+        return vec3f(0.0);
+    }
+    return (c - lo) / range * s;
+}
+
+// The blended colour `o` where both pictures are, each alone elsewhere; premultiplied out.
+fn blended(o: vec3f, a: vec4f, b: vec4f) -> vec4f {
+    let rgb = o * a.a * b.a + b.rgb * (1.0 - a.a) + a.rgb * (1.0 - b.a);
+    return vec4f(rgb, b.a + a.a * (1.0 - b.a));
+}
+
+// The formulas of overlay, soft_light, dodge and burn are made for sRGB values: 0.5 is the grey
+// halfway to the eye, which in linear light is 0.21.
+fn encoded(c: vec3f) -> vec3f {
+    let v = clamp(c, vec3f(0.0), vec3f(1.0));
+    return select(1.055 * pow(v, vec3f(1.0 / 2.4)) - 0.055, v * 12.92, v <= vec3f(0.0031308));
+}
+
+// Back to linear light, plus what the picture below (`x`) had above 1, so its highlights stay.
+fn decoded(c: vec3f, x: vec3f) -> vec3f {
+    let v = clamp(c, vec3f(0.0), vec3f(1.0));
+    let light = select(pow((v + 0.055) / 1.055, vec3f(2.4)), v / 12.92, v <= vec3f(0.04045));
+    return light + max(x - 1.0, vec3f(0.0));
 }
