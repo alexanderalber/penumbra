@@ -1,57 +1,52 @@
 # penumbra
 
-penumbra is a free, open-source alternative to TouchDesigner for live visuals. You connect
-nodes to project images onto objects, track movement in a camera feed or control an
-installation with sound, DMX or OSC. The network keeps running while you edit it.
+penumbra is a free, open-source alternative to TouchDesigner for live visuals and
+interactive art installations.
 
-![The curl-noise network on the left, with notes beside the nodes. The selected shader's parameters and the rendered image appear on the right.](assets/screenshot.png)
+Each block in the editor is a *node*. Connect nodes to control the flow of video,
+audio, or other signals. For example, use a camera to track a visitor's hand
+and make a projected circle follow it. This *network* keeps running while you edit it.
+
+![The curl-noise network on the left, with notes beside the nodes. The selected node's settings and the resulting image appear on the right.](assets/screenshot.png)
 
 [Download](https://github.com/alexanderalber/penumbra/releases/latest) ·
 [Getting started](docs/getting-started.md) · [Examples](examples/README.md) ·
 [Documentation](docs/README.md) · [Coming from TouchDesigner](#compared-with-touchdesigner)
 
-penumbra is already in use for live installations. Expect [breaking changes](#scope) before 1.0.
-There are no licence tiers or resolution limits. Choose either [MIT or Apache-2.0](#license).
-
 ## Gallery
 
-These projects ship with penumbra. Open any of them to see how the effect works.
+These projects ship with penumbra. Open any of them for details.
 
 | [Music synthwave](examples/music-synthwave/README.md) | [Liquid bodies](examples/liquid-bodies/README.md) |
 |---|---|
 | ![A wireframe glider flies between rows of paper lamps towards a striped sun under a purple nebula. Flight instruments appear over the scene.](assets/gallery/music-synthwave.jpg) | ![Orange boxes and yellow balls sink through a turbulent blue pool, leaving air pockets and spray. A pale bar turns underwater on the right.](assets/gallery/liquid-bodies.jpg) |
-| The scene changes with the music. One command generates the visual arrangement from the song's beats and sections. | Boxes and balls displace water as they sink to the bottom of a pool. A rotating bar stirs the water. |
+| Audio-reactive visuals. Music plays from a file while penumbra renders a synthwave world that moves to the beat. | Boxes and balls displace water as they sink to the bottom of a pool. A rotating bar stirs the water. |
 
 | [Smoke](examples/smoke/README.md) | [Projection room](examples/projection-room/README.md) |
 |---|---|
 | ![Three columns of pale yellow flame turn pink and fade into purple smoke against a black background.](assets/gallery/smoke.jpg) | ![A projected title on the back wall of a room with a cube and a chrome ball. Sunlight through a side window casts the colours of a stained-glass panel onto the wall.](assets/gallery/projection-room.jpg) |
-| Three emitters inject smoke, heat and fuel into a 3D box. The hottest parts glow. | A virtual projector illuminates a model of a room. You can try out a mapping before you go on site. |
+| Combustion is simulated in real time, and the flames and smoke are rendered using ray marching. | A virtual projector illuminates a virtual room. You can try out a projection mapping idea before you go on site. |
 
 <details>
-<summary>More examples (curl noise, liquid, rigid bodies and the demo)</summary>
+<summary>More examples</summary>
 
-In [curl-noise](examples/curl-noise/README.md), shaders simulate 65,536 particles moving
-through a curl-noise field. The renderer uses instancing to draw each particle as a stick
-pointing in the direction of travel. The colours come from the `magma` colormap.
+In [curl-noise](examples/curl-noise/README.md), shaders simulate thousands of particles
+in a 3D curl noise field. The particles are then used as input for geometry instancing.
 The screenshot at the top of this page shows the network. The example was inspired by
 threedashes' video ["TouchDesigner _03 Curl Noise"](https://www.youtube.com/watch?v=DkSwEY-m9GA).
 
 ![Purple, pink and pale yellow sticks swirl in a flow field.](assets/gallery/curl-noise.jpg)
 
-In [liquid](examples/liquid/README.md), gusts of wind bend three streams of water as they
-flow over the word "penumbra" and drain through a gap in a basin. Sand piles up on a shelf
-to the right.
+[liquid](examples/liquid/README.md) shows a 2D simulation of water and sand.
 
 ![Three streams of water flow over grey letters into a basin and drain through a gap in its floor. Sand spills off a shelf on the right.](assets/gallery/liquid.jpg)
 
-In [rigid-bodies](examples/rigid-bodies/README.md), 25 balls and 50 boxes fall out of the air
-and pile up on a ramp. A paddle shoves the heap up the ramp. Then a spring pulls every body
-back to its place in the air.
+[rigid-bodies](examples/rigid-bodies/README.md) demonstrates penumbra's 3D multibody
+simulation capabilities. Several balls and blocks are pushed up a ramp.
 
 ![Blue boxes and orange balls lie in a heap on a grey ramp. A yellow paddle stands at its lower end with two boxes on top.](assets/gallery/rigid-bodies.jpg)
 
-The demo opens the first time you run penumbra. A reaction-diffusion simulation produces
-stripes and spots around the title.
+A reaction-diffusion simulation produces stripes and spots around the title.
 
 ![Reaction-diffusion stripes and spots around the title.](assets/gallery/demo.jpg)
 
@@ -59,322 +54,224 @@ stripes and spots around the title.
 
 ## Features
 
-Nodes exchange data over wires. Some wires carry images or audio. Others carry numbers
-in named channels.
-For example, a [blob tracker](docs/tracking.md) takes a camera image and outputs the
-positions of moving objects. If the first object is your hand, the channels `x1` and
-`y1` give its position. [Bind](docs/concepts.md#bindings) a shape's horizontal and
-vertical position to those channels and the shape will follow your hand.
+- **Visuals.** Combine video, images, and 3D models. [Simulate](docs/simulations.md)
+  water, sand, smoke, or collisions between objects. Create custom effects with
+  [shaders](docs/shaders.md), small programs that run on your graphics card.
+- **Motion tracking.** [Track a hand](docs/tracking.md) in a camera feed and make
+  a shape on screen follow it.
+- **Projection mapping.** Fit a projected image to the shape of an object
+  [by hand](docs/mapping-without-camera.md), with a
+  [3D model](docs/mapping-without-camera.md#a-3d-model-of-the-object-model-mapping),
+  or with a [camera scan](#projection-onto-objects-and-walls).
+- **Live control.** Change visuals with [music](#beat-tracking), a MIDI controller,
+  a [lighting desk](docs/dmx.md), [OSC messages](docs/helpers.md#osc) from another
+  app, or a [web page on your phone](docs/concepts.md#a-control-page-in-the-browser).
+- **Shows.** [Set how long each scene runs](docs/concepts.md#shows) or switch scenes
+  with a key press. [Show mode](docs/getting-started.md#show-mode) prevents accidental
+  edits and can resume the show after a crash.
+- **Automation.** Use [scripts](docs/control.md) or an
+  [AI assistant such as Claude Code](docs/control.md#mcp-server) to build and run networks.
 
-- **Visuals.** Combine video, images and 3D models with
-  [simulations](docs/simulations.md) of water, sand, smoke or [rigid bodies](examples/rigid-bodies/README.md).
-  You can write [shaders in WGSL](docs/shaders.md) and use named
-  [palettes and colormaps](docs/concepts.md#palettes).
-- **Projection mapping.** [Scan a scene](#projection-onto-objects-and-walls) to align
-  multiple projectors and place content on individual surfaces. You can also
-  [map by hand](docs/mapping-without-camera.md) or use a
-  [3D model](docs/mapping-without-camera.md#a-3d-model-of-the-object-model-mapping).
-- **Live control.** Drive parameters from the [beat of a song](#beat-tracking), a MIDI
-  controller, OSC messages, a [lighting desk](docs/dmx.md) or a
-  [web page on your phone](docs/concepts.md#a-control-page-in-the-browser).
-- **Shows.** Set a duration and transition for each scene or wait for a cue from a key,
-  button or OSC message. [Show mode](docs/getting-started.md#show-mode) locks the project
-  against edits. If the editor fails or the GPU device is lost, penumbra can restart at
-  the current cue, up to three times in ten minutes.
-- **Automation.** Every editor action is available as a command on a local
-  [JSON control channel](docs/control.md). A script or Claude Code can build, edit and
-  run a network and capture the result. `penumbra-cli mcp` exposes the same commands to
-  MCP clients. We generated the gallery images headlessly with `python tools/gallery.py`.
-
-The [node reference](docs/reference/nodes.md) lists over 200 built-in node types across
-[eleven kinds of data](docs/concepts.md#nodes-families-and-data-kinds). You can also
-write [Python scripts](docs/scripts.md), package a network as a reusable component or
-choose from over 70 components in the [library](library/README.md).
+Hover over the node editor and press `Tab` to browse over 200 [node types](docs/reference/nodes.md).
+To reuse an effect, select its nodes and press `Ctrl+G` to group them into a
+[component](docs/concepts.md#components). The [library](library/README.md) includes
+more than 70 ready-made components.
 
 ## Projection onto objects and walls
 
-You place the content once, in the camera image. For example, you can draw a grid over
-the front of a crate. If two projectors cover that crate, the grid should line up even
-where the projections overlap.
+During a [scan](docs/scanning.md), a camera records patterns from each projector
+so penumbra can tell where each pixel lands. You can then draw a grid over a crate
+in the camera view. On the real crate, the grid stays aligned even where two
+projections overlap.
 
-To work out where to project each part of the grid, penumbra first runs a scan. Each
-projector displays a series of stripes while a camera records the scene. The recordings
-show where each visible projector pixel lands in the camera image. `scan.scene` identifies
-objects and flat faces. With `scan.regions` you can group faces that should display the
-same content.
+On a wall, [blend the images and match colours](docs/helpers.md#blend-and-match)
+to avoid a bright strip where the projections overlap.
 
-These photos show a Halloween installation with two projectors. Click to watch the video.
+Claude Code can guide you through the setup with the
+[projection mapping skill](.claude/skills/projection-mapping/SKILL.md).
+
+Two projectors light up the crates and pumpkin in this installation.
+[Watch the video](https://www.youtube.com/watch?v=KsELIfs2M8Y).
 
 [![Two photos of crates and a pumpkin. On the left, projected stripes bend around the pumpkin. On the right, a cyan grid follows each crate face and an orange grid wraps around the pumpkin.](assets/photos/scan.jpg)](https://www.youtube.com/watch?v=KsELIfs2M8Y)
 
-On a wall, you can combine three projections into one image. The scan determines how much
-each projector contributes where the images overlap. Camera measurements let you
-[match colours across projectors](docs/helpers.md#blend-and-match). A flat-field correction evens out brightness across the wall.
-
-The [scanning guide](docs/scanning.md) describes the process from setup to projection.
-The [projection mapping skill](.claude/skills/projection-mapping/SKILL.md) gives Claude Code
-step-by-step instructions for the same process.
-
 ## Beat tracking
 
-**Live audio.** `chan.beat_analysis` estimates the tempo, beat and bar directly from the
-audio. You don't need to tap in the tempo or supply an external clock. With a clear beat,
-the tracker usually locks on 4 to 6 seconds after the music starts. It follows tempo
-changes and can keep time through a breakdown. It estimates the first beat of each bar
-from changes in the sound. If every beat sounds alike, it may pick the wrong one.
+**Live audio.** To make an image flash on each beat, connect a microphone input
+(`audio.device_in`) to the beat tracker (`chan.beat_analysis`). The tracker
+outputs named values called *channels*.
 
-You can bind any of these channels to a parameter.
+Connect your image to a `tex.level` node and select that node.
+Click the [link button](docs/concepts.md#bindings)
+beside `brightness` and choose the tracker's `tick` channel. Choose `low` instead
+to make the image brighter as the bass gets louder.
 
-- `beat` rises from 0 towards 1 and resets to 0 on each beat. `bar` does the same over a bar.
-- `tick` is 1 for a single frame on each beat while the tracker has a reliable
-  beat estimate or can briefly maintain one through a break.
-  Use it to flash an image on the beat. If the projection appears late, increase `offset`
-  to advance the beat and bar by the projector's delay in milliseconds.
-- `bar_beat` counts beats from zero. In 4/4 time the values are 0, 1, 2 and 3.
-- `bpm` gives the tempo and `confidence` indicates how clearly the rhythm repeats at that tempo.
-- `level` measures overall loudness. `low`, `mid` and `high` measure loudness in each
-  frequency band. `onset` signals the start of a sound. `kick` does the same for the low band.
+**Audio files.** The `chan.beat_grid` node finds beats and sections in a song
+before playback. Use them to time scene changes, as in
+[Music synthwave](examples/music-synthwave/README.md).
 
-The node also outputs a spectrum. For a sound check, you can inspect the meters in the
-viewer, project them or overlay them on the show as a texture.
-[Audio](docs/audio.md) explains how the tracker works.
+The [beat-grid example](examples/beat-grid/README.md) compares both methods.
+The [audio guide](docs/audio.md) covers setup and output channels.
 
-**Audio files.** `chan.beat_grid` uses the [Beat This!](https://github.com/CPJKU/beat_this)
-model on the CPU to analyse a file in advance. During playback it reads the results at the
-current playback position. This avoids the 20 to 30 ms delay in the live tracker's level
-and onset measurements. The [beat-grid example](examples/beat-grid/README.md) runs both
-trackers on the same music.
+## Untangling a messy network
 
-In a DJ mix, the model may mark the start of a bar after just one or two beats. To estimate
-where bars begin, penumbra looks for a repeating pattern over 64 beats. In
-[one two-hour mix](docs/audio.md#beats-of-a-sound-file), the proportion of four-beat bars
-rose from 79% to 98% after this adjustment. A bar can have the right length and still
-start on the wrong beat.
+When the connections get hard to follow, hover over the node editor and press `L`.
+penumbra groups the nodes into columns so fewer connections cross each other.
+You can then follow the flow of data from left to right.
 
-**Arranging a show.** `chan.beat_grid` also identifies tracks and sections in the file.
-`beats.cues` turns each section into a step in `chan.sequence`. `beats.arrange` writes a
-table with one row per section specifying what to show. The [library](library/README.md)
-includes a synthwave scene, a tunnel, a valley at night and elements you can swap between
-scenes. The [music-synthwave example](examples/music-synthwave/README.md) uses this approach
-for an entire song.
+Select two or more nodes first to move only those nodes. Press `Ctrl+Z` to undo.
 
-## Arranging a network
-
-If your network starts to look messy, move the mouse pointer over the node editor and
-press `L`. penumbra automatically arranges the nodes in columns so you can follow the
-flow of data from one column to the next.
-
-Within each column, penumbra orders the nodes to minimise wire crossings. It routes wires
-around nodes and keeps them apart. If you select two or more nodes, only those nodes move.
-Press `Ctrl+Z` to undo the layout.
-
-![The curl-noise example before and after arranging](assets/arrange.png)
+![The curl-noise network before and after pressing L. Scattered nodes now form columns, and fewer connections cross each other.](assets/arrange.png)
 
 ## Inputs and outputs
 
-You can [record video with sound](docs/recording.md), export tables and meshes, and
-send live output to projectors or other applications. See the table for supported file
-formats, devices and protocols.
+Bring in video from a webcam, play a file, or capture a window. Send the result to
+a projector, share it with another app, or [record video with sound](docs/recording.md).
 
 <details>
-<summary>Supported inputs and outputs</summary>
+<summary>Supported formats, devices, and protocols</summary>
 
-| Interface or format | Input | Output | Details |
-|---|---|---|---|
-| Displays, projectors | | Yes | Full screen or a region of a display |
-| Camera, capture card | Yes | | Media Foundation (UVC webcams, Elgato Cam Link and similar devices) |
-| Video files | Yes | Yes | Reads MP4, MOV, MKV, WebM, MXF and MPEG with H.264, HEVC, ProRes, DNxHR, VP9, AV1 or HAP. Also reads GIF. Writes H.264 to MP4 (CPU or NVIDIA GPU) and ProRes 422, 422 HQ or 4444 to MOV. |
-| Image files | Yes | Snapshots | Reads PNG, JPEG, TIFF, EXR, HDR, WebP and other formats, including individual PSD and PSB layers. You can save a PNG snapshot of any node. |
-| 3D files | Yes | Yes | Reads OBJ with MTL, STL, glTF/GLB and FBX (7.x binary and ASCII, including animation and skinning). Writes OBJ, STL and GLB. |
-| Text tables | Yes | Yes | Reads and writes CSV and TSV. Also reads plain text, one line per row. |
-| Audio | Yes | Yes | Uses WASAPI in shared mode on Windows. Plays WAV, FLAC, MP3, Ogg and AAC files and can synchronise audio with video. A limiter caps output at -1 dBFS. Records to WAV. |
-| Spout | Yes | Yes | Shares textures with other programs on the same machine. |
-| NDI® | Video and audio | Video and audio | Requires the NDI runtime. |
-| Screen, windows | Yes | | Captures a monitor or a window selected by title via Windows.Graphics.Capture. |
-| DMX over USB | | Yes | Enttec Open DMX USB, one universe |
-| Art-Net | Yes | Yes | |
-| sACN (E1.31) | Yes | Yes | |
-| DDP | | Yes | Pixel controllers such as WLED |
-| OSC | Yes | Yes | Uses UDP. OSC learn binds a parameter to the address of the next message. |
-| HTTP, WebSocket | Yes | | Accepts JSON from a browser or another program. Serves the project's control page or a built-in one. |
-| Mouse, keyboard | Yes | | Tracks the pointer anywhere on the desktop. Reads keys while a penumbra window has focus. |
-| 3D mouse | Yes | | A 3Dconnexion SpaceNavigator also controls the 3D viewer. No vendor driver is required. |
-| Control channel | Yes | Yes | All app commands are available as newline-delimited JSON over TCP on localhost. |
-| MIDI | Yes | Yes | Select a device by name. Each control has its own channel. MIDI learn binds a parameter to the next control you move. MIDI clock supplies the tempo. penumbra reconnects automatically when you plug the device back in. |
-| Web addresses | Yes | | `table.web` turns JSON, CSV or text into a table and asks again at an interval. |
-| TCP, UDP, serial ports | Yes | Yes | `chan.data_in` reads numbers and text. `out.data` sends channels and table rows as lines, JSON or bytes. |
-| Pro DJ Link | Yes | | Reads tempo, beat and bar from Pioneer and AlphaTheta players and mixers. |
-| Depth cameras | No | No | Kinect, RealSense and ZED are unsupported. |
+| Files | What penumbra can open | What penumbra can save |
+|---|---|---|
+| Video | MP4, MOV, MKV, WebM, MXF, MPEG, GIF | H.264 in MP4 (CPU or NVIDIA GPU), ProRes 422, 422 HQ, or 4444 in MOV |
+| Images | PNG, JPEG, TIFF, EXR, HDR, WebP, PSD and PSB layers | PNG snapshots |
+| 3D models | OBJ with MTL, STL, glTF/GLB, FBX 7.x (binary or ASCII, including animation and skinning) | OBJ, STL, GLB |
+| Tables | CSV, TSV, plain text | CSV, TSV |
+| [Audio](docs/audio.md) | WAV, FLAC, MP3, Ogg, AAC | WAV |
+
+Supported video input codecs include H.264, HEVC, ProRes, DNxHR, VP9, AV1, and HAP.
+
+| Devices and connections | What penumbra receives | What penumbra sends |
+|---|---|---|
+| Displays and projectors | [Screen or window capture](docs/screen.md) | Full screen or part of a display |
+| [Cameras and capture cards](docs/camera.md) | Live video via Windows Media Foundation | — |
+| [Audio devices](docs/audio.md) | Sound from a microphone or audio interface | Sound to speakers, headphones, or an audio interface |
+| [Spout](docs/spout.md) | Images from another app on the same Windows PC | Images to another app on the same PC |
+| [NDI®](docs/ndi.md) | Video and audio over a network | Video and audio over a network |
+| [Lighting](docs/dmx.md) | Commands from a lighting desk via Art-Net or sACN (E1.31) | Lighting controls via Art-Net, sACN, Enttec Open DMX USB, or DDP |
+| [MIDI](docs/concepts.md#midi-controllers) | Controller input and tempo from a MIDI clock | MIDI messages |
+| [OSC](docs/helpers.md#osc) | Control messages over UDP | Control messages over UDP |
+| [Pro DJ Link](docs/dj-link.md) | Tempo, beat, and bar from Pioneer and AlphaTheta players and mixers | — |
+| Desktop controls | Mouse, keyboard, 3Dconnexion SpaceNavigator | — |
+| [HTTP and WebSocket](docs/concepts.md#a-control-page-in-the-browser) | Control messages from a browser or another app in JSON format | — |
+| [Web data](docs/web-data.md) | JSON, CSV, plain text | — |
+| [TCP, UDP, serial ports](docs/serial-udp-tcp.md) | Numbers and text from sensors or other programs | Lines of text, JSON, or raw bytes |
+| [Control channel](docs/control.md) | JSON commands from a program on the same computer | JSON replies |
 
 </details>
 
 ## Download (Windows)
 
-You need a graphics card with DirectX 12 or Vulkan.
+You need a graphics card that supports DirectX 12 or Vulkan.
 
-1. Download the zip from the [latest release](https://github.com/alexanderalber/penumbra/releases/latest)
-   (under "Assets", `penumbra-...-windows-x64.zip`).
-2. Extract the zip anywhere and double-click `penumbra.exe`. The first time you run penumbra,
-   it opens a demo project. On subsequent launches it reopens your last project.
+1. Open the [latest release](https://github.com/alexanderalber/penumbra/releases/latest).
+   Under **Assets**, download the file ending in `-windows-x64.zip`.
+2. Extract the zip and double-click `penumbra.exe`. Windows may show a warning
+   because the executable is unsigned.
 
-The program is unsigned. If Windows displays "Windows protected your PC", click "More info",
-then "Run anyway". The zip includes the [examples](examples/README.md), the content library
-and the documentation.
+On first launch, penumbra opens the demo. Click the `/show` node to see the result.
+The demo and bundled [examples](examples/README.md) reset when you reopen them.
+To keep your edits, click the folder icon and choose **Save copy as**.
 
-Two features require additional software.
-
-- The [script node](docs/scripts.md) requires Python 3.12 or newer. Install NumPy as well
-  if your scripts work with images or meshes.
-- The two [NDI nodes](docs/ndi.md) require the NDI runtime.
+**Optional software.** To run [Python scripts](docs/scripts.md) inside a node, install
+Python 3.12 or newer. Add NumPy for scripts that work with images or 3D models.
+To send or receive video and audio over [NDI](docs/ndi.md), install the NDI Runtime.
 
 ## Documentation
 
-Start with [Getting started](docs/getting-started.md) and the [glossary](docs/glossary.md).
-The [documentation](docs/README.md) includes a reference for every
-[node](docs/reference/nodes.md) and [command](docs/reference/commands.md).
-You can also read the full manual on [one page](docs/penumbra.html). Click `?` on a node
-to open the manual at that node's entry.
+[Getting started](docs/getting-started.md) shows you how to make an image pulse
+once a second. You only need one screen.
+The [documentation](docs/README.md) includes a [glossary](docs/glossary.md),
+a [node reference](docs/reference/nodes.md), and a [command reference](docs/reference/commands.md).
+
+Click `?` on a node to open its entry in the [offline manual](docs/penumbra.html).
 
 ## Compared with TouchDesigner
 
-penumbra is an alternative to TouchDesigner for live visuals. It can't open `.toe` or
-`.tox` files and doesn't support the TouchDesigner Python API. To find a familiar operator,
-type its TouchDesigner name in the add dialog. For example, try `noise top`.
+TouchDesigner calls its building blocks *operators*. To find a similar node in
+penumbra, hover over the editor, press `Tab`, and type an operator name such as
+`noise top`.
 
-These node families are roughly equivalent. penumbra has fewer operators in each family.
-
-| TouchDesigner | TOP | CHOP | DAT | SOP | MAT | COMP | POP |
+| Data or object | Images | Signals | Tables | 3D shapes | Materials | Components | Points |
 |---|---|---|---|---|---|---|---|
+| TouchDesigner | TOP | CHOP | DAT | SOP | MAT | COMP | POP |
 | penumbra | `tex` | `chan` | `table` | `geo` | `mat` | `comp` | `pts` |
 
-**Porting a project.** With the [porting skill](.claude/skills/port-from-touchdesigner/SKILL.md),
-Claude Code uses TouchDesigner's `toeexpand` to read a text version of the network. It
-rebuilds the network in penumbra, translates GLSL shaders to WGSL and adapts the Python
-code. You can give it a screenshot of the original to compare with the result. The projects
-we've ported so far took 5 to 10 minutes each.
+penumbra can't open `.toe` or `.tox` files and doesn't support the TouchDesigner Python API.
+TouchDesigner's `toeexpand` tool can export a network as text. Claude Code can use
+that text and the [porting guide](.claude/skills/port-from-touchdesigner/SKILL.md)
+to rebuild the network in penumbra.
 
 <details>
 <summary>Current limitations and differences</summary>
 
-Some of these features are planned. Others fall outside the project's [scope](#scope).
-
-- penumbra has no support for LTC or MTC timecode, VST plugins, depth cameras or tracking
-  devices such as Leap Motion.
-- Python runs in script nodes. To control a parameter, bind it to a channel. You can't
-  enter a Python expression directly in the parameter field.
-- There is no equivalent of TouchDesigner's Panel COMPs. Buttons and sliders appear on
-  their nodes. Mark them `show` to make them available on the locked show screen.
-  For custom controls on a phone, put a web page in the project's `www` folder.
-- Shows run as a sequence of steps (`chan.sequence`). There is no timeline or keyframe editor.
-- Geometry modelling is limited to primitives, 3D text, transforms, merging and instancing.
-- There are no built-in nodes for outgoing web requests or streaming via RTMP, SRT or WebRTC.
-- Shaders use WGSL. There is no GLSL support or C++ plugin API.
+- **Scripting.** Run Python in a script node and [link its output](docs/concepts.md#bindings)
+  to a setting. You can't type Python expressions directly into settings.
+- **Shaders and plugins.** Write shaders in WGSL. penumbra doesn't support GLSL,
+  VST audio plugins, or a C++ plugin API.
+- **Controls.** Use buttons and sliders on nodes or a custom web page. There is no
+  equivalent to Panel COMPs.
+- **Shows.** The `chan.sequence` node plays a list of scenes in order.
+  There is no timeline or keyframe editor.
+- **3D modelling.** Create basic shapes and 3D text. Move, rotate, resize, or combine
+  models and display many copies of the same model.
+- **Hardware and sync.** penumbra doesn't support depth cameras, Leap Motion, or
+  timecode via LTC or MTC.
+- **Streaming.** There are no built-in outputs for RTMP, SRT, or WebRTC.
 
 </details>
 
 ## Scope
 
-We focus on live installations and projection mapping. We want shows to run faster and
-more reliably than in TouchDesigner. We limit new features to what a small team can maintain.
-Support for hardware we don't own, such as depth cameras, depends on contributions from
-people who can test it.
+penumbra focuses on live installations and projection mapping. Until version 1.0,
+you may need to update existing projects when you install a new version.
 
-The developers use Claude Code to build penumbra. You can build a scene the same way by
-describing it to Claude Code and letting it create the network. This workflow influenced
-which nodes we included. For example, penumbra has relatively few logic nodes. For more
-complex logic, we find it quicker to have Claude Code write a short Python script than
-to wire up the equivalent network by hand.
-
-**Compatibility.** Expect breaking changes before 1.0. Release notes list every rename.
-The [project directory](docs/concepts.md#the-project-directory) stores the network in
-plain text files (RON). You can inspect a diff, edit the files by hand or ask Claude Code
-to update them. penumbra reloads the project when the files change on disk.
-
-The project's founder used TouchDesigner for almost six years and has used penumbra
-exclusively since version 0.2. The plan is to maintain penumbra for a long time.
+Each [project folder](docs/concepts.md#the-project-directory) contains a plain text
+file called `project.ron`. It lists the nodes, their settings, and the connections
+between them. You can edit it in a text editor. penumbra reloads it when you save.
 
 ## Building from source
 
+Install Rust 1.95 or newer. On Windows, the Microsoft C++ (MSVC) toolchain also
+requires the Visual Studio Build Tools.
+
+Open a terminal in the folder containing this README and `Cargo.toml`. Run the
+following command to build and start penumbra. The first build downloads dependencies.
+
+```sh
+cargo run -p penumbra --release
 ```
-cargo run -p penumbra
-```
 
-With no arguments, penumbra opens your last project or the demo if you haven't opened a
-project yet.
-
-You need Rust 1.95 or newer (`rust-version` in `Cargo.toml`). On Windows, Rust's MSVC
-toolchain also requires the Visual Studio Build Tools. `rustup` offers to install them.
-The first build needs internet access because Cargo fetches specific Git revisions of
-`craft-libs`, `filmcraft` and `effectcraft`. You can build without Python or the NDI SDK.
-
-**Shader compilation on Windows.** Run `cargo xtask dxc` to put Microsoft's shader compiler
-(`dxcompiler.dll`) alongside the debug and release builds. The release zip already includes
-it. Without it, penumbra uses the older FXC compiler. Compilation can take several times
-as long, delaying the first frame of a new node by seconds.
-
-### Development commands
-
-| Command | When to use it |
-|---|---|
-| `cargo xtask ci` | Run before each commit. Checks formatting, runs Clippy and tests, runs Clippy for Linux and checks dependency rules and third-party notices. |
-| `cargo xtask slow` | Run before a release. The `chan.beat_grid` tests that run the neural network and the long liquid simulations on a software GPU take several minutes. |
-| `cargo xtask stress engine TEST` | Run one test many times on two busy cores to find out whether it fails now and then. Takes about a minute, or add a number of runs. |
-| `cargo xtask docs` | Regenerate the reference from the node and command definitions. |
-| `cargo xtask bless` | Update the reference images after an intentional change to rendering. |
-| `cargo xtask dist` | Build the release zip. |
+On Windows, `cargo xtask dxc` installs Microsoft's shader compiler alongside
+penumbra. This shortens the wait when you first use a new effect. The Windows
+download already includes the compiler.
 
 ## How this is built
 
-penumbra is written in Rust and uses egui for the editor and wgpu for rendering. Claude Code
-writes most of the code. The developers direct the work, review the code and test it on
-real hardware, including projectors and cameras, and in live shows.
-
-A node error during a show should leave the rest of the network running. To reduce the
-risk of a crash, the workspace lints reject `unwrap`, `expect`, `panic`, `unreachable` and
-indexing that can panic. Tests are exempt. We also test how the program handles malformed
-input from files, network connections and hardware. Rendering tests compare the output
-with reference images.
-
-Automated checks enforce the dependency rules. For example, `core` and `graph` can't depend
-on wgpu or egui, and no layer below `ui` can depend on egui. Small modules isolate the
-`unsafe` code that interfaces with Windows, the graphics driver, the NDI runtime and Python.
-The Windows build compiles no C or C++. penumbra loads the optional NDI runtime and Python
-at run time.
-
-The public Git history starts in October 2026, when penumbra moved to its own public
-repository. Earlier work is in a private archive.
-[ARCHITECTURE.md](ARCHITECTURE.md) describes how the code is organised.
+penumbra is written in Rust and uses egui for the editor and wgpu for rendering.
+Claude Code writes most of the code. The developers review it and test it on real
+hardware and in live shows. [ARCHITECTURE.md](ARCHITECTURE.md) describes the codebase.
 
 ## Acknowledgements
 
-penumbra borrows several conventions from the [storytold](https://github.com/storytold)
-apps, including photocraft, effectcraft and filmcraft. Even its former name, lumencraft,
-followed their naming convention. Like those apps, penumbra exposes every action as a
-command, provides a JSON control channel and supports headless snapshots. The rule against
-panics and the practice of running `cargo xtask ci` before each commit also come from
-these projects.
+The [storytold](https://github.com/storytold) apps inspired penumbra's command
+interface and the option to run projects without opening a window. penumbra uses
+[craft-libs](https://github.com/storytold/craft-libs), `effectcraft-text`, and
+the `filmcraft-*` libraries. penumbra is an independent project and is not affiliated with
+the storytold team.
 
-penumbra uses several [craft-libs](https://github.com/storytold/craft-libs) crates.
-`craft-image-codecs` and `craft-psd` read images and PSD layers. `craft-video` and
-`craft-audio` handle recording. penumbra also uses `effectcraft-text` for text and the
-`filmcraft-*` crates for video. penumbra is an independent project and is not affiliated
-with the storytold team.
+The FBX reader draws on format descriptions from
+[ufbx](https://github.com/ufbx/ufbx) by Samuli Raivio and
+[fbxcel](https://github.com/lo48576/fbxcel) by YOSHIOKA Takuma.
 
-The FBX reader draws on the format descriptions in [ufbx](https://github.com/ufbx/ufbx)
-(Samuli Raivio) and [fbxcel](https://github.com/lo48576/fbxcel) (YOSHIOKA Takuma).
-We test it with files from ufbx.
-
-`chan.beat_grid` detects beats and downbeats with [Beat This!](https://github.com/CPJKU/beat_this)
-by Francesco Foscarin, Jan Schlüter and Gerhard Widmer (Institute of Computational Perception,
-JKU Linz). Their paper, "Beat This! Accurate Beat Tracking Without DBN Postprocessing",
-appeared at ISMIR 2024. penumbra uses its own inference code with the published model
-weights. The weights and their MIT licence are in `assets/models/`.
+`chan.beat_grid` uses the [Beat This!](https://github.com/CPJKU/beat_this) model
+by Francesco Foscarin, Jan Schlüter, and Gerhard Widmer (JKU Linz).
+The trained model and its MIT licence are in `assets/models/`.
 
 ## Contributing
 
-Issues and pull requests are welcome. We particularly appreciate contributions from people
-who can test hardware we don't have, such as a Kinect. For anything larger than a bug fix,
-please open an issue first so we can agree on the scope before you start work.
+Issues and pull requests are welcome, especially for hardware we can't test ourselves.
+For changes larger than a bug fix, please open an issue first.
 The licence terms below apply to contributions.
 
 ## License
