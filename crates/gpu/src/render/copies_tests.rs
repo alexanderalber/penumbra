@@ -60,6 +60,14 @@ fn px(p: &Pixels, x: f32) -> [f32; 4] {
 #[test]
 fn a_copy_shows_its_tile_and_nothing_of_the_others() {
     let Some(gpu) = crate::testing::gpu() else { return };
+    // Mesa's software renderer takes the direction of anisotropic filtering from how the coordinates
+    // change between neighbouring pixels, whatever derivatives textureSampleGrad gives it
+    // (lp_build_sample_aniso, Mesa 26.2). Where a tile starts over they jump by a whole tile, and it
+    // blurs across the border.
+    if gpu.info().name.contains("llvmpipe") {
+        eprintln!("skipped: llvmpipe ignores the derivatives given to an anisotropic sampler");
+        return;
+    }
     let smooth = Look { antialias: true, ..look() };
     // Tiles of a power of two, tiles whose borders lie inside texels of every smaller level, tiles
     // of less than a texel's worth of room, and one row only.
