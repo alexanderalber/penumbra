@@ -227,7 +227,21 @@ project an image through a virtual camera onto a model of the room.
   Twisted joints may look thinner. The importer skips blend shapes, cameras and lights.
 - **Shapes.** `geo.primitive` makes a box, sphere, plane, cylinder, cone, torus or disc, each
   with texture coordinates.
-- **More triangles.** A material can only move the vertices a model has, and a box has 24.
+- **Height maps.** A picture gives a surface a relief. Wire it into `height_map` of `mat.pbr`,
+  `mat.phong` or `mat.constant` and set `height`: white stands out that far, black stays.
+  Outlines, shadows and the render's `data` output follow, and a video moves the surface.
+  The model needs texture coordinates. A plane of two triangles is enough: the render splits a
+  copy of the model into up to 262,144 triangles by itself, and shows only light and shade until
+  that copy is ready. Many copies of a model share that number, so each gets a coarser relief.
+  With more than 2,048 copies in one render the surfaces stay in place and only light and shade
+  change. An animated file gets light and shade only as well.
+  `height_base` picks the brightness that stays on the surface. `relief` on `shading` keeps the
+  surface in place, for projection onto a real object. Two things to know about shapes: where the
+  left and right edge of the picture meet on a sphere, a picture that does not tile leaves a step,
+  and on a box a surface that goes in far (`height` below 0) sticks out past its neighbours at the
+  edges. Other nodes, such as `out.mesh` and `pts.from_geo`, get the model without the relief.
+- **More triangles.** `pn_vertex` in a `mat.shader` can only move the vertices a model has, and a
+  box has 24. A height map does not need this node.
   `geo.subdivide` splits the triangles and keeps the shape. `levels` halves every edge that
   many times. `max_edge` leaves edges alone that are short enough already, measured with the
   size the model has at this node. Set `normals` to `smooth` to keep hard edges closed when the

@@ -1,18 +1,25 @@
 
 // The built-in materials: no program, so both hooks are stubs and the branches on PN_PROGRAM fold
 // away. A material program puts its own code and the same stubs for the hooks it leaves out, and a
-// flat stub for the height map below (render/program.rs).
+// flat stub for the height map's slopes below (render/program.rs); height maps move no program's
+// vertices.
 const PN_PROGRAM: bool = false;
 fn pn_vertex(v: PnModelVertex) -> PnModelVertex { return v; }
 fn pn_surface(s: PnSurfaceIn) -> PnSurface { return pn_material(s); }
 
 // The material's height map, in the first of the slots a program has its pictures in.
 @group(2) @binding(5) var height_map: texture_2d<f32>;
+// The sampler of the surfaces' textures, for the vertex stage.
+@group(2) @binding(9) var height_samp: sampler;
 
-// The height at `uv`, 0 to 1: the picture's brightness, its own grey values where it was decoded
-// from sRGB. `dx` and `dy` (uv's change per pixel) choose the mip.
+// The height at `uv`, 0 to 1; `dx` and `dy` (uv's change per pixel) choose the mip.
 fn height_at(uv: vec2f, dx: vec2f, dy: vec2f) -> f32 {
-    let t = textureSampleGrad(height_map, samp, uv, dx, dy);
+    return height_of(textureSampleGrad(height_map, samp, uv, dx, dy));
+}
+
+// The height a texel stands for, 0 to 1: its brightness, its own grey value where the picture was
+// decoded from sRGB.
+fn height_of(t: vec4f) -> f32 {
     var c = t.rgb;
     if (draw.maps.x & PN_HEIGHT_FROM_SRGB) != 0u {
         let a = clamp(t.a, 0.0, 1.0);
@@ -41,4 +48,45 @@ fn pn_height_change(uv: vec2f, dx: vec2f, dy: vec2f) -> vec2f {
         height_at(at + v, dx, dy) - height_at(at - v, dx, dy),
     ) / step;
     return vec2f(dot(slope, dx), dot(slope, dy));
+}
+
+// How far a vertex moves along its direction, in the model's units. `at`: where in the picture its
+// height is read; `step`: how far its neighbours lie from there. Of a picture finer than that only
+// the mean between the vertices is taken: single texels would jump in and out as they move.
+fn moved_height(at: vec2f, step: vec2f) -> f32 {
+    let size = vec2f(textureDimensions(height_map));
+    let texels = step * size;
+    let mip = clamp(log2(max(max(texels.x, texels.y), 1.0)), 0.0, 16.0);
+    // Where the surface shows one repeat of the picture, its border does not mix with the
+    // opposite one.
+    let half = min(0.5 * exp2(ceil(mip)) / size, vec2f(0.5));
+    let corner = floor(at);
+    let inside = corner + clamp(at - corner, half, 1.0 - half);
+    let one = (vec2u(draw.maps.x) & vec2u(PN_ONE_REPEAT_X, PN_ONE_REPEAT_Y)) != vec2u(0u);
+    let t = textureSampleLevel(height_map, height_samp, select(at, inside, one), mip);
+    return draw.relief.x * (height_of(t) - draw.relief.y);
+}
+
+// The vertices of a finer copy of the model, moved by the height map. All vertices at one position
+// have the same `along`, `at` and `step`, so the surface stays closed.
+@vertex
+fn vs_moved(
+    @location(0) p: vec3f,
+    @location(1) n: vec3f,
+    @location(2) uv: vec2f,
+    @location(3) along: vec3f,
+    @location(4) at: vec2f,
+    @location(5) step: vec2f,
+    @builtin(instance_index) i: u32,
+) -> VOut {
+    let h = moved_height(at, step);
+    var o = place(p + along * h, n, uv, i);
+    // The relief is what the height does along the vertex's own normal. At a hard edge the vertices
+    // move another way, along the mean of the faces' normals: what that adds belongs to the surface
+    // the relief lies on.
+    let own = select(vec3f(0.0), n / length(n), length(n) > 1e-12);
+    let aside = along - own;
+    let hard = dot(aside, aside) > 4e-4;
+    o.edge = vec4f(place(p + select(vec3f(0.0), aside * h, hard), n, uv, i).world, select(0.0, 1.0, hard));
+    return o;
 }

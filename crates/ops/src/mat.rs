@@ -11,7 +11,7 @@
 //! A material with a wired texture waits until the picture exists, so its geometry never shows
 //! plain white for the frames a shader takes to compile. A texture input that has failed does
 //! not hold the geometry back: the material then draws without the picture and warns. The same
-//! holds for a height map, whose brightness says how far a lit surface stands out.
+//! holds for a height map, whose brightness says how far a surface stands out.
 
 use std::sync::Arc;
 use std::time::{Duration, Instant};
@@ -37,7 +37,11 @@ pub fn register(types: &mut NodeTypes) -> Result<(), Error> {
             "Shows a surface in its own colour, unaffected by lights. Use it for projection content that should stay the same brightness as lighting changes.",
         )
         .param(color())
+        .param(height())
+        .param(height_base())
         .input("texture", DataKind::Tex)
+        .input("height_map", DataKind::Tex)
+        .describe_input("height_map", "A picture that moves the surface, still or moving: white stands out by `height`, black stays. This material has no light and shade, so the relief shows in its outline and where it hides what is behind it. The model needs texture coordinates, but not many triangles")
         .output("out", DataKind::Mat),
         || Box::new(MatNode::new(Shading::Constant)) as Box<dyn Operator>,
     ))?;
@@ -54,6 +58,8 @@ pub fn register(types: &mut NodeTypes) -> Result<(), Error> {
         )
         .param(ParamSpec::float("roughness", 0.5).clamp(0.0, 1.0).doc("0: a mirror; 1: matte"))
         .param(height())
+        .param(height_base().applies_when("relief", &["moved"]))
+        .param(relief())
         .param(emit())
         .input("texture", DataKind::Tex)
         .input("height_map", DataKind::Tex)
@@ -76,6 +82,8 @@ pub fn register(types: &mut NodeTypes) -> Result<(), Error> {
                     .doc("Higher: a smaller, sharper highlight"),
             )
             .param(height())
+            .param(height_base().applies_when("relief", &["moved"]))
+            .param(relief())
             .param(emit())
             .input("texture", DataKind::Tex)
             .input("height_map", DataKind::Tex)
@@ -155,10 +163,10 @@ pub fn register(types: &mut NodeTypes) -> Result<(), Error> {
     shader::register(types)
 }
 
-/// Input of the height map on the lit materials.
+/// Input of the height map.
 const HEIGHT_MAP: usize = 1;
 
-const HEIGHT_MAP_DOC: &str = "A picture that gives the surface a relief, still or moving: white stands out by `height`, black stays. Only light and shade change, so it needs a light, and outlines and shadows stay as the model has them. The model needs texture coordinates";
+const HEIGHT_MAP_DOC: &str = "A picture that gives the surface a relief, still or moving: white stands out by `height`, black stays. The surface really moves, and outlines, shadows and the `data` output follow; `relief` can keep it in place. The model needs texture coordinates, but not many triangles";
 
 fn height() -> ParamSpec {
     ParamSpec::float("height", 0.1)
@@ -167,6 +175,32 @@ fn height() -> ParamSpec {
         .unit(Unit::Metres)
         .applies_when_wired("height_map")
         .doc("How far white in the height map stands out, measured at the model's own size: scaling the model scales it too. Below 0 white goes in; 0 is flat")
+}
+
+fn height_base() -> ParamSpec {
+    ParamSpec::float("height_base", 0.0)
+        .clamp(0.0, 1.0)
+        .more()
+        .applies_when_wired("height_map")
+        .doc("The brightness that stays on the surface: darker goes in, brighter stands out. 0.5 moves it as far in as out")
+}
+
+/// Choices of `relief`.
+const RELIEFS: [&str; 2] = ["moved", "shading"];
+
+fn relief() -> ParamSpec {
+    ParamSpec::choice("relief", &RELIEFS)
+        .more()
+        .applies_when_wired("height_map")
+        .doc("What the height map changes")
+        .choice_doc(
+            "moved",
+            "the surface itself. A model whose vertices are new in every frame, as an animated file's are, is only shaded",
+        )
+        .choice_doc(
+            "shading",
+            "only light and shade: outlines and shadows stay the model's. For projection onto a real object, where a moved surface would shift the picture on it",
+        )
 }
 
 fn emit() -> ParamSpec {
@@ -202,7 +236,12 @@ struct MatNode {
     picture: Option<(Tex, Instant)>,
     /// A new texture came since the picture was made.
     behind: bool,
+    /// The picture was made before the sphere was split finely enough for the height map to move it.
+    unmoved: bool,
 }
+
+/// The most triangles of the picture's sphere where a height map moves it: the picture is small.
+const PICTURE_TRIANGLES: usize = 1 << 16;
 
 /// How often at most a new texture alone makes the picture again.
 const PICTURE_EVERY: Duration = Duration::from_millis(500);
@@ -217,6 +256,7 @@ impl MatNode {
             renderer: Renderer::new(),
             picture: None,
             behind: false,
+            unmoved: false,
         }
     }
 
@@ -252,7 +292,7 @@ impl MatNode {
         // A wireframe's picture reads better with fewer, larger faces.
         let segments = if self.wire { 16 } else { 48 };
         let (model, _) = Model::upload(gpu, prim::sphere(0.5, segments)?, "material sphere")?;
-        let model = Arc::new(model);
+        let model = Arc::new(model.with_relief_of(PICTURE_TRIANGLES));
         self.sphere = Some(model.clone());
         Ok(model)
     }
@@ -309,7 +349,15 @@ impl Operator for MatNode {
             material.emit = [r, g, b];
         }
         texture(cx, &mut material)?;
-        if matches!(self.shading, Shading::Phong | Shading::Pbr) {
+        if !self.wire && self.shading != Shading::Occluder {
+            // Shading alone does nothing on a constant material.
+            material.moved = self.shading == Shading::Constant
+                || match cx.text("relief")? {
+                    "moved" => true,
+                    "shading" => false,
+                    other => return Err(CookError::failed(format!("unknown relief `{other}`"))),
+                };
+            material.height_base = cx.float("height_base")? as f32;
             material.height = cx.float("height")? as f32;
             material.height_map = wired_picture(cx, HEIGHT_MAP, "height_map")?;
         }
@@ -353,7 +401,8 @@ impl MatNode {
         // The picture is made again at once for a change of a param, and at most every
         // PICTURE_EVERY for a new texture alone: an animated texture input made a sphere
         // render on every frame that nobody looked at. A change left out is caught up later.
-        let settings = redo || cx.params_changed() || cx.first_cook() || self.picture.is_none();
+        let arrived = self.unmoved && self.renderer.relief_arrived();
+        let settings = redo || arrived || cx.params_changed() || cx.first_cook() || self.picture.is_none();
         let fresh = cx.inputs_changed() || moving;
         let due = self.picture.as_ref().is_none_or(|(_, at)| at.elapsed() >= PICTURE_EVERY);
         if settings || ((fresh || self.behind) && due) {
@@ -365,6 +414,11 @@ impl MatNode {
                 }
             };
             self.behind = false;
+            self.unmoved = self.renderer.waits();
+            if self.unmoved {
+                let waker = cx.waker();
+                self.renderer.on_relief(Arc::new(move || waker.wake()));
+            }
         } else if fresh || self.behind {
             self.behind = true;
             cx.waker().wake();

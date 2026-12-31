@@ -315,6 +315,7 @@ pub const TAGS: &[(&str, &[&str])] = &[
     ("light.ambient", &["ambient light"]),
     ("light.environment", &["environment light"]),
     ("light.projector", &["projection mapping", "projector light"]),
+    ("mat.constant", RELIEF_TAGS),
     ("mat.pbr", RELIEF_TAGS),
     ("mat.phong", RELIEF_TAGS),
     ("mat.shader", &["glsl mat", "glsl", "material shader", "vertex shader", "custom"]),

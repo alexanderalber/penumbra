@@ -202,42 +202,68 @@ fn marks_of(piece: [usize; 3], marks: u8) -> u8 {
 /// flat or smooth away from them shades as before. A corner without a normal counts with its
 /// triangle's. Where the normals cancel out (the two sides of a sheet) they stay.
 pub fn join_normals(mesh: &mut Mesh) {
-    let mut places: HashMap<[u32; 3], u32> = HashMap::with_capacity(mesh.vertices.len());
-    let place: Vec<u32> = mesh
-        .vertices
-        .iter()
-        .map(|v| {
-            let next = places.len() as u32;
-            // Adding 0 turns -0 into 0.
-            *places.entry(v.position.map(|x| (x + 0.0).to_bits())).or_insert(next)
-        })
-        .collect();
-    let mut sums = vec![([0.0f64; 3], 0.0f64); places.len()];
-    drop(places);
-    for t in mesh.indices.as_chunks::<3>().0 {
-        let [a, b, c] = t.map(|i| mesh.vertices.get(i as usize).copied().unwrap_or_default());
-        let face = face_normal([a.position, b.position, c.position]);
-        for (i, v, next, last) in [(t[0], a, b, c), (t[1], b, c, a), (t[2], c, a, b)] {
-            let (u, w) =
-                (normalize(sub(next.position, v.position)), normalize(sub(last.position, v.position)));
-            let across = cross(u, w);
-            let across = (across[0] * across[0] + across[1] * across[1] + across[2] * across[2]).sqrt();
-            let angle = f64::from(across.atan2(u[0] * w[0] + u[1] * w[1] + u[2] * w[2]));
-            let normal = if v.normal == [0.0; 3] { face } else { v.normal };
-            let Some((sum, weight)) = place.get(i as usize).and_then(|p| sums.get_mut(*p as usize)) else {
-                continue;
-            };
-            for (s, n) in sum.iter_mut().zip(normal) {
-                *s += f64::from(n) * angle;
-            }
-            *weight += angle;
+    let joined = Joined::of(mesh);
+    for (v, p) in mesh.vertices.iter_mut().zip(&joined.place) {
+        if let Some(n) = joined.normal(*p) {
+            v.normal = n;
         }
     }
-    for (v, p) in mesh.vertices.iter_mut().zip(&place) {
-        let Some((sum, weight)) = sums.get(*p as usize) else { continue };
-        let length = (sum[0] * sum[0] + sum[1] * sum[1] + sum[2] * sum[2]).sqrt();
-        if length > 1e-4 * weight {
-            v.normal = sum.map(|s| (s / length) as f32);
+}
+
+/// The positions of a mesh, each once, and the normals of the corners there added up.
+pub(crate) struct Joined {
+    /// Per vertex, the number of its position.
+    pub(crate) place: Vec<u32>,
+    /// Per position, the sum of the corners' normals times their angles, and that of the angles.
+    sums: Vec<([f64; 3], f64)>,
+}
+
+impl Joined {
+    pub(crate) fn of(mesh: &Mesh) -> Self {
+        let mut places: HashMap<[u32; 3], u32> = HashMap::with_capacity(mesh.vertices.len());
+        let place: Vec<u32> = mesh
+            .vertices
+            .iter()
+            .map(|v| {
+                let next = places.len() as u32;
+                // Adding 0 turns -0 into 0.
+                *places.entry(v.position.map(|x| (x + 0.0).to_bits())).or_insert(next)
+            })
+            .collect();
+        let mut sums = vec![([0.0f64; 3], 0.0f64); places.len()];
+        drop(places);
+        for t in mesh.indices.as_chunks::<3>().0 {
+            let [a, b, c] = t.map(|i| mesh.vertices.get(i as usize).copied().unwrap_or_default());
+            let face = face_normal([a.position, b.position, c.position]);
+            for (i, v, next, last) in [(t[0], a, b, c), (t[1], b, c, a), (t[2], c, a, b)] {
+                let (u, w) =
+                    (normalize(sub(next.position, v.position)), normalize(sub(last.position, v.position)));
+                let across = cross(u, w);
+                let across = (across[0] * across[0] + across[1] * across[1] + across[2] * across[2]).sqrt();
+                let angle = f64::from(across.atan2(u[0] * w[0] + u[1] * w[1] + u[2] * w[2]));
+                let normal = if v.normal == [0.0; 3] { face } else { v.normal };
+                let Some((sum, weight)) = place.get(i as usize).and_then(|p| sums.get_mut(*p as usize))
+                else {
+                    continue;
+                };
+                for (s, n) in sum.iter_mut().zip(normal) {
+                    *s += f64::from(n) * angle;
+                }
+                *weight += angle;
+            }
         }
+        Self { place, sums }
+    }
+
+    /// How many different positions there are.
+    pub(crate) fn places(&self) -> usize {
+        self.sums.len()
+    }
+
+    /// The average normal at position number `place`, unit; `None` where the normals cancel out.
+    pub(crate) fn normal(&self, place: u32) -> Option<[f32; 3]> {
+        let (sum, weight) = self.sums.get(place as usize)?;
+        let length = (sum[0] * sum[0] + sum[1] * sum[1] + sum[2] * sum[2]).sqrt();
+        (length > 1e-4 * weight).then(|| sum.map(|s| (s / length) as f32))
     }
 }

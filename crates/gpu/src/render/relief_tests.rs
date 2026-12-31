@@ -9,12 +9,12 @@ use crate::geo::{IDENTITY, Instances, Item, Model, mul};
 const SIDE: u32 = 64;
 
 /// Seen along +y from y = -10: x right, z up, 2 m across.
-fn front_view() -> View {
+pub(super) fn front_view() -> View {
     let clip = [[1.0, 0.0, 0.0, 0.0], [0.0, 0.0, 1.0, 0.0], [0.0, 0.05, 0.0, 0.5], [0.0, 0.0, 0.0, 1.0]];
     View { clip_from_world: clip, view_z: [0.0, 1.0, 0.0, 10.0], eye: [0.0, -10.0, 0.0], parallel: true }
 }
 
-fn look() -> Look {
+pub(super) fn look() -> Look {
     Look {
         surface: Surface::Material,
         shade_all: false,
@@ -28,7 +28,7 @@ fn look() -> Look {
 }
 
 /// Three lights whose colours tell the three axes apart, from the viewer's side.
-fn lights() -> Vec<Light> {
+pub(super) fn lights() -> Vec<Light> {
     let sun = |direction: [f64; 3], color: [f32; 3]| Light {
         kind: LightKind::Directional,
         direction,
@@ -42,7 +42,7 @@ fn lights() -> Vec<Light> {
 }
 
 /// A plane of four corners 1 m wide and high, facing -y, its uvs run through `uv`.
-fn plane(gpu: &Gpu, uv: impl Fn([f32; 2]) -> [f32; 2]) -> Arc<Model> {
+pub(super) fn plane(gpu: &Gpu, uv: impl Fn([f32; 2]) -> [f32; 2]) -> Arc<Model> {
     let mut mesh = penumbra_mesh::prim::plane([1.0, 1.0]).unwrap();
     for v in &mut mesh.vertices {
         v.uv = uv(v.uv);
@@ -51,7 +51,7 @@ fn plane(gpu: &Gpu, uv: impl Fn([f32; 2]) -> [f32; 2]) -> Arc<Model> {
     Arc::new(Model::upload(gpu, mesh, "plane").unwrap().0)
 }
 
-fn upload(gpu: &Gpu, size: (u32, u32), pixel: impl Fn(f32, f32) -> [f32; 4]) -> Tex {
+pub(super) fn upload(gpu: &Gpu, size: (u32, u32), pixel: impl Fn(f32, f32) -> [f32; 4]) -> Tex {
     let mut bytes = Vec::new();
     for y in 0..size.1 {
         for x in 0..size.0 {
@@ -63,14 +63,14 @@ fn upload(gpu: &Gpu, size: (u32, u32), pixel: impl Fn(f32, f32) -> [f32; 4]) -> 
 }
 
 /// Brightness `u * a + v * b + c` over the picture.
-fn ramp(gpu: &Gpu, a: f32, b: f32, c: f32) -> Tex {
+pub(super) fn ramp(gpu: &Gpu, a: f32, b: f32, c: f32) -> Tex {
     upload(gpu, (32, 32), |u, v| {
         let h = u * a + v * b + c;
         [h, h, h, 1.0]
     })
 }
 
-fn matte() -> Material {
+pub(super) fn matte() -> Material {
     Material { shading: Shading::Phong, ..Material::constant() }
 }
 
@@ -113,12 +113,12 @@ fn lit(a: [f64; 3], b: [f64; 3]) -> [f32; 4] {
     out
 }
 
-fn scaled(x: f64, y: f64, z: f64) -> Mat4 {
+pub(super) fn scaled(x: f64, y: f64, z: f64) -> Mat4 {
     [[x, 0.0, 0.0, 0.0], [0.0, y, 0.0, 0.0], [0.0, 0.0, z, 0.0], [0.0, 0.0, 0.0, 1.0]]
 }
 
 /// Turned about y (in the picture), then about z.
-fn turned(roll: f64, yaw: f64) -> Mat4 {
+pub(super) fn turned(roll: f64, yaw: f64) -> Mat4 {
     let (s, c) = roll.to_radians().sin_cos();
     let about_y = [[c, 0.0, s, 0.0], [0.0, 1.0, 0.0, 0.0], [-s, 0.0, c, 0.0], [0.0, 0.0, 0.0, 1.0]];
     let (s, c) = yaw.to_radians().sin_cos();
@@ -126,7 +126,7 @@ fn turned(roll: f64, yaw: f64) -> Mat4 {
     mul(&about_z, &about_y)
 }
 
-fn along(m: &Mat4, v: [f64; 3]) -> [f64; 3] {
+pub(super) fn along(m: &Mat4, v: [f64; 3]) -> [f64; 3] {
     let row = |r: &[f64; 4]| r[0] * v[0] + r[1] * v[1] + r[2] * v[2];
     [row(&m[0]), row(&m[1]), row(&m[2])]
 }

@@ -109,15 +109,20 @@ struct Draw {
     // to what lies behind them (fs_add).
     sprite: vec4f,
     // x: the maps the material has, one bit each: bit 0 the height map. The same bit 8 higher:
-    // that map's picture was decoded from sRGB. yzw: free.
+    // that map's picture was decoded from sRGB. Bit 16: the height map moves the vertices
+    // (vs_moved); bits 17 and 18: the texture coordinates lie in one repeat of it, across and
+    // down. yzw: free.
     maps: vec4u,
-    // The height map: x how far white stands out along the normal, in the model's units. yzw:
-    // free.
+    // The height map: x how far white stands out along the normal, in the model's units; y the
+    // brightness that stays on the surface where the vertices move. zw: free.
     relief: vec4f,
 };
 
 const PN_HEIGHT_MAP: u32 = 1u;
 const PN_HEIGHT_FROM_SRGB: u32 = 256u;
+const PN_MOVED: u32 = 65536u;
+const PN_ONE_REPEAT_X: u32 = 131072u;
+const PN_ONE_REPEAT_Y: u32 = 262144u;
 
 @group(0) @binding(0) var<uniform> frame: Frame;
 @group(0) @binding(1) var samp: sampler;
@@ -154,7 +159,9 @@ struct VOut {
     @location(1) normal: vec3f,
     @location(2) uv: vec2f,
     // Wireframes: barycentric coordinates, and in w the bits of the edges inside flat polygons
-    // (bit k: the edge opposite corner k).
+    // (bit k: the edge opposite corner k). A surface moved by its height map (never a wireframe):
+    // in xyz the surface its relief lies on, which is where the point was in the world before it
+    // moved, except at hard edges; w is above 0 there (vs_moved).
     @location(3) edge: vec4f,
     // An instance's colour, multiplying the surface's; white without instances.
     @location(4) tint: vec3f,
@@ -843,8 +850,13 @@ fn density(uv: vec2f) -> f32 {
 // pictures is not.
 var<private> world_dx: vec3f;
 var<private> world_dy: vec3f;
+// The same of the surface a height map's relief is measured on; the position's own where nothing
+// moves it. Set by measure().
+var<private> flat_dx: vec3f;
+var<private> flat_dy: vec3f;
 // The normal of the surface itself, facing the viewer, where the lights get that of a height
-// map's relief: shadows and the horizon are the surface's. The lights' own normal otherwise.
+// map's relief: shadows and the horizon are the surface's, as the shadow maps hold it. The lights'
+// own normal otherwise.
 var<private> pn_own_normal: vec3f;
 
 // Where `light`'s picture lands at `p`: 0..1 from the top left, and the picture's clip w (not
@@ -1207,7 +1219,7 @@ fn fs_add(v: VOut) -> Colour {
 }
 
 // The normal of the surface with the height map's relief on it, from the change of position
-// (`world_dx`, `world_dy`) and of height to the next pixels: no tangents needed. `n`: the
+// (`flat_dx`, `flat_dy`) and of height to the next pixels: no tangents needed. `n`: the
 // surface's normal, unit; `rise`: where one unit of height goes; `change`: the height's change
 // across and down.
 //
@@ -1219,9 +1231,9 @@ fn pn_relief(n: vec3f, rise: vec3f, change: vec2f) -> vec3f {
         return n;
     }
     // Measured in pixels, so neither tiny nor huge scenes lose digits.
-    let k = 1.0 / max(max(length(world_dx), length(world_dy)), 1e-30);
-    let px = world_dx * k;
-    let py = world_dy * k;
+    let k = 1.0 / max(max(length(flat_dx), length(flat_dy)), 1e-30);
+    let px = flat_dx * k;
+    let py = flat_dy * k;
     let h = change * k;
     let across = cross(px, py);
     let side = select(-1.0, 1.0, dot(across, n) >= 0.0);
@@ -1233,13 +1245,57 @@ fn pn_relief(n: vec3f, rise: vec3f, change: vec2f) -> vec3f {
     return r * inverseSqrt(len2);
 }
 
+// Whether this draw's vertices were moved by its height map.
+fn is_moved() -> bool {
+    return !PN_PROGRAM && (draw.maps.x & PN_MOVED) != 0u;
+}
+
+// Measures how the position changes to the next pixels. Uses derivatives: call in uniform control
+// flow.
+fn measure(v: VOut) {
+    world_dx = dpdx(v.world);
+    world_dy = dpdy(v.world);
+    flat_dx = world_dx;
+    flat_dy = world_dy;
+    if is_moved() {
+        flat_dx = dpdx(v.edge.xyz);
+        flat_dy = dpdy(v.edge.xyz);
+    }
+}
+
+// The normal of the surface a moved draw's relief lies on, unit: `n`, the normal before it moved,
+// or that of the slope joining two faces at a hard edge. After measure().
+fn joined_normal(v: VOut, n: vec3f) -> vec3f {
+    let k = 1.0 / max(max(length(flat_dx), length(flat_dy)), 1e-30);
+    let r = cross(flat_dx * k, flat_dy * k);
+    let len2 = dot(r, r);
+    if v.edge.w < 1e-3 || !(len2 > 1e-12) || !(len2 < 1e30) {
+        return n;
+    }
+    return r * (inverseSqrt(len2) * select(-1.0, 1.0, dot(r, n) >= 0.0));
+}
+
+// The normal of a surface as its height map moved it, unit, on the side `n` points to, the normal
+// before; after measure(). It is that of the triangle drawn, which the shadow maps hold too.
+fn moved_normal(n: vec3f) -> vec3f {
+    // Moving turns no triangle over in the picture's coordinates, so both cross products lie on
+    // the same side of their surface.
+    let side = select(-1.0, 1.0, dot(cross(flat_dx, flat_dy), n) >= 0.0);
+    let k = 1.0 / max(max(length(world_dx), length(world_dy)), 1e-30);
+    let r = side * cross(world_dx * k, world_dy * k);
+    let len2 = dot(r, r);
+    if !(len2 > 1e-12) || !(len2 < 1e30) {
+        return n;
+    }
+    return r * inverseSqrt(len2);
+}
+
 // `open`: what ambient occlusion leaves of ambient and environment light; `line`: the lines'
 // opacity at the fragment (coverage), 1 on a whole surface.
 fn shade(v: VOut, open: f32, line: f32) -> vec4f {
     let t = texel(v);
     // Derivatives in uniform control flow, before any branch.
-    world_dx = dpdx(v.world);
-    world_dy = dpdy(v.world);
+    measure(v);
     let uv_dx = dpdx(v.uv);
     let uv_dy = dpdy(v.uv);
     let r = density(v.uv);
@@ -1272,9 +1328,15 @@ fn shade(v: VOut, open: f32, line: f32) -> vec4f {
     // reflections, and those pictures are about shape). Both sides answer alike: the normal is
     // turned to the viewer.
     let phong = draw.shading == 1u && frame.mode <= 1u;
-    let front = dot(n, to_viewer(v.world)) >= 0.0;
-    pn_own_normal = select(-n, n, front);
-    var facing = pn_own_normal;
+    var own = n;
+    if is_moved() {
+        // A slope may face the viewer where the surface before it moved faced away.
+        own = moved_normal(n);
+        n = joined_normal(v, n);
+    }
+    let front = dot(own, to_viewer(v.world)) >= 0.0;
+    pn_own_normal = select(-own, own, front);
+    var facing = select(-n, n, front);
     if (draw.maps.x & PN_HEIGHT_MAP) != 0u {
         // White stands out on the side the model's normal points to; from behind it goes in.
         let change = pn_height_change(v.uv, uv_dx, uv_dy) * draw.relief.x;
@@ -1322,6 +1384,7 @@ struct Prepass {
 
 @fragment
 fn fs_prepass(v: VOut) -> Prepass {
+    measure(v);
     if dressed(base_cover(v, texel(v)), lines(v)).a < OPAQUE || adds() {
         discard;
     }
@@ -1330,6 +1393,9 @@ fn fs_prepass(v: VOut) -> Prepass {
         n = to_viewer(v.world);
     }
     n = normalize(n);
+    if is_moved() {
+        n = moved_normal(n);
+    }
     var out: Prepass;
     out.position = vec4f(v.world, max(dot(frame.view_z, vec4f(v.world, 1.0)), 1e-6));
     out.normal = vec4f(select(-n, n, dot(n, to_viewer(v.world)) >= 0.0), 1.0);

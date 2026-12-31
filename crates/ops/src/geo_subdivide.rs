@@ -1,5 +1,5 @@
-//! `geo.subdivide`: a mesh split into smaller triangles, its surface as it was. Displacement in a
-//! material moves the vertices that are there, and a box has 24.
+//! `geo.subdivide`: a mesh split into smaller triangles, its surface as it was. A material program
+//! moves the vertices that are there, and a box has 24.
 //!
 //! The split runs on the CPU in a job off the cook thread, once per change of a model or a param:
 //! a million triangles take a moment. Meanwhile the last result stays; under exact frames the
@@ -31,7 +31,7 @@ pub fn register(types: &mut NodeTypes) -> Result<(), Error> {
     types.register(FnNodeType::new(
         NodeDesc::new(
             "geo.subdivide",
-            "Splits the triangles of a model into smaller ones. The shape stays the same. Use it before a material that moves the surface, which needs many vertices.",
+            "Splits the triangles of a model into smaller ones. The shape stays the same. Use it before a `mat.shader` that moves the surface, which needs many vertices. A height map splits the model by itself.",
         )
         .param(
             ParamSpec::int("levels", 3)

@@ -20,6 +20,11 @@
 //! so an outline edge whose neighbour faces are seen edge-on shows at half the width. Occluders
 //! ([`Shading::Occluder`]) draw before everything else, writing depth but no colour.
 //!
+//! Height maps ([`Material::height_map`]) shade a surface per pixel by the picture's slopes. Where
+//! the material moves the surface too ([`Material::moved`]), the vertex stage of every pass moves
+//! the vertices of a finer copy of the model ([`crate::finer`]). It is made beside the show, and
+//! until it is there the surface is only shaded ([`Renderer::waits`]).
+//!
 //! Projector lights and shadows: a projector light carries its own world-to-clip matrix and a
 //! picture it throws onto the geometry (at most [`MAX_PROJECTORS`] pictures per render).
 //! Directional, spot and projector lights can cast shadows: before the colour pass, a depth-only
@@ -56,7 +61,8 @@ use penumbra_core::{Error, lock};
 use penumbra_mesh::Bounds;
 
 use crate::environment::EnvironmentMaps;
-use crate::geo::{Faces, Geo, Instances, Mat4, Material, Shading, VERTEX_BYTES, WIRE_BYTES};
+use crate::finer::{self, Finer, Found, MOVED_BYTES};
+use crate::geo::{Faces, Geo, Instances, Mat4, Material, Model, Shading, VERTEX_BYTES, WIRE_BYTES};
 use crate::projection::Overlay;
 use crate::{FORMAT, Gpu, Tex};
 
@@ -69,6 +75,8 @@ mod indirect_tests;
 #[cfg(test)]
 mod layout_tests;
 mod mips;
+#[cfg(test)]
+mod moved_tests;
 mod passes;
 pub mod program;
 #[cfg(test)]
@@ -306,6 +314,17 @@ pub(crate) enum Stage {
     Over,
 }
 
+/// Which vertices a pipeline draws.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub(crate) enum Shape {
+    /// The model's own.
+    Whole,
+    /// A wireframe's: three per triangle.
+    Wire,
+    /// Those of a finer copy, which a height map moves.
+    Moved,
+}
+
 impl Pass {
     fn format(self) -> wgpu::TextureFormat {
         if matches!(self, Pass::Measure | Pass::Prepass) { MEASURE } else { FORMAT }
@@ -438,13 +457,25 @@ impl Measurement {
     }
 }
 
-/// Samples, pass, faces left out, wireframe, stage.
-pub(crate) type PipelineKey = (u32, Pass, Option<wgpu::Face>, bool, Stage);
+/// Samples, pass, faces left out, vertices, stage.
+pub(crate) type PipelineKey = (u32, Pass, Option<wgpu::Face>, Shape, Stage);
 
-/// A pass's pipeline for whole surfaces, and for wireframes where the render draws any.
+/// A pass's pipeline for whole surfaces, and for wireframes and moved surfaces where the render
+/// draws any.
 struct Pipes {
     plain: wgpu::RenderPipeline,
     wire: Option<wgpu::RenderPipeline>,
+    moved: Option<wgpu::RenderPipeline>,
+}
+
+impl Pipes {
+    fn of(&self, shape: Shape) -> Option<&wgpu::RenderPipeline> {
+        match shape {
+            Shape::Whole => Some(&self.plain),
+            Shape::Wire => self.wire.as_ref(),
+            Shape::Moved => self.moved.as_ref(),
+        }
+    }
 }
 
 /// Pipelines and layouts, one set per device ([`Gpu::render_pipelines`]).
@@ -459,7 +490,7 @@ pub struct Pipelines {
     layout: wgpu::PipelineLayout,
     /// ... and the light group: the colour pass.
     color_layout: wgpu::PipelineLayout,
-    /// By (samples, pass, faces left out, wireframe, stage).
+    /// By (samples, pass, faces left out, vertices, stage).
     built: std::sync::Mutex<HashMap<PipelineKey, wgpu::RenderPipeline>>,
     /// Whether the texture format allows four samples.
     pub(crate) msaa: bool,
@@ -729,13 +760,17 @@ impl Pipelines {
 
     /// The built-in materials' pipeline of `key`, built on first use.
     fn pipeline(&self, gpu: &Gpu, key: PipelineKey) -> Result<wgpu::RenderPipeline, Error> {
-        let mut built = lock(&self.built);
-        if let Some(p) = built.get(&key) {
+        if let Some(p) = lock(&self.built).get(&key) {
             return Ok(p.clone());
         }
+        // Without the lock: a pipeline built beside the show holds up no render.
         let pipeline = self.build(gpu, &self.module, key)?;
-        built.insert(key, pipeline.clone());
-        Ok(pipeline)
+        Ok(lock(&self.built).entry(key).or_insert(pipeline).clone())
+    }
+
+    /// Builds the pipelines of `keys` that are not there yet.
+    pub(crate) fn warm(&self, gpu: &Gpu, keys: &[PipelineKey]) -> Result<(), Error> {
+        keys.iter().try_for_each(|k| self.pipeline(gpu, *k).map(|_| ()))
     }
 
     /// The pipeline of `key` from `module`: the render shader, or a material program's.
@@ -745,7 +780,7 @@ impl Pipelines {
         module: &wgpu::ShaderModule,
         key: PipelineKey,
     ) -> Result<wgpu::RenderPipeline, Error> {
-        let (samples, pass, cull, wire, stage) = key;
+        let (samples, pass, cull, shape, stage) = key;
         let attributes = [
             wgpu::VertexAttribute { format: wgpu::VertexFormat::Float32x3, offset: 0, shader_location: 0 },
             wgpu::VertexAttribute { format: wgpu::VertexFormat::Float32x3, offset: 12, shader_location: 1 },
@@ -756,10 +791,21 @@ impl Pipelines {
             wgpu::VertexAttribute { format: wgpu::VertexFormat::Float32x3, offset: 48, shader_location: 4 },
             wgpu::VertexAttribute { format: wgpu::VertexFormat::Float32x3, offset: 60, shader_location: 5 },
         ];
-        let (entry, stride, attributes) = if wire {
-            ("vs_wire", WIRE_BYTES, &attributes[..])
-        } else {
-            ("vs", VERTEX_BYTES, &attributes[..3])
+        let [position, normal, uv, ..] = attributes;
+        // Moved surfaces: the direction, where the height is read, and how far the neighbours lie
+        // from there.
+        let moved = [
+            position,
+            normal,
+            uv,
+            wgpu::VertexAttribute { format: wgpu::VertexFormat::Float32x3, offset: 32, shader_location: 3 },
+            wgpu::VertexAttribute { format: wgpu::VertexFormat::Float32x2, offset: 44, shader_location: 4 },
+            wgpu::VertexAttribute { format: wgpu::VertexFormat::Float32x2, offset: 52, shader_location: 5 },
+        ];
+        let (entry, stride, attributes) = match shape {
+            Shape::Whole => ("vs", VERTEX_BYTES, &attributes[..3]),
+            Shape::Wire => ("vs_wire", WIRE_BYTES, &attributes[..]),
+            Shape::Moved => ("vs_moved", MOVED_BYTES, &moved[..]),
         };
         let target = |format: wgpu::TextureFormat| {
             // Hidden faces write depth only.
@@ -935,6 +981,12 @@ pub struct Renderer {
     ao_uniforms: Option<wgpu::Buffer>,
     /// Mip chains of the textures and pictures sampled.
     mips: mips::Mips,
+    /// Make the finer copies of moved surfaces within the render that needs them.
+    at_once: bool,
+    /// The finer copies the last render had to do without for now.
+    waiting: Vec<(std::sync::Weak<Model>, usize)>,
+    /// Why surfaces the last render was to move are only shaded, for good.
+    shaded: Option<&'static str>,
 }
 
 /// What ambient occlusion draws into: the prepass's positions (and distance along the view) and
@@ -1181,7 +1233,90 @@ impl Renderer {
             ao: None,
             ao_uniforms: None,
             mips: mips::Mips::default(),
+            at_once: false,
+            waiting: Vec::new(),
+            shaded: None,
         }
+    }
+
+    /// Whether renders make the finer copies of the surfaces a height map moves themselves, which
+    /// takes some hundredths of a second for a new model, instead of drawing them only shaded
+    /// until a thread has made them: for recordings, and pictures that are drawn once.
+    pub fn relief_at_once(&mut self, on: bool) {
+        self.at_once = on;
+    }
+
+    /// Whether the last render drew surfaces that a height map is to move without the finer copies
+    /// they need, which are on their way: the picture has to be drawn again.
+    pub fn waits(&self) -> bool {
+        self.waiting.iter().any(|(m, _)| m.strong_count() > 0)
+    }
+
+    /// Whether the last render waited ([`Renderer::waits`]) and what it waited for is there.
+    pub fn relief_arrived(&self) -> bool {
+        !self.waiting.is_empty()
+            && !self.waiting.iter().any(|(m, rung)| m.upgrade().is_some_and(|m| m.finer.waits(*rung)))
+    }
+
+    /// Calls `listener`, from another thread, for each finer copy the last render waits for once it
+    /// is there or cannot be made.
+    pub fn on_relief(&self, listener: Arc<dyn Fn() + Send + Sync>) {
+        for (model, rung) in &self.waiting {
+            if let Some(m) = model.upgrade() {
+                m.finer.listen(*rung, listener.clone());
+            }
+        }
+    }
+
+    /// Why some surfaces of the last render that a height map is to move are only shaded, and stay
+    /// so; `None` where there are none.
+    pub fn only_shaded(&self) -> Option<&'static str> {
+        self.shaded
+    }
+
+    /// The finer copy each item of `geo` is drawn with, where a height map moves it.
+    fn finer(&mut self, gpu: &Gpu, geo: &Geo) -> Vec<Option<Arc<Finer>>> {
+        self.waiting.clear();
+        self.shaded = None;
+        if geo.items.iter().all(|i| i.moved_by().is_none()) {
+            return Vec::new();
+        }
+        let copies = geo
+            .items
+            .iter()
+            .filter(|i| i.moved_by().is_some())
+            .fold(0usize, |n, i| n.saturating_add(i.copies()));
+        geo.items
+            .iter()
+            .map(|item| {
+                item.moved_by()?;
+                let Some(rung) = finer::rung(&item.model, copies, gpu.software()) else {
+                    self.shaded = Some(
+                        "too many copies for the height map to move their surfaces: it only shades them",
+                    );
+                    return None;
+                };
+                if self.at_once {
+                    finer::make(gpu, &item.model, rung);
+                }
+                let found = item.model.finer.find(rung);
+                if matches!(found, Found::Missing | Found::Copy { exact: false, .. })
+                    && !self.waiting.iter().any(|(m, r)| *r == rung && m.as_ptr() == Arc::as_ptr(&item.model))
+                {
+                    self.waiting.push((Arc::downgrade(&item.model), rung));
+                }
+                match found {
+                    Found::Copy { finer, .. } => Some(finer),
+                    Found::Missing => None,
+                    Found::Failed => {
+                        self.shaded = Some(
+                            "a model could not be split into finer triangles: the height map only shades it",
+                        );
+                        None
+                    }
+                }
+            })
+            .collect()
     }
 
     fn attachment(
@@ -1252,7 +1387,8 @@ impl Renderer {
         let layers = placed.iter().filter(|p| p.layer.is_some()).count() as u32;
         let ao = ambient_occlusion(look, lights, &placed);
         let align = u64::from(gpu.device().limits().min_uniform_buffer_offset_alignment).max(DRAW_BYTES);
-        let calls = Calls::new(geo, view, look, texture, align.div_ceil(256).max(1) * 256)?;
+        let finer = self.finer(gpu, geo);
+        let calls = Calls::new(geo, &finer, view, look, texture, align.div_ceil(256).max(1) * 256)?;
         let tinted = layers > 0 && !calls.tinting.is_empty();
         let wanted = Wanted {
             samples: if look.antialias && pipelines.msaa { 4 } else { 1 },
@@ -1262,6 +1398,14 @@ impl Renderer {
             tinted,
             ao: ao.is_some(),
         };
+        if !self.waiting.is_empty() {
+            let keys = calls.moved_keys(look, wanted);
+            for (model, rung) in &self.waiting {
+                if let Some(m) = model.upgrade() {
+                    finer::ask(gpu, &m, *rung, &keys);
+                }
+            }
+        }
         let pipes = AllPipes::new(gpu, &pipelines, look, &calls, wanted)?;
         let measuring = if measure { Some(MeasureTargets::new(gpu, size)?) } else { None };
         self.ensure_targets(gpu, size, wanted)?;
@@ -1719,10 +1863,16 @@ fn light_bytes(l: &Light, p: &Placed) -> Vec<u8> {
 /// [`FROM_SRGB`] says that its picture was decoded from sRGB.
 const HEIGHT_MAP: u32 = 1;
 const FROM_SRGB: u32 = 8;
+/// ... and the bits saying that the height map moves the draw's vertices, and that the texture
+/// coordinates lie in one repeat of it, across and down.
+const MOVED: u32 = 1 << 16;
+const ONE_REPEAT: [u32; 2] = [1 << 17, 1 << 18];
 /// Farthest a height map's white may stand out, in metres either way.
 pub const MAX_HEIGHT: f32 = 1000.0;
 
-/// render.wgsl's `Draw`; `occluder` where `m` hides what is behind it in this render.
+/// render.wgsl's `Draw`; `occluder` where `m` hides what is behind it in this render; `moved` the
+/// material whose height map moves the vertices, and the finer copy they are from.
+#[allow(clippy::too_many_arguments)]
 fn draw_slot(
     world: &Mat4,
     normals: &[[f64; 3]; 3],
@@ -1731,6 +1881,7 @@ fn draw_slot(
     occluder: bool,
     part: u32,
     instances: Option<&Instances>,
+    moved: Option<(&Material, &Finer)>,
 ) -> Vec<u8> {
     let mut b = Vec::with_capacity(DRAW_BYTES as usize);
     let mut f = |v: f32| b.extend_from_slice(&(if v.is_finite() { v } else { 0.0 }).to_le_bytes());
@@ -1828,14 +1979,24 @@ fn draw_slot(
     for v in sprite {
         b.extend_from_slice(&v.to_le_bytes());
     }
-    // The material's maps, and the height map's reach.
-    let relief = m.relief();
-    let maps = relief.map_or(0, |t| HEIGHT_MAP | if t.is_from_srgb() { HEIGHT_MAP << FROM_SRGB } else { 0 });
+    // The material's maps, and the height map's reach. It moves the surface also where the render
+    // shows something else than the material.
+    let source = moved.map_or(m, |(by, _)| by);
+    let relief = source.relief();
+    let shades = if m.relief().is_some() { HEIGHT_MAP } else { 0 };
+    let mut maps = shades | relief.map_or(0, |t| if t.is_from_srgb() { HEIGHT_MAP << FROM_SRGB } else { 0 });
+    if let Some((_, finer)) = moved {
+        maps |= MOVED;
+        for (one, bit) in finer.one_repeat.iter().zip(ONE_REPEAT) {
+            maps |= if *one { bit } else { 0 };
+        }
+    }
     for v in [maps, 0, 0, 0] {
         b.extend_from_slice(&v.to_le_bytes());
     }
-    let height = relief.map_or(0.0, |_| m.height.clamp(-MAX_HEIGHT, MAX_HEIGHT));
-    for v in [height, 0.0, 0.0, 0.0] {
+    let height = relief.map_or(0.0, |_| source.height.clamp(-MAX_HEIGHT, MAX_HEIGHT));
+    let base = moved.map_or(0.0, |(by, _)| by.base());
+    for v in [height, base, 0.0, 0.0] {
         b.extend_from_slice(&v.to_le_bytes());
     }
     b.resize(DRAW_BYTES as usize, 0);

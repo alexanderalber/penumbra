@@ -124,7 +124,7 @@ fn draw_layout_matches_the_shader() {
         ..Material::constant()
     };
     let normals = [[2.0, 0.0, 0.0], [0.0, 1.0, 0.0], [0.0, 0.0, 1.0]];
-    let b = draw_slot(&mat(4.0), &normals, [0.875, 0.0, 0.0, 1.0], &material, false, 17, None);
+    let b = draw_slot(&mat(4.0), &normals, [0.875, 0.0, 0.0, 1.0], &material, false, 17, None, None);
     assert_eq!(b.len() as u64, DRAW_BYTES);
     let at = |name: &str, plus: u32| f32_at(&b, member(&m, name).offset + plus);
     assert_eq!(at("world", 0), 4.0);
@@ -153,7 +153,7 @@ fn the_height_map_reaches_the_shader() {
     let (_, m) = wgsl_struct(RENDER, "Draw");
     let slot = |material: &Material| {
         let normals = [[1.0, 0.0, 0.0], [0.0, 1.0, 0.0], [0.0, 0.0, 1.0]];
-        let b = draw_slot(&mat(1.0), &normals, [1.0; 4], material, false, 0, None);
+        let b = draw_slot(&mat(1.0), &normals, [1.0; 4], material, false, 0, None, None);
         (u32_at(&b, member(&m, "maps").offset), f32_at(&b, member(&m, "relief").offset))
     };
     let picture = crate::Tex::new(&gpu, 2, 2, "height").unwrap();
@@ -211,7 +211,7 @@ fn lines_through_instances_reach_the_shader() {
     };
     let inst = crate::geo::Instances { size: 0.5, lines: Some(lines), ..crate::geo::Instances::of(position) };
     let normals = [[1.0, 0.0, 0.0], [0.0, 1.0, 0.0], [0.0, 0.0, 1.0]];
-    let b = draw_slot(&mat(1.0), &normals, [1.0; 4], &Material::constant(), false, 0, Some(&inst));
+    let b = draw_slot(&mat(1.0), &normals, [1.0; 4], &Material::constant(), false, 0, Some(&inst), None);
     let u = |name: &str, plus: u32| u32_at(&b, member(&m, name).offset + plus);
     assert_eq!((u("inst", 0), u("inst", 4)), (1, 1 << 4));
     assert_eq!(f32::from_bits(u("inst", 8)), 0.5);
@@ -219,7 +219,7 @@ fn lines_through_instances_reach_the_shader() {
     assert_eq!([u("lines", 0), u("lines", 4), u("lines", 8), u("lines", 12)], [7, 3, 3, 21]);
     let runs = crate::geo::Lines { runs: true, closed: false, live: false, ..lines };
     let inst = crate::geo::Instances { lines: Some(runs), ..inst };
-    let b = draw_slot(&mat(1.0), &normals, [1.0; 4], &Material::constant(), false, 0, Some(&inst));
+    let b = draw_slot(&mat(1.0), &normals, [1.0; 4], &Material::constant(), false, 0, Some(&inst), None);
     assert_eq!(u32_at(&b, member(&m, "lines").offset + 8), 8, "lines of any length are bit 3");
 }
 

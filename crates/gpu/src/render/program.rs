@@ -43,7 +43,7 @@ use std::sync::{Arc, Mutex};
 
 use penumbra_core::{Error, ParamKind, ParamSpec, Value, lock};
 
-use super::{Pass, PipelineKey, Pipelines, Stage};
+use super::{Pass, PipelineKey, Pipelines, Shape, Stage};
 use crate::pass::{Field, SHARED, ascii_frame, layout, pack, params_wgsl, pipeline_error, time_words};
 use crate::{Gpu, Tex};
 
@@ -172,13 +172,13 @@ fn defines(source: &str, name: &str) -> bool {
 /// passes.
 fn keys(samples: u32) -> Vec<PipelineKey> {
     vec![
-        (samples, Pass::Solid, None, false, Stage::Draw),
-        (samples, Pass::Blend, Some(wgpu::Face::Front), false, Stage::Draw),
-        (samples, Pass::Blend, Some(wgpu::Face::Back), false, Stage::Draw),
-        (1, Pass::Data, None, false, Stage::Draw),
-        (1, Pass::Shadow, None, false, Stage::Draw),
-        (1, Pass::Tint, None, false, Stage::Draw),
-        (1, Pass::Prepass, None, false, Stage::Draw),
+        (samples, Pass::Solid, None, Shape::Whole, Stage::Draw),
+        (samples, Pass::Blend, Some(wgpu::Face::Front), Shape::Whole, Stage::Draw),
+        (samples, Pass::Blend, Some(wgpu::Face::Back), Shape::Whole, Stage::Draw),
+        (1, Pass::Data, None, Shape::Whole, Stage::Draw),
+        (1, Pass::Shadow, None, Shape::Whole, Stage::Draw),
+        (1, Pass::Tint, None, Shape::Whole, Stage::Draw),
+        (1, Pass::Prepass, None, Shape::Whole, Stage::Draw),
     ]
 }
 

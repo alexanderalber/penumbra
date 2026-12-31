@@ -2983,7 +2983,7 @@ Outputs: `out` (geo).
 
 ### geo.subdivide
 
-Splits the triangles of a model into smaller ones. The shape stays the same. Use it before a material that moves the surface, which needs many vertices.
+Splits the triangles of a model into smaller ones. The shape stays the same. Use it before a `mat.shader` that moves the surface, which needs many vertices. A height map splits the model by itself.
 
 Inputs:
 
@@ -3088,12 +3088,15 @@ Shows a surface in its own colour, unaffected by lights. Use it for projection c
 Inputs:
 
 - `texture` (tex)
+- `height_map` (tex): A picture that moves the surface, still or moving: white stands out by `height`, black stays. This material has no light and shade, so the relief shows in its outline and where it hides what is behind it. The model needs texture coordinates, but not many triangles
 
 Outputs: `out` (mat).
 
 | param | type | default | range | meaning |
 |---|---|---|---|---|
 | `color` | colour | `[1, 1, 1, 1]` |  | Linear RGBA, straight alpha; replaces the file's colour; times the texture input |
+| `height` | float | `0.1` | -1 to 1 m (soft, held within -1000 to 1000 m) | How far white in the height map stands out, measured at the model's own size: scaling the model scales it too. Below 0 white goes in; 0 is flat. Does something only while height_map is wired. |
+| `height_base` *(more)* | float | `0` | 0 to 1 | The brightness that stays on the surface: darker goes in, brighter stands out. 0.5 moves it as far in as out. Does something only while height_map is wired. |
 
 ### mat.null
 
@@ -3125,7 +3128,7 @@ Simulates materials such as metal or plastic under scene lights. Adjust roughnes
 Inputs:
 
 - `texture` (tex)
-- `height_map` (tex): A picture that gives the surface a relief, still or moving: white stands out by `height`, black stays. Only light and shade change, so it needs a light, and outlines and shadows stay as the model has them. The model needs texture coordinates
+- `height_map` (tex): A picture that gives the surface a relief, still or moving: white stands out by `height`, black stays. The surface really moves, and outlines, shadows and the `data` output follow; `relief` can keep it in place. The model needs texture coordinates, but not many triangles
 
 Outputs: `out` (mat).
 
@@ -3135,6 +3138,8 @@ Outputs: `out` (mat).
 | `metallic` | float | `0` | 0 to 1 | 0: plastic, paint, glass; 1: metal, whose colour tints its reflections |
 | `roughness` | float | `0.5` | 0 to 1 | 0: a mirror; 1: matte |
 | `height` | float | `0.1` | -1 to 1 m (soft, held within -1000 to 1000 m) | How far white in the height map stands out, measured at the model's own size: scaling the model scales it too. Below 0 white goes in; 0 is flat. Does something only while height_map is wired. |
+| `height_base` *(more)* | float | `0` | 0 to 1 | The brightness that stays on the surface: darker goes in, brighter stands out. 0.5 moves it as far in as out. Does something only while height_map is wired and only with relief moved. |
+| `relief` *(more)* | moved \| shading | `"moved"` |  | What the height map changes; moved: the surface itself. A model whose vertices are new in every frame, as an animated file's are, is only shaded; shading: only light and shade: outlines and shadows stay the model's. For projection onto a real object, where a moved surface would shift the picture on it. Does something only while height_map is wired. |
 | `emit` *(more)* | colour | `[0, 0, 0, 1]` |  | Light the surface gives off by itself; alpha is unused |
 
 ### mat.phong
@@ -3144,7 +3149,7 @@ Adds a shiny highlight to a lit surface. Without lights it looks black.
 Inputs:
 
 - `texture` (tex)
-- `height_map` (tex): A picture that gives the surface a relief, still or moving: white stands out by `height`, black stays. Only light and shade change, so it needs a light, and outlines and shadows stay as the model has them. The model needs texture coordinates
+- `height_map` (tex): A picture that gives the surface a relief, still or moving: white stands out by `height`, black stays. The surface really moves, and outlines, shadows and the `data` output follow; `relief` can keep it in place. The model needs texture coordinates, but not many triangles
 
 Outputs: `out` (mat).
 
@@ -3154,6 +3159,8 @@ Outputs: `out` (mat).
 | `specular` | colour | `[0.5, 0.5, 0.5, 1]` |  | The highlight's colour; alpha is unused |
 | `shininess` | float | `32` | 1 to 512 (soft, held within 1 to 4096) | Higher: a smaller, sharper highlight |
 | `height` | float | `0.1` | -1 to 1 m (soft, held within -1000 to 1000 m) | How far white in the height map stands out, measured at the model's own size: scaling the model scales it too. Below 0 white goes in; 0 is flat. Does something only while height_map is wired. |
+| `height_base` *(more)* | float | `0` | 0 to 1 | The brightness that stays on the surface: darker goes in, brighter stands out. 0.5 moves it as far in as out. Does something only while height_map is wired and only with relief moved. |
+| `relief` *(more)* | moved \| shading | `"moved"` |  | What the height map changes; moved: the surface itself. A model whose vertices are new in every frame, as an animated file's are, is only shaded; shading: only light and shade: outlines and shadows stay the model's. For projection onto a real object, where a moved surface would shift the picture on it. Does something only while height_map is wired. |
 | `emit` *(more)* | colour | `[0, 0, 0, 1]` |  | Light the surface gives off by itself; alpha is unused |
 
 ### mat.shader

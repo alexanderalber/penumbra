@@ -12,9 +12,10 @@ use penumbra_core::Error;
 use super::mips::Mipped;
 use super::{
     DEPTH, Light, Look, MAX_DRAWS, MAX_PROJECTORS, MEASURE, MaterialProgram, Measurement, OPAQUE, PICTURES,
-    Pass, PipelineKey, Pipelines, Pipes, Placed, Renderer, Stage, Surface, TIME_BYTES, View, draw_slot,
-    measure_size,
+    Pass, PipelineKey, Pipelines, Pipes, Placed, Renderer, Shape, Stage, Surface, TIME_BYTES, View,
+    draw_slot, measure_size,
 };
+use crate::finer::Finer;
 use crate::geo::{Faces, Geo, Instances, Material, Shading, normal_matrix};
 use crate::{Gpu, Tex};
 
@@ -31,6 +32,8 @@ pub(super) struct DrawCall {
     clear: bool,
     /// Drawn as the edges of its triangles, from the model's wireframe vertices.
     wire: bool,
+    /// The finer copy a height map moves, drawn in the model's place.
+    finer: Option<Arc<Finer>>,
     /// Shows nothing but hides what is behind it: drawn before everything else.
     occluder: bool,
     /// An occluder that shows black. It draws after the occluders that show nothing: one of
@@ -52,6 +55,16 @@ pub(super) struct DrawCall {
     program_slot: u32,
     /// The program's pictures, or a built-in material's maps: the height map in the first.
     pictures: [Option<Tex>; PICTURES],
+}
+
+impl DrawCall {
+    fn shape(&self) -> Shape {
+        match (self.wire, &self.finer) {
+            (true, _) => Shape::Wire,
+            (false, Some(_)) => Shape::Moved,
+            (false, None) => Shape::Whole,
+        }
+    }
 }
 
 /// A render's draws, their uniforms, and the orders the passes draw them in (indices into
@@ -120,9 +133,11 @@ impl Calls {
     }
 
     /// One draw per run of a part and material of `geo`, seen through `view`; `texture` is the
-    /// input texture for [`Surface::Texture`]. Uniform slots are `align` bytes apart.
+    /// input texture for [`Surface::Texture`]. `finer` holds per item the finer copy to draw in
+    /// its model's place, where a height map moves it. Uniform slots are `align` bytes apart.
     pub(super) fn new(
         geo: &Geo,
+        finer: &[Option<Arc<Finer>>],
         view: &View,
         look: &Look,
         texture: Option<&Tex>,
@@ -137,10 +152,14 @@ impl Calls {
         for (index, item) in geo.items.iter().enumerate() {
             let model = &item.model;
             let normals = normal_matrix(&item.world);
+            // A height map moves the vertices whatever the surface shows, as a program does.
+            let finer = finer.get(index).and_then(Option::as_ref);
+            let moved = item.material.as_deref().zip(finer.map(Arc::as_ref));
             for (k, r) in model.mesh.ranges.iter().enumerate() {
                 if calls.len() >= MAX_DRAWS {
                     return Err(Error::new(format!("more than {MAX_DRAWS} draws")));
                 }
+                let r = finer.map_or(r, |f| f.ranges.get(k).unwrap_or(r));
                 let file = model.mesh.materials.get(r.material as usize);
                 let plain = Material::constant();
                 // The geometry's material where the surface shows one; parts, uv and normals
@@ -171,7 +190,10 @@ impl Calls {
                 };
                 let pictures = match used {
                     Some(u) => u.pictures.clone(),
-                    None => [m.relief().cloned(), None, None, None],
+                    None => {
+                        let map = moved.map_or(m.relief(), |(by, _)| by.moves());
+                        [map.cloned(), None, None, None]
+                    }
                 };
                 let surface_hook = shows_material && used.is_some_and(|u| u.program.has_surface());
                 let wire = m.wire.is_some();
@@ -223,6 +245,7 @@ impl Calls {
                     occluder,
                     item.part_offset.saturating_add(r.part),
                     item.instances.as_deref(),
+                    moved,
                 ));
                 calls.push(DrawCall {
                     model: index,
@@ -233,6 +256,7 @@ impl Calls {
                     instances: item.instances.clone(),
                     clear,
                     wire,
+                    finer: finer.cloned(),
                     occluder,
                     covers: occluder && m.cover,
                     hides,
@@ -282,6 +306,29 @@ impl Calls {
     /// name it.
     pub(super) fn textures(&self) -> impl Iterator<Item = &Tex> {
         self.calls.iter().flat_map(|c| c.texture.iter().chain(c.pictures.iter().flatten()))
+    }
+
+    /// The pipelines this render needs once its height maps move their surfaces, for building them
+    /// beforehand; at most one or two more than it will ask for.
+    pub(super) fn moved_keys(&self, look: &Look, wanted: Wanted) -> Vec<PipelineKey> {
+        let cull = look.cull.then_some(wgpu::Face::Back);
+        let mut keys = vec![(wanted.samples, Pass::Solid, cull)];
+        if !self.behind.is_empty() && look.cull {
+            keys.push((wanted.samples, Pass::Blend, cull));
+        } else if !self.behind.is_empty() {
+            keys.extend(
+                [wgpu::Face::Front, wgpu::Face::Back].map(|f| (wanted.samples, Pass::Blend, Some(f))),
+            );
+        }
+        let extra = [
+            (wanted.data, Pass::Data, cull),
+            (wanted.measure, Pass::Measure, cull),
+            (wanted.shadows, Pass::Shadow, None),
+            (wanted.tinted, Pass::Tint, None),
+            (wanted.ao, Pass::Prepass, cull),
+        ];
+        keys.extend(extra.iter().filter(|(on, ..)| *on).map(|(_, pass, cull)| (1, *pass, *cull)));
+        keys.into_iter().map(|(n, pass, cull)| (n, pass, cull, Shape::Moved, Stage::Draw)).collect()
     }
 
     /// The wireframe vertices of every model drawn as one.
@@ -345,7 +392,10 @@ impl RenderPipes {
     ) -> Result<Option<Self>, Error> {
         let taken = |k: &usize| calls.calls.get(*k).is_some_and(|c| which.is_none() || c.program == which);
         let cull = look.cull.then_some(wgpu::Face::Back);
-        let any_wire = calls.calls.iter().any(|c| (which.is_none() || c.program == which) && c.wire);
+        let any = |shape: Shape| {
+            calls.calls.iter().any(|c| (which.is_none() || c.program == which) && c.shape() == shape)
+        };
+        let (any_wire, any_moved) = (any(Shape::Wire), any(Shape::Moved));
         let missing = std::cell::Cell::new(false);
         let get = |key: PipelineKey| -> Result<wgpu::RenderPipeline, Option<Error>> {
             match source(key) {
@@ -361,7 +411,7 @@ impl RenderPipes {
                 Err(e) => Err(Some(e)),
             }
         };
-        match Self::with(&get, look, calls, wanted, cull, any_wire, &taken) {
+        match Self::with(&get, look, calls, wanted, cull, (any_wire, any_moved), &taken) {
             Ok(p) if !missing.get() => Ok(Some(p)),
             Ok(_) | Err(None) => Ok(None),
             Err(Some(e)) => Err(e),
@@ -375,13 +425,15 @@ impl RenderPipes {
         calls: &Calls,
         wanted: Wanted,
         cull: Option<wgpu::Face>,
-        any_wire: bool,
+        (any_wire, any_moved): (bool, bool),
         taken: &dyn Fn(&usize) -> bool,
     ) -> Result<Self, Option<Error>> {
         let pipes = |samples: u32, pass: Pass, cull: Option<wgpu::Face>| -> Result<Pipes, Option<Error>> {
+            let of = |shape| get((samples, pass, cull, shape, Stage::Draw));
             Ok(Pipes {
-                plain: get((samples, pass, cull, false, Stage::Draw))?,
-                wire: if any_wire { Some(get((samples, pass, cull, true, Stage::Draw))?) } else { None },
+                plain: of(Shape::Whole)?,
+                wire: any_wire.then(|| of(Shape::Wire)).transpose()?,
+                moved: any_moved.then(|| of(Shape::Moved)).transpose()?,
             })
         };
         let some = |on: bool,
@@ -396,8 +448,8 @@ impl RenderPipes {
                 return Ok(None);
             }
             let wire = |stage| -> Result<Pipes, Option<Error>> {
-                let p = get((samples, pass, cull, true, stage))?;
-                Ok(Pipes { plain: p.clone(), wire: Some(p) })
+                let p = get((samples, pass, cull, Shape::Wire, stage))?;
+                Ok(Pipes { plain: p.clone(), wire: Some(p), moved: None })
             };
             Ok(Some((wire(Stage::Hide)?, wire(Stage::Over)?)))
         };
@@ -689,8 +741,8 @@ impl Encoding<'_> {
         which: impl IntoIterator<Item = usize>,
     ) {
         let Some(draw_group) = &self.draw_group else { return };
-        let mut bound: Option<(usize, bool)> = None;
-        let mut set: Option<(*const RenderPipes, bool)> = None;
+        let mut bound: Option<(usize, Shape)> = None;
+        let mut set: Option<(*const RenderPipes, Shape)> = None;
         for k in which {
             let (Some(call), Some(tg)) = (self.calls.calls.get(k), self.groups.get(k)) else { continue };
             let Some(item) = self.geo.items.get(call.model) else { continue };
@@ -699,22 +751,26 @@ impl Encoding<'_> {
                 pipes = &all.builtin;
             }
             let Some(chosen) = pick(pipes) else { continue };
-            let here = (std::ptr::from_ref(pipes), call.wire);
+            let shape = call.shape();
+            let here = (std::ptr::from_ref(pipes), shape);
             if set != Some(here) {
-                let pipeline = if call.wire { chosen.wire.as_ref() } else { Some(&chosen.plain) };
-                let Some(pipeline) = pipeline else { continue };
+                let Some(pipeline) = chosen.of(shape) else { continue };
                 rp.set_pipeline(pipeline);
                 set = Some(here);
             }
-            if bound != Some((call.model, call.wire)) {
+            if bound != Some((call.model, shape)) {
                 if call.wire {
                     let Some(b) = self.wires.get(&call.model) else { continue };
                     rp.set_vertex_buffer(0, b.slice(..));
                 } else {
-                    rp.set_vertex_buffer(0, item.model.vertices.slice(..));
-                    rp.set_index_buffer(item.model.indices.slice(..), wgpu::IndexFormat::Uint32);
+                    let (vertices, indices) = match &call.finer {
+                        Some(f) => (&f.vertices, &f.indices),
+                        None => (&item.model.vertices, &item.model.indices),
+                    };
+                    rp.set_vertex_buffer(0, vertices.slice(..));
+                    rp.set_index_buffer(indices.slice(..), wgpu::IndexFormat::Uint32);
                 }
-                bound = Some((call.model, call.wire));
+                bound = Some((call.model, shape));
             }
             let program = (u64::from(call.program_slot) * 2 * self.calls.align) as u32;
             rp.set_bind_group(

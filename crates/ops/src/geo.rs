@@ -1040,6 +1040,11 @@ impl Operator for PutMaterial {
                 "the height map does not show on every model: some have no texture coordinates. Put a geo.uv_project before this node"
             });
         }
+        if mat.material.moves().is_some()
+            && input.items.iter().any(|i| i.model.has_uvs() && !i.model.takes_relief())
+        {
+            cx.warn("the height map only shades a model whose vertices are new in every frame and does not move it (`relief` of the material on `shading` says the same without this warning)");
+        }
         let items =
             input.items.iter().map(|i| Item { material: Some(mat.material.clone()), ..i.clone() }).collect();
         let geo = Geo { items, preview: None };
