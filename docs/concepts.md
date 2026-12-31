@@ -65,8 +65,9 @@ calculation only when the bound value changes.
 - **Input selection.** penumbra evaluates the `sequence` input of `tex.sequence` and
   the `show` input of `geo.merge` and `tex.composite` first. Their values determine
   which other inputs the node needs.
-- **Every frame (eager).** `chan.clock` and `chan.sequence` run on every pass.
-  A clock can therefore detect changes to `run` even while its scene is hidden.
+- **Every frame (eager).** `chan.clock`, `chan.sequence` and `chan.count` run on every pass.
+  A clock can therefore detect changes to `run` even while its scene is hidden, and a
+  count misses no press. The nodes they're wired to run as well.
   The reference marks these nodes "Cooks in every frame".
 - **On demand (lazy).** Some nodes produce extra outputs only when you connect them,
   view them or refer to them from another node. Examples include `meters` on
@@ -110,7 +111,7 @@ You can connect an output only to an input of the same data kind.
 | `pts` | petrol | points on the GPU: a list of attributes (position, colour, scale, ...) with a value per point | `pts` |
 | `bodies` | brick red | a group of rigid bodies with initial positions, models, collision shapes and material properties | `physics` |
 
-**Adding inputs.** `tex.composite`, `tex.switch`, `tex.sequence`, `chan.merge`,
+**Adding inputs.** `tex.composite`, `tex.switch`, `tex.sequence`, `chan.merge`, `chan.switch`,
 `geo.merge` and `light.merge` accept up to 64 inputs of the same kind. The editor
 numbers them from zero (`in0`, `in1`, ...). Connect the spare input at the bottom to
 reveal another. Disconnecting an input in the middle leaves a gap so that layer order
@@ -123,7 +124,9 @@ custom shaders. Use `tex.mapper` for projection mapping and `tex.render` for 3D 
 **Channels (`chan`).** Generate signals with `lfo`, `noise` or `constant`, process them with
 `math` and `filter`, or exchange values over OSC. Use [bindings](#bindings) to control
 parameters. `trail` stores recent samples for plotting or further processing. It starts
-empty and fills as samples arrive.
+empty and fills as samples arrive. `range` brings values into the range a parameter needs,
+`count` counts presses, `switch` chooses between sets of channels, `analyze` gives the sum
+or the largest of many values and `delay` plays channels back later.
 
 - `tex.from_chan` converts channels into an image with one row per channel and one
   pixel per sample. A shader can then look up values in the image. Channels named `r`,
@@ -513,6 +516,10 @@ count. The number pad's digits are the digits; letters are named as the keyboard
 them. **learn from OSC** in a param's link menu also takes a key a `chan.keyboard_in` lists,
 and binds its gate. From the control channel: `keyboard.press {key}` (or `{key, down}` to hold
 and let go) and `keyboard.status`.
+
+One key can also go through all the pieces. Wire a `chan.keyboard_in` with that one key in `keys`
+into a `chan.count`, set `limit` to `loop` and `max` to the number of the switch's last input, and
+bind `index` to the count's `key_1`.
 
 ### Mouse and 3D mouse
 

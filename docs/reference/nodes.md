@@ -1359,9 +1359,26 @@ Outputs:
 
 ## chan
 
-[chan.audio_envelope](#chanaudio_envelope), [chan.audio_pitch](#chanaudio_pitch), [chan.audio_spectrum](#chanaudio_spectrum), [chan.beat_analysis](#chanbeat_analysis), [chan.beat_grid](#chanbeat_grid), [chan.button](#chanbutton), [chan.clock](#chanclock), [chan.constant](#chanconstant), [chan.derivative](#chanderivative), [chan.dropdown](#chandropdown), [chan.envelope](#chanenvelope), [chan.feedback](#chanfeedback), [chan.filter](#chanfilter), [chan.from_pts](#chanfrom_pts), [chan.from_table](#chanfrom_table), [chan.from_tex](#chanfrom_tex), [chan.integrator](#chanintegrator), [chan.lfo](#chanlfo), [chan.math](#chanmath), [chan.merge](#chanmerge), [chan.noise](#channoise), [chan.null](#channull), [chan.rename](#chanrename), [chan.select](#chanselect), [chan.sequence](#chansequence), [chan.slider](#chanslider), [chan.trail](#chantrail)
+[chan.analyze](#chananalyze), [chan.audio_envelope](#chanaudio_envelope), [chan.audio_pitch](#chanaudio_pitch), [chan.audio_spectrum](#chanaudio_spectrum), [chan.beat_analysis](#chanbeat_analysis), [chan.beat_grid](#chanbeat_grid), [chan.button](#chanbutton), [chan.clock](#chanclock), [chan.constant](#chanconstant), [chan.count](#chancount), [chan.delay](#chandelay), [chan.derivative](#chanderivative), [chan.dropdown](#chandropdown), [chan.envelope](#chanenvelope), [chan.feedback](#chanfeedback), [chan.filter](#chanfilter), [chan.from_pts](#chanfrom_pts), [chan.from_table](#chanfrom_table), [chan.from_tex](#chanfrom_tex), [chan.integrator](#chanintegrator), [chan.lfo](#chanlfo), [chan.math](#chanmath), [chan.merge](#chanmerge), [chan.noise](#channoise), [chan.null](#channull), [chan.range](#chanrange), [chan.rename](#chanrename), [chan.select](#chanselect), [chan.sequence](#chansequence), [chan.slider](#chanslider), [chan.switch](#chanswitch), [chan.trail](#chantrail)
 
 *inputs:* [chan.data_in](#chandata_in), [chan.dmx_in](#chandmx_in), [chan.http_in](#chanhttp_in), [chan.keyboard_in](#chankeyboard_in), [chan.midi_in](#chanmidi_in), [chan.mouse_in](#chanmouse_in), [chan.osc_in](#chanosc_in), [chan.prolink_in](#chanprolink_in), [chan.spacemouse_in](#chanspacemouse_in)
+
+### chan.analyze
+
+Reduces many channel values to one: their sum, mean, smallest or largest value, their length as a vector, or which of them is the largest.
+
+Inputs:
+
+- `in` (chan): The values to measure. Put channels from several nodes together with a chan.merge
+
+Outputs:
+
+- `out` (chan): The measure. An input without channels gives 0 over `channels`
+
+| param | type | default | range | meaning |
+|---|---|---|---|---|
+| `measure` | mean \| sum \| min \| max \| length \| max_index | `"mean"` |  | What the output says about the values; mean: the average value; sum: all values added up; min: the smallest value; max: the largest value; length: the square root of the sum of the squares. Of a speed in x and y: how fast it goes, whatever the direction; max_index: which value is the largest, counted from 0; of several equal ones the first. Bind it to `index` of a switch to show the picture whose channel is the largest |
+| `over` | channels \| samples | `"channels"` |  | Which values are measured together; channels: all channels at the same moment: one channel `value` comes out; samples: the samples of each channel, such as the last seconds in a chan.trail or the bands of a spectrum: every channel keeps its name and has one value |
 
 ### chan.audio_envelope
 
@@ -1548,6 +1565,28 @@ Outputs: `out` (chan).
 | `name0` | text | `"chan0"` |  | Name of the channel this row makes, as other nodes and bindings see it |
 | `rows` *(more)* | int | `1` | 1 to 64 | How many rows; row k is the params `name<k>` and `value<k>`, counted from 0 |
 
+### chan.count
+
+Counts how often each channel rises past `threshold`: key presses, beats, people crossing a line. Bind the count to `index` of a switch to go one further with each press.
+
+Follows the show clock: cooks again whenever time moves. Keeps state from frame to frame. `node.reset`, the reset button or R starts the node over. Cooks in every frame, whether anything shows it or not, so it sees every change of its params.
+
+Inputs:
+
+- `in` (chan): The channels to watch, one count for each
+
+Outputs:
+
+- `out` (chan): The counts now, with the input's names. It cooks in every frame, shown or not, and so does what it is wired to: a press counts while its scene is not shown. A seek back starts over
+
+| param | type | default | range | meaning |
+|---|---|---|---|---|
+| `threshold` | float | `0.5` | 0 to 1 (soft) | A channel counts when it rises above this value, and again only after it has fallen back. A press held down counts once |
+| `hysteresis` | float | `0` | 0 to 1 (soft, held within 0 to 1000000000) | How far below `threshold` the input must fall before the next rise counts. With `threshold` 0.5 and 0.2 here it has to go down to 0.3. Keeps a level that trembles about the threshold from counting again and again |
+| `limit` | none \| loop \| clamp | `"none"` |  | What happens at `max`; none: the count goes on without end; loop: after `max` it starts again from 0: with `max` 3 it goes 0 1 2 3 0 1; clamp: the count stops at `max` |
+| `max` | int | `3` | 1 to 16 (soft, held within 0 to 1000000000) | The highest count. To step through the inputs of a switch: the number of its last input. Does something only with limit loop or clamp. |
+| `reset` | bool | `false` |  | Holds the count at 0 while on |
+
 ### chan.data_in
 
 Reads numbers and text over a serial port, UDP or TCP. Get the latest numbers as channels and recent messages as a table. Use it with a sensor or an Arduino.
@@ -1574,6 +1613,24 @@ Outputs:
 | `length` *(more)* | int | `0` (each read) | 0 to 64 (soft, held within 0 to 65536) | For bytes on a stream with an empty `delimiter`: every this many bytes is one message. 0 takes each read as it comes; 0: each read |
 | `rows` | int | `16` | 1 to 100 (soft, held within 1 to 1024) | Messages the table keeps, the newest last |
 | `max` *(more)* | int | `65536` | 256 to 65536 (soft, held within 16 to 1048576) | Longest message in bytes; longer ones are dropped and counted |
+
+### chan.delay
+
+Gives the channels back some seconds later. Let a second light follow the first, or line up a fast sensor with a slow picture.
+
+Follows the show clock: cooks again whenever time moves. Keeps state from frame to frame. `node.reset`, the reset button or R starts the node over.
+
+Inputs:
+
+- `in` (chan)
+
+Outputs:
+
+- `out` (chan): The input as it was, with all its channels and samples. Until `delay` has passed for the first time (also after a reset or a seek back) it holds the first value the node got
+
+| param | type | default | range | meaning |
+|---|---|---|---|---|
+| `delay` | float | `1` | 0 to 10 s (soft, held within 0 to 3600 s) | How much later the input comes out, to the nearest frame. It may change while the node runs: a time that gets shorter plays faster, one that gets longer plays slower, and a jump of the time makes the output jump. The node keeps up to 64 MB. That is over an hour of one channel or 10 minutes of 16; a warning says when `delay` is cut short |
 
 ### chan.derivative
 
@@ -1963,6 +2020,25 @@ Outputs:
 | `join` | bool | `true` |  | Announce this computer to the players as a device of its own, so they send which plays, which is master and which is on air. Off: only listen; the beat still comes, and the master is guessed |
 | `number` *(more)* | int | `7` | 1 to 16 (soft, held within 1 to 32) | The device number this computer announces with join on. Take one no player or mixer uses: players have 1 to 6 |
 
+### chan.range
+
+Converts channel values from one range to another: a level from 0 to 1 becomes an angle from 20 to 80. Use `curve` for a soft start or a soft end.
+
+Inputs:
+
+- `in` (chan): The channels to convert, all by the same range
+
+Outputs:
+
+- `out` (chan): The input's channels by name, sample by sample
+
+| param | type | default | range | meaning |
+|---|---|---|---|---|
+| `from` | vec2 | `[0, 1]` | -1 to 1 (soft) | The range the input runs through: its low end, then its high end. With both ends equal the output jumps there, from the low to the high end of `to` |
+| `to` | vec2 | `[0, 1]` | -1 to 1 (soft) | The range that comes out. With 1, 0 the direction turns round: the lowest input gives the highest output |
+| `clamp` | bool | `false` |  | Keeps the output within `to`. Off: an input past the end of `from` gives an output past the end of `to` |
+| `curve` | linear \| ease_in \| ease_out \| ease_in_out | `"linear"` |  | How the output runs from the low to the high end. Past an end it goes straight on; linear: evenly; ease_in: slow at the low end, fast at the high end; ease_out: fast at the low end, slow at the high end; ease_in_out: slow at both ends, fast in the middle |
+
 ### chan.rename
 
 Renames channels using `from=to` pairs. Enter `tx=x ty=y` to rename two channels, or use `pos*=p*` to rename every channel that starts with `pos`.
@@ -2045,6 +2121,23 @@ Inputs: none.
 Outputs:
 
 - `out` (chan): -1 to 1 each: `right` (slide the cap right), `up` (lift it), `forward` (push it away), `pitch` (tilt it, nose up), `yaw` (twist it clockwise), `roll` (tilt it sideways, to the right); `button_left`, `button_right`: 1 while held; `connected`: 1 while the device is there
+
+### chan.switch
+
+Switches or crossfades between sets of channels. Set `index` to select an input. Turn on `blend` to mix adjacent inputs with a fractional index.
+
+Inputs:
+
+- `in0 .. in63` (chan): The channels to choose from. All inputs keep running. Any number, up to 64: each one wired adds a free slot below it
+
+Outputs:
+
+- `out` (chan): The chosen input as it is. In a crossfade channels of the same name mix; when the two inputs share no name, the first mixes with the first, the second with the second. A channel without a partner keeps its value. Names, rate and number of samples are those of the lower input
+
+| param | type | default | range | meaning |
+|---|---|---|---|---|
+| `index` | float | `0` | 0 to 7 (soft) | Which input goes out: the wired inputs counted from 0, gaps skipped. Past the last: the last |
+| `blend` | bool | `false` |  | Crossfade: a fractional index mixes the inputs either side (1.25: a quarter of the next). Off: it rounds down |
 
 ### chan.trail
 

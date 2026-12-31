@@ -128,7 +128,7 @@ struct Switch {
 
 /// Where a switch's `index` falls among `count` connected inputs: the one below, and the share
 /// of the one above (0 for none). Past either end, the end.
-fn switch_position(index: f64, count: usize) -> Option<(usize, f64)> {
+pub(crate) fn switch_position(index: f64, count: usize) -> Option<(usize, f64)> {
     let last = count.checked_sub(1)?;
     let index = if index.is_finite() { index.clamp(0.0, last as f64) } else { 0.0 };
     Some((index.floor() as usize, index - index.floor()))
