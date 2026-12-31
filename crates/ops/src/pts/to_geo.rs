@@ -277,7 +277,8 @@ impl Operator for FromPts {
         let textures: u64 = self.textures.iter().map(TexRing::bytes).sum();
         let sprite =
             self.sprite.as_ref().map_or(0, |m| m.bytes()) + self.segment.as_ref().map_or(0, |m| m.bytes());
-        let baked: u64 = self.baked.iter().map(|b| b.made.bytes()).sum();
+        // A baked model shares the textures of the one it was made from.
+        let baked: u64 = self.baked.iter().map(|b| b.made.own_bytes()).sum();
         textures + self.scratch.bytes() + sprite + baked + self.late.bytes() + self.most.bytes()
     }
 
@@ -411,9 +412,10 @@ impl Operator for FromPts {
                     }
                 })
                 .collect();
-            return Ok(Cooked::Outputs(vec![Data::new(DataKind::Geo, Geo { items, preview: None })]));
+            return Ok(Cooked::Outputs(vec![Data::new(DataKind::Geo, Geo { items, ..Geo::default() })]));
         }
         let instances = Arc::new(instances);
+        let removed = model.map(|g| g.removed.clone()).unwrap_or_default();
         let items = match model {
             None => {
                 // No copies: the models baked for them are not needed any more.
@@ -447,6 +449,6 @@ impl Operator for FromPts {
                 items
             }
         };
-        Ok(Cooked::Outputs(vec![Data::new(DataKind::Geo, Geo { items, preview: None })]))
+        Ok(Cooked::Outputs(vec![Data::new(DataKind::Geo, Geo { items, removed, preview: None })]))
     }
 }

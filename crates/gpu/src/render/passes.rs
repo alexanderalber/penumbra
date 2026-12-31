@@ -12,8 +12,8 @@ use penumbra_core::Error;
 use super::mips::{Mipped, Sampled};
 use super::{
     AO_BYTES, DEPTH, FRAME_BYTES, Light, Look, MAPS, MAX_DRAWS, MAX_PROJECTORS, MEASURE, MaterialProgram,
-    Measurement, OPAQUE, Pass, PipelineKey, Pipelines, Pipes, Placed, Renderer, Shape, Stage, Surface,
-    TIME_BYTES, View, draw_slot, measure_size,
+    Measurement, OPAQUE, Pass, PipelineKey, Pipelines, Pipes, Placed, Relief, Renderer, Shape, Stage,
+    Surface, TIME_BYTES, View, draw_slot, measure_size,
 };
 use crate::deferred::Staged;
 use crate::finer::Finer;
@@ -154,7 +154,7 @@ impl Calls {
     /// its model's place, where a height map moves it. Uniform slots are `align` bytes apart.
     pub(super) fn new(
         geo: &Geo,
-        finer: &[Option<Arc<Finer>>],
+        finer: &[Option<Relief>],
         view: &View,
         look: &Look,
         texture: Option<&Tex>,
@@ -170,13 +170,15 @@ impl Calls {
             let model = &item.model;
             let normals = normal_matrix(&item.world);
             // A height map moves the vertices whatever the surface shows, as a program does.
-            let finer = finer.get(index).and_then(Option::as_ref);
+            let relief = finer.get(index).and_then(Option::as_ref);
+            let finer = relief.map(|r| &r.finer);
             let moved = item.material.as_deref().zip(finer.map(Arc::as_ref));
             for (k, run) in model.runs.iter().enumerate() {
                 if calls.len() >= MAX_DRAWS {
                     return Err(Error::new(format!("more than {MAX_DRAWS} draws")));
                 }
-                let r = finer.and_then(|f| f.ranges.get(k)).unwrap_or(&run.range);
+                let at = if relief.is_some_and(|r| r.whole) { run.at } else { k };
+                let r = finer.and_then(|f| f.ranges.get(at)).unwrap_or(&run.range);
                 let file = model.materials().get(r.material as usize);
                 let plain = Material::constant();
                 // The geometry's material where the surface shows one; parts, uv and normals
@@ -233,9 +235,9 @@ impl Calls {
                 let adds = !occluder && !hides && (m.add || inst.is_some_and(|i| i.add));
                 // A copy may be see-through where its material is not.
                 let fades = shows_material
+                    && m.shading != Shading::Occluder
                     && (item.copy.opacity < OPAQUE || inst.is_some_and(|i| i.opacity.is_some()));
                 // A soft sprite's edge is see-through.
-                    && m.shading != Shading::Occluder
                 let soft = inst.is_some_and(|i| i.face_camera && i.lines.is_none() && i.softness > 0.0);
                 // Filled faces are see-through where their colour is.
                 let fill_clear = m.wire.is_some_and(|w| w.faces == Faces::Open || w.fill[3] < OPAQUE);
@@ -509,13 +511,13 @@ impl RenderPipes {
                 pipes(wanted.samples, Pass::Blend, Some(wgpu::Face::Back))?,
             ]
         };
-        Ok(Self {
-            color: pipes(wanted.samples, Pass::Solid, cull)?,
         let add = |flat: bool| -> Result<Option<Pipes>, Option<Error>> {
             let drawn = |k: &usize| taken(k) && calls.calls.get(*k).is_some_and(|c| c.flat() == flat);
             let on = calls.adding.iter().any(drawn);
             some(on, wanted.samples, Pass::Add, add_cull(look, flat))
         };
+        Ok(Self {
+            color: pipes(wanted.samples, Pass::Solid, cull)?,
             data: some(wanted.data, 1, Pass::Data, cull)?,
             measure: some(wanted.measure, 1, Pass::Measure, cull)?,
             // Both faces cast shadows, whatever the colour pass culls.

@@ -43,6 +43,8 @@ pub const IDENTITY: Mat4 =
 pub(crate) struct Run {
     /// Where the triangles lie in [`Model::indices`].
     pub(crate) range: Range,
+    /// Its place among the runs of the whole model.
+    pub(crate) at: usize,
     /// The box around them.
     pub(crate) bounds: Option<Bounds>,
 }
@@ -313,8 +315,13 @@ impl Model {
         self.whole.as_deref().unwrap_or(self)
     }
 
+    /// The model this one is a piece of; `None` where it is none.
+    pub(crate) fn piece_of(&self) -> Option<&Arc<Model>> {
+        self.whole.as_ref()
+    }
+
     /// The names of all parts by id, also of those a piece does not have.
-    pub fn parts(&self) -> &[String] {
+    pub fn parts(&self) -> &Arc<Vec<String>> {
         &self.whole().mesh().parts
     }
 
@@ -441,23 +448,31 @@ impl Model {
         self.vertices.size()
     }
 
-    /// GPU memory of the vertex and index buffers: what a model made by
-    /// [`Model::with_triangles`] adds at most to the one it was made from.
-    pub fn triangle_bytes(&self) -> u64 {
-        self.vertices.size() + self.indices.size()
-    }
-
-    /// GPU memory of the buffers and textures; of a piece only what it does not share with the whole
-    /// model.
-    pub fn bytes(&self) -> u64 {
+    /// GPU memory without the textures: what a model made from another one ([`Model::with_mesh`],
+    /// [`Model::with_triangles`]) adds to it at most; of a piece only what it does not share with the
+    /// whole model.
+    pub fn own_bytes(&self) -> u64 {
         if self.whole.is_some() {
             return self.finer.bytes();
         }
         self.vertices.size()
             + self.indices.size()
-            + self.textures.iter().flatten().map(Tex::bytes).sum::<u64>()
             + lock(&self.wire).as_ref().map_or(0, wgpu::Buffer::size)
             + self.finer.bytes()
+    }
+
+    /// GPU memory of the buffers and textures; of a piece only what it does not share with the whole
+    /// model.
+    pub fn bytes(&self) -> u64 {
+        let textures = self.textures.iter().flatten().map(Tex::bytes).sum::<u64>();
+        self.own_bytes() + if self.whole.is_some() { 0 } else { textures }
+    }
+
+    /// How far a height map of one unit moves a vertex at most; `None` where the GPU refused the finer
+    /// copy it needs. A piece may be drawn from a copy of the whole model.
+    fn relief_reach(&self) -> Option<f32> {
+        let models = [Some(self), self.whole.as_deref()].into_iter().flatten();
+        models.filter(|m| !m.finer.failed()).map(|m| m.finer.reach()).reduce(f32::max)
     }
 
     /// Whether a height map can move this model: it needs texture coordinates and vertices that
@@ -484,14 +499,15 @@ fn spread_uvs(mesh: &Mesh) -> bool {
 fn runs(mesh: &Mesh) -> Vec<Run> {
     mesh.ranges
         .iter()
-        .map(|r| {
+        .enumerate()
+        .map(|(at, r)| {
             let corners = mesh
                 .indices
                 .get(r.first as usize..(r.first as usize).saturating_add(r.count as usize))
                 .unwrap_or(&[])
                 .iter()
                 .filter_map(|i| mesh.vertices.get(*i as usize).map(|v| v.position));
-            Run { range: *r, bounds: Bounds::of(corners) }
+            Run { range: *r, at, bounds: Bounds::of(corners) }
         })
         .collect()
 }
@@ -597,6 +613,11 @@ impl Item {
         self.instances.as_ref().map_or(1, |i| i.count() as usize)
     }
 
+    /// Whether its material or its copies add their colour to what lies behind them.
+    pub fn adds(&self) -> bool {
+        self.material.as_ref().is_some_and(|m| m.add) || self.instances.as_ref().is_some_and(|i| i.add)
+    }
+
     /// The model's box in the item's space; with instances, the extent grown by the model's
     /// reach from its origin in any direction (a copy may be turned and scaled). Sprites
     /// ([`Instances::face_camera`]) and lines ([`Instances::lines`]) are sized in the world's
@@ -613,11 +634,6 @@ impl Item {
         let e = if inst.extent.is_finite() { inst.extent.max(0.0) } else { 0.0 } + reach;
         Some(Bounds { min: [-e; 3], max: [e; 3] })
     }
-    /// Whether its material or its copies add their colour to what lies behind them.
-    pub fn adds(&self) -> bool {
-        self.material.as_ref().is_some_and(|m| m.add) || self.instances.as_ref().is_some_and(|i| i.add)
-    }
-
 
     /// The height map that moves this item's surface, `None` where nothing moves it: sprites, lines,
     /// models without texture coordinates and models with new vertices every frame.
@@ -628,10 +644,10 @@ impl Item {
 
     /// How far the height map can move the surface, in the model's units; 0 where it does not.
     pub fn lift(&self) -> f32 {
-        let moves = self.moved_by().is_some() && !self.model.finer.failed();
-        self.material.as_deref().filter(|_| moves).map_or(0.0, |m| {
+        let reach = self.moved_by().and_then(|_| self.model.relief_reach());
+        self.material.as_deref().zip(reach).map_or(0.0, |(m, reach)| {
             let base = m.base();
-            m.height.abs().min(crate::render::MAX_HEIGHT) * base.max(1.0 - base) * self.model.finer.reach()
+            m.height.abs().min(crate::render::MAX_HEIGHT) * base.max(1.0 - base) * reach
         })
     }
 
@@ -1036,7 +1052,19 @@ pub struct Mat {
 #[derive(Clone, Default)]
 pub struct Geo {
     pub items: Vec<Item>,
+    /// The part ids of models none of which is left. They stay taken, so that the ids of whatever is
+    /// merged after them do not move.
+    pub removed: Vec<Removed>,
     pub preview: Option<Tex>,
+}
+
+/// The part ids a model had that was removed.
+#[derive(Clone)]
+pub struct Removed {
+    /// As [`Item::part_offset`].
+    pub part_offset: u32,
+    /// The parts' names by id.
+    pub parts: Arc<Vec<String>>,
 }
 
 impl Geo {
@@ -1050,17 +1078,36 @@ impl Geo {
                 instances: None,
                 copy: CopyLook::default(),
             }],
-            preview: None,
+            ..Self::default()
         }
     }
 
-    /// Number of part ids: one past the highest.
+    /// The lists of part names with the id of their first, those of removed parts first. The pieces of
+    /// one model share a list, which comes once.
+    fn named(&self) -> Vec<(u32, &Arc<Vec<String>>)> {
+        let mut seen = HashSet::new();
+        let removed = self.removed.iter().map(|r| (r.part_offset, &r.parts));
+        let shown = self.items.iter().map(|i| (i.part_offset, i.model.parts()));
+        removed.chain(shown).filter(|(at, names)| seen.insert((*at, Arc::as_ptr(names)))).collect()
+    }
+
+    /// Number of part ids: one past the highest, those of removed parts included.
     pub fn part_count(&self) -> u32 {
-        self.items
-            .iter()
-            .map(|i| i.part_offset.saturating_add(u32::try_from(i.model.parts().len()).unwrap_or(u32::MAX)))
-            .max()
-            .unwrap_or(0)
+        let past =
+            |at: u32, names: &[String]| at.saturating_add(u32::try_from(names.len()).unwrap_or(u32::MAX));
+        let removed = self.removed.iter().map(|r| past(r.part_offset, &r.parts));
+        removed.chain(self.items.iter().map(|i| past(i.part_offset, i.model.parts()))).max().unwrap_or(0)
+    }
+
+    /// The ids of removed parts for `copies` copies of the geometry, the ids of each `part_count` after
+    /// those of the one before: a list of names per copy, however much was removed.
+    pub fn removed_in_copies(&self, copies: usize) -> Vec<Removed> {
+        if self.removed.is_empty() {
+            return Vec::new();
+        }
+        let (parts, step) = (Arc::new(self.part_names()), self.part_count());
+        let at = |k: usize| u32::try_from(k).unwrap_or(u32::MAX).saturating_mul(step);
+        (0..copies).map(|k| Removed { part_offset: at(k), parts: parts.clone() }).collect()
     }
 
     /// How many parts there are to see: ids of parts that were removed, or are empty in the file, do
@@ -1072,14 +1119,31 @@ impl Geo {
         shown.min(self.part_count())
     }
 
+    /// Every part id with its name and how many triangles it has here: none where the part was removed,
+    /// or is empty in the file.
+    pub fn part_info(&self) -> BTreeMap<u32, (String, usize)> {
+        let mut parts: BTreeMap<u32, (String, usize)> = BTreeMap::new();
+        for (at, names) in self.named() {
+            for (id, name) in (at..=u32::MAX).zip(names.iter()) {
+                parts.entry(id).or_insert_with(|| (name.clone(), 0));
+            }
+        }
+        for item in &self.items {
+            for r in item.model.runs.iter().map(|r| r.range) {
+                if let Some((_, n)) = parts.get_mut(&item.part_offset.saturating_add(r.part)) {
+                    *n += r.count as usize / 3;
+                }
+            }
+        }
+        parts
+    }
+
     /// Name of every part id (later items win where ids overlap, which merges never make).
     pub fn part_names(&self) -> Vec<String> {
         let mut names = vec![String::new(); self.part_count() as usize];
-        for item in &self.items {
-            for (k, n) in item.model.parts().iter().enumerate() {
-                if let Some(slot) = names.get_mut(item.part_offset as usize + k) {
-                    slot.clone_from(n);
-                }
+        for (at, list) in self.named() {
+            for (slot, n) in names.iter_mut().skip(at as usize).zip(list.iter()) {
+                slot.clone_from(n);
             }
         }
         names
@@ -1221,7 +1285,7 @@ mod tests {
             copy: CopyLook::default(),
         };
         let reach = |item: &Item| {
-            let geo = Geo { items: vec![item.clone()], preview: None };
+            let geo = Geo { items: vec![item.clone()], ..Geo::default() };
             let b = geo.bounds().unwrap();
             b.max[0].min(-b.min[0])
         };

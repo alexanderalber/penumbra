@@ -19,7 +19,7 @@ fn a_render_comes_back_after_a_refusal() {
         shadow_size: 0,
         ao: None,
     };
-    let geo = Geo { items: Vec::new(), preview: None };
+    let geo = Geo { items: Vec::new(), ..Geo::default() };
     let mut renderer = Renderer::new();
     let mut other = Renderer::new();
     let render = |r: &mut Renderer, width: u32, refuse: bool| {

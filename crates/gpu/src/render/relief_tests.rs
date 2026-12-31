@@ -91,7 +91,7 @@ pub(super) fn item(model: &Arc<Model>, world: Mat4, material: Material) -> Item 
 
 pub(super) fn draw(gpu: &Gpu, item: Item, look: &Look, view: &View, lights: &[Light]) -> crate::Pixels {
     let color = Tex::new(gpu, SIDE, SIDE, "colour").unwrap();
-    let geo = Geo { items: vec![item], preview: None };
+    let geo = Geo { items: vec![item], ..Geo::default() };
     Renderer::new().render(gpu, &geo, lights, view, look, None, &color, None).unwrap();
     gpu.read(&color).unwrap()
 }

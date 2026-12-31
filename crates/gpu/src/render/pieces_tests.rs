@@ -40,7 +40,7 @@ fn a_model_in_pieces_looks_like_the_whole() {
             let items = items.map(|i| crate::geo::Item { material: Some(material.clone()), ..i }).collect();
             let color = Tex::new(&gpu, SIDE, SIDE, "colour").unwrap();
             let data = Tex::new(&gpu, SIDE, SIDE, "data").unwrap();
-            let geo = Geo { items, preview: None };
+            let geo = Geo { items, ..Geo::default() };
             Renderer::new()
                 .render(&gpu, &geo, &lights(), &front_view(), &look(), None, &color, Some(&data))
                 .unwrap();
@@ -97,4 +97,44 @@ fn splitting_time() {
     time("the mesh of all but one part", &mut || {
         model.split(|p| u32::from(p == 7))[&0].mesh();
     });
+}
+
+#[test]
+fn a_height_map_leaves_no_gap_between_the_pieces_of_one_surface() {
+    let Some(gpu) = crate::testing::gpu() else { return };
+    // A box, each side a part: they meet at hard edges.
+    let mut mesh = prim::cuboid([1.0, 0.7, 0.9]).unwrap();
+    let first = mesh.ranges[0];
+    mesh.ranges = (0..6).map(|k| penumbra_mesh::Range { first: k * 6, count: 6, part: k, ..first }).collect();
+    mesh.parts = (0..6).map(|k| k.to_string()).collect::<Vec<_>>().into();
+    let model = Arc::new(Model::upload(&gpu, mesh, "box").unwrap().0);
+    let map = super::relief_tests::upload(&gpu, (64, 64), |u, v| {
+        let h = 0.6 + 0.2 * ((u * 23.0 + v * 7.0).sin() + (v * 19.0 - u * 11.0 + 1.0).cos());
+        [h, h, h, 1.0]
+    });
+    let material = Arc::new(Material { height_map: Some(map.clone()), height: 0.3, moved: true, ..matte() });
+    let view = super::relief_tests::turned(25.0, 35.0);
+    let shoot = |models: &[Arc<Model>]| {
+        let items = models.iter().flat_map(|m| Geo::single(m.clone()).items);
+        let items =
+            items.map(|i| crate::geo::Item { material: Some(material.clone()), world: view, ..i }).collect();
+        let color = Tex::new(&gpu, SIDE, SIDE, "colour").unwrap();
+        let data = Tex::new(&gpu, SIDE, SIDE, "data").unwrap();
+        let geo = Geo { items, ..Geo::default() };
+        let mut r = Renderer::new();
+        r.relief_at_once(true);
+        r.render(&gpu, &geo, &lights(), &front_view(), &look(), None, &color, Some(&data)).unwrap();
+        assert!(r.only_shaded().is_none());
+        (gpu.read(&color).unwrap(), gpu.read(&data).unwrap(), geo.bounds())
+    };
+    let whole = shoot(std::slice::from_ref(&model));
+    for groups in [2, 6] {
+        let pieces: Vec<_> = model.split(|p| p % groups).into_values().collect();
+        assert_eq!(pieces.len(), groups as usize);
+        let cut = shoot(&pieces);
+        let far = whole.1.data.iter().zip(&cut.1.data).filter(|(a, b)| a != b).count();
+        assert_eq!(far, 0, "{groups} pieces: pixels whose depth, part or place in the picture differs");
+        assert!(whole.0.data == cut.0.data, "{groups} pieces: the picture");
+        assert_eq!(whole.2, cut.2, "{groups} pieces: the box around it");
+    }
 }

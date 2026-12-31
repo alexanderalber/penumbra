@@ -32,7 +32,7 @@
 use std::sync::Arc;
 
 use penumbra_core::{Curve, Error, ParamSpec, Table, Tick, Unit, Value};
-use penumbra_gpu::geo::{Item, Mat4, Model, mul};
+use penumbra_gpu::geo::{Item, Mat4, Model, Removed, mul};
 use penumbra_gpu::render::MAX_DRAWS;
 use penumbra_gpu::{Geo, Gpu, ShapeMode, ShapePoly, Shapes, Tex, TexRing};
 use penumbra_graph::{
@@ -688,7 +688,7 @@ impl Operator for RigidBodies {
             let placed: Vec<(usize, &Bodies, Vec<Placement>)> =
                 groups.iter().map(|&(i, _, bodies)| (i, bodies, world.placements(i))).collect();
             let geo = if cx.output_wanted(GEO_OUT) {
-                if self.unit.is_none() && placed.iter().any(|(_, bodies, _)| bodies.model.is_empty()) {
+                if self.unit.is_none() && placed.iter().any(|(_, bodies, _)| bodies.model.is_none()) {
                     self.unit = unit_model(cx.resource::<Gpu>());
                 }
                 let (geo, note) = geo_of(&placed, self.unit.as_ref());
@@ -938,19 +938,20 @@ fn unit_model(gpu: Option<&Gpu>) -> Option<Arc<Model>> {
 }
 
 /// Every body as geometry: the model of its group, placed where the body is. A group without a
-/// model is drawn as `unit`. Also a note when the renderer's limit of draws cut the bodies short.
+/// model is drawn as `unit`, one whose model is empty not at all. Also a note when the renderer's
+/// limit of draws cut the bodies short.
 fn geo_of(groups: &[(usize, &Bodies, Vec<Placement>)], unit: Option<&Arc<Model>>) -> (Geo, Option<String>) {
     let mut items: Vec<Item> = Vec::new();
+    let mut removed: Vec<Removed> = Vec::new();
     let mut offset = 0u32;
     let mut left_out = 0usize;
+    let stand_in = unit.map(|u| Geo::single(u.clone())).unwrap_or_default();
     for (_, bodies, placements) in groups {
-        let stand_in: Vec<Item> = unit.map(|u| Geo::single(u.clone()).items).unwrap_or_default();
-        let model = if bodies.model.is_empty() { &stand_in } else { &bodies.model };
-        if model.is_empty() {
-            continue;
-        }
+        let geo = bodies.model.as_ref().unwrap_or(&stand_in);
+        let model = &geo.items;
         // One past the highest part id of the model, so every body keeps part ids of its own.
-        let parts = Geo { items: model.clone(), preview: None }.part_count();
+        let parts = geo.part_count();
+        let (first, mut drawn) = (offset, 0usize);
         for p in placements {
             if items.len() + model.len() > MAX_DRAWS {
                 left_out += 1;
@@ -963,11 +964,14 @@ fn geo_of(groups: &[(usize, &Bodies, Vec<Placement>)], unit: Option<&Arc<Model>>
                 ..i.clone()
             }));
             offset = offset.saturating_add(parts);
+            drawn += 1;
         }
+        let gone = geo.removed_in_copies(drawn).into_iter();
+        removed.extend(gone.map(|r| Removed { part_offset: r.part_offset.saturating_add(first), ..r }));
     }
     let note = (left_out > 0)
         .then(|| format!("the renderer draws {MAX_DRAWS} pieces at most: {left_out} bodies are not shown"));
-    (Geo { items, preview: None }, note)
+    (Geo { items, removed, preview: None }, note)
 }
 
 /// The items of `geo` that can be obstacles: the copies placed by textures are left out, since

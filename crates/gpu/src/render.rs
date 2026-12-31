@@ -65,7 +65,9 @@ use penumbra_mesh::Bounds;
 
 use crate::environment::EnvironmentMaps;
 use crate::finer::{self, Finer, Found, MOVED_BYTES};
-use crate::geo::{CopyLook, Faces, Geo, Instances, Mat4, Material, Model, Shading, VERTEX_BYTES, WIRE_BYTES};
+use crate::geo::{
+    CopyLook, Faces, Geo, Instances, Item, Mat4, Material, Model, Shading, VERTEX_BYTES, WIRE_BYTES,
+};
 use crate::projection::Overlay;
 use crate::tex::Writing;
 use crate::{FORMAT, Gpu, Tex};
@@ -1277,38 +1279,37 @@ impl Renderer {
     }
 
     /// The finer copy each item of `geo` is drawn with, where a height map moves it.
-    fn finer(&mut self, gpu: &Gpu, geo: &Geo) -> Vec<Option<Arc<Finer>>> {
+    fn finer(&mut self, gpu: &Gpu, geo: &Geo) -> Vec<Option<Relief>> {
         self.waiting.clear();
         self.shaded = None;
         if geo.items.iter().all(|i| i.moved_by().is_none()) {
             return Vec::new();
         }
-        let copies = geo
-            .items
-            .iter()
-            .filter(|i| i.moved_by().is_some())
-            .fold(0usize, |n, i| n.saturating_add(i.copies()));
+        let surfaces = Surfaces::of(geo);
+        let copies = surfaces.copies;
         geo.items
             .iter()
             .map(|item| {
                 item.moved_by()?;
-                let Some(rung) = finer::rung(&item.model, copies, gpu.software()) else {
+                let whole = surfaces.whole(item);
+                let model = whole.unwrap_or(&item.model);
+                let Some(rung) = finer::rung(model, copies, gpu.software()) else {
                     self.shaded = Some(
                         "too many copies for the height map to move their surfaces: it only shades them",
                     );
                     return None;
                 };
                 if self.at_once {
-                    finer::make(gpu, &item.model, rung);
+                    finer::make(gpu, model, rung);
                 }
-                let found = item.model.finer.find(rung);
+                let found = model.finer.find(rung);
                 if matches!(found, Found::Missing | Found::Copy { exact: false, .. })
-                    && !self.waiting.iter().any(|(m, r)| *r == rung && m.as_ptr() == Arc::as_ptr(&item.model))
+                    && !self.waiting.iter().any(|(m, r)| *r == rung && m.as_ptr() == Arc::as_ptr(model))
                 {
-                    self.waiting.push((Arc::downgrade(&item.model), rung));
+                    self.waiting.push((Arc::downgrade(model), rung));
                 }
                 match found {
-                    Found::Copy { finer, .. } => Some(finer),
+                    Found::Copy { finer, .. } => Some(Relief { finer, whole: whole.is_some() }),
                     Found::Missing => None,
                     Found::Failed => {
                         self.shaded = Some(
@@ -1823,6 +1824,54 @@ const ONE_REPEAT: [u32; 2] = [1 << 17, 1 << 18];
 /// Farthest a height map's white may stand out, in metres either way.
 pub const MAX_HEIGHT: f32 = 1000.0;
 
+/// The finer copy an item is drawn with.
+struct Relief {
+    finer: Arc<Finer>,
+    /// It is a copy of the whole model the item shows a piece of.
+    whole: bool,
+}
+
+/// The surfaces of a render that height maps move. Pieces of one model under one material are one
+/// surface: they are drawn from one finer copy of the whole model, since copies split each on its own
+/// would not meet at the edges they share.
+struct Surfaces {
+    /// How often each piece is drawn, by the whole model's id and the material.
+    pieces: HashMap<(u64, *const Material), HashMap<u64, usize>>,
+    /// How many there are, each copy counted.
+    copies: usize,
+}
+
+impl Surfaces {
+    fn of(geo: &Geo) -> Self {
+        let mut pieces: HashMap<_, HashMap<u64, usize>> = HashMap::new();
+        let mut copies = 0usize;
+        for item in geo.items.iter().filter(|i| i.moved_by().is_some()) {
+            match Self::key(item) {
+                Some(key) => {
+                    let n = pieces.entry(key).or_default().entry(item.model.id).or_default();
+                    *n = n.saturating_add(item.copies());
+                }
+                None => copies = copies.saturating_add(item.copies()),
+            }
+        }
+        for one in pieces.values() {
+            copies = copies.saturating_add(one.values().copied().max().unwrap_or(0));
+        }
+        Self { pieces, copies }
+    }
+
+    fn key(item: &Item) -> Option<(u64, *const Material)> {
+        Some((item.model.piece_of()?.id, Arc::as_ptr(item.material.as_ref()?)))
+    }
+
+    /// The whole model whose finer copy `item` is drawn from; `None` where that is the item's own. A
+    /// piece whose neighbours do not move with it gets all the triangles for itself.
+    fn whole<'a>(&self, item: &'a Item) -> Option<&'a Arc<Model>> {
+        let pieces = self.pieces.get(&Self::key(item)?)?;
+        item.model.piece_of().filter(|_| pieces.len() > 1)
+    }
+}
+
 /// render.wgsl's `Draw`; `occluder` where `m` hides what is behind it in this render; `moved` the
 /// material whose height map moves the vertices, and the finer copy they are from.
 #[allow(clippy::too_many_arguments)]
@@ -1899,6 +1948,8 @@ fn draw_slot(
         let v = if v.is_finite() { v.clamp(0.0, 1e4) } else { 0.0 };
         b.extend_from_slice(&v.to_le_bytes());
     }
+    // An occluder hides what it hides, however faint the copy.
+    let solid = m.shading == Shading::Occluder;
     // Drawn per instance, which of their textures are there, whether they face the camera,
     // the size every copy is scaled by, and the most copies drawn.
     let has = instances.map_or(0u32, |i| {
@@ -1948,8 +1999,6 @@ fn draw_slot(
     if let Some((_, finer)) = moved {
         maps |= MOVED;
         for (one, bit) in finer.one_repeat.iter().zip(ONE_REPEAT) {
-    // An occluder hides what it hides, however faint the copy.
-    let solid = m.shading == Shading::Occluder;
             maps |= if *one { bit } else { 0 };
         }
     }

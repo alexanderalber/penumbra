@@ -89,7 +89,7 @@ fn scene(gpu: &Gpu) -> Geo {
             Material { emit: [0.1, 0.0, 0.2], ..phong([0.3, 0.9, 0.3, 1.0]) },
         ),
     ];
-    Geo { items, preview: None }
+    Geo { items, ..Geo::default() }
 }
 
 /// The colour and data pictures of `geo` at 96 x 96.
@@ -188,7 +188,7 @@ fn pn_surface_gives_the_colour_from_params_and_pictures() {
     let base = Material { shading: Shading::Phong, ..Material::constant() };
     let tint = penumbra_core::Value::Vec4([0.5, 1.0, 0.25, 1.0]);
     let m = with(base, &program, &[("tint", tint)], [Some(picture), None, None, None]);
-    let geo = Geo { items: vec![item(&wall, IDENTITY, 0, m)], preview: None };
+    let geo = Geo { items: vec![item(&wall, IDENTITY, 0, m)], ..Geo::default() };
     let (color, data) = draw(&gpu, &geo, &[], &flat());
     assert!(near(at(&color, 0.0, 0.0), [0.25, 0.25, 0.25, 1.0]), "{:?}", at(&color, 0.0, 0.0));
     assert_eq!(at(&color, 0.8, 0.8)[3], 0.0, "beside the wall");
@@ -221,7 +221,7 @@ fn shadow_scene(gpu: &Gpu, material: Material) -> (Geo, Vec<Light>) {
         shadows: true,
         ..Light::ambient([1.0; 3])
     };
-    (Geo { items, preview: None }, vec![sun])
+    (Geo { items, ..Geo::default() }, vec![sun])
 }
 
 fn shadowed(look: &Look) -> Look {
@@ -312,7 +312,7 @@ fn copies_are_placed_after_the_vertex_hook() {
     let position = gpu.upload_rgba32f(4, 1, &places, "position").unwrap();
     let mut it = item(&square, IDENTITY, 0, with(Material::constant(), &program, &[], Default::default()));
     it.instances = Some(Arc::new(crate::geo::Instances::of(position)));
-    let geo = Geo { items: vec![it], preview: None };
+    let geo = Geo { items: vec![it], ..Geo::default() };
     let (color, _) = draw(&gpu, &geo, &[], &flat());
     // Copy i stands at its place, raised by a quarter metre per copy by the hook.
     for (i, x) in [-0.6, -0.2, 0.2, 0.6].into_iter().enumerate() {
@@ -373,7 +373,7 @@ fn a_program_draws_as_its_material_until_its_pipelines_are_built() {
         &[],
         Default::default(),
     );
-    let geo = Geo { items: vec![item(&wall, IDENTITY, 0, m)], preview: None };
+    let geo = Geo { items: vec![item(&wall, IDENTITY, 0, m)], ..Geo::default() };
     // Culling back faces: pipelines nothing has built yet.
     let look = Look { cull: true, ..flat() };
     let (first, _) = draw(&gpu, &geo, &[], &look);
