@@ -74,7 +74,7 @@ fn writes_obj_stl_and_glb_with_the_matrices_baked_in() {
     // Empty file: export/<node name>.obj.
     let obj = written(&mut rig, &outs, &dir.join("export").join("w.obj"), &[]);
     assert_eq!(obj.triangle_count(), triangles);
-    assert_eq!(obj.parts, ["box", "sphere"]);
+    assert_eq!(*obj.parts, ["box", "sphere"]);
     let box_bounds = |m: &Mesh| {
         let range = m.ranges.iter().find(|r| r.part == 0).unwrap();
         let ids = &m.indices[range.first as usize..(range.first + range.count) as usize];
@@ -143,7 +143,7 @@ fn copies_from_tex_instance_are_expanded_or_skipped() {
     let Some((mut rig, outs)) = rig_with_outs(&ops, dir.path()) else { return };
     let file = dir.join("copies.glb");
     let m = written(&mut rig, &outs, &file, &[]);
-    assert_eq!((m.triangle_count(), m.parts.clone()), (24, vec!["box_0".to_string(), "box_1".into()]));
+    assert_eq!((m.triangle_count(), m.parts.to_vec()), (24, vec!["box_0".to_string(), "box_1".into()]));
     let part = |k: u32| {
         let r = m.ranges.iter().find(|r| r.part == k).unwrap();
         let ids = &m.indices[r.first as usize..(r.first + r.count) as usize];
@@ -159,7 +159,7 @@ fn copies_from_tex_instance_are_expanded_or_skipped() {
     let before = std::fs::read(&file).unwrap();
     rig.edit(&[set("/w.instances", "skip".into())]);
     let m = written(&mut rig, &outs, &file, &before);
-    assert_eq!((m.triangle_count(), m.parts.clone()), (12, vec!["box".to_string()]));
+    assert_eq!((m.triangle_count(), m.parts.to_vec()), (12, vec!["box".to_string()]));
     let s = rig.cooker.status(rig.id("/w")).unwrap();
     assert!(s.warning.as_deref().is_some_and(|w| w.contains("without its 2 copies")), "{s:?}");
 

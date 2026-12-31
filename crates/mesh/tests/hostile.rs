@@ -62,7 +62,7 @@ mod fuzz {
 
     fn scene() -> Mesh {
         let mut b = prim::cuboid([1.0, 1.0, 1.0]).unwrap();
-        b.materials = vec![Material::plain("red", [0.8, 0.1, 0.1, 1.0])];
+        b.materials = vec![Material::plain("red", [0.8, 0.1, 0.1, 1.0])].into();
         combine(&[b, prim::moved(prim::sphere(0.5, 8).unwrap(), [1.5, 0.0, 0.0])])
     }
 
@@ -262,7 +262,7 @@ mod fuzz {
         let m = object("Model", 12, "bad", "Mesh", Vec::new(), Vec::new());
         let bad = base(vec![m, g], vec![connection("OO", 12, 0, None), connection("OO", 22, 12, None)]);
         let l = load(&to_bytes(7400, &bad, true)).unwrap();
-        assert_eq!(l.mesh.parts, ["base", "top", "bad"]);
+        assert_eq!(*l.mesh.parts, ["base", "top", "bad"]);
         assert!(l.warnings.iter().any(|w| w.contains("outside")), "{:?}", l.warnings);
         // Truncated at every byte.
         let full = to_bytes(7400, &bad, true);
