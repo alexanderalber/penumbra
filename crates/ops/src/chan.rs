@@ -23,6 +23,7 @@ mod envelope;
 mod filter;
 mod lfo;
 mod range;
+mod stagger;
 mod switch;
 mod tap_tempo;
 
@@ -155,6 +156,7 @@ pub fn register(types: &mut NodeTypes) -> Result<(), Error> {
     envelope::register(types)?;
     controls::register(types)?;
     range::register(types)?;
+    stagger::register(types)?;
     count::register(types)?;
     switch::register(types)?;
     analyze::register(types)?;
