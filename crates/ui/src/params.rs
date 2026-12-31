@@ -2189,8 +2189,12 @@ fn share(ui: &Ui, n: usize) -> f32 {
     ((ui.available_width() - gaps) / n).floor().max(24.0)
 }
 
+/// The text every ranged float's number field has room for.
+const NUMBER_ROOM: &str = "10.000";
+
 /// A width for a ranged float's number field that holds its usual values: the widest of the
-/// range's ends with four decimals and the unit, and of its special values' labels.
+/// range's ends with three decimals and the unit, and of its special values' labels. At least
+/// [`NUMBER_ROOM`] wide, so that the fields and sliders of most rows line up.
 fn number_width(ui: &Ui, spec: &ParamSpec, show_rate: Option<f64>) -> f32 {
     let unit = spec.unit.symbol();
     let unit = if unit.is_empty() { String::new() } else { format!(" {unit}") };
@@ -2201,7 +2205,8 @@ fn number_width(ui: &Ui, spec: &ParamSpec, show_rate: Option<f64>) -> f32 {
     let numbers = [lo, hi].iter().map(|v| width(format!("{v:.3}{unit}"))).fold(0.0, f32::max);
     let labels = spec.specials.iter().map(|s| width(special_text(s, show_rate))).fold(0.0, f32::max);
     let max = if spec.specials.is_empty() { 110.0 } else { 170.0 };
-    (numbers.max(labels) + 2.0 * ui.spacing().button_padding.x).clamp(48.0, max)
+    let room = width(NUMBER_ROOM.to_string());
+    (numbers.max(labels).max(room) + 2.0 * ui.spacing().button_padding.x).min(max)
 }
 
 /// What a number field shows for special value `s`: its label, and in brackets what it comes
