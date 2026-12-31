@@ -218,8 +218,9 @@ fn instance_texel(t: texture_2d<f32>, i: u32, fallback: vec4f) -> vec4f {
     return textureLoad(t, at, 0);
 }
 
-// The tile of the material's sheet that instance i shows; 0 without a sheet.
-fn pn_copy_tile(i: u32) -> u32 {
+// The tile of the material's sheet that instance i shows; 0 without a sheet. `nth`: its number
+// where the copies take the tiles one after the other.
+fn pn_copy_tile(i: u32, nth: u32) -> u32 {
     if draw.maps.y == 0u {
         return 0u;
     }
@@ -232,7 +233,7 @@ fn pn_copy_tile(i: u32) -> u32 {
         let t = floor(instance_texel(inst_tile, i, vec4f(0.0)).x + 1e-3);
         tile += u32(clamp(t - n * floor(t / n), 0.0, n - 1.0));
     } else if (draw.inst.y & PN_TILE_BY_INDEX) != 0u {
-        tile += i % tiles;
+        tile += nth % tiles;
     }
     return tile % tiles;
 }
@@ -417,7 +418,6 @@ fn line_vertex(p: vec3f, i: u32) -> VOut {
     o.uv = vec2f(p.x, p.z + 0.5);
     o.tint = vec4f(1.0);
     o.glow = 1.0;
-    o.tile = pn_copy_tile(i);
     o.world = vec3f(0.0);
     o.normal = vec3f(0.0, 0.0, 1.0);
     // Outside the picture: nothing is drawn of a segment that is none.
@@ -436,6 +436,8 @@ fn line_vertex(p: vec3f, i: u32) -> VOut {
     if before == NO_POINT {
         return o;
     }
+    // A segment shows one tile, that of the point it starts at.
+    o.tile = pn_copy_tile(before, select(before, i, pairs));
     let a = line_point(before);
     let b = line_point(last);
     let d = b - a;
@@ -519,7 +521,7 @@ fn place(p_model: vec3f, n_model: vec3f, uv_model: vec2f, i: u32) -> VOut {
     var rise = select(vec3f(0.0), n / n_length, n_length > 1e-12);
     var tint = vec4f(1.0);
     var glow = 1.0;
-    let tile = pn_copy_tile(i);
+    let tile = pn_copy_tile(i, i);
     if draw.inst.x == 1u {
         let has = draw.inst.y;
         if (has & 16u) != 0u {

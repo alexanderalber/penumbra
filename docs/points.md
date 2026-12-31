@@ -93,6 +93,7 @@ column of a table after them for `pts.from_table`.
   For a random tile out of 16, use `pts.random` with `attribute` `tile`, the first number of `min`
   0 and that of `max` 16. To play the tiles of 16 as a short film over a particle's life, use
   `pts.math` with `result` `tile` and `expression` `16.0 * age / life`.
+  In `lines` mode each segment shows the tile of the point it starts at.
 - **`opacity`** fades the point: 0 is invisible, 1 is as the material is. `1.0 - age / life` lets
   particles fade away. Their shadows fade too. The alpha of `color` does nothing here.
 - **`glow`** multiplies `emit` or the `emit_map` of `mat.pbr` and `mat.phong`. `mat.constant` has no

@@ -128,7 +128,7 @@ fn vs_moved(
     @location(5) step: vec2f,
     @builtin(instance_index) i: u32,
 ) -> VOut {
-    let h = moved_height(pn_copy_tile(i), at, step);
+    let h = moved_height(pn_copy_tile(i, i), at, step);
     var o = place(p + along * h, n, uv, i);
     // The relief is what the height does along the vertex's own normal. At a hard edge the vertices
     // move another way, along the mean of the faces' normals: what that adds belongs to the surface

@@ -400,9 +400,7 @@ pub fn preview_lit(
     });
     let view = view_of(&camera, b * 0.01, b * 20.0).ok_or_else(|| Error::new("cannot frame the geometry"))?;
     // Light alone leaves the picture see-through, and the editor would show an empty one.
-    let adds =
-        |i: &Item| i.material.as_ref().is_some_and(|m| m.add) || i.instances.as_ref().is_some_and(|c| c.add);
-    let glows = !geo.items.is_empty() && geo.items.iter().all(adds);
+    let glows = !geo.items.is_empty() && geo.items.iter().all(Item::adds);
     let look = Look {
         surface: Surface::Material,
         shade_all: kind == Preview::Geometry,
@@ -873,7 +871,9 @@ pub fn placements(table: &Table) -> (Vec<(Mat4, CopyLook)>, Option<String>) {
             warning.get_or_insert_with(|| format!("row {r} holds a cell that is not a number: left out"));
             continue;
         }
-        let look = CopyLook { tile: v[9].max(0.0) as u32, opacity: v[10] as f32, glow: v[11] as f32 };
+        // As the renderer reads a `tile`: the whole part, with a little slack for a number a hair below
+        // a whole one.
+        let look = CopyLook { tile: (v[9] + 1e-3).floor() as i32, opacity: v[10] as f32, glow: v[11] as f32 };
         out.push((trs([v[0], v[1], v[2]], [v[3], v[4], v[5]], [v[6], v[7], v[8]]), look));
     }
     (out, warning)

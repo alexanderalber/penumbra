@@ -67,6 +67,16 @@ impl DrawCall {
             (false, None) => Shape::Whole,
         }
     }
+
+    /// A sprite or a line: a flat ribbon or square that faces the viewer, whichever way it is wound.
+    fn flat(&self) -> bool {
+        self.instances.as_ref().is_some_and(|i| i.world_sized())
+    }
+}
+
+/// The faces [`Pass::Add`] leaves out where `look` culls: never those of sprites and lines (`flat`).
+fn add_cull(look: &Look, flat: bool) -> Option<wgpu::Face> {
+    (look.cull && !flat).then_some(wgpu::Face::Back)
 }
 
 /// A render's draws, their uniforms, and the orders the passes draw them in (indices into
@@ -225,6 +235,7 @@ impl Calls {
                 let fades = shows_material
                     && (item.copy.opacity < OPAQUE || inst.is_some_and(|i| i.opacity.is_some()));
                 // A soft sprite's edge is see-through.
+                    && m.shading != Shading::Occluder
                 let soft = inst.is_some_and(|i| i.face_camera && i.lines.is_none() && i.softness > 0.0);
                 // Filled faces are see-through where their colour is.
                 let fill_clear = m.wire.is_some_and(|w| w.faces == Faces::Open || w.fill[3] < OPAQUE);
@@ -349,7 +360,8 @@ impl Calls {
             );
         }
         let extra = [
-            (!self.adding.is_empty(), Pass::Add, cull),
+            // A height map moves no sprite and no line.
+            (!self.adding.is_empty(), Pass::Add, add_cull(look, false)),
             (wanted.data, Pass::Data, cull),
             (wanted.measure, Pass::Measure, cull),
             (wanted.shadows, Pass::Shadow, None),
@@ -401,8 +413,8 @@ pub(super) struct RenderPipes {
     /// For the see-through draws: one with culling; without, each draw twice, its back faces
     /// then its front faces (a closed glass body shows its far side through its near one).
     blend: Vec<Pipes>,
-    /// For the draws that add their colour; both faces.
-    add: Option<Pipes>,
+    /// For the draws that add their colour: surfaces, then sprites and lines ([`DrawCall::flat`]).
+    add: [Option<Pipes>; 2],
     /// Hidden faces' two steps, per pass that draws them; only wireframes use them.
     solid_stages: Option<(Pipes, Pipes)>,
     data_stages: Option<(Pipes, Pipes)>,
@@ -499,6 +511,11 @@ impl RenderPipes {
         };
         Ok(Self {
             color: pipes(wanted.samples, Pass::Solid, cull)?,
+        let add = |flat: bool| -> Result<Option<Pipes>, Option<Error>> {
+            let drawn = |k: &usize| taken(k) && calls.calls.get(*k).is_some_and(|c| c.flat() == flat);
+            let on = calls.adding.iter().any(drawn);
+            some(on, wanted.samples, Pass::Add, add_cull(look, flat))
+        };
             data: some(wanted.data, 1, Pass::Data, cull)?,
             measure: some(wanted.measure, 1, Pass::Measure, cull)?,
             // Both faces cast shadows, whatever the colour pass culls.
@@ -506,7 +523,7 @@ impl RenderPipes {
             tint: some(wanted.tinted, 1, Pass::Tint, None)?,
             prepass: some(wanted.ao, 1, Pass::Prepass, cull)?,
             blend,
-            add: some(calls.adding.iter().any(taken), wanted.samples, Pass::Add, None)?,
+            add: [add(false)?, add(true)?],
             solid_stages: stages(true, wanted.samples, Pass::Solid)?,
             data_stages: stages(wanted.data, 1, Pass::Data)?,
             measure_stages: stages(wanted.measure, 1, Pass::Measure)?,
@@ -1116,7 +1133,11 @@ impl Renderer {
                     }
                 }
                 // Then what adds its colour: the order does not matter.
-                enc.draw(&mut rp, pipes, &|r| r.add.as_ref(), enc.calls.adding.iter().copied());
+                for (k, flat) in [false, true].into_iter().enumerate() {
+                    let which = enc.calls.adding.iter().copied();
+                    let which = which.filter(|c| enc.calls.calls.get(*c).is_some_and(|c| c.flat() == flat));
+                    enc.draw(&mut rp, pipes, &|r| r.add.get(k).and_then(Option::as_ref), which);
+                }
             }
             // Wireframes with hidden faces last: the faces' depth, then the lines where it is
             // the nearest. Their own lines behind fail, and so do other wireframes' behind them;

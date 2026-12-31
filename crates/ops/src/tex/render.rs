@@ -296,12 +296,14 @@ fn shows_texture(def: &NodeDef, desc: &NodeDesc) -> bool {
     }
 }
 
-/// What a field depends on: the placed models, the camera, culling and the picture's size.
+/// What a field depends on: the placed models, which of them add their colour (those are not
+/// measured), the camera, culling and the picture's size.
 fn field_key(geo: &Geo, view: &View, cull: bool, size: (u32, u32)) -> u64 {
     let mut h = std::collections::hash_map::DefaultHasher::new();
     for item in &geo.items {
         item.model.id.hash(&mut h);
         item.world.iter().flatten().for_each(|v| v.to_bits().hash(&mut h));
+        item.adds().hash(&mut h);
         // A height map that moves the surface: how far, not its picture, which may change every
         // frame.
         if let Some(m) = item.material.as_deref().filter(|_| item.moved_by().is_some()) {
@@ -551,6 +553,29 @@ impl Operator for Render {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_surface_that_starts_to_add_is_measured_again() {
+        use penumbra_gpu::geo::{Instances, Material, Model};
+        let Some(gpu) = crate::tex::tests::gpu() else { return };
+        let mesh = penumbra_mesh::prim::plane([1.0; 2]).unwrap();
+        let mut geo = Geo::single(Arc::new(Model::upload(&gpu, mesh, "plane").unwrap().0));
+        let camera = crate::geo::framing(geo.bounds(), (64, 64), 35.0).unwrap();
+        let view = crate::geo::view_of(&camera, 0.1, 10.0).unwrap();
+        let key = |geo: &Geo| field_key(geo, &view, false, (64, 64));
+        let plain = key(&geo);
+        geo.items[0].material = Some(Arc::new(Material { add: true, ..Material::constant() }));
+        assert_ne!(key(&geo), plain, "the measuring pass leaves it out");
+        geo.items[0].material = Some(Arc::new(Material::constant()));
+        let copies = |add: bool| {
+            let place = penumbra_gpu::Tex::new_float(&gpu, 1, 1, "place").unwrap();
+            Some(Arc::new(Instances { add, ..Instances::of(place) }))
+        };
+        geo.items[0].instances = copies(false);
+        let plain = key(&geo);
+        geo.items[0].instances = copies(true);
+        assert_ne!(key(&geo), plain);
+    }
 
     #[test]
     fn a_field_asks_its_percentile_of_the_texture() {

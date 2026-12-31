@@ -45,7 +45,7 @@ fn shot(gpu: &Gpu, items: Vec<Item>, look: &Look, lights: &[Light]) -> (Pixels, 
     let data = Tex::new(gpu, SIDE, SIDE, "data").unwrap();
     let mut r = Renderer::new();
     r.relief_at_once(true);
-    let geo = Geo { items, preview: None };
+    let geo = Geo { items, ..Geo::default() };
     r.render(gpu, &geo, lights, &front_view(), look, None, &color, Some(&data)).unwrap();
     assert!(!r.waits());
     assert_eq!(gpu.errors().count, 0, "{:?}", gpu.errors().last);
@@ -78,7 +78,7 @@ fn a_copy_shows_its_tile_and_nothing_of_the_others() {
                     scaled(0.03, 1.0, 1.0),
                 ] {
                     let mut one = item(&model, world, m.clone());
-                    one.copy.tile = tile;
+                    one.copy.tile = tile as i32;
                     let (color, _) = shot(&gpu, vec![one], &smooth, &[]);
                     let mut seen = 0;
                     for p in color.data.iter().filter(|p| p[3] > 0.1) {
@@ -128,7 +128,7 @@ fn copies_without_a_tile_take_one_after_the_other() {
     let model = plane(&gpu, |uv| uv);
     let xs = [-0.6, 0.0, 0.6];
     let m = Material { texture: Some(sheet(&gpu, (64, 32), [2, 1])), sheet: [2, 1], ..Material::constant() };
-    let shows = |inst: Instances, tile: u32, material: &Material| {
+    let shows = |inst: Instances, tile: i32, material: &Material| {
         let mut one = copies(item(&model, scaled(0.4, 1.0, 1.0), material.clone()), inst);
         one.copy.tile = tile;
         // The item's own size narrows the places too.
@@ -138,6 +138,7 @@ fn copies_without_a_tile_take_one_after_the_other() {
     let wide = || at(&gpu, &xs.map(|x| x * 2.5));
     assert_eq!(shows(wide(), 0, &m), [Some(0), Some(1), Some(0)], "the third starts over");
     assert_eq!(shows(wide(), 1, &m), [Some(1), Some(0), Some(1)], "from the item's own tile on");
+    assert_eq!(shows(wide(), -3, &m), [Some(1), Some(0), Some(1)], "also from below 0 on");
     let unsteady = Instances { unsteady: true, ..wide() };
     assert_eq!(shows(unsteady, 0, &m), [Some(0); 3], "a place that changes says nothing");
     // The whole part counts, and it starts over on both sides.
@@ -355,4 +356,64 @@ fn lines_blend_opacity_along_them() {
     let (c, _) = shot(&gpu, vec![one], &look(), &[]);
     let got = [-0.4, 0.0, 0.4].map(|x| px(&c, x + 0.01)[3]);
     assert!(got.iter().zip([0.75, 0.5, 0.25]).all(|(a, b)| (a - b).abs() < 0.02), "{got:?}");
+}
+
+#[test]
+fn a_line_shows_the_tile_of_the_point_each_segment_starts_at() {
+    let Some(gpu) = crate::testing::gpu() else { return };
+    let mut mesh = penumbra_mesh::prim::plane([1.0, 1.0]).unwrap();
+    for v in &mut mesh.vertices {
+        v.position[0] += 0.5;
+    }
+    let model = Arc::new(crate::geo::Model::upload(&gpu, mesh, "segment").unwrap().0);
+    let m = Material { texture: Some(sheet(&gpu, (64, 16), [4, 1])), sheet: [4, 1], ..Material::constant() };
+    let shows = |pairs: bool, tile: Option<Tex>, middles: &[f32]| {
+        let lines = Lines { len: 4, stride: 1, closed: false, pairs, runs: false, limit: 4, live: false };
+        let places = at(&gpu, &[-0.9, -0.4, 0.1, 0.6]);
+        let count = Some(if pairs { 2 } else { 4 });
+        let inst = Instances { size: 0.5, lines: Some(lines), count, tile, ..places };
+        let (c, _) = shot(&gpu, vec![copies(item(&model, IDENTITY, m.clone()), inst)], &look(), &[]);
+        middles.iter().map(|x| (0..4).find(|t| near(px(&c, *x), tint(*t)))).collect::<Vec<_>>()
+    };
+    let given = || numbers(&gpu, &[3.0, 0.0, 1.0, 2.0]);
+    let (three, two) = ([-0.65, -0.15, 0.35], [-0.65, 0.35]);
+    assert_eq!(shows(false, given(), &three), [Some(3), Some(0), Some(1)]);
+    assert_eq!(shows(true, given(), &two), [Some(3), Some(1)], "a segment of its own for every two points");
+    // Without a tile: one after the other from the first segment on.
+    assert_eq!(shows(false, None, &three), [Some(0), Some(1), Some(2)]);
+    assert_eq!(shows(true, None, &two), [Some(0), Some(1)]);
+}
+
+#[test]
+fn an_occluder_takes_no_notice_of_opacity() {
+    let Some(gpu) = crate::testing::gpu() else { return };
+    let model = plane(&gpu, |uv| uv);
+    let sun = Light {
+        kind: LightKind::Directional,
+        direction: [1.0, 1.0, 0.0],
+        shadows: true,
+        ..Light::ambient([0.5; 3])
+    };
+    let mut wall = scaled(3.0, 1.0, 3.0);
+    wall[1][3] = 1.0;
+    let ao = Some(Ao { radius: 1.5, strength: 1.0 });
+    let look = Look { shadow_size: 256, ao, background: [0.1, 0.2, 0.3, 1.0], ..look() };
+    for cover in [false, true] {
+        let m = Material { shading: Shading::Occluder, cover, ..Material::constant() };
+        let shoot = |own: f32, each: Option<f32>| {
+            let mut one = item(&model, scaled(0.6, 1.0, 0.6), m.clone());
+            one.copy.opacity = own;
+            if let Some(o) = each {
+                one = copies(one, Instances { opacity: numbers(&gpu, &[o]), ..at(&gpu, &[-0.4]) });
+            }
+            let lights = [sun.clone(), Light::ambient([0.5; 3])];
+            shot(&gpu, vec![one, item(&model, wall, matte())], &look, &lights)
+        };
+        for faded in [0.5, 0.0] {
+            let (a, b) = (shoot(1.0, None), shoot(faded, None));
+            assert!(a.0.data == b.0.data && a.1.data == b.1.data, "{cover} {faded}: a copy of its own");
+            let (a, b) = (shoot(1.0, Some(1.0)), shoot(1.0, Some(faded)));
+            assert!(a.0.data == b.0.data && a.1.data == b.1.data, "{cover} {faded}: placed by a texture");
+        }
+    }
 }
