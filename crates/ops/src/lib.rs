@@ -242,7 +242,7 @@ pub const TAGS: &[(&str, &[&str])] = &[
     ("chan.derivative", &["slope"]),
     ("chan.dropdown", &["drop down menu", "menu", "combo box", "radio buttons", "preset"]),
     ("chan.envelope", &["trigger", "adsr"]),
-    ("chan.filter", &["lag"]),
+    ("chan.filter", &["lag", "overshoot", "spring", "median", "despike", "peak hold", "maximum", "minimum"]),
     ("chan.from_table", &["dat to", "lookup", "select dat"]),
     ("chan.feedback", &["delay", "previous frame"]),
     ("chan.from_tex", &["top to chop", "analyze", "pixel", "texel", "sample", "readback"]),

@@ -1661,6 +1661,78 @@ mod tests {
     }
 
     #[test]
+    fn filter_spring_median_and_extremes_in_a_graph() {
+        // The spring swings past the step and is in the same place whichever frames cooked.
+        let spring = [set("/f.type", "spring"), set("/f.rate", 1.0), set("/f.damping", 0.2)];
+        let (frames, jump) = F::step_response(&spring, 0.5);
+        assert!(frames > 1.4 && (frames - jump).abs() < 1e-9, "{frames} {jump}");
+        let brake = [set("/f.type", "spring"), set("/f.rate", 1.0), set("/f.damping", 1.0)];
+        let (frames, jump) = F::step_response(&brake, 0.5);
+        assert!(frames < 1.0 && (frames - jump).abs() < 1e-9, "{frames} {jump}");
+        // The median takes the step half of the window late.
+        let median = [set("/f.type", "median"), set("/f.window", 1.0)];
+        assert_eq!(F::step_response(&median, 0.45).0, 0.0);
+        assert_eq!(F::step_response(&median, 0.55).0, 1.0);
+        // max takes it at once, min when the window has passed.
+        assert_eq!(F::step_response(&[set("/f.type", "max"), set("/f.window", 1.0)], 1.0 / 60.0).0, 1.0);
+        let min = [set("/f.type", "min"), set("/f.window", 1.0)];
+        assert_eq!((F::step_response(&min, 0.9).0, F::step_response(&min, 1.1).0), (0.0, 1.0));
+    }
+
+    #[test]
+    fn filter_spring_follows_a_moving_target_at_any_frame_rate() {
+        // The input is a wave; whichever frames cook, the spring stays close to the same curve.
+        let run = |jump: u64| {
+            let mut f = F::new(&[
+                create("/l", "chan.lfo"),
+                set("/l.rate", 0.5),
+                create("/f", "chan.filter"),
+                set("/f.type", "spring"),
+                set("/f.rate", 2.0),
+                connect("/l", "/f", 0),
+            ]);
+            let mut out = vec![f.value("/f")];
+            for _ in 0..240 / jump {
+                f.clock.advance(jump);
+                out.push(f.value("/f"));
+            }
+            out
+        };
+        let (fast, slow) = (run(1), run(2));
+        for (i, v) in slow.iter().enumerate() {
+            assert!((v - fast[2 * i]).abs() < 0.04, "{i}: {v} {}", fast[2 * i]);
+        }
+        assert!(fast.iter().copied().fold(0.0, f64::max) > 0.9);
+    }
+
+    #[test]
+    fn filter_recovers_from_numbers_beyond_the_range() {
+        for kind in ["critical", "gaussian", "box", "one_euro", "spring", "median", "max", "min"] {
+            let mut f = F::new(&[
+                create("/c", "chan.constant"),
+                create("/f", "chan.filter"),
+                set("/f.type", kind),
+                set("/f.window", 0.1),
+                set("/f.rate", 1000.0),
+                set("/f.damping", 1.0),
+                connect("/c", "/f", 0),
+            ]);
+            for v in [0.0, f64::MAX, -f64::MAX, f64::MAX] {
+                f.edit(&[set("/c.value0", v)]);
+                f.clock.advance(1);
+                f.value("/f");
+            }
+            f.edit(&[set("/c.value0", 1.0)]);
+            for _ in 0..5000 {
+                f.clock.advance(1);
+                f.value("/f");
+            }
+            let v = f.value("/f");
+            assert!((v - 1.0).abs() < 1e-3, "{kind}: {v}");
+        }
+    }
+
+    #[test]
     fn filter_switching_type_carries_on() {
         let mut f = F::new(&[
             create("/c", "chan.constant"),
@@ -1674,7 +1746,7 @@ mod tests {
         f.edit(&[set("/c.value0", 1.0)]);
         f.clock.advance(30);
         let before = f.value("/f");
-        for kind in ["butterworth", "box", "one_euro", "slew", "bessel", "first_order"] {
+        for kind in ["butterworth", "box", "median", "one_euro", "slew", "bessel", "spring", "first_order"] {
             f.edit(&[set("/f.type", kind)]);
             f.clock.advance(1);
             let v = f.value("/f");

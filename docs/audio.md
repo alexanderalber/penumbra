@@ -625,7 +625,9 @@ Edit the table by hand to change a row: the picture follows at once. Running `be
 ## Tips
 
 - Analyse one channel with `channel` (e.g. `ch1`) when the others carry something else.
-- `chan.filter` smooths a channel; `chan.math` scales it.
+- `chan.filter` smooths a channel; `chan.math` scales it. To
+  [even out loud and quiet music](nodes/chan.filter.md#median-largest-and-smallest), divide a level
+  by its largest value of the last seconds (`type` `max`).
 - `chan.envelope` in `trigger` mode turns `onset`, `kick` or a beat's `tick` into a flash:
   attack, decay, `hold`, release, each in seconds.
 - `chan.trail` after the analysis keeps its last seconds as samples; the viewer and the
