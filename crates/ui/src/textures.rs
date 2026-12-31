@@ -115,7 +115,7 @@ impl Encoder {
             layout: &self.layout,
             entries: &[wgpu::BindGroupEntry {
                 binding: 0,
-                resource: wgpu::BindingResource::TextureView(tex.view()),
+                resource: wgpu::BindingResource::TextureView(tex.sampled()),
             }],
         });
         let view = display.create_view(&wgpu::TextureViewDescriptor::default());

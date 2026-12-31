@@ -107,7 +107,9 @@ fn round_trip(gpu: &Gpu, tex: &Tex, alpha: Alpha) -> penumbra_gpu::Pixels {
         field: false,
     };
     let out = Tex::new(gpu, p.width, p.height, "out").unwrap();
+    let before = out.content();
     Unpacker::new().convert(gpu, &picture, alpha, &out).unwrap();
+    assert!(before.is_some() && out.content() > before, "the write counts");
     gpu.read(&out).unwrap()
 }
 

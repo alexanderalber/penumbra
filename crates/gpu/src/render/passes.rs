@@ -11,10 +11,11 @@ use penumbra_core::Error;
 
 use super::mips::{Mipped, Sampled};
 use super::{
-    DEPTH, Light, Look, MAPS, MAX_DRAWS, MAX_PROJECTORS, MEASURE, MaterialProgram, Measurement, OPAQUE, Pass,
-    PipelineKey, Pipelines, Pipes, Placed, Renderer, Shape, Stage, Surface, TIME_BYTES, View, draw_slot,
-    measure_size,
+    AO_BYTES, DEPTH, FRAME_BYTES, Light, Look, MAPS, MAX_DRAWS, MAX_PROJECTORS, MEASURE, MaterialProgram,
+    Measurement, OPAQUE, Pass, PipelineKey, Pipelines, Pipes, Placed, Renderer, Shape, Stage, Surface,
+    TIME_BYTES, View, draw_slot, measure_size,
 };
+use crate::deferred::Staged;
 use crate::finer::Finer;
 use crate::geo::{Faces, Geo, Instances, Material, Shading, normal_matrix};
 use crate::{Gpu, Tex};
@@ -97,20 +98,13 @@ pub(super) struct Calls {
 
 impl Calls {
     /// For each draw of copies whose number is kept on the GPU ([`Instances::live`]), the
-    /// arguments of an indirect draw, that number copied into them by `encoder`: the GPU draws
-    /// as many copies as there are, and none past them. `None` for every other draw.
-    pub(super) fn indirect(
-        &self,
-        gpu: &Gpu,
-        encoder: &mut wgpu::CommandEncoder,
-    ) -> Vec<Option<wgpu::Buffer>> {
+    /// arguments of an indirect draw, without that number yet ([`Calls::count_copies`]). `None` for
+    /// every other draw.
+    pub(super) fn indirect(&self, gpu: &Gpu) -> Vec<Option<wgpu::Buffer>> {
         self.calls
             .iter()
             .map(|c| {
-                let live = c.instances.as_ref()?.live.as_ref()?;
-                if live.bytes() < 4 {
-                    return None;
-                }
+                self.live(c)?;
                 // Vertices or indices, copies (filled in below), the first, then zeros.
                 let words: &[u32] =
                     if c.wire { &[c.count, 0, c.first, 0] } else { &[c.count, 0, c.first, 0, 0] };
@@ -121,16 +115,28 @@ impl Calls {
                     mapped_at_creation: false,
                 });
                 gpu.queue().write_buffer(&args, 0, bytemuck::cast_slice(words));
-                // Lines of two points each draw a copy per line, whose number is the second word.
-                let pairs = c.instances.as_ref().and_then(|i| i.lines).is_some_and(|l| l.pairs);
-                let word = if pairs { 4 } else { 0 };
-                if live.bytes() < word + 4 {
-                    return None;
-                }
-                encoder.copy_buffer_to_buffer(live.buffer(), word, &args, 4, 4);
                 Some(args)
             })
             .collect()
+    }
+
+    /// The buffer that holds the number of copies `call` draws, and at which byte.
+    fn live<'a>(&self, call: &'a DrawCall) -> Option<(&'a crate::Buffer, u64)> {
+        let instances = call.instances.as_ref()?;
+        let live = instances.live.as_ref()?;
+        // Lines of two points each draw a copy per line, whose number is the second word.
+        let word = if instances.lines.is_some_and(|l| l.pairs) { 4 } else { 0 };
+        (live.bytes() >= word + 4).then_some((live, word))
+    }
+
+    /// Copies the numbers of copies into the arguments [`Calls::indirect`] made: the GPU draws as many
+    /// as there are, and none past them.
+    pub(super) fn count_copies(&self, encoder: &mut wgpu::CommandEncoder, args: &[Option<wgpu::Buffer>]) {
+        for (call, args) in self.calls.iter().zip(args) {
+            if let (Some((live, word)), Some(args)) = (self.live(call), args) {
+                encoder.copy_buffer_to_buffer(live.buffer(), word, args, 4, 4);
+            }
+        }
     }
 
     /// One draw per run of a part and material of `geo`, seen through `view`; `texture` is the
@@ -613,8 +619,7 @@ impl MeasureTargets {
     }
 }
 
-/// What a renderer makes once and keeps: the samplers, a white texture for free slots, and the
-/// frame's uniform buffer.
+/// What a renderer makes once and keeps: the samplers and a white texture for free slots.
 #[derive(Clone)]
 pub(super) struct Shared {
     /// The shadow maps'.
@@ -626,7 +631,6 @@ pub(super) struct Shared {
     /// The surfaces' textures'.
     pub(super) sampler: wgpu::Sampler,
     pub(super) white: Tex,
-    pub(super) frame: wgpu::Buffer,
 }
 
 /// Everything the passes of one render draw with.
@@ -659,7 +663,7 @@ pub(super) fn view_entry(binding: u32, v: &wgpu::TextureView) -> wgpu::BindGroup
 pub(super) fn frame_group(
     device: &wgpu::Device,
     pipelines: &Pipelines,
-    buffer: &wgpu::Buffer,
+    frame: &Staged,
     sampler: &wgpu::Sampler,
     label: &str,
 ) -> wgpu::BindGroup {
@@ -667,7 +671,7 @@ pub(super) fn frame_group(
         label: Some(label),
         layout: &pipelines.frame_layout,
         entries: &[
-            wgpu::BindGroupEntry { binding: 0, resource: buffer.as_entire_binding() },
+            wgpu::BindGroupEntry { binding: 0, resource: frame.uniform(0, FRAME_BYTES) },
             wgpu::BindGroupEntry { binding: 1, resource: wgpu::BindingResource::Sampler(sampler) },
         ],
     })
@@ -706,10 +710,10 @@ pub(super) fn texture_groups(
         }
         let inst = key.1.as_deref();
         fn or<'a>(t: Option<&'a Tex>, white: &'a Tex) -> &'a wgpu::TextureView {
-            t.unwrap_or(white).view()
+            t.unwrap_or(white).sampled()
         }
         let picture = |k: usize| {
-            key.2.get(k).and_then(Option::as_ref).map_or(white.view(), |t| mipped.view(&t.tex, t.own))
+            key.2.get(k).and_then(Option::as_ref).map_or(white.sampled(), |t| mipped.view(&t.tex, t.own))
         };
         let sampler =
             |binding, s| wgpu::BindGroupEntry { binding, resource: wgpu::BindingResource::Sampler(s) };
@@ -858,7 +862,7 @@ impl Renderer {
         let (Some(shadows), Some(tints)) = (self.shadows.as_ref(), self.tints.as_ref()) else {
             return Err(Error::new("no shadow maps"));
         };
-        let white = shared.white.view();
+        let white = shared.white.sampled();
         let mut pictures = [white; MAX_PROJECTORS];
         for (p, l) in placed.iter().zip(lights) {
             let picture = l.projector.as_ref().and_then(|j| j.texture.as_ref());
@@ -902,22 +906,22 @@ impl Renderer {
         }))
     }
 
-    /// The shadow maps, one layer per light casting shadows (the first `layers`); then, where
-    /// something is see-through, what it lets through.
+    /// The shadow maps, one layer per light casting shadows, each seen as its uniforms in `frames`
+    /// say; then, where something is see-through, what it lets through.
     pub(super) fn encode_shadows(
         &self,
         encoder: &mut wgpu::CommandEncoder,
         enc: &Encoding<'_>,
         pipes: &AllPipes,
-        layers: u32,
+        frames: &[Staged],
     ) {
         let (Some(pipeline), Some(_), Some(shadows), Some(tints)) =
             (&pipes.builtin.shadow, &enc.draw_group, &self.shadows, &self.tints)
         else {
             return;
         };
-        for (k, buffer) in self.shadow_frames.iter().take(layers as usize).enumerate() {
-            let from = frame_group(enc.device, enc.pipelines, buffer, &enc.shared.sampler, "shadow frame");
+        for (k, frame) in frames.iter().enumerate() {
+            let from = frame_group(enc.device, enc.pipelines, frame, &enc.shared.sampler, "shadow frame");
             if let Some(layer) = shadows.layer_views.get(k) {
                 let mut rp = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
                     label: Some("shadow"),
@@ -959,9 +963,14 @@ impl Renderer {
 
     /// Ambient occlusion: the opaque surfaces' positions and normals, the estimate from them,
     /// and its blur.
-    pub(super) fn encode_ao(&self, encoder: &mut wgpu::CommandEncoder, enc: &Encoding<'_>, pipes: &AllPipes) {
-        let (Some(prepass), Some(t), Some(depth), Some(uniforms)) =
-            (&pipes.builtin.prepass, &self.ao, &self.depth_data, &self.ao_uniforms)
+    pub(super) fn encode_ao(
+        &self,
+        encoder: &mut wgpu::CommandEncoder,
+        enc: &Encoding<'_>,
+        pipes: &AllPipes,
+        uniforms: &Staged,
+    ) {
+        let (Some(prepass), Some(t), Some(depth)) = (&pipes.builtin.prepass, &self.ao, &self.depth_data)
         else {
             return;
         };
@@ -990,7 +999,7 @@ impl Renderer {
                 label: Some("render ao"),
                 layout: &pipelines.ao_layout,
                 entries: &[
-                    wgpu::BindGroupEntry { binding: 0, resource: uniforms.as_entire_binding() },
+                    wgpu::BindGroupEntry { binding: 0, resource: uniforms.uniform(0, AO_BYTES) },
                     view_entry(1, &t.positions),
                     view_entry(2, &t.normals),
                     view_entry(3, read),
@@ -1018,8 +1027,8 @@ impl Renderer {
         encoder: &mut wgpu::CommandEncoder,
         enc: &Encoding<'_>,
         pipes: &AllPipes,
-        color: &Tex,
-        data: Option<&Tex>,
+        color: &wgpu::TextureView,
+        data: Option<&wgpu::TextureView>,
         measuring: Option<&MeasureTargets>,
     ) {
         /// A pass: its kind, target, resolve target, depth, and how its pipelines and hidden
@@ -1040,15 +1049,15 @@ impl Renderer {
                 r.solid_stages.as_ref()
             }
             match (&self.msaa_color, samples) {
-                (Some(m), 4) => passes.push((Pass::Solid, m, Some(color.view()), depth, main, &solid)),
-                _ => passes.push((Pass::Solid, color.view(), None, depth, main, &solid)),
+                (Some(m), 4) => passes.push((Pass::Solid, m, Some(color), depth, main, &solid)),
+                _ => passes.push((Pass::Solid, color, None, depth, main, &solid)),
             }
         }
         if let (Some(t), Some(_), Some(depth)) = (data, builtin.data.as_ref(), self.depth_data.as_ref()) {
             fn stages(r: &RenderPipes) -> Option<&(Pipes, Pipes)> {
                 r.data_stages.as_ref()
             }
-            passes.push((Pass::Data, t.view(), None, depth, &|r| r.data.as_ref(), &stages));
+            passes.push((Pass::Data, t, None, depth, &|r| r.data.as_ref(), &stages));
         }
         if let (Some(m), Some(_)) = (measuring, builtin.measure.as_ref()) {
             fn stages(r: &RenderPipes) -> Option<&(Pipes, Pipes)> {

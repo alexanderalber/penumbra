@@ -228,7 +228,7 @@ impl Unpacker {
                         entry_point: Some("fs"),
                         compilation_options: options.clone(),
                         targets: &[Some(wgpu::ColorTargetState {
-                            format: target.texture().format(),
+                            format: target.format(),
                             blend: None,
                             write_mask: wgpu::ColorWrites::ALL,
                         })],
@@ -248,6 +248,7 @@ impl Unpacker {
         let Some(pipeline) = self.pipelines.get(&key) else {
             return Err("the NDI conversion is missing".into());
         };
+        let out = target.writing();
         let (result, error) = gpu.scoped(|| -> Result<(), String> {
             let data = picture.data.get(..rows).ok_or("a received picture shorter than its size")?;
             write(gpu, color, data, picture.stride)?;
@@ -277,7 +278,7 @@ impl Unpacker {
                 let mut pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
                     label: Some("ndi unpack"),
                     color_attachments: &[Some(wgpu::RenderPassColorAttachment {
-                        view: target.view(),
+                        view: out.view(),
                         depth_slice: None,
                         resolve_target: None,
                         ops: wgpu::Operations {
@@ -496,7 +497,7 @@ impl Packer {
                     wgpu::BindGroupEntry { binding: 0, resource: params.as_entire_binding() },
                     wgpu::BindGroupEntry {
                         binding: 1,
-                        resource: wgpu::BindingResource::TextureView(tex.view()),
+                        resource: wgpu::BindingResource::TextureView(tex.sampled()),
                     },
                     wgpu::BindGroupEntry { binding: 2, resource: storage.as_entire_binding() },
                 ],

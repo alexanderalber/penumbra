@@ -2,9 +2,6 @@
 // runs, edits to this file are merged into the open project.
 (
     version: 2,
-    settings: {
-        "thumbnail_every": 4,
-    },
     nodes: {
         "/about": (kind: "ui.note", params: {"height": 165, "text": "# Materials\nFive materials from pictures, on `mat.pbr`. Each row below is one material: a shader draws its pictures, the wires carry them into the material, `geo.assign_material` puts it on a shape.\n- Select `out` for the finished picture\n- Unwire a picture from a material to see what it does\n- All pictures are drawn here. Your own files go in with `tex.image_file`", "width": 560}, pos: [-620.0, -220.0]),
         "/about_ceramic": (kind: "ui.note", params: {"height": 145, "text": "# Glazed ceramic: roughness\n`ceramic_roughness` is nearly black on the glaze and light on the bare clay below it. The glaze mirrors the lamp and the studio lights, the clay does not. `metallic` is 0, so the reflections stay white.\n- `gloss` on `glaze`: from wet to satin\n- `petals` on `glaze`: more or fewer", "width": 560}, pos: [-620.0, 980.0]),

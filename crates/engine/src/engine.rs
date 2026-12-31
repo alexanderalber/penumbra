@@ -758,6 +758,9 @@ impl CookState {
         self.pictures.prune(|id| net.node(id).is_some());
         let pass = self.last.pass;
         let every = u64::from(frame.thumbnail_every.max(1));
+        // The pictures of geometry go out together, and before the editor gets to see them.
+        let gpu = self.gpu.clone();
+        let deferral = gpu.as_ref().map(Gpu::defer);
         for &id in request.viewers.iter().chain(&frame.pictures) {
             if frame.outputs.contains_key(&id) {
                 continue;
@@ -771,6 +774,7 @@ impl CookState {
                 frame.outputs.insert(id, outputs);
             }
         }
+        drop(deferral);
         for &id in &request.viewers {
             if let Some(m) = self.mappers.mapping(id) {
                 frame.mappings.insert(id, m);

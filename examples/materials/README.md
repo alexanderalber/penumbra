@@ -54,11 +54,13 @@ shows its surroundings, so it is nearly black without `/studio`.
 
 ## Cost
 
-On an RTX 3090 limited to 280 W, one frame at 1920 x 1080 costs about 3.8 ms on the graphics card
-and 6 ms on the processor (Ryzen 7 5800X3D). Most of the processor's share goes to the 15 pictures
-on the materials. The thumbnails cost extra while the editor is open. They refresh every fourth
-frame here (`cook.thumbnails`).
+On an RTX 3090 limited to 280 W and a Ryzen 7 5800X3D, one frame of `/out` at 1920 x 1080 costs
+about 3.2 ms on the graphics card and about 1 ms on the processor. With the editor open and all
+thumbnails live the processor needs about 2.5 ms.
 
-To make it cheaper, set `relief` to `shading` on materials whose outline does not matter, starting
-with `/stone`. Fewer pictures cost less too.
+Most pictures on the materials stand still. A still picture is prepared for the renderer once and
+then costs the processor almost nothing. Only `/flow` and `/crust_emission` change in every frame. They
+take about half of the processor's share.
 
+To make it cheaper for the graphics card, set `relief` to `shading` on materials whose outline does
+not matter, starting with `/stone`.

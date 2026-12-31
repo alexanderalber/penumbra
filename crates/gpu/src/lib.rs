@@ -210,6 +210,8 @@ struct Inner {
     quiet: Mutex<Vec<std::thread::ThreadId>>,
     /// Render attachments that renderers of one size share (see [`render::Attachments`]).
     attachments: render::Attachments,
+    /// Mip chains of the textures renderers sample (see [`render::Chains`]).
+    chains: render::Chains,
     /// Models waiting for a finer copy (see [`finer`]).
     refiner: finer::Refiner,
     /// Passes recorded and not yet submitted (see [`deferred`]).
@@ -220,6 +222,8 @@ struct Inner {
     buffer_groups: Mutex<Vec<std::sync::Weak<compute::BufferGroups>>>,
     /// Calls of [`Gpu::poll`] so far.
     polls: AtomicU64,
+    /// The count of [`Gpu::errors`] at the last of them.
+    errors_seen: AtomicU64,
     /// Polls of the device that panicked inside wgpu (see [`poll_device`]).
     poll_panics: AtomicU64,
     /// When the last poll of the device began (see [`PollClock`]).
@@ -434,11 +438,13 @@ impl Gpu {
                 held_until: Mutex::new(None),
                 quiet: Mutex::new(Vec::new()),
                 attachments: render::Attachments::default(),
+                chains: render::Chains::default(),
                 refiner: finer::Refiner::default(),
                 deferred: Mutex::new(deferred::Deferred::default()),
                 input_groups: Mutex::new(Vec::new()),
                 buffer_groups: Mutex::new(Vec::new()),
                 polls: AtomicU64::new(0),
+                errors_seen: AtomicU64::new(0),
                 poll_panics: AtomicU64::new(0),
                 poll_clock: Arc::new(PollClock::new()),
                 no_limit: Mutex::new(None),
@@ -622,8 +628,15 @@ impl Gpu {
             log::warn!("{e}");
         }
         self.collect_timing();
-        if self.inner.polls.fetch_add(1, Ordering::Relaxed).is_multiple_of(SWEEP_POLLS) {
+        // A submission that failed outside an error scope took its passes with it.
+        let errors = lock(&self.inner.errors).count;
+        if self.inner.errors_seen.swap(errors, Ordering::Relaxed) != errors {
+            self.inner.chains.doubt();
+        }
+        let polls = self.inner.polls.fetch_add(1, Ordering::Relaxed);
+        if polls.is_multiple_of(SWEEP_POLLS) {
             self.sweep_bind_groups();
+            self.inner.chains.sweep(polls);
         }
     }
 
@@ -937,10 +950,11 @@ impl Gpu {
                 dst.height()
             )));
         }
+        let out = dst.writing();
         let mut encoder = self.encoder("copy");
         encoder.copy_texture_to_texture(
-            src.texture().as_image_copy(),
-            dst.texture().as_image_copy(),
+            src.source().as_image_copy(),
+            out.texture().as_image_copy(),
             wgpu::Extent3d { width: src.width(), height: src.height(), depth_or_array_layers: 1 },
         );
         self.submit([encoder.finish()]);

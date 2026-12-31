@@ -19,7 +19,7 @@ use std::sync::atomic::{AtomicU8, Ordering};
 use penumbra_core::Error;
 
 use crate::deferred::After;
-use crate::{Buffer, Compute, Gpu, Step};
+use crate::{Buffer, Compute, Gpu, Step, Tex};
 
 /// One dispatch, checked and with everything it binds, ready to record.
 pub(crate) struct Ready {
@@ -30,6 +30,8 @@ pub(crate) struct Ready {
     pub(crate) inputs: wgpu::BindGroup,
     /// The program's own buffers, set when `bind_buffers` says so.
     pub(crate) buffers: Option<wgpu::BindGroup>,
+    /// The picture it writes.
+    pub(crate) picture: Option<Tex>,
     /// The first dispatch of a set of buffers: it binds them.
     pub(crate) bind_buffers: bool,
 }
@@ -154,6 +156,8 @@ impl Chain {
             .flatten()
             .map(|r| [r.parts[0].as_slice(), r.parts[1].as_slice(), r.parts[2].as_slice()])
             .collect();
+        let written: Vec<_> =
+            passes.iter().flatten().filter_map(|r| r.picture.as_ref()).map(Tex::writing).collect();
         let error = gpu.record_then(
             &self.label,
             &uniforms,
@@ -190,6 +194,7 @@ impl Chain {
             },
             after,
         );
+        drop(written);
         match error {
             Some(e) => Err(Error::new(format!("{}: {e}", self.names.join("; ")))),
             None => {

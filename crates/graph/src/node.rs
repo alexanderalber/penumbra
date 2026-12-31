@@ -3,7 +3,7 @@
 use std::any::Any;
 use std::collections::BTreeMap;
 use std::fmt;
-use std::sync::Arc;
+use std::sync::{Arc, Weak};
 
 use penumbra_core::{Condition, Error, Name, ParamKind, ParamSpec, Value};
 use serde::{Deserialize, Serialize};
@@ -109,9 +109,27 @@ impl Data {
 
     /// The address of the cooked result, to tell later whether a node still holds the same one
     /// without keeping it alive. Equal for [`Data::same`] results; a result dropped meanwhile
-    /// may share it with a new one.
+    /// may share it with a new one, which [`Data::key`] rules out.
     pub fn address(&self) -> usize {
         Arc::as_ptr(&self.value).cast::<()>() as usize
+    }
+
+    /// Names the cooked result without keeping it alive, to tell later whether a node still holds the
+    /// same one.
+    pub fn key(&self) -> DataKey {
+        DataKey(Arc::downgrade(&self.value))
+    }
+}
+
+/// A cooked result named without holding it ([`Data::key`]).
+#[derive(Clone)]
+pub struct DataKey(Weak<dyn Any + Send + Sync>);
+
+impl DataKey {
+    /// Whether this names `data`. The weak reference keeps the allocation, so no other result can come
+    /// to live at the same address.
+    pub fn is(&self, data: &Data) -> bool {
+        std::ptr::addr_eq(self.0.as_ptr(), Arc::as_ptr(&data.value))
     }
 }
 

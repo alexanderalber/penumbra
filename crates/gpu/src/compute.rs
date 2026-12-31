@@ -728,6 +728,10 @@ impl Compute {
                     parts: [grid, time, params],
                     inputs,
                     buffers: group2.clone(),
+                    picture: match out {
+                        Out::Picture(t) => Some(t.clone()),
+                        _ => None,
+                    },
                     bind_buffers: first,
                 });
                 first = false;
@@ -1131,10 +1135,11 @@ impl Layouts {
         let volume =
             |i: usize| input.volumes.get(i).copied().flatten().map_or(&self.empty_volume, Volume::view);
         let picture =
-            |i: usize| input.pictures.get(i).copied().flatten().map_or(&self.empty_picture, Tex::view);
+            |i: usize| input.pictures.get(i).copied().flatten().map_or(&self.empty_picture, Tex::sampled);
         let (vol_out, pic_out) = match out {
             Out::Volume(v) => (v.view(), &self.spare_picture),
-            Out::Picture(t) => (&self.spare_volume, t.view()),
+            // The chain that runs the dispatch holds the write ([`Ready::picture`]).
+            Out::Picture(t) => (&self.spare_volume, t.sampled()),
             Out::Size(_) => (&self.spare_volume, &self.spare_picture),
         };
         let view = |binding, view| wgpu::BindGroupEntry {

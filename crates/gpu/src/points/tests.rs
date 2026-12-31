@@ -118,7 +118,10 @@ fn attributes_become_pictures_of_one_texel_per_point() {
     let mut ring = TexRing::new();
     let mut scratch = BufferRing::new();
     let mut read = |name: &str| {
+        let written = |ring: &TexRing| ring.iter().filter_map(Tex::content).sum::<u64>();
+        let before = written(&ring);
         let tex = points.attr_texture(&gpu, name, &mut ring, &mut scratch).unwrap().unwrap();
+        assert_eq!((ring.len(), written(&ring)), (1, before + 1), "the write counts");
         assert_eq!(tex.size(), (1024, 2));
         assert_eq!(tex.format(), FLOAT_FORMAT);
         gpu.read(&tex).unwrap()

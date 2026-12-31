@@ -1,5 +1,17 @@
 //! Textures as they flow between nodes.
+//!
+//! **What a texture holds** has a number ([`Tex::content`]), so that something made from a picture
+//! (a mip chain) can be kept until the picture changes. The same [`Tex`] says nothing about that:
+//! [`TexRing`] hands a texture out again to be drawn into anew, and uploads write in place. The number
+//! follows from how the texture is reached:
+//! - [`Tex::sampled`] and [`Tex::source`] are for reading.
+//! - [`Tex::writing`] is for writing. It gives the texture out for as long as the write is recorded, and
+//!   the number changes at its end.
+//! - [`Tex::view`] and [`Tex::texture`] promise nothing, so a write through them, now or later, cannot be
+//!   seen. The first call takes the texture's number away for good, and whatever is made from it is made
+//!   again each time. New code that knows nothing of all this is slow at worst.
 
+use std::sync::atomic::{AtomicBool, AtomicU32, AtomicU64, Ordering};
 use std::sync::{Arc, Weak};
 
 use penumbra_core::Error;
@@ -12,6 +24,12 @@ struct Inner {
     width: u32,
     height: u32,
     format: wgpu::TextureFormat,
+    /// Writes finished so far.
+    writes: AtomicU64,
+    /// Writes under way.
+    writing: AtomicU32,
+    /// It went out through [`Tex::view`] or [`Tex::texture`]: it may be written at any time.
+    loose: AtomicBool,
 }
 
 /// A texture in [`FORMAT`] (or [`FLOAT_FORMAT`]: loaded from a file of 32-bit floats, or the
@@ -115,7 +133,16 @@ impl Tex {
             return Err(Error::new(format!("cannot create a {width}x{height} texture: {e}")));
         }
         let view = texture.create_view(&wgpu::TextureViewDescriptor::default());
-        let inner = Arc::new(Inner { texture, view, width, height, format });
+        let inner = Arc::new(Inner {
+            texture,
+            view,
+            width,
+            height,
+            format,
+            writes: AtomicU64::new(0),
+            writing: AtomicU32::new(0),
+            loose: AtomicBool::new(false),
+        });
         Ok(Self { inner, from_srgb: false })
     }
 
@@ -131,12 +158,48 @@ impl Tex {
         (self.inner.width, self.inner.height)
     }
 
+    /// The texture for anything, writing included. Its content has no number any more
+    /// ([`Tex::content`]), so prefer [`Tex::source`] and [`Tex::writing`].
     pub fn texture(&self) -> &wgpu::Texture {
+        self.inner.loose.store(true, Ordering::Release);
         &self.inner.texture
     }
 
+    /// The view for anything, writing included. Its content has no number any more
+    /// ([`Tex::content`]), so prefer [`Tex::sampled`] and [`Tex::writing`].
     pub fn view(&self) -> &wgpu::TextureView {
+        self.inner.loose.store(true, Ordering::Release);
         &self.inner.view
+    }
+
+    /// The view for a shader that reads it. Never write through it: what was made from the texture
+    /// would stay as it is.
+    pub fn sampled(&self) -> &wgpu::TextureView {
+        &self.inner.view
+    }
+
+    /// The texture for a copy out of it. Never write through it, as with [`Tex::sampled`].
+    pub fn source(&self) -> &wgpu::Texture {
+        &self.inner.texture
+    }
+
+    /// Begins a write. Hold what comes back until the write is recorded for submission or submitted:
+    /// at its end the content gets a new number.
+    pub fn writing(&self) -> Writing<'_> {
+        self.inner.writing.fetch_add(1, Ordering::AcqRel);
+        Writing { tex: self }
+    }
+
+    /// The number of what the texture holds: the same number means the same picture. `None` while a
+    /// write is under way, and for good once the texture went out through [`Tex::view`] or
+    /// [`Tex::texture`]. Ask before recording a read: a write that comes in between then makes the
+    /// number too old, never too new.
+    pub fn content(&self) -> Option<u64> {
+        let i = &self.inner;
+        if i.loose.load(Ordering::Acquire) || i.writing.load(Ordering::Acquire) > 0 {
+            return None;
+        }
+        Some(i.writes.load(Ordering::Acquire))
     }
 
     /// [`FORMAT`], [`FLOAT_FORMAT`] for a picture of 32-bit floats, or [`crate::BYTE_FORMAT`].
@@ -185,6 +248,30 @@ impl Tex {
     /// Held by someone besides the one asking (downstream data, the UI, a snapshot).
     pub fn shared(&self) -> bool {
         Arc::strong_count(&self.inner) > 1
+    }
+}
+
+/// A write into a [`Tex`] ([`Tex::writing`]).
+pub struct Writing<'a> {
+    tex: &'a Tex,
+}
+
+impl Writing<'_> {
+    pub fn view(&self) -> &wgpu::TextureView {
+        &self.tex.inner.view
+    }
+
+    pub fn texture(&self) -> &wgpu::Texture {
+        &self.tex.inner.texture
+    }
+}
+
+impl Drop for Writing<'_> {
+    fn drop(&mut self) {
+        let i = &self.tex.inner;
+        // The new number first: with the other order a reader in between would see the old one.
+        i.writes.fetch_add(1, Ordering::AcqRel);
+        i.writing.fetch_sub(1, Ordering::AcqRel);
     }
 }
 
@@ -418,8 +505,8 @@ mod tests {
         let a = ring.next(&gpu, 8, 4, "a").unwrap();
         let b = ring.next(&gpu, 8, 4, "b").unwrap();
         assert_eq!(a.bytes(), 8 * 4 * 8);
-        assert_eq!(texture_bytes(a.texture()), a.bytes());
-        assert_eq!(view_bytes(a.view()), a.bytes());
+        assert_eq!(texture_bytes(a.source()), a.bytes());
+        assert_eq!(view_bytes(a.sampled()), a.bytes());
         assert_eq!(ring.bytes(), 2 * a.bytes());
         // The last result kept beside the ring is in it already.
         assert_eq!(unique_bytes(ring.iter().chain([&a, &a])), ring.bytes());

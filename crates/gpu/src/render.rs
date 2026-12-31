@@ -67,6 +67,7 @@ use crate::environment::EnvironmentMaps;
 use crate::finer::{self, Finer, Found, MOVED_BYTES};
 use crate::geo::{Faces, Geo, Instances, Mat4, Material, Model, Shading, VERTEX_BYTES, WIRE_BYTES};
 use crate::projection::Overlay;
+use crate::tex::Writing;
 use crate::{FORMAT, Gpu, Tex};
 
 /// The shader, after the helpers the built-in shaders share, with the built-in materials' hooks.
@@ -74,12 +75,15 @@ const SOURCE: &str =
     concat!(include_str!("common.wgsl"), include_str!("render.wgsl"), include_str!("render_builtin.wgsl"));
 
 #[cfg(test)]
+mod chains_tests;
+#[cfg(test)]
 mod indirect_tests;
 #[cfg(test)]
 mod layout_tests;
 #[cfg(test)]
 mod maps_tests;
 mod mips;
+pub(crate) use mips::Chains;
 #[cfg(test)]
 mod moved_tests;
 mod passes;
@@ -959,36 +963,32 @@ impl Gpu {
     pub fn render_attachment_bytes(&self) -> u64 {
         self.inner.attachments.bytes()
     }
+
+    /// Bytes of the mip chains kept for the textures that renderers sample, one per picture for all of
+    /// them. [`Renderer::bytes`] leaves them out.
+    pub fn render_chain_bytes(&self) -> u64 {
+        self.inner.chains.bytes()
+    }
 }
 
-/// What one render node keeps between frames: shadow, tint and occlusion maps, mip chains and
-/// uniform buffers, and its hold on the shared attachments of its size (see [`Attachments`]).
+/// What one render node keeps between frames: shadow, tint and occlusion maps, and its hold on the
+/// shared attachments of its size (see [`Attachments`]).
 pub struct Renderer {
     size: (u32, u32),
     msaa_color: Option<Arc<wgpu::TextureView>>,
     depth: Option<(u32, Arc<wgpu::TextureView>)>,
     depth_data: Option<Arc<wgpu::TextureView>>,
-    frame: Option<wgpu::Buffer>,
-    draws: Option<wgpu::Buffer>,
-    /// Material programs' time and params, a slot per draw with a program after a slot of
-    /// zeros for the rest.
-    programs: Option<wgpu::Buffer>,
     white: Option<Tex>,
     sampler: Option<wgpu::Sampler>,
     shadows: Option<ShadowMaps>,
     /// What see-through surfaces let through, per light casting shadows; 1x1 while none is
     /// drawn.
     tints: Option<ShadowMaps>,
-    /// The shadow passes' frame uniforms, one per layer.
-    shadow_frames: Vec<wgpu::Buffer>,
     /// Shadow maps' comparing sampler, the projector pictures' (clamped at the edges) and the
     /// environment's (around in u).
     light_samplers: Option<(wgpu::Sampler, wgpu::Sampler, wgpu::Sampler)>,
-    /// Ambient occlusion's targets, of the render's size, and its uniforms.
+    /// Ambient occlusion's targets, of the render's size.
     ao: Option<AoTargets>,
-    ao_uniforms: Option<wgpu::Buffer>,
-    /// Mip chains of the textures and pictures sampled.
-    mips: mips::Mips,
     /// Make the finer copies of moved surfaces within the render that needs them.
     at_once: bool,
     /// The finer copies the last render had to do without for now.
@@ -1198,18 +1198,11 @@ impl Default for Renderer {
 
 impl Renderer {
     /// Bytes on the GPU of what the renderer keeps between renders: shadow and occlusion
-    /// targets, mip chains, buffers. The pictures it renders into belong to the caller; the
-    /// attachments it shares with renderers of its size count in
-    /// [`Gpu::render_attachment_bytes`].
+    /// targets. The pictures it renders into belong to the caller; the attachments it shares
+    /// with renderers of its size count in [`Gpu::render_attachment_bytes`], the mip chains of what it
+    /// samples in [`Gpu::render_chain_bytes`].
     pub fn bytes(&self) -> u64 {
         use crate::tex::view_bytes;
-        let buffers = self
-            .frame
-            .iter()
-            .chain(&self.draws)
-            .chain(&self.programs)
-            .chain(&self.shadow_frames)
-            .chain(&self.ao_uniforms);
         self.white.as_ref().map_or(0, Tex::bytes)
             + self.shadows.as_ref().map_or(0, |s| view_bytes(&s.array))
             + self.tints.as_ref().map_or(0, |s| view_bytes(&s.array))
@@ -1219,8 +1212,6 @@ impl Renderer {
                     + view_bytes(&a.estimate)
                     + view_bytes(&a.blurred)
             })
-            + buffers.map(wgpu::Buffer::size).sum::<u64>()
-            + self.mips.bytes()
     }
 
     pub fn new() -> Self {
@@ -1229,18 +1220,12 @@ impl Renderer {
             msaa_color: None,
             depth: None,
             depth_data: None,
-            frame: None,
-            draws: None,
-            programs: None,
             white: None,
             sampler: None,
             shadows: None,
             tints: None,
-            shadow_frames: Vec::new(),
             light_samplers: None,
             ao: None,
-            ao_uniforms: None,
-            mips: mips::Mips::default(),
             at_once: false,
             waiting: Vec::new(),
             shaded: None,
@@ -1419,8 +1404,6 @@ impl Renderer {
         let measuring = if measure { Some(MeasureTargets::new(gpu, size)?) } else { None };
         self.ensure_targets(gpu, size, wanted)?;
         let wires = calls.wires(gpu, geo)?;
-        self.ensure_draws(gpu, calls.bytes.len() as u64);
-        self.ensure_programs(gpu, calls.program_bytes.len() as u64);
         // Shadow maps: a 1x1 layer stands in while no light casts a shadow. Tint maps at half
         // their size (what passes through glass is soft anyway), 1x1 while nothing is
         // see-through.
@@ -1440,47 +1423,54 @@ impl Renderer {
             caster: false,
         };
         let casting = placed.iter().zip(lights).filter(|(p, _)| p.layer.is_some());
-        for ((p, light), buffer) in casting.zip(&self.shadow_frames) {
-            let from = light_view(light, p.clip);
-            let shadow = Maps { pixels: [shadow_size; 2], samples: 1, caster: true, ..maps };
-            gpu.queue().write_buffer(buffer, 0, &frame_bytes(&from, look, shadow, &[], &[]));
-        }
-        gpu.queue().write_buffer(&shared.frame, 0, &frame_bytes(view, look, maps, lights, &placed));
-        if let (Some(a), Some(buffer)) = (ao, &self.ao_uniforms) {
-            gpu.queue().write_buffer(buffer, 0, &ao_bytes(view, size, a));
-        }
+        let mut parts: Vec<Vec<u8>> = casting
+            .map(|(p, light)| {
+                let shadow = Maps { pixels: [shadow_size; 2], samples: 1, caster: true, ..maps };
+                frame_bytes(&light_view(light, p.clip), look, shadow, &[], &[])
+            })
+            .collect();
+        parts.push(frame_bytes(view, look, maps, lights, &placed));
+        parts.push(ao.map(|a| ao_bytes(view, size, a)).unwrap_or_default());
+        let mut parts: Vec<&[u8]> = parts.iter().map(Vec::as_slice).collect();
+        parts.extend([calls.bytes.as_slice(), calls.program_bytes.as_slice()]);
 
         let [r, g, b, a] = look.background.map(|c| if c.is_finite() { f64::from(c) } else { 0.0 });
-        let (result, error) = gpu.scoped(|| -> Result<(), Error> {
-            let device = gpu.device();
-            let draw_group = self.draws.as_ref().zip(self.programs.as_ref()).map(|(b, p)| {
-                gpu.queue().write_buffer(b, 0, &calls.bytes);
-                gpu.queue().write_buffer(p, 0, &calls.program_bytes);
-                let slice = |buffer, offset, size| {
-                    wgpu::BindingResource::Buffer(wgpu::BufferBinding {
-                        buffer,
-                        offset,
-                        size: wgpu::BufferSize::new(size),
-                    })
-                };
+        let pictures = lights
+            .iter()
+            .filter_map(|l| l.projector.as_ref().and_then(|p| p.texture.clone()))
+            .map(mips::Sampled::plain);
+        // Held until the render is recorded: a chain nobody holds may be filled with another picture.
+        let mipped = gpu.inner.chains.of(gpu, &pipelines.mips, calls.textures().chain(pictures))?;
+        let indirect = calls.indirect(gpu);
+        let device = gpu.device();
+        let mut failed = None;
+        let (color, data) = (color.writing(), data.map(Tex::writing));
+        let error = gpu.record_staged("render", &parts, |encoder, staged| {
+            let [shadow_frames @ .., frame, ao_uniforms, draws, programs] = staged else { return };
+            let draw_group = (!calls.bytes.is_empty()).then(|| {
                 device.create_bind_group(&wgpu::BindGroupDescriptor {
                     label: Some("render draws"),
                     layout: &pipelines.draw_layout,
                     entries: &[
-                        wgpu::BindGroupEntry { binding: 0, resource: slice(b, 0, DRAW_BYTES) },
-                        wgpu::BindGroupEntry { binding: 1, resource: slice(p, 0, TIME_BYTES) },
-                        wgpu::BindGroupEntry { binding: 2, resource: slice(p, calls.align, PARAM_BYTES) },
+                        wgpu::BindGroupEntry { binding: 0, resource: draws.uniform(0, DRAW_BYTES) },
+                        wgpu::BindGroupEntry { binding: 1, resource: programs.uniform(0, TIME_BYTES) },
+                        wgpu::BindGroupEntry {
+                            binding: 2,
+                            resource: programs.uniform(calls.align, PARAM_BYTES),
+                        },
                     ],
                 })
             });
-            let mut encoder = gpu.encoder("render");
-            let pictures = lights
-                .iter()
-                .filter_map(|l| l.projector.as_ref().and_then(|p| p.texture.clone()))
-                .map(mips::Sampled::plain);
-            let mipped =
-                self.mips.update(gpu, &pipelines.mips, &mut encoder, calls.textures().chain(pictures));
-            let indirect = calls.indirect(gpu, &mut encoder);
+            let light_group =
+                self.light_group(device, &pipelines, &shared, lights, &placed, ao.is_some(), &mipped);
+            let light_group = match light_group {
+                Ok(g) => g,
+                Err(e) => {
+                    failed = Some(e);
+                    return;
+                }
+            };
+            calls.count_copies(encoder, &indirect);
             let enc = Encoding {
                 device,
                 pipelines: &pipelines,
@@ -1490,45 +1480,36 @@ impl Renderer {
                 shared: &shared,
                 groups: passes::texture_groups(device, &pipelines, &calls, &shared, &mipped),
                 draw_group,
-                frame_group: passes::frame_group(
-                    device,
-                    &pipelines,
-                    &shared.frame,
-                    &shared.sampler,
-                    "render frame",
-                ),
-                light_group: self.light_group(
-                    device,
-                    &pipelines,
-                    &shared,
-                    lights,
-                    &placed,
-                    ao.is_some(),
-                    &mipped,
-                )?,
+                frame_group: passes::frame_group(device, &pipelines, frame, &shared.sampler, "render frame"),
+                light_group,
                 background: wgpu::Color { r, g, b, a },
                 indirect,
             };
-            self.encode_shadows(&mut encoder, &enc, &pipes, layers);
-            self.encode_ao(&mut encoder, &enc, &pipes);
-            self.encode_passes(&mut encoder, &enc, &pipes, color, data, measuring.as_ref());
+            self.encode_shadows(encoder, &enc, &pipes, shadow_frames);
+            self.encode_ao(encoder, &enc, &pipes, ao_uniforms);
+            self.encode_passes(
+                encoder,
+                &enc,
+                &pipes,
+                color.view(),
+                data.as_ref().map(Writing::view),
+                measuring.as_ref(),
+            );
             if let Some(m) = &measuring {
-                m.copy(&mut encoder);
+                m.copy(encoder);
             }
-            gpu.submit([encoder.finish()]);
-            Ok(())
         });
+        if let Some(e) = failed {
+            return Err(e);
+        }
         if let Some(e) = error {
-            // One of these may be a buffer or a texture that was refused near the video memory
-            // limit. Kept, it would fail every render from here on.
-            self.frame = None;
-            self.draws = None;
-            self.programs = None;
-            self.mips = mips::Mips::default();
             return Err(Error::new(format!("render failed: {e}")));
         }
-        result?;
-        Ok(measuring.map(MeasureTargets::read_back))
+        Ok(measuring.map(|m| {
+            // The buffer is mapped once the copy into it went out.
+            gpu.flush();
+            m.read_back()
+        }))
     }
 
     /// The attachments of a render of `size`, made again when the size changes.
@@ -1555,14 +1536,6 @@ impl Renderer {
             if wanted.ao && self.ao.is_none() {
                 self.ao = Some(AoTargets::new(gpu, size));
             }
-            if wanted.ao && self.ao_uniforms.is_none() {
-                self.ao_uniforms = Some(gpu.device().create_buffer(&wgpu::BufferDescriptor {
-                    label: Some("render ao"),
-                    size: AO_BYTES,
-                    usage: wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST,
-                    mapped_at_creation: false,
-                }));
-            }
         });
         match error {
             Some(e) => {
@@ -1573,39 +1546,13 @@ impl Renderer {
                 self.depth = None;
                 self.depth_data = None;
                 self.ao = None;
-                self.ao_uniforms = None;
                 Err(Error::new(format!("cannot create the render targets: {e}")))
             }
             None => Ok(()),
         }
     }
 
-    /// Room for `need` bytes of draw uniforms.
-    fn ensure_draws(&mut self, gpu: &Gpu, need: u64) {
-        if need > 0 && self.draws.as_ref().is_none_or(|b| b.size() < need) {
-            self.draws = Some(gpu.device().create_buffer(&wgpu::BufferDescriptor {
-                label: Some("render draws"),
-                size: need.next_power_of_two().max(4096),
-                usage: wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST,
-                mapped_at_creation: false,
-            }));
-        }
-    }
-
-    /// Room for `need` bytes of material programs' time and params.
-    fn ensure_programs(&mut self, gpu: &Gpu, need: u64) {
-        if need > 0 && self.programs.as_ref().is_none_or(|b| b.size() < need) {
-            self.programs = Some(gpu.device().create_buffer(&wgpu::BufferDescriptor {
-                label: Some("render programs"),
-                size: need.next_power_of_two().max(1024),
-                usage: wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST,
-                mapped_at_creation: false,
-            }));
-        }
-    }
-
-    /// Shadow and tint maps of these sizes with at least `layers` layers, and a frame uniform
-    /// buffer per layer.
+    /// Shadow and tint maps of these sizes with at least `layers` layers.
     fn ensure_maps(
         &mut self,
         gpu: &Gpu,
@@ -1625,27 +1572,18 @@ impl Renderer {
             if !fits(&self.tints, tint_size, tint_layers) {
                 self.tints = Some(ShadowMaps::new(gpu, tint_size, tint_layers.max(1), FORMAT));
             }
-            while (self.shadow_frames.len() as u32) < layers {
-                self.shadow_frames.push(gpu.device().create_buffer(&wgpu::BufferDescriptor {
-                    label: Some("shadow frame"),
-                    size: FRAME_BYTES,
-                    usage: wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST,
-                    mapped_at_creation: false,
-                }));
-            }
         });
         match error {
             Some(e) => {
                 self.shadows = None;
                 self.tints = None;
-                self.shadow_frames.clear();
                 Err(Error::new(format!("cannot create the shadow maps: {e}")))
             }
             None => Ok(()),
         }
     }
 
-    /// The samplers, the white texture and the frame buffer, made on first use.
+    /// The samplers and the white texture, made on first use.
     fn shared(&mut self, gpu: &Gpu) -> Result<Shared, Error> {
         let (compare, clamp, around) = self
             .light_samplers
@@ -1697,18 +1635,7 @@ impl Renderer {
                 })
             })
             .clone();
-        let frame = self
-            .frame
-            .get_or_insert_with(|| {
-                gpu.device().create_buffer(&wgpu::BufferDescriptor {
-                    label: Some("render frame"),
-                    size: FRAME_BYTES,
-                    usage: wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST,
-                    mapped_at_creation: false,
-                })
-            })
-            .clone();
-        Ok(Shared { compare, clamp, around, sampler, white, frame })
+        Ok(Shared { compare, clamp, around, sampler, white })
     }
 }
 

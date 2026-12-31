@@ -70,7 +70,7 @@ pub fn register(registry: &mut Registry, engine: &Arc<Engine>) {
     );
     add(
         "node.memory",
-        "Video memory per node, largest first. Also what the editor holds (pictures of geometry, display copies) and the render attachments that renderers of one size share. All of it against what wgpu has allocated, and wgpu's allocations by label; {limit?} (default 30 of each)",
+        "Video memory per node, largest first. Also what the editor holds (pictures of geometry, display copies), the render attachments that renderers of one size share and the mip chains of the pictures they sample. All of it against what wgpu has allocated, and wgpu's allocations by label; {limit?} (default 30 of each)",
         node_memory,
     );
     add(
@@ -503,8 +503,9 @@ fn node_memory(e: &Engine, p: &Json) -> Result<Json> {
     let (free_views, geo_pictures) = views;
     let gpu = e.gpu();
     let attachments = gpu.map_or(0, penumbra_gpu::Gpu::render_attachment_bytes);
+    let chains = gpu.map_or(0, penumbra_gpu::Gpu::render_chain_bytes);
     let display = e.display_bytes();
-    let counted = total + free_views + geo_pictures + attachments + display;
+    let counted = total + free_views + geo_pictures + attachments + chains + display;
     let memory = gpu.and_then(|g| g.memory());
     let vram = gpu.and_then(|g| g.vram());
     let labels: Option<Vec<Json>> = gpu.and_then(|g| g.allocations_by_label()).map(|v| {
@@ -525,6 +526,7 @@ fn node_memory(e: &Engine, p: &Json) -> Result<Json> {
         "free_views_bytes": free_views,
         "geometry_pictures_bytes": geo_pictures,
         "render_attachments_bytes": attachments,
+        "render_mip_chains_bytes": chains,
         "display_copies_bytes": display,
         "counted_bytes": counted,
         "allocated": memory.map(|m| m.allocated),

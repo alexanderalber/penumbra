@@ -362,7 +362,7 @@ impl Canvas {
                 layout: &pipelines.resolve.get_bind_group_layout(0),
                 entries: &[wgpu::BindGroupEntry {
                     binding: 4,
-                    resource: wgpu::BindingResource::TextureView(scratch.view()),
+                    resource: wgpu::BindingResource::TextureView(scratch.sampled()),
                 }],
             });
             (draw, resolve)
@@ -372,12 +372,13 @@ impl Canvas {
         }
         let (draw_group, resolve_group) = groups;
         let clear = blend_space(background);
+        let (drawn, out) = (scratch.writing(), target.writing());
         let mut encoder = gpu.encoder("canvas");
         {
             let mut rp = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
                 label: Some("canvas draw"),
                 color_attachments: &[Some(wgpu::RenderPassColorAttachment {
-                    view: scratch.view(),
+                    view: drawn.view(),
                     depth_slice: None,
                     resolve_target: None,
                     ops: wgpu::Operations {
@@ -405,7 +406,7 @@ impl Canvas {
             let mut rp = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
                 label: Some("canvas resolve"),
                 color_attachments: &[Some(wgpu::RenderPassColorAttachment {
-                    view: target.view(),
+                    view: out.view(),
                     depth_slice: None,
                     resolve_target: None,
                     ops: wgpu::Operations {

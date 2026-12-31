@@ -376,7 +376,7 @@ impl Projection {
                 entries: &[
                     wgpu::BindGroupEntry {
                         binding: 0,
-                        resource: wgpu::BindingResource::TextureView(item.tex.view()),
+                        resource: wgpu::BindingResource::TextureView(item.tex.sampled()),
                     },
                     wgpu::BindGroupEntry {
                         binding: 1,
@@ -386,11 +386,13 @@ impl Projection {
                     // Without a map the input stands in; the shader does not read it then.
                     wgpu::BindGroupEntry {
                         binding: 3,
-                        resource: wgpu::BindingResource::TextureView(item.gain.unwrap_or(item.tex).view()),
+                        resource: wgpu::BindingResource::TextureView(item.gain.unwrap_or(item.tex).sampled()),
                     },
                     wgpu::BindGroupEntry {
                         binding: 4,
-                        resource: wgpu::BindingResource::TextureView(item.black.unwrap_or(item.tex).view()),
+                        resource: wgpu::BindingResource::TextureView(
+                            item.black.unwrap_or(item.tex).sampled(),
+                        ),
                     },
                 ],
             });
@@ -439,7 +441,7 @@ impl Projection {
 
     /// Draws `items` into `target` (linear light, as every texture).
     pub fn render(&mut self, gpu: &Gpu, target: &Tex, items: &[Item<'_>]) -> Result<(), Error> {
-        self.draw(gpu, target.view(), FORMAT, target.size(), true, items)?;
+        self.draw(gpu, target.writing().view(), FORMAT, target.size(), true, items)?;
         match &self.refused {
             Some(e) => Err(Error::new(format!("cannot create the projection's buffers: {e}"))),
             None => Ok(()),
