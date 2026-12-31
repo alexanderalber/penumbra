@@ -237,12 +237,13 @@ impl Shapes {
         if let Some(e) = error {
             return Err(Error::new(format!("cannot upload the shapes: {e}")));
         }
+        let out = target.writing();
         let mut encoder = gpu.encoder("shapes");
         {
             let mut rp = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
                 label: Some("shapes"),
                 color_attachments: &[Some(wgpu::RenderPassColorAttachment {
-                    view: target.view(),
+                    view: out.view(),
                     depth_slice: None,
                     resolve_target: None,
                     ops: wgpu::Operations {

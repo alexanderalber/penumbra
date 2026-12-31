@@ -544,14 +544,16 @@ impl Capture {
         // SAFETY: the layered device's context, used on this thread only.
         unsafe { self.device.context.Flush() };
         let out = self.ring.next(gpu, w, h, "screen capture").map_err(|e| e.0)?;
+        let to = out.writing();
         let mut encoder = gpu
             .device()
             .create_command_encoder(&wgpu::CommandEncoderDescriptor { label: Some("screen capture") });
         let view = &bridge.target.view;
-        self.converter.encode(gpu, &mut encoder, view, out.texture(), Direction::FromSpout, Alpha::Opaque)?;
+        self.converter.encode(gpu, &mut encoder, view, to.texture(), Direction::FromSpout, Alpha::Opaque)?;
         let ((), error) = gpu.scoped(|| {
             gpu.submit([encoder.finish()]);
         });
+        drop(to);
         if let Some(e) = error {
             return Err(format!("cannot convert the captured picture: {e}"));
         }

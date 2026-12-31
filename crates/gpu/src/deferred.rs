@@ -9,8 +9,8 @@
 //!
 //! A deferring thread still submits every [`FLUSH_AT`] passes, so the GPU works alongside.
 //!
-//! Order stays as recorded. The waiting passes go out before anything else reaches the queue:
-//! [`Gpu::submit`] puts them first, and [`Gpu::queue`] sends them before handing out the queue.
+//! Order stays as recorded, across threads too. The waiting passes go out before anything else
+//! reaches the queue: [`Gpu::submit`] puts them first, and [`Gpu::queue`] sends them before handing out the queue.
 //! An upload into a texture that a waiting pass reads (a video frame, an image) therefore lands
 //! after that pass, as it would without deferring. A readback submits, so it sees every pass
 //! recorded before it. Sending them never waits for the GPU.
@@ -33,7 +33,8 @@ use penumbra_core::lock;
 use crate::Gpu;
 
 /// Bytes of one block of uniform memory. A pass takes three slots of 256 bytes or more, so a
-/// block holds the uniforms of about 300 passes; a list of more uses a second block.
+/// block holds the uniforms of about 300 passes; a list of more uses a second block. A render of
+/// many draws that needs more at once gets a larger block.
 pub(crate) const BLOCK: u64 = 256 * 1024;
 
 /// Bytes the first uniform (a pass's `pn`, a compute program's grid) is bound with. A pass's
@@ -47,8 +48,9 @@ pub(crate) const FRAME_BYTES: u64 = 32;
 /// much as 8.
 const FLUSH_AT: usize = 8;
 
-/// Blocks kept for reuse after the list that used them went away.
+/// Blocks kept for reuse after the list that used them went away, and the largest kept.
 const SPARE: usize = 4;
+const SPARE_BYTES: u64 = 4 << 20;
 
 /// One buffer of uniform memory and the bytes waiting to be written into it. Reused after a
 /// submission: a later upload into it is ordered after the passes that read it, since both go
@@ -71,7 +73,8 @@ struct List {
     /// still filling.
     blocks: Vec<Block>,
     used: usize,
-    buffers: Vec<wgpu::CommandBuffer>,
+    /// Each with its place in the order of recording, all threads' counted together.
+    buffers: Vec<(u64, wgpu::CommandBuffer)>,
     /// What runs once the waiting buffers are submitted: a readback maps its staging buffer
     /// only after the copy into it went out.
     after: Vec<After>,
@@ -85,6 +88,8 @@ pub(crate) type After = Box<dyn FnOnce() + Send>;
 pub(crate) struct Deferred {
     lists: Vec<List>,
     spare: Vec<Block>,
+    /// Command buffers recorded so far.
+    recorded: u64,
 }
 
 impl Deferred {
@@ -100,17 +105,7 @@ impl Deferred {
 
     /// The list of `thread`, made when it has none; `None` only if that failed.
     fn list(&mut self, thread: ThreadId) -> Option<&mut List> {
-        if !self.lists.iter().any(|l| l.thread == thread) {
-            self.lists.push(List {
-                thread,
-                depth: 0,
-                blocks: Vec::new(),
-                used: 0,
-                buffers: Vec::new(),
-                after: Vec::new(),
-            });
-        }
-        self.lists.iter_mut().find(|l| l.thread == thread)
+        list_of(&mut self.lists, thread)
     }
 
     /// Lets go of the lists of threads that no longer defer and have nothing waiting.
@@ -120,11 +115,45 @@ impl Deferred {
             .partition(|l| l.depth == 0 && l.buffers.is_empty() && l.used == 0);
         self.lists = kept;
         for mut b in gone.into_iter().flat_map(|l| l.blocks) {
-            if self.spare.len() < SPARE {
+            if self.spare.len() < SPARE && b.buffer.size() <= SPARE_BYTES {
                 b.staged.clear();
                 self.spare.push(b);
             }
         }
+    }
+}
+
+/// The list of `thread` among `lists`, made when it has none; `None` only if that failed.
+fn list_of(lists: &mut Vec<List>, thread: ThreadId) -> Option<&mut List> {
+    if !lists.iter().any(|l| l.thread == thread) {
+        lists.push(List {
+            thread,
+            depth: 0,
+            blocks: Vec::new(),
+            used: 0,
+            buffers: Vec::new(),
+            after: Vec::new(),
+        });
+    }
+    lists.iter_mut().find(|l| l.thread == thread)
+}
+
+/// Bytes that go up with the submission of the commands that read them ([`Gpu::record_staged`]).
+#[derive(Clone)]
+pub(crate) struct Staged {
+    buffer: wgpu::Buffer,
+    offset: u64,
+}
+
+impl Staged {
+    /// `size` bytes from `at` on, to bind as a uniform. `at` counts in steps of the device's
+    /// `min_uniform_buffer_offset_alignment`.
+    pub(crate) fn uniform(&self, at: u64, size: u64) -> wgpu::BindingResource<'_> {
+        wgpu::BindingResource::Buffer(wgpu::BufferBinding {
+            buffer: &self.buffer,
+            offset: self.offset + at,
+            size: wgpu::BufferSize::new(size),
+        })
     }
 }
 
@@ -249,14 +278,44 @@ impl Gpu {
         record: impl FnOnce(&mut wgpu::CommandEncoder, &[Slots]),
         after: Option<After>,
     ) -> Option<String> {
+        let place = |d: &mut Deferred, thread| {
+            parts.iter().map(|p| self.slots(d, thread, *p)).collect::<Option<Vec<_>>>()
+        };
+        self.record_with(label, place, |encoder, slots| record(encoder, &slots), after)
+    }
+
+    /// Records commands that read `parts` as uniforms wherever they bind them: a render's lights, its
+    /// draws. `record` gets where each part went, in the same order. They wait in the thread's list
+    /// like a pass, and so do the errors, as with [`Gpu::record_commands`].
+    pub(crate) fn record_staged(
+        &self,
+        label: &str,
+        parts: &[&[u8]],
+        record: impl FnOnce(&mut wgpu::CommandEncoder, &[Staged]),
+    ) -> Option<String> {
+        let place = |d: &mut Deferred, thread| self.stage(d, thread, parts);
+        self.record_with(label, place, |encoder, staged| record(encoder, &staged), None)
+    }
+
+    /// Records into a command encoder of its own what `record` makes of the uniforms `place` put into
+    /// the thread's list.
+    fn record_with<T>(
+        &self,
+        label: &str,
+        place: impl FnOnce(&mut Deferred, ThreadId) -> Option<T>,
+        record: impl FnOnce(&mut wgpu::CommandEncoder, T),
+        after: Option<After>,
+    ) -> Option<String> {
         let thread = std::thread::current().id();
         let mut d = lock(&self.inner.deferred);
         let (buffer, error) = self.scoped(|| {
-            let slots = parts.iter().map(|p| self.slots(&mut d, thread, *p)).collect::<Option<Vec<_>>>()?;
+            let placed = place(&mut d, thread)?;
             let mut encoder = self.encoder(label);
-            record(&mut encoder, &slots);
+            record(&mut encoder, placed);
             Some(encoder.finish_stamped())
         });
+        d.recorded += 1;
+        let place = d.recorded;
         let Some(list) = d.list(thread) else {
             if let Some((_, Some(stamp))) = buffer {
                 self.void_stamp(stamp);
@@ -274,7 +333,7 @@ impl Gpu {
             }
             (None, None) => return Some("there is no room for the pass's uniforms".into()),
             (Some((b, _)), None) => {
-                list.buffers.push(b);
+                list.buffers.push((place, b));
                 list.after.extend(after);
             }
         }
@@ -282,6 +341,9 @@ impl Gpu {
         drop(d);
         if !defers {
             let ((), error) = self.scoped(|| self.flush());
+            if error.is_some() {
+                self.inner.chains.doubt();
+            }
             return error;
         }
         None
@@ -300,24 +362,7 @@ impl Gpu {
             log::error!("pass uniforms of {need} bytes do not fit a block of {BLOCK}");
             return None;
         }
-        let mut spare = d.spare.pop();
-        let list = d.list(thread)?;
-        let full = list.used == 0
-            || list
-                .blocks
-                .get(list.used - 1)
-                .is_none_or(|b| (b.staged.len() as u64).next_multiple_of(align) + need > BLOCK);
-        if full {
-            if list.blocks.len() <= list.used {
-                list.blocks.push(match spare.take() {
-                    Some(b) => b,
-                    None => self.new_block()?,
-                });
-            }
-            list.used += 1;
-        }
-        let used = list.used;
-        let block = list.blocks.get_mut(used - 1)?;
+        let block = self.room(d, thread, need)?;
         let mut offsets = [0u32; 3];
         for ((offset, part), size) in offsets.iter_mut().zip(parts).zip(sizes) {
             let at = (block.staged.len() as u64).next_multiple_of(align);
@@ -335,19 +380,55 @@ impl Gpu {
                 g
             }
         };
-        if let Some(b) = spare {
-            d.spare.push(b);
-        }
         Some(Slots { group, offsets })
     }
 
-    /// `None` when the GPU refuses the buffer. Blocks are handed on from pass to pass, so an
-    /// invalid one would fail passes for as long as the app runs.
-    fn new_block(&self) -> Option<Block> {
+    /// Stages `parts` one after the other in one block of `thread`'s list. `None` as [`Gpu::slots`].
+    fn stage(&self, d: &mut Deferred, thread: ThreadId, parts: &[&[u8]]) -> Option<Vec<Staged>> {
+        let align = self.layouts().uniform_align;
+        let need: u64 = parts.iter().map(|p| (p.len() as u64).next_multiple_of(align)).sum();
+        let block = self.room(d, thread, need)?;
+        let mut staged = Vec::with_capacity(parts.len());
+        for part in parts {
+            let offset = (block.staged.len() as u64).next_multiple_of(align);
+            block.staged.resize(offset as usize, 0);
+            block.staged.extend_from_slice(part);
+            staged.push(Staged { buffer: block.buffer.clone(), offset });
+        }
+        let end = block.staged.len().next_multiple_of(16);
+        block.staged.resize(end, 0);
+        Some(staged)
+    }
+
+    /// The filling block of `thread`'s list, or the next one where that has no `need` bytes left.
+    fn room<'a>(&self, d: &'a mut Deferred, thread: ThreadId, need: u64) -> Option<&'a mut Block> {
+        let align = self.layouts().uniform_align;
+        let Deferred { lists, spare, .. } = d;
+        let list = list_of(lists, thread)?;
+        let fits = |b: &Block| (b.staged.len() as u64).next_multiple_of(align) + need <= b.buffer.size();
+        if list.used == 0 || !list.blocks.get(list.used - 1).is_some_and(fits) {
+            let big = |b: &Block| b.buffer.size() >= need;
+            let next = list.used + list.blocks.iter().skip(list.used).take_while(|b| !big(b)).count();
+            if next >= list.blocks.len() {
+                let block = match spare.iter().position(big) {
+                    Some(k) => spare.swap_remove(k),
+                    None => self.new_block(need)?,
+                };
+                list.blocks.push(block);
+            }
+            list.blocks.swap(list.used, next);
+            list.used += 1;
+        }
+        list.blocks.get_mut(list.used - 1)
+    }
+
+    /// A block for at least `need` bytes. `None` when the GPU refuses the buffer. Blocks are handed on
+    /// from pass to pass, so an invalid one would fail passes for as long as the app runs.
+    fn new_block(&self, need: u64) -> Option<Block> {
         let (buffer, error) = self.scoped(|| {
             self.device().create_buffer(&wgpu::BufferDescriptor {
                 label: Some("pass uniforms"),
-                size: BLOCK,
+                size: need.max(BLOCK).next_power_of_two(),
                 usage: wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST,
                 mapped_at_creation: false,
             })
@@ -401,7 +482,10 @@ impl Gpu {
             buffers.append(&mut list.buffers);
         }
         d.prune();
-        buffers.extend(more);
+        // As they were recorded, whichever thread did: what one thread draws from a texture another
+        // one wrote comes after the write.
+        buffers.sort_by_key(|(place, _)| *place);
+        let buffers = buffers.into_iter().map(|(_, b)| b).chain(more);
         let index = self.inner.queue.submit(buffers);
         drop(d);
         for f in after {
@@ -468,9 +552,9 @@ mod tests {
         // A device of its own: the shared one has spare blocks.
         let Ok(gpu) = crate::Gpu::headless(crate::AdapterChoice::Software) else { return };
         crate::testing::REFUSES.with(|r| r.set(true));
-        let refused = gpu.new_block().is_none();
+        let refused = gpu.new_block(1).is_none();
         crate::testing::REFUSES.with(|r| r.set(false));
-        assert!(refused && gpu.new_block().is_some());
+        assert!(refused && gpu.new_block(1).is_some());
         let pass =
             Pass::compile(&gpu, "copy", COPY, &[penumbra_core::ParamSpec::float("gain", 1.0)]).unwrap();
         let source = Tex::new(&gpu, 4, 2, "source").unwrap();

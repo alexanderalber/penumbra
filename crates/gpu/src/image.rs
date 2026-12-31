@@ -405,10 +405,11 @@ impl Gpu {
     pub fn upload_float(&self, image: &FloatImage, label: &str) -> Result<Tex, Error> {
         let tex = Tex::new_float(self, image.width, image.height, label)?;
         let bytes: Vec<u8> = image.rgba.iter().flatten().flat_map(|f| f.to_le_bytes()).collect();
+        let out = tex.writing();
         let ((), error) = self.scoped(|| {
             self.queue().write_texture(
                 wgpu::TexelCopyTextureInfo {
-                    texture: tex.texture(),
+                    texture: out.texture(),
                     mip_level: 0,
                     origin: wgpu::Origin3d::ZERO,
                     aspect: wgpu::TextureAspect::All,
@@ -422,6 +423,7 @@ impl Gpu {
                 wgpu::Extent3d { width: image.width, height: image.height, depth_or_array_layers: 1 },
             );
         });
+        drop(out);
         match error {
             Some(e) => Err(Error::new(format!("upload failed: {e}"))),
             None => Ok(tex),
@@ -432,10 +434,11 @@ impl Gpu {
     pub fn upload(&self, image: &Decoded, label: &str) -> Result<Tex, Error> {
         let tex = Tex::new(self, image.width, image.height, label)?;
         let bytes: Vec<u8> = image.rgba.iter().flat_map(|h| h.to_le_bytes()).collect();
+        let out = tex.writing();
         let ((), error) = self.scoped(|| {
             self.queue().write_texture(
                 wgpu::TexelCopyTextureInfo {
-                    texture: tex.texture(),
+                    texture: out.texture(),
                     mip_level: 0,
                     origin: wgpu::Origin3d::ZERO,
                     aspect: wgpu::TextureAspect::All,
@@ -449,6 +452,7 @@ impl Gpu {
                 wgpu::Extent3d { width: image.width, height: image.height, depth_or_array_layers: 1 },
             );
         });
+        drop(out);
         match error {
             Some(e) => Err(Error::new(format!("upload failed: {e}"))),
             None => Ok(tex),

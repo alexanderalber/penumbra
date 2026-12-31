@@ -245,7 +245,7 @@ impl Stack {
                 entries: &[
                     wgpu::BindGroupEntry {
                         binding: 0,
-                        resource: wgpu::BindingResource::TextureView(src.view()),
+                        resource: wgpu::BindingResource::TextureView(src.sampled()),
                     },
                     wgpu::BindGroupEntry { binding: 1, resource: wgpu::BindingResource::Sampler(&p.sampler) },
                     wgpu::BindGroupEntry { binding: 2, resource: buffer.as_entire_binding() },
@@ -311,7 +311,7 @@ impl Stack {
             let mut entries = vec![
                 wgpu::BindGroupEntry {
                     binding: 0,
-                    resource: wgpu::BindingResource::TextureView(map.map_or(&p.empty, Tex::view)),
+                    resource: wgpu::BindingResource::TextureView(map.map_or(&p.empty, Tex::sampled)),
                 },
                 wgpu::BindGroupEntry { binding: 1, resource: buffer.as_entire_binding() },
             ];
@@ -331,12 +331,13 @@ impl Stack {
                 layout: &p.read_layout,
                 entries: &entries,
             });
+            let out = target.writing();
             let mut encoder = gpu.encoder("frame stack read");
             {
                 let mut rp = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
                     label: Some("frame stack read"),
                     color_attachments: &[Some(wgpu::RenderPassColorAttachment {
-                        view: target.view(),
+                        view: out.view(),
                         depth_slice: None,
                         resolve_target: None,
                         ops: wgpu::Operations {

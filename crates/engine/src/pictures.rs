@@ -11,18 +11,18 @@ use std::collections::HashMap;
 use penumbra_core::NodeId;
 use penumbra_gpu::render::Renderer;
 use penumbra_gpu::{Geo, Gpu, Tex};
-use penumbra_graph::{Data, DataKind};
+use penumbra_graph::{Data, DataKey, DataKind};
 use penumbra_ops::geo::{Preview, preview};
 
 struct Made {
-    /// [`Data::address`] of the geometry the picture shows.
-    data: usize,
+    /// The geometry the picture shows.
+    data: DataKey,
     tex: Tex,
     pass: u64,
 }
 
-/// One per shown geometry output: a renderer's buffers are rewritten by its next render before
-/// the GPU has drawn the last, so pictures made in one pass cannot share one.
+/// One per shown geometry output: its renderer knows whether this picture waits for a height map to
+/// move its surface.
 #[derive(Default)]
 struct Shown {
     renderer: Renderer,
@@ -43,17 +43,17 @@ impl GeoPictures {
             if geo.preview.is_some() {
                 continue;
             }
-            let address = data.address();
+            let key = data.key();
             let shown = self.shown.entry((id, k)).or_default();
             let made = shown.made.as_ref();
             // Drawn before a height map could move the surface: again, now that it can.
-            let fresh = made.is_some_and(|m| m.data == address) && !shown.renderer.relief_arrived();
+            let fresh = made.is_some_and(|m| m.data.is(data)) && !shown.renderer.relief_arrived();
             let wait = made.is_some_and(|m| pass.saturating_sub(m.pass) < every.max(1));
             let tex = match made {
                 Some(m) if fresh || wait => m.tex.clone(),
                 _ => match preview(gpu, &mut shown.renderer, geo, Preview::Geometry) {
                     Ok(tex) => {
-                        shown.made = Some(Made { data: address, tex: tex.clone(), pass });
+                        shown.made = Some(Made { data: key, tex: tex.clone(), pass });
                         tex
                     }
                     Err(e) => {

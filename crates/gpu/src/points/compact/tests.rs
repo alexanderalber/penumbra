@@ -165,6 +165,7 @@ fn programs_and_pictures_stop_at_a_count_on_the_gpu() {
     let mut textures = crate::TexRing::new();
     let mut scratch = crate::BufferRing::new();
     let tex = live.attr_picture(&gpu, "scale", (8, 8), &mut textures, &mut scratch).unwrap();
+    assert_eq!(tex.content(), Some(1), "the write counts");
     let px = gpu.read(&tex).unwrap();
     for j in 0..64u32 {
         let want = if j < 10 { [(j * 4) as f32, (j * 4) as f32, (j * 4) as f32, 1.0] } else { [0.0; 4] };

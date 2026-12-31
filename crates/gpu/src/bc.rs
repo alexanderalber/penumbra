@@ -196,6 +196,7 @@ impl BcConverter {
         let words = [mode, u32::from(frame.alpha.is_some()), 0, 0];
         let uniform: Vec<u8> = words.iter().flat_map(|x| x.to_le_bytes()).collect();
         let device = gpu.device();
+        let out = target.writing();
         let ((), error) = gpu.scoped(|| {
             let buffer = gpu.uniform_buffer("bc conv", &uniform);
             let [Some(color), Some(alpha)] = &self.slots else {
@@ -221,7 +222,7 @@ impl BcConverter {
                 let mut rp = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
                     label: Some("bc"),
                     color_attachments: &[Some(wgpu::RenderPassColorAttachment {
-                        view: target.view(),
+                        view: out.view(),
                         depth_slice: None,
                         resolve_target: None,
                         ops: wgpu::Operations {
@@ -359,7 +360,9 @@ mod tests {
 
     fn convert(gpu: &Gpu, frame: &BcFrame<'_>) -> crate::Pixels {
         let target = Tex::new(gpu, frame.width, frame.height, "t").unwrap();
+        let before = target.content();
         BcConverter::new().convert(gpu, frame, &target).unwrap();
+        assert!(before.is_some() && target.content() > before, "the write counts");
         gpu.read(&target).unwrap()
     }
 

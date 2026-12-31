@@ -99,7 +99,14 @@ impl Sender {
         let mut encoder = gpu
             .device()
             .create_command_encoder(&wgpu::CommandEncoderDescriptor { label: Some("spout send") });
-        self.converter.encode(gpu, &mut encoder, tex.view(), &staging.texture, Direction::ToSpout, alpha)?;
+        self.converter.encode(
+            gpu,
+            &mut encoder,
+            tex.sampled(),
+            &staging.texture,
+            Direction::ToSpout,
+            alpha,
+        )?;
         encoder.transition_resources(
             std::iter::empty(),
             std::iter::once(wgpu::TextureTransition {

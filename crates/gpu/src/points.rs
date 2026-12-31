@@ -1127,6 +1127,7 @@ fn copy_picture(chain: &mut Chain, src: &Buffer, row_bytes: u32, tex: &Tex) {
     let (w, h) = tex.size();
     let (src, tex) = (src.clone(), tex.clone());
     chain.commands("pts picture copy", move |encoder| {
+        let out = tex.writing();
         encoder.copy_buffer_to_texture(
             wgpu::TexelCopyBufferInfo {
                 buffer: src.buffer(),
@@ -1136,7 +1137,7 @@ fn copy_picture(chain: &mut Chain, src: &Buffer, row_bytes: u32, tex: &Tex) {
                     rows_per_image: None,
                 },
             },
-            tex.texture().as_image_copy(),
+            out.texture().as_image_copy(),
             wgpu::Extent3d { width: w, height: h, depth_or_array_layers: 1 },
         );
     });
@@ -1250,8 +1251,9 @@ fn copy_rows(chain: &mut Chain, src: &Buffer, count: u32, tex: &Tex) -> Result<(
     let rest = count % w;
     let (src, tex) = (src.clone(), tex.clone());
     chain.commands("pts texels copy", move |encoder| {
+        let out = tex.writing();
         let at = |y: u32| wgpu::TexelCopyTextureInfo {
-            texture: tex.texture(),
+            texture: out.texture(),
             mip_level: 0,
             origin: wgpu::Origin3d { x: 0, y, z: 0 },
             aspect: wgpu::TextureAspect::All,

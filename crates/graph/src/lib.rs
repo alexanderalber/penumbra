@@ -37,7 +37,7 @@ pub use network::{
     check_setting, natural_cmp,
 };
 pub use node::{
-    Block, CookError, Cooked, Data, DataKind, Density, FnNodeType, Inactive, InputChooser, InputRun,
+    Block, CookError, Cooked, Data, DataKey, DataKind, Density, FnNodeType, Inactive, InputChooser, InputRun,
     ListedInput, MAX_RUN, NodeDesc, NodeType, NodeTypes, Operator, OutputRun, PortRole, Search, StateItem,
     WarmUp, name_found, reads, search_form, writes,
 };

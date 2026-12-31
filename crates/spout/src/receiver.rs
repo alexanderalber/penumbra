@@ -177,13 +177,15 @@ impl Receiver {
         let (w, h) = (c.shared.width, c.shared.height);
         let out = self.ring.next(gpu, w, h, "spout receive").map_err(|e| e.0)?;
         let alpha = if c.no_alpha { Alpha::Opaque } else { alpha };
+        let to = out.writing();
         let mut encoder = gpu
             .device()
             .create_command_encoder(&wgpu::CommandEncoderDescriptor { label: Some("spout receive") });
-        self.converter.encode(gpu, &mut encoder, &c.view, out.texture(), Direction::FromSpout, alpha)?;
+        self.converter.encode(gpu, &mut encoder, &c.view, to.texture(), Direction::FromSpout, alpha)?;
         let ((), error) = gpu.scoped(|| {
             gpu.submit([encoder.finish()]);
         });
+        drop(to);
         if let Some(e) = error {
             return Err(format!("cannot convert the Spout picture: {e}"));
         }

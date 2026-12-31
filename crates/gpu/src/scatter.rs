@@ -237,8 +237,8 @@ impl Scatter {
         gpu.queue().write_buffer(&uniform, 0, &u);
         // Bindings cannot be empty: an absent texture is stood in for by the target's own view
         // when nothing is drawn, and by the positions when there are no values.
-        let pos_view = positions.map_or(target.view(), Tex::view);
-        let val_view = values.map_or(pos_view, Tex::view);
+        let pos_view = positions.map_or(target.sampled(), Tex::sampled);
+        let val_view = values.map_or(pos_view, Tex::sampled);
         let bind = self.layout(gpu);
         let group = match positions {
             Some(_) => {
@@ -266,12 +266,13 @@ impl Scatter {
             }
             None => None,
         };
+        let out = target.writing();
         let mut encoder = gpu.encoder("scatter");
         {
             let mut rp = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
                 label: Some("scatter"),
                 color_attachments: &[Some(wgpu::RenderPassColorAttachment {
-                    view: target.view(),
+                    view: out.view(),
                     depth_slice: None,
                     resolve_target: None,
                     ops: wgpu::Operations {

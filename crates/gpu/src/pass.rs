@@ -71,7 +71,7 @@ use std::sync::{Arc, Mutex};
 use penumbra_core::{Error, ParamKind, ParamSpec, Value, lock, palette};
 
 use crate::header::Dispatch;
-use crate::tex::TexKey;
+use crate::tex::{TexKey, Writing};
 use crate::{BYTE_FORMAT, Deferral, Done, FLOAT_FORMAT, FORMAT, FORMATS, Gpu, Tex};
 
 /// Texture inputs every pass has (`in0` to `in7`). 8 sampled textures per fragment stage, well
@@ -774,7 +774,8 @@ impl ComputePass {
             .filter_map(|(t, binding)| {
                 t.as_ref().map(|t| wgpu::BindGroupEntry {
                     binding,
-                    resource: wgpu::BindingResource::TextureView(t.view()),
+                    // The dispatch that binds the group holds the write.
+                    resource: wgpu::BindingResource::TextureView(t.sampled()),
                 })
             })
             .collect();
@@ -1252,12 +1253,13 @@ impl Pass {
                 return self.dispatch(gpu, c, targets, input.inputs, [&frame, &time, &params], grid);
             }
         };
+        let out: Vec<Option<Writing<'_>>> = targets.iter().map(|t| t.map(Tex::writing)).collect();
         gpu.record(&self.label, [&frame, &time, &params], |encoder, slots| {
             let group1 = self.input_group(gpu, input.inputs);
-            let attachments: Vec<Option<wgpu::RenderPassColorAttachment<'_>>> = targets
+            let attachments: Vec<Option<wgpu::RenderPassColorAttachment<'_>>> = out
                 .iter()
                 .map(|t| {
-                    t.map(|target| wgpu::RenderPassColorAttachment {
+                    t.as_ref().map(|target| wgpu::RenderPassColorAttachment {
                         view: target.view(),
                         depth_slice: None,
                         resolve_target: None,
@@ -1335,10 +1337,11 @@ impl Pass {
             Ok(g) => g,
             Err(e) => return Some(e),
         };
+        let out: Vec<Writing<'_>> = written.iter().flatten().map(Tex::writing).collect();
         let error = gpu.record(&self.label, parts, |encoder, slots| {
             let group1 = self.input_group(gpu, inputs);
             // Storage writes keep what the texture held where main writes nothing: clear first.
-            for t in written.iter().flatten() {
+            for t in &out {
                 let _clear = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
                     label: Some("tex.shader clear"),
                     color_attachments: &[Some(wgpu::RenderPassColorAttachment {
@@ -1368,6 +1371,7 @@ impl Pass {
                 cp.dispatch_workgroups(groups[0], groups[1], groups[2]);
             }
         });
+        drop(out);
         if error.is_some() {
             return error;
         }
@@ -1399,7 +1403,7 @@ impl Pass {
         }
         let layouts = gpu.layouts();
         let view = |i: usize| match inputs.get(i).copied().flatten() {
-            Some(t) => t.view(),
+            Some(t) => t.sampled(),
             None => &layouts.empty,
         };
         let [clamp, repeat, mirror] = &layouts.samplers;

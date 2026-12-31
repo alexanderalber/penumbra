@@ -235,6 +235,7 @@ impl Converter {
         ];
         let uniform: Vec<u8> = words.iter().flat_map(|x| x.to_le_bytes()).collect();
         let device = gpu.device();
+        let out = target.writing();
         let ((), error) = gpu.scoped(|| {
             let buffer = gpu.uniform_buffer("video conv", &uniform);
             let view = |i: usize| self.planes.get(i).and_then(Option::as_ref).map(|p| &p.view);
@@ -257,7 +258,7 @@ impl Converter {
                 let mut rp = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
                     label: Some("video"),
                     color_attachments: &[Some(wgpu::RenderPassColorAttachment {
-                        view: target.view(),
+                        view: out.view(),
                         depth_slice: None,
                         resolve_target: None,
                         ops: wgpu::Operations {

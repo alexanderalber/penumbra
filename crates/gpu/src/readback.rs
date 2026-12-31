@@ -198,7 +198,7 @@ impl Gpu {
             let mut encoder = self.encoder("readback");
             encoder.copy_texture_to_buffer(
                 wgpu::TexelCopyTextureInfo {
-                    texture: tex.texture(),
+                    texture: tex.source(),
                     mip_level: 0,
                     origin: wgpu::Origin3d::ZERO,
                     aspect: wgpu::TextureAspect::All,
@@ -350,7 +350,7 @@ impl Gpu {
                 };
                 encoder.copy_texture_to_buffer(
                     wgpu::TexelCopyTextureInfo {
-                        texture: tex.texture(),
+                        texture: tex.source(),
                         mip_level: 0,
                         origin: wgpu::Origin3d::ZERO,
                         aspect: wgpu::TextureAspect::All,
@@ -455,10 +455,11 @@ impl Gpu {
                 *h = [0, 0];
             }
         }
+        let out = tex.writing();
         let ((), error) = self.scoped(|| {
             self.queue().write_texture(
                 wgpu::TexelCopyTextureInfo {
-                    texture: tex.texture(),
+                    texture: out.texture(),
                     mip_level: 0,
                     origin: wgpu::Origin3d::ZERO,
                     aspect: wgpu::TextureAspect::All,

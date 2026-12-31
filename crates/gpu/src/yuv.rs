@@ -265,7 +265,7 @@ impl YuvReader {
                     wgpu::BindGroupEntry { binding: 0, resource: params.as_entire_binding() },
                     wgpu::BindGroupEntry {
                         binding: 1,
-                        resource: wgpu::BindingResource::TextureView(tex.view()),
+                        resource: wgpu::BindingResource::TextureView(tex.sampled()),
                     },
                     wgpu::BindGroupEntry {
                         binding: 2,
