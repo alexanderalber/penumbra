@@ -11,7 +11,9 @@
 //! A material with a wired texture waits until the picture exists, so its geometry never shows
 //! plain white for the frames a shader takes to compile. A texture input that has failed does
 //! not hold the geometry back: the material then draws without the picture and warns. The same
-//! holds for a height map, whose brightness says how far a surface stands out.
+//! holds for the other pictures: a height map, whose brightness says how far a surface stands out,
+//! and those of a lit material's other properties (`normal_map` and on), each of which takes the
+//! place of its param.
 
 use std::sync::Arc;
 use std::time::{Duration, Instant};
@@ -54,16 +56,31 @@ pub fn register(types: &mut NodeTypes) -> Result<(), Error> {
         .param(
             ParamSpec::float("metallic", 0.0)
                 .clamp(0.0, 1.0)
-                .doc("0: plastic, paint, glass; 1: metal, whose colour tints its reflections"),
+                .doc("0: plastic, paint, glass; 1: metal, whose colour tints its reflections. Does nothing while `metallic_map` is wired"),
         )
-        .param(ParamSpec::float("roughness", 0.5).clamp(0.0, 1.0).doc("0: a mirror; 1: matte"))
+        .param(
+            ParamSpec::float("roughness", 0.5)
+                .clamp(0.0, 1.0)
+                .doc("0: a mirror; 1: matte. Does nothing while `roughness_map` is wired"),
+        )
         .param(height())
         .param(height_base().applies_when("relief", &["moved"]))
         .param(relief())
+        .param(normal_y())
         .param(emit())
         .input("texture", DataKind::Tex)
         .input("height_map", DataKind::Tex)
         .describe_input("height_map", HEIGHT_MAP_DOC)
+        .input("normal_map", DataKind::Tex)
+        .describe_input("normal_map", NORMAL_MAP_DOC)
+        .input("occlusion_map", DataKind::Tex)
+        .describe_input("occlusion_map", OCCLUSION_MAP_DOC)
+        .input("emit_map", DataKind::Tex)
+        .describe_input("emit_map", EMIT_MAP_DOC)
+        .input("roughness_map", DataKind::Tex)
+        .describe_input("roughness_map", "The roughness at each place, in place of `roughness`: 0 a mirror, 1 matte. The green channel counts, so a grey picture and a packed glTF one both work")
+        .input("metallic_map", DataKind::Tex)
+        .describe_input("metallic_map", "Where the surface is metal, in place of `metallic`: 0 none, 1 metal. The blue channel counts, so a grey picture and a packed glTF one both work")
         .output("out", DataKind::Mat),
         || Box::new(MatNode::new(Shading::Pbr)) as Box<dyn Operator>,
     ))?;
@@ -84,10 +101,17 @@ pub fn register(types: &mut NodeTypes) -> Result<(), Error> {
             .param(height())
             .param(height_base().applies_when("relief", &["moved"]))
             .param(relief())
+            .param(normal_y())
             .param(emit())
             .input("texture", DataKind::Tex)
             .input("height_map", DataKind::Tex)
             .describe_input("height_map", HEIGHT_MAP_DOC)
+            .input("normal_map", DataKind::Tex)
+            .describe_input("normal_map", NORMAL_MAP_DOC)
+            .input("occlusion_map", DataKind::Tex)
+            .describe_input("occlusion_map", OCCLUSION_MAP_DOC)
+            .input("emit_map", DataKind::Tex)
+            .describe_input("emit_map", EMIT_MAP_DOC)
             .output("out", DataKind::Mat),
         || Box::new(MatNode::new(Shading::Phong)) as Box<dyn Operator>,
     ))?;
@@ -168,6 +192,18 @@ const HEIGHT_MAP: usize = 1;
 
 const HEIGHT_MAP_DOC: &str = "A picture that gives the surface a relief, still or moving: white stands out by `height`, black stays. The surface really moves, and outlines, shadows and the `data` output follow; `relief` can keep it in place. The model needs texture coordinates, but not many triangles";
 
+/// Inputs of the other maps; the last two on `mat.pbr` only.
+const NORMAL_MAP: usize = 2;
+const OCCLUSION_MAP: usize = 3;
+const EMIT_MAP: usize = 4;
+const ROUGHNESS_MAP: usize = 5;
+const METALLIC_MAP: usize = 6;
+
+const NORMAL_MAP_DOC: &str = "A normal map: fine bumps and grooves for the light, as texture sites and bakers make them. Outlines and shadows stay. With a height map its detail lies on the relief. The model needs texture coordinates";
+const OCCLUSION_MAP_DOC: &str = "How much light from all around reaches each place: black in joints and corners, white in the open. It dims light.ambient and light.environment only. The red channel counts, so a grey picture and a packed glTF one both work";
+const EMIT_MAP_DOC: &str =
+    "The light the surface gives off, in the picture's colours, in place of `emit`. Black gives off none";
+
 fn height() -> ParamSpec {
     ParamSpec::float("height", 0.1)
         .clamp(-f64::from(MAX_HEIGHT), f64::from(MAX_HEIGHT))
@@ -203,10 +239,22 @@ fn relief() -> ParamSpec {
         )
 }
 
+/// Choices of `normal_y`.
+const NORMAL_YS: [&str; 2] = ["up", "down"];
+
+fn normal_y() -> ParamSpec {
+    ParamSpec::choice("normal_y", &NORMAL_YS)
+        .more()
+        .applies_when_wired("normal_map")
+        .doc("Which way green points in the normal map. Switch it where bumps look lit from below")
+        .choice_doc("up", "as in glTF, OpenGL and Blender")
+        .choice_doc("down", "as in maps made for DirectX or Unreal")
+}
+
 fn emit() -> ParamSpec {
     ParamSpec::color("emit", [0.0, 0.0, 0.0, 1.0])
         .more()
-        .doc("Light the surface gives off by itself; alpha is unused")
+        .doc("Light the surface gives off by itself; alpha is unused. Does nothing while `emit_map` is wired")
 }
 
 fn color() -> ParamSpec {
@@ -360,6 +408,20 @@ impl Operator for MatNode {
             material.height_base = cx.float("height_base")? as f32;
             material.height = cx.float("height")? as f32;
             material.height_map = wired_picture(cx, HEIGHT_MAP, "height_map")?;
+        }
+        if matches!(self.shading, Shading::Phong | Shading::Pbr) {
+            material.normal_down = match cx.text("normal_y")? {
+                "up" => false,
+                "down" => true,
+                other => return Err(CookError::failed(format!("unknown normal_y `{other}`"))),
+            };
+            material.normal_map = wired_picture(cx, NORMAL_MAP, "normal_map")?;
+            material.occlusion_map = wired_picture(cx, OCCLUSION_MAP, "occlusion_map")?;
+            material.emit_map = wired_picture(cx, EMIT_MAP, "emit_map")?;
+        }
+        if self.shading == Shading::Pbr {
+            material.roughness_map = wired_picture(cx, ROUGHNESS_MAP, "roughness_map")?;
+            material.metallic_map = wired_picture(cx, METALLIC_MAP, "metallic_map")?;
         }
         self.publish(cx, gpu, Arc::new(material), false, false)
     }

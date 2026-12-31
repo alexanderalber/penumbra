@@ -20,10 +20,13 @@
 //! so an outline edge whose neighbour faces are seen edge-on shows at half the width. Occluders
 //! ([`Shading::Occluder`]) draw before everything else, writing depth but no colour.
 //!
-//! Height maps ([`Material::height_map`]) shade a surface per pixel by the picture's slopes. Where
-//! the material moves the surface too ([`Material::moved`]), the vertex stage of every pass moves
-//! the vertices of a finer copy of the model ([`crate::finer`]). It is made beside the show, and
-//! until it is there the surface is only shaded ([`Renderer::waits`]).
+//! A lit material's maps ([`Material::normal_map`] and those after it) give a number of the
+//! material per pixel. A normal map needs no tangents: its directions come from how the texture
+//! coordinates change across the screen. Height maps ([`Material::height_map`]) shade a surface per
+//! pixel by the picture's slopes. Where the material moves the surface too ([`Material::moved`]),
+//! the vertex stage of every pass moves the vertices of a finer copy of the model
+//! ([`crate::finer`]). It is made beside the show, and until it is there the surface is only shaded
+//! ([`Renderer::waits`]).
 //!
 //! Projector lights and shadows: a projector light carries its own world-to-clip matrix and a
 //! picture it throws onto the geometry (at most [`MAX_PROJECTORS`] pictures per render).
@@ -74,6 +77,8 @@ const SOURCE: &str =
 mod indirect_tests;
 #[cfg(test)]
 mod layout_tests;
+#[cfg(test)]
+mod maps_tests;
 mod mips;
 #[cfg(test)]
 mod moved_tests;
@@ -542,9 +547,10 @@ impl Layouts {
     }
 }
 
-/// The texture group: the surface's texture, the copies' textures, and a material program's
-/// pictures (a built-in material's maps) and samplers, which both stages may read.
-fn texture_entries() -> [wgpu::BindGroupLayoutEntry; 11] {
+/// The texture group: the surface's texture, the copies' textures, a material program's pictures
+/// (a built-in material's maps) and samplers, which both stages may read, and the two maps a
+/// built-in material may have beyond a program's pictures.
+fn texture_entries() -> [wgpu::BindGroupLayoutEntry; 13] {
     let both = |binding: u32| wgpu::BindGroupLayoutEntry {
         visibility: wgpu::ShaderStages::VERTEX_FRAGMENT,
         ..picture_entry(binding)
@@ -565,6 +571,8 @@ fn texture_entries() -> [wgpu::BindGroupLayoutEntry; 11] {
         both(8),
         sampler_both(9),
         sampler_both(10),
+        picture_entry(11),
+        picture_entry(12),
     ]
 }
 
@@ -1466,8 +1474,10 @@ impl Renderer {
                 })
             });
             let mut encoder = gpu.encoder("render");
-            let pictures =
-                lights.iter().filter_map(|l| l.projector.as_ref().and_then(|p| p.texture.as_ref()));
+            let pictures = lights
+                .iter()
+                .filter_map(|l| l.projector.as_ref().and_then(|p| p.texture.clone()))
+                .map(mips::Sampled::plain);
             let mipped =
                 self.mips.update(gpu, &pipelines.mips, &mut encoder, calls.textures().chain(pictures));
             let indirect = calls.indirect(gpu, &mut encoder);
@@ -1864,6 +1874,12 @@ fn light_bytes(l: &Light, p: &Placed) -> Vec<u8> {
 /// [`FROM_SRGB`] says that its picture was decoded from sRGB.
 const HEIGHT_MAP: u32 = 1;
 const FROM_SRGB: u32 = 8;
+/// ... the bits of the other maps, in the order of [`Material::maps`].
+const OTHER_MAPS: [u32; 5] = [1 << 1, 1 << 2, 1 << 3, 1 << 4, 1 << 5];
+/// ... the bit saying that a normal map's green points down the picture.
+const NORMAL_DOWN: u32 = 1 << 19;
+/// The most maps a built-in material has: the height map, then those of [`Material::maps`].
+const MAPS: usize = 6;
 /// ... and the bits saying that the height map moves the draw's vertices, and that the texture
 /// coordinates lie in one repeat of it, across and down.
 const MOVED: u32 = 1 << 16;
@@ -1992,6 +2008,10 @@ fn draw_slot(
             maps |= if *one { bit } else { 0 };
         }
     }
+    for (map, bit) in m.maps().iter().zip(OTHER_MAPS) {
+        maps |= if map.is_some() { bit } else { 0 };
+    }
+    maps |= if m.normal_down && m.maps()[0].is_some() { NORMAL_DOWN } else { 0 };
     for v in [maps, 0, 0, 0] {
         b.extend_from_slice(&v.to_le_bytes());
     }

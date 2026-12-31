@@ -89,8 +89,39 @@ pub fn register(types: &mut NodeTypes) -> Result<(), Error> {
     Ok(())
 }
 
-/// What the lit materials are found by for their height map.
+/// What `mat.constant` is found by for its height map.
 const RELIEF_TAGS: &[&str] = &["displacement", "height map", "bump map", "relief", "emboss"];
+/// ... `mat.phong` for its maps too.
+const LIT_TAGS: &[&str] = &[
+    "displacement",
+    "height map",
+    "bump map",
+    "relief",
+    "emboss",
+    "normal map",
+    "ambient occlusion",
+    "occlusion map",
+    "emission map",
+    "emissive",
+    "emit map",
+];
+/// ... and `mat.pbr`.
+const PBR_TAGS: &[&str] = &[
+    "displacement",
+    "height map",
+    "bump map",
+    "relief",
+    "emboss",
+    "normal map",
+    "ambient occlusion",
+    "occlusion map",
+    "emission map",
+    "emissive",
+    "emit map",
+    "roughness map",
+    "metallic map",
+    "metalness map",
+];
 
 /// Words the add dialog's search also finds a kind by, from their start. Mostly the
 /// TouchDesigner names of nodes that do the same under another name here, so someone who knows
@@ -316,8 +347,8 @@ pub const TAGS: &[(&str, &[&str])] = &[
     ("light.environment", &["environment light"]),
     ("light.projector", &["projection mapping", "projector light"]),
     ("mat.constant", RELIEF_TAGS),
-    ("mat.pbr", RELIEF_TAGS),
-    ("mat.phong", RELIEF_TAGS),
+    ("mat.pbr", PBR_TAGS),
+    ("mat.phong", LIT_TAGS),
     ("mat.shader", &["glsl mat", "glsl", "material shader", "vertex shader", "custom"]),
     ("physics.bodies", &["actor", "simulation", "collision shape", "physics material"]),
     ("physics.field", &["force comp", "force", "wind", "attractor", "vortex", "impulse force", "simulation"]),

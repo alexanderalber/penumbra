@@ -147,6 +147,13 @@ fn draw_layout_matches_the_shader() {
     assert_eq!(at("relief", 0), 0.0);
 }
 
+/// The bits a `const NAME: u32` of the shader has.
+fn bits(name: &str) -> u32 {
+    let line = RENDER.lines().find(|l| l.starts_with(&format!("const {name}: u32"))).unwrap();
+    let value = line.split(" = ").nth(1).unwrap();
+    value.trim_end_matches("u;").parse::<u32>().unwrap()
+}
+
 #[test]
 fn the_height_map_reaches_the_shader() {
     let Some(gpu) = crate::testing::gpu() else { return };
@@ -171,13 +178,42 @@ fn the_height_map_reaches_the_shader() {
     for none in [0.0, f32::NAN, f32::INFINITY] {
         assert_eq!(slot(&with(none, &picture)), (0, 0.0), "{none}");
     }
-    let bits = |name: &str| {
-        let line = RENDER.lines().find(|l| l.starts_with(&format!("const {name}: u32"))).unwrap();
-        let value = line.split(" = ").nth(1).unwrap();
-        value.trim_end_matches("u;").parse::<u32>().unwrap()
-    };
     assert_eq!(bits("PN_HEIGHT_MAP"), HEIGHT_MAP);
     assert_eq!(bits("PN_HEIGHT_FROM_SRGB"), HEIGHT_MAP << FROM_SRGB);
+}
+
+#[test]
+fn the_other_maps_reach_the_shader() {
+    let Some(gpu) = crate::testing::gpu() else { return };
+    let (_, m) = wgsl_struct(RENDER, "Draw");
+    let slot = |material: &Material| {
+        let normals = [[1.0, 0.0, 0.0], [0.0, 1.0, 0.0], [0.0, 0.0, 1.0]];
+        let b = draw_slot(&mat(1.0), &normals, [1.0; 4], material, false, 0, None, None);
+        u32_at(&b, member(&m, "maps").offset)
+    };
+    let names = ["PN_NORMAL_MAP", "PN_OCCLUSION_MAP", "PN_EMIT_MAP", "PN_ROUGHNESS_MAP", "PN_METALLIC_MAP"];
+    assert_eq!(names.map(bits), OTHER_MAPS);
+    assert_eq!(bits("PN_NORMAL_DOWN"), NORMAL_DOWN);
+    assert_eq!(bits("PN_MOVED"), MOVED);
+    assert_eq!([bits("PN_ONE_REPEAT_X"), bits("PN_ONE_REPEAT_Y")], ONE_REPEAT);
+    // A mark of its own is the height map's only: the others' pictures arrive as they count.
+    let t = crate::Tex::new(&gpu, 2, 2, "map").unwrap().decoded_from_srgb();
+    let some = || Some(t.clone());
+    let all = Material {
+        normal_map: some(),
+        occlusion_map: some(),
+        emit_map: some(),
+        roughness_map: some(),
+        metallic_map: some(),
+        normal_down: true,
+        ..Material::constant()
+    };
+    let every = OTHER_MAPS.iter().sum::<u32>();
+    assert_eq!(slot(&Material { shading: Shading::Pbr, ..all.clone() }), every | NORMAL_DOWN);
+    let phong = Material { shading: Shading::Phong, ..all.clone() };
+    assert_eq!(slot(&phong), (OTHER_MAPS[0] | OTHER_MAPS[1] | OTHER_MAPS[2]) | NORMAL_DOWN);
+    assert_eq!(slot(&all), 0, "a constant material has none");
+    assert_eq!(slot(&Material { normal_map: None, ..phong }), OTHER_MAPS[1] | OTHER_MAPS[2]);
 }
 
 /// Every device allows 16 sampled textures per stage; the colour pass's fragment stage uses all
@@ -192,7 +228,8 @@ fn the_colour_pass_samples_at_most_16_textures() {
             .count()
     };
     let (vertex, fragment) = (count(wgpu::ShaderStages::VERTEX), count(wgpu::ShaderStages::FRAGMENT));
-    assert!(vertex <= 16 && fragment <= 16, "{vertex} in the vertex stage, {fragment} in the fragment stage");
+    // The fragment stage is full: another picture has to share one of these.
+    assert_eq!((vertex, fragment), (8, 16), "in the vertex stage, in the fragment stage");
 }
 
 #[test]

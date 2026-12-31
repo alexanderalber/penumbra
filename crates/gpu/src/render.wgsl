@@ -111,7 +111,8 @@ struct Draw {
     // x: the maps the material has, one bit each: bit 0 the height map. The same bit 8 higher:
     // that map's picture was decoded from sRGB. Bit 16: the height map moves the vertices
     // (vs_moved); bits 17 and 18: the texture coordinates lie in one repeat of it, across and
-    // down. yzw: free.
+    // down. Bits 1 to 5: the normal, occlusion, emission, roughness and metallic maps, each in
+    // place of its number; bit 19: the normal map's green points down the picture. yzw: free.
     maps: vec4u,
     // The height map: x how far white stands out along the normal, in the model's units; y the
     // brightness that stays on the surface where the vertices move. zw: free.
@@ -119,10 +120,16 @@ struct Draw {
 };
 
 const PN_HEIGHT_MAP: u32 = 1u;
+const PN_NORMAL_MAP: u32 = 2u;
+const PN_OCCLUSION_MAP: u32 = 4u;
+const PN_EMIT_MAP: u32 = 8u;
+const PN_ROUGHNESS_MAP: u32 = 16u;
+const PN_METALLIC_MAP: u32 = 32u;
 const PN_HEIGHT_FROM_SRGB: u32 = 256u;
 const PN_MOVED: u32 = 65536u;
 const PN_ONE_REPEAT_X: u32 = 131072u;
 const PN_ONE_REPEAT_Y: u32 = 262144u;
+const PN_NORMAL_DOWN: u32 = 524288u;
 
 @group(0) @binding(0) var<uniform> frame: Frame;
 @group(0) @binding(1) var samp: sampler;
@@ -168,6 +175,9 @@ struct VOut {
     // Where the surface goes in the world when it rises by one unit of the model along its
     // normal. Not the normal: that one leans the other way under an uneven scale.
     @location(5) rise: vec3f,
+    // Where the point is in the model's own space, for a normal map: its slopes are the model's.
+    // Of a surface moved by its height map, where it was before, as in `edge`.
+    @location(6) own: vec3f,
 };
 
 @vertex
@@ -422,6 +432,7 @@ fn line_vertex(p: vec3f, i: u32) -> VOut {
         world -= v * w;
     }
     o.world = world;
+    o.own = world;
     o.pos = frame.clip * vec4f(world, 1.0);
     o.normal = v;
     o.rise = v;
@@ -489,6 +500,7 @@ fn place(p_model: vec3f, n_model: vec3f, uv_model: vec2f, i: u32) -> VOut {
             o.rise = facing * (rise * scale);
             o.uv = uv;
             o.edge = vec4f(1.0, 1.0, 1.0, 0.0);
+            o.own = p;
             o.tint = tint;
             return o;
         }
@@ -506,6 +518,7 @@ fn place(p_model: vec3f, n_model: vec3f, uv_model: vec2f, i: u32) -> VOut {
     o.rise = (draw.world * vec4f(rise, 0.0)).xyz;
     o.uv = uv;
     o.edge = vec4f(1.0, 1.0, 1.0, 0.0);
+    o.own = p;
     o.tint = tint;
     return o;
 }
@@ -1245,6 +1258,79 @@ fn pn_relief(n: vec3f, rise: vec3f, change: vec2f) -> vec3f {
     return r * inverseSqrt(len2);
 }
 
+// The direction a normal map's texel holds: red along the picture, green up, blue out of the surface.
+fn pn_direction(c: vec3f) -> vec3f {
+    let own = clamp(pn_finite(c, 0.5), vec3f(0.0), vec3f(1.0));
+    // Black, as where a picture is transparent, or not a number: flat.
+    if all(own == vec3f(0.0)) {
+        return vec3f(0.0, 0.0, 1.0);
+    }
+    let t = own * 2.0 - 1.0;
+    // 8 bits hold no 0: the two values beside it, 127 and 128, count as flat (and a little more,
+    // for the rounding of half floats).
+    let none = 1.0 / 255.0 + 6e-4;
+    let xy = sign(t.xy) * max(abs(t.xy) - none, vec2f(0.0)) / (1.0 - none);
+    let up = (draw.maps.x & PN_NORMAL_DOWN) == 0u;
+    return vec3f(xy.x, select(-xy.y, xy.y, up), max(t.z, 0.02));
+}
+
+// The surface's normal bent by a normal map's direction `t`, on the relief of a height map where
+// `change` says there is one; `n`, `rise` and `change` as in pn_relief. `ux`, `uy`: the change of
+// the texture coordinates to the next pixels; `qx`, `qy`: that of the place in the model.
+//
+// In the model, before any scale, stand T along the picture's u, B at a right angle to it on the
+// side the picture's up lies on, and the normal N. The direction is put together in these three and
+// goes into the world as normals do: with Tw, Bw and `rise` for the three there, (x, y, z) becomes
+// x cross(Bw, rise) + y cross(rise, Tw) + z cross(Tw, Bw). So the slopes stretch with the model as
+// a height map's do. `n` takes the place of the last term, so a round surface stays round.
+fn pn_bent(n: vec3f, rise: vec3f, change: vec2f, t: vec3f, ux: vec2f, uy: vec2f, qx: vec3f, qy: vec3f) -> vec3f {
+    let k = 1.0 / max(max(length(qx), length(qy)), 1e-30);
+    let ku = 1.0 / max(max(length(ux), length(uy)), 1e-30);
+    let x = qx * k;
+    let y = qy * k;
+    let u = ux * ku;
+    let v = uy * ku;
+    // T and B as so many steps to the next pixel across and down.
+    let turn = select(-1.0, 1.0, u.x * v.y - u.y * v.x >= 0.0);
+    var ts = turn * vec2f(v.y, -u.y);
+    var bs = turn * vec2f(v.x, -u.x);
+    let along = x * ts.x + y * ts.y;
+    let t_len = length(along);
+    if !(t_len > 1e-6) || !(t_len < 1e6) {
+        return pn_relief(n, rise, change);
+    }
+    ts /= t_len;
+    bs -= ts * dot(x * bs.x + y * bs.y, along / t_len);
+    let b_len = length(x * bs.x + y * bs.y);
+    if !(b_len > 1e-6) || !(b_len < 1e6) {
+        return pn_relief(n, rise, change);
+    }
+    bs /= b_len;
+    // The relief's slopes along T and B, and the same three directions on it.
+    let h = vec2f(dot(ts, change), dot(bs, change)) * k;
+    let t1 = normalize(vec3f(1.0, 0.0, h.x));
+    let b0 = vec3f(0.0, 1.0, h.y);
+    let b1 = normalize(b0 - t1 * dot(b0, t1));
+    let n1 = normalize(vec3f(-h, 1.0));
+    let m = t1 * t.x + b1 * t.y + n1 * t.z;
+    let tw = (flat_dx * ts.x + flat_dy * ts.y) * k;
+    let bw = (flat_dx * bs.x + flat_dy * bs.y) * k;
+    let across = cross(tw, bw);
+    let side = select(-1.0, 1.0, dot(across, n) >= 0.0);
+    let r = side * (m.x * cross(bw, rise) + m.y * cross(rise, tw)) + n * (m.z * length(across));
+    let len2 = dot(r, r);
+    if !(len2 > 1e-24) || !(len2 < 1e30) {
+        return pn_relief(n, rise, change);
+    }
+    return r * inverseSqrt(len2);
+}
+
+// `c` with `other` in place of what is not a number or infinite. By the bits: a shader compiler may
+// assume that floats are always numbers and fold a comparison away.
+fn pn_finite(c: vec3f, other: f32) -> vec3f {
+    return select(vec3f(other), c, (bitcast<vec3u>(c) & vec3u(0x7f800000u)) != vec3u(0x7f800000u));
+}
+
 // Whether this draw's vertices were moved by its height map.
 fn is_moved() -> bool {
     return !PN_PROGRAM && (draw.maps.x & PN_MOVED) != 0u;
@@ -1337,21 +1423,49 @@ fn shade(v: VOut, open: f32, line: f32) -> vec4f {
     let front = dot(own, to_viewer(v.world)) >= 0.0;
     pn_own_normal = select(-own, own, front);
     var facing = select(-n, n, front);
+    var change = vec2f(0.0);
     if (draw.maps.x & PN_HEIGHT_MAP) != 0u {
         // White stands out on the side the model's normal points to; from behind it goes in.
-        let change = pn_height_change(v.uv, uv_dx, uv_dy) * draw.relief.x;
+        change = pn_height_change(v.uv, uv_dx, uv_dy) * draw.relief.x;
         let raised = pn_relief(n, v.rise, change);
         facing = select(-raised, raised, front);
     }
+    if (draw.maps.x & PN_NORMAL_MAP) != 0u {
+        let qx = dpdx(v.own);
+        let qy = dpdy(v.own);
+        let t = pn_direction(pn_map(PN_NORMAL_MAP, v.uv, uv_dx, uv_dy).rgb);
+        if any(t.xy != vec2f(0.0)) {
+            let bent = pn_bent(n, v.rise, change, t, uv_dx, uv_dy, qx, qy);
+            facing = select(-bent, bent, front);
+        }
+    }
+    var arrives = open;
+    if (draw.maps.x & PN_OCCLUSION_MAP) != 0u {
+        let o = pn_finite(pn_map(PN_OCCLUSION_MAP, v.uv, uv_dx, uv_dy).rgb, 1.0);
+        arrives *= clamp(o.r, 0.0, 1.0);
+    }
+    var emit = draw.emit.rgb;
+    if (draw.maps.x & PN_EMIT_MAP) != 0u {
+        // Within what a half float holds, with room for the light on top.
+        emit = clamp(pn_finite(pn_map(PN_EMIT_MAP, v.uv, uv_dx, uv_dy).rgb, 0.0), vec3f(0.0), vec3f(1e4));
+    }
     if draw.shading == 2u && frame.mode <= 1u && frame.shade_all == 0u {
+        var roughness = draw.roughness;
+        if (draw.maps.x & PN_ROUGHNESS_MAP) != 0u {
+            roughness = clamp(pn_finite(pn_map(PN_ROUGHNESS_MAP, v.uv, uv_dx, uv_dy).rgb, 0.0).g, 0.0, 1.0);
+        }
+        var metallic = draw.metallic;
+        if (draw.maps.x & PN_METALLIC_MAP) != 0u {
+            metallic = clamp(pn_finite(pn_map(PN_METALLIC_MAP, v.uv, uv_dx, uv_dy).rgb, 0.0).b, 0.0, 1.0);
+        }
         let albedo = clamp(base.rgb / max(base.a, 1e-6), vec3f(0.0), vec3f(1e4));
-        let rgb = pbr(v.world, facing, albedo, base.a, open, draw.roughness, draw.metallic) + draw.emit.rgb * base.a;
+        let rgb = pbr(v.world, facing, albedo, base.a, arrives, roughness, metallic) + emit * base.a;
         base = vec4f(rgb, base.a);
     } else if phong || (frame.shade_all == 1u && frame.mode != 4u) {
-        let lit = lighting(v.world, facing, draw.specular.w, open);
+        let lit = lighting(v.world, facing, draw.specular.w, arrives);
         var rgb = base.rgb * lit.diffuse;
         if phong {
-            rgb += (lit.highlight * draw.specular.rgb + draw.emit.rgb) * base.a;
+            rgb += (lit.highlight * draw.specular.rgb + emit) * base.a;
         }
         base = vec4f(rgb, base.a);
     }

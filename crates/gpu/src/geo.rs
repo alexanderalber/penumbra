@@ -737,6 +737,21 @@ pub struct Material {
     /// The height map moves the surface itself: outlines, shadows and the data output follow.
     /// Else it only shades it. A constant material shows a height map in no other way.
     pub moved: bool,
+    /// Pictures of the surface's other properties, for the lit materials (phong, pbr): each takes
+    /// the place of its number above. The channels are glTF's, so one packed picture serves
+    /// several. The normal in the surface's own directions, red along the picture, green up (or
+    /// down: `normal_down`), blue out of the surface, each -1 to 1 as 0 to 1.
+    pub normal_map: Option<Tex>,
+    /// The normal map's green points down the picture, as made for DirectX.
+    pub normal_down: bool,
+    /// Red: how much of the ambient and environment light arrives.
+    pub occlusion_map: Option<Tex>,
+    /// Its colour is the light the surface gives off.
+    pub emit_map: Option<Tex>,
+    /// Green (pbr).
+    pub roughness_map: Option<Tex>,
+    /// Blue (pbr).
+    pub metallic_map: Option<Tex>,
     /// Only the triangles' edges show; `None`: the whole surface.
     pub wire: Option<Wire>,
     /// Casts shadows from the lights that cast them, and tints their light where see-through.
@@ -770,6 +785,12 @@ impl Material {
             height: 0.0,
             height_base: 0.0,
             moved: false,
+            normal_map: None,
+            normal_down: false,
+            occlusion_map: None,
+            emit_map: None,
+            roughness_map: None,
+            metallic_map: None,
             wire: None,
             shadows: true,
             cover: false,
@@ -788,6 +809,37 @@ impl Material {
     /// The height map, where it moves the surface. A wireframe keeps its place.
     pub fn moves(&self) -> Option<&Tex> {
         self.relief().filter(|_| self.moved && self.wire.is_none())
+    }
+
+    /// The maps beside the height map, where they show: normal, occlusion, emission, roughness and
+    /// metallic.
+    pub(crate) fn maps(&self) -> [Option<&Tex>; 5] {
+        let pbr = self.program.is_none() && self.shading == Shading::Pbr;
+        let lit = pbr || self.program.is_none() && self.shading == Shading::Phong;
+        [
+            self.normal_map.as_ref().filter(|_| lit),
+            self.occlusion_map.as_ref().filter(|_| lit),
+            self.emit_map.as_ref().filter(|_| lit),
+            self.roughness_map.as_ref().filter(|_| pbr),
+            self.metallic_map.as_ref().filter(|_| pbr),
+        ]
+    }
+
+    /// The names of the maps that show, the height map first: those a model needs texture
+    /// coordinates for.
+    pub fn map_names(&self) -> Vec<&'static str> {
+        let [normal, occlusion, emit, roughness, metallic] = self.maps();
+        [
+            ("height map", self.relief()),
+            ("normal map", normal),
+            ("occlusion map", occlusion),
+            ("emission map", emit),
+            ("roughness map", roughness),
+            ("metallic map", metallic),
+        ]
+        .into_iter()
+        .filter_map(|(name, t)| t.map(|_| name))
+        .collect()
     }
 
     /// [`Material::height_base`] as the renderer takes it.

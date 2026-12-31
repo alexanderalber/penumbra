@@ -1,5 +1,6 @@
 //! Height maps on `mat.pbr`, `mat.phong` and `mat.constant`: which pictures count by their file's own
-//! values, waiting for the picture and for the finer model it moves, and the warnings.
+//! values, waiting for the picture and for the finer model it moves, and the warnings. And the lit
+//! materials' other maps.
 
 use std::time::{Duration, Instant};
 
@@ -246,4 +247,112 @@ fn a_file_gets_the_model_without_the_relief_and_says_so() {
     rig.edit(&[set("/m.relief", "shading".into())]);
     rig.cook("/file");
     assert_eq!(warning(&rig, "/file"), "");
+}
+
+/// Cooks `path` until `done`; pictures made off the cook thread take a few passes.
+fn cook_until(rig: &mut Rig, path: &str, done: impl Fn(&Rig) -> bool) {
+    let start = Instant::now();
+    rig.cook(path);
+    while !done(rig) {
+        assert!(start.elapsed() < Duration::from_secs(60), "{path}: {:?}", rig.cooker.status(rig.id(path)));
+        std::thread::sleep(Duration::from_millis(5));
+        rig.cook(path);
+    }
+}
+
+/// An input, its name, and whether a material has the map.
+type OtherMap = (u32, &'static str, fn(&penumbra_gpu::geo::Material) -> bool);
+
+/// The other maps of `kind`.
+fn other_maps(kind: &str) -> Vec<OtherMap> {
+    let mut maps: Vec<OtherMap> = vec![
+        (2, "normal_map", |m| m.normal_map.is_some()),
+        (3, "occlusion_map", |m| m.occlusion_map.is_some()),
+        (4, "emit_map", |m| m.emit_map.is_some()),
+    ];
+    if kind == "mat.pbr" {
+        maps.push((5, "roughness_map", |m| m.roughness_map.is_some()));
+        maps.push((6, "metallic_map", |m| m.metallic_map.is_some()));
+    }
+    maps
+}
+
+#[test]
+fn every_map_has_its_input_waits_for_its_picture_and_does_without_a_failed_one() {
+    let Some(gpu) = gpu() else { return };
+    let types = crate::builtin_types().unwrap();
+    let inputs = |kind: &str| -> Vec<String> {
+        types.get(kind).unwrap().desc().inputs.iter().map(|i| i.name.clone()).collect()
+    };
+    assert_eq!(inputs("mat.constant"), ["texture", "height_map"]);
+    let dir = scratch("maps-wait");
+    let good = "@fragment fn main(v: PnVertex) -> @location(0) vec4f { return vec4f(v.uv.xxx, 1.0); }";
+    std::fs::write(dir.join("good.wgsl"), good).unwrap();
+    std::fs::write(dir.join("bad.wgsl"), "this is no shader").unwrap();
+    for kind in ["mat.phong", "mat.pbr"] {
+        assert_eq!(inputs(kind)[..2], ["texture", "height_map"], "their places stay");
+        assert_eq!(inputs(kind).len(), 2 + other_maps(kind).len());
+        for (input, name, has) in other_maps(kind) {
+            assert_eq!(inputs(kind)[input as usize], name);
+            let ops = |file: &str| {
+                vec![
+                    create("/picture", "tex.shader", &[("file", file.into())]),
+                    create("/m", kind, &[]),
+                    connect("/picture", "/m", input),
+                ]
+            };
+            let mut waits = rig(gpu.clone(), Some(&dir), &ops("good.wgsl"));
+            waits.cook("/m");
+            assert!(material(&waits, "/m").is_none(), "{kind}, {name}: nothing yet");
+            assert!(warning(&waits, "/m").contains(&format!("waiting for the picture on `{name}`")));
+            cook_until(&mut waits, "/m", |rig| material(rig, "/m").is_some());
+            assert!(has(&material(&waits, "/m").unwrap().material), "{kind}, {name}");
+            assert_eq!(warning(&waits, "/m"), "");
+            let mut failed = rig(gpu.clone(), Some(&dir), &ops("bad.wgsl"));
+            cook_until(&mut failed, "/m", |rig| material(rig, "/m").is_some());
+            assert!(!has(&material(&failed, "/m").unwrap().material), "{kind}, {name}");
+            let why = warning(&failed, "/m");
+            assert!(why.contains(&format!("the picture on `{name}` failed upstream")), "{why}");
+        }
+    }
+}
+
+#[test]
+fn normal_y_reaches_the_material_and_a_model_without_uvs_names_every_map() {
+    let Some(gpu) = gpu() else { return };
+    let dir = scratch("maps-uvs");
+    std::fs::write(dir.join("bare.stl"), write::to_stl(&prim::cuboid([1.0; 3]).unwrap())).unwrap();
+    let mut ops = vec![
+        create("/picture", "tex.noise", &[]),
+        create("/m", "mat.pbr", &[("height", Value::Float(0.0))]),
+        create("/bare", "geo.file", &[("file", "bare.stl".into())]),
+        create("/on", "geo.assign_material", &[]),
+        connect("/bare", "/on", 0),
+        connect("/m", "/on", 1),
+        connect("/picture", "/m", HEIGHT_MAP),
+        connect("/picture", "/m", 5),
+    ];
+    let mut rig = rig(gpu, Some(&dir), &ops);
+    cook_until(&mut rig, "/on", |rig| !warning(rig, "/on").is_empty());
+    assert!(warning(&rig, "/on").starts_with("the roughness map does not show: the model has no texture"));
+    assert!(!material(&rig, "/m").unwrap().material.normal_down);
+    ops.clear();
+    ops.extend([2, 3, 4, 6].map(|k| connect("/picture", "/m", k)));
+    ops.push(set("/m.normal_y", "down".into()));
+    rig.edit(&ops);
+    cook_until(&mut rig, "/on", |rig| warning(rig, "/on").contains("normal map"));
+    assert!(material(&rig, "/m").unwrap().material.normal_down);
+    let why = warning(&rig, "/on");
+    let all = "the normal map, occlusion map, emission map, roughness map and metallic map do not show: the model has no";
+    assert!(why.starts_with(all), "{why}");
+}
+
+#[test]
+fn the_lit_materials_are_found_by_their_maps() {
+    let words = |kind: &str| crate::TAGS.iter().find(|(k, _)| *k == kind).unwrap().1;
+    for word in ["normal map", "bump map", "ambient occlusion", "emission map"] {
+        assert!(words("mat.pbr").contains(&word) && words("mat.phong").contains(&word), "{word}");
+        assert!(word == "bump map" || !words("mat.constant").contains(&word), "{word}");
+    }
+    assert!(["roughness map", "metallic map"].iter().all(|w| words("mat.pbr").contains(w)));
 }

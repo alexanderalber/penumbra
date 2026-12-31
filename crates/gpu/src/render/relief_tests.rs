@@ -6,7 +6,7 @@ use std::sync::Arc;
 use super::*;
 use crate::geo::{IDENTITY, Instances, Item, Model, mul};
 
-const SIDE: u32 = 64;
+pub(super) const SIDE: u32 = 64;
 
 /// Seen along +y from y = -10: x right, z up, 2 m across.
 pub(super) fn front_view() -> View {
@@ -78,28 +78,28 @@ fn raised(map: &Tex, height: f32) -> Material {
     Material { height_map: Some(map.clone()), height, ..matte() }
 }
 
-fn item(model: &Arc<Model>, world: Mat4, material: Material) -> Item {
+pub(super) fn item(model: &Arc<Model>, world: Mat4, material: Material) -> Item {
     Item { model: model.clone(), world, part_offset: 0, material: Some(Arc::new(material)), instances: None }
 }
 
-fn draw(gpu: &Gpu, item: Item, look: &Look, view: &View, lights: &[Light]) -> crate::Pixels {
+pub(super) fn draw(gpu: &Gpu, item: Item, look: &Look, view: &View, lights: &[Light]) -> crate::Pixels {
     let color = Tex::new(gpu, SIDE, SIDE, "colour").unwrap();
     let geo = Geo { items: vec![item], preview: None };
     Renderer::new().render(gpu, &geo, lights, view, look, None, &color, None).unwrap();
     gpu.read(&color).unwrap()
 }
 
-fn centre(px: &crate::Pixels) -> [f32; 4] {
+pub(super) fn centre(px: &crate::Pixels) -> [f32; 4] {
     px.get(SIDE / 2, SIDE / 2).unwrap()
 }
 
-fn near(a: [f32; 4], b: [f32; 4]) -> bool {
+pub(super) fn near(a: [f32; 4], b: [f32; 4]) -> bool {
     a.iter().zip(b).all(|(x, y)| (x - y).abs() < 0.01)
 }
 
 /// The matte light on a surface through the points `p`, `p + a` and `p + b`, on the side facing
 /// the viewer at -y.
-fn lit(a: [f64; 3], b: [f64; 3]) -> [f32; 4] {
+pub(super) fn lit(a: [f64; 3], b: [f64; 3]) -> [f32; 4] {
     let n = unit(cross(a, b)).unwrap();
     let n = if n[1] > 0.0 { n.map(|x| -x) } else { n };
     let mut out = [0.0, 0.0, 0.0, 1.0];

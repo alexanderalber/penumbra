@@ -1033,11 +1033,17 @@ impl Operator for PutMaterial {
         };
         // Lines bring texture coordinates of their own.
         let bare = |i: &Item| !i.model.has_uvs() && i.instances.as_ref().is_none_or(|n| n.lines.is_none());
-        if mat.material.relief().is_some() && input.items.iter().any(bare) {
+        let maps = mat.material.map_names();
+        if !maps.is_empty() && input.items.iter().any(bare) {
+            let maps = match maps.split_last() {
+                Some((last, [])) => format!("the {last} does not show"),
+                Some((last, rest)) => format!("the {} and {last} do not show", rest.join(", ")),
+                None => String::new(),
+            };
             cx.warn(if input.items.iter().all(bare) {
-                "the height map does not show: the model has no texture coordinates. Put a geo.uv_project before this node"
+                format!("{maps}: the model has no texture coordinates. Put a geo.uv_project before this node")
             } else {
-                "the height map does not show on every model: some have no texture coordinates. Put a geo.uv_project before this node"
+                format!("{maps} on every model: some have no texture coordinates. Put a geo.uv_project before this node")
             });
         }
         if mat.material.moves().is_some()
