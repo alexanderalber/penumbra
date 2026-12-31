@@ -2017,7 +2017,7 @@ fn draw_slot(
     }
     let height = relief.map_or(0.0, |_| source.height.clamp(-MAX_HEIGHT, MAX_HEIGHT));
     let base = moved.map_or(0.0, |(by, _)| by.base());
-    for v in [height, base, 0.0, 0.0] {
+    for v in [height, base, m.strength(), 0.0] {
         b.extend_from_slice(&v.to_le_bytes());
     }
     b.resize(DRAW_BYTES as usize, 0);

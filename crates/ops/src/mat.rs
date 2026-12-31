@@ -21,7 +21,7 @@ use std::time::{Duration, Instant};
 use half::f16;
 use penumbra_core::{Curve, Error, ParamSpec, Unit};
 use penumbra_gpu::environment::EnvironmentMaps;
-use penumbra_gpu::geo::{Faces, Material, Model, Shading, Wire};
+use penumbra_gpu::geo::{Faces, MAX_NORMAL_STRENGTH, Material, Model, Shading, Wire};
 use penumbra_gpu::image::Decoded;
 use penumbra_gpu::render::{Environment, Light, LightKind, MAX_HEIGHT, Renderer};
 use penumbra_gpu::{Geo, Gpu, Mat, Tex};
@@ -66,6 +66,7 @@ pub fn register(types: &mut NodeTypes) -> Result<(), Error> {
         .param(height())
         .param(height_base().applies_when("relief", &["moved"]))
         .param(relief())
+        .param(normal_strength())
         .param(normal_y())
         .param(emit())
         .input("texture", DataKind::Tex)
@@ -101,6 +102,7 @@ pub fn register(types: &mut NodeTypes) -> Result<(), Error> {
             .param(height())
             .param(height_base().applies_when("relief", &["moved"]))
             .param(relief())
+            .param(normal_strength())
             .param(normal_y())
             .param(emit())
             .input("texture", DataKind::Tex)
@@ -237,6 +239,15 @@ fn relief() -> ParamSpec {
             "shading",
             "only light and shade: outlines and shadows stay the model's. For projection onto a real object, where a moved surface would shift the picture on it",
         )
+}
+
+fn normal_strength() -> ParamSpec {
+    ParamSpec::float("normal_strength", 1.0)
+        .clamp(-f64::from(MAX_NORMAL_STRENGTH), f64::from(MAX_NORMAL_STRENGTH))
+        .range(0.0, 2.0)
+        .more()
+        .applies_when_wired("normal_map")
+        .doc("How steep the normal map's bumps look: 1 as in the picture, 0 flat, 2 twice as steep. Below 0 bumps become dents")
 }
 
 /// Choices of `normal_y`.
@@ -415,6 +426,7 @@ impl Operator for MatNode {
                 "down" => true,
                 other => return Err(CookError::failed(format!("unknown normal_y `{other}`"))),
             };
+            material.normal_strength = cx.float("normal_strength")? as f32;
             material.normal_map = wired_picture(cx, NORMAL_MAP, "normal_map")?;
             material.occlusion_map = wired_picture(cx, OCCLUSION_MAP, "occlusion_map")?;
             material.emit_map = wired_picture(cx, EMIT_MAP, "emit_map")?;

@@ -115,7 +115,8 @@ struct Draw {
     // place of its number; bit 19: the normal map's green points down the picture. yzw: free.
     maps: vec4u,
     // The height map: x how far white stands out along the normal, in the model's units; y the
-    // brightness that stays on the surface where the vertices move. zw: free.
+    // brightness that stays on the surface where the vertices move. z: what the normal map's slopes
+    // are multiplied by. w: free.
     relief: vec4f,
 };
 
@@ -1271,7 +1272,7 @@ fn pn_direction(c: vec3f) -> vec3f {
     let none = 1.0 / 255.0 + 6e-4;
     let xy = sign(t.xy) * max(abs(t.xy) - none, vec2f(0.0)) / (1.0 - none);
     let up = (draw.maps.x & PN_NORMAL_DOWN) == 0u;
-    return vec3f(xy.x, select(-xy.y, xy.y, up), max(t.z, 0.02));
+    return vec3f(vec2f(xy.x, select(-xy.y, xy.y, up)) * draw.relief.z, max(t.z, 0.02));
 }
 
 // The surface's normal bent by a normal map's direction `t`, on the relief of a height map where
