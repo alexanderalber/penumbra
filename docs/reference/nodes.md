@@ -1359,7 +1359,7 @@ Outputs:
 
 ## chan
 
-[chan.analyze](#chananalyze), [chan.audio_envelope](#chanaudio_envelope), [chan.audio_pitch](#chanaudio_pitch), [chan.audio_spectrum](#chanaudio_spectrum), [chan.beat_analysis](#chanbeat_analysis), [chan.beat_grid](#chanbeat_grid), [chan.button](#chanbutton), [chan.clock](#chanclock), [chan.constant](#chanconstant), [chan.count](#chancount), [chan.delay](#chandelay), [chan.derivative](#chanderivative), [chan.dropdown](#chandropdown), [chan.envelope](#chanenvelope), [chan.feedback](#chanfeedback), [chan.filter](#chanfilter), [chan.from_pts](#chanfrom_pts), [chan.from_table](#chanfrom_table), [chan.from_tex](#chanfrom_tex), [chan.integrator](#chanintegrator), [chan.lfo](#chanlfo), [chan.math](#chanmath), [chan.merge](#chanmerge), [chan.noise](#channoise), [chan.null](#channull), [chan.range](#chanrange), [chan.rename](#chanrename), [chan.select](#chanselect), [chan.sequence](#chansequence), [chan.slider](#chanslider), [chan.switch](#chanswitch), [chan.tap_tempo](#chantap_tempo), [chan.trail](#chantrail)
+[chan.analyze](#chananalyze), [chan.audio_envelope](#chanaudio_envelope), [chan.audio_pitch](#chanaudio_pitch), [chan.audio_spectrum](#chanaudio_spectrum), [chan.beat_analysis](#chanbeat_analysis), [chan.beat_grid](#chanbeat_grid), [chan.button](#chanbutton), [chan.clock](#chanclock), [chan.constant](#chanconstant), [chan.count](#chancount), [chan.date_time](#chandate_time), [chan.delay](#chandelay), [chan.derivative](#chanderivative), [chan.dropdown](#chandropdown), [chan.envelope](#chanenvelope), [chan.feedback](#chanfeedback), [chan.filter](#chanfilter), [chan.from_pts](#chanfrom_pts), [chan.from_table](#chanfrom_table), [chan.from_tex](#chanfrom_tex), [chan.integrator](#chanintegrator), [chan.lfo](#chanlfo), [chan.math](#chanmath), [chan.merge](#chanmerge), [chan.noise](#channoise), [chan.null](#channull), [chan.range](#chanrange), [chan.rename](#chanrename), [chan.select](#chanselect), [chan.sequence](#chansequence), [chan.slider](#chanslider), [chan.switch](#chanswitch), [chan.tap_tempo](#chantap_tempo), [chan.trail](#chantrail)
 
 *inputs:* [chan.data_in](#chandata_in), [chan.dmx_in](#chandmx_in), [chan.http_in](#chanhttp_in), [chan.keyboard_in](#chankeyboard_in), [chan.midi_in](#chanmidi_in), [chan.mouse_in](#chanmouse_in), [chan.osc_in](#chanosc_in), [chan.prolink_in](#chanprolink_in), [chan.spacemouse_in](#chanspacemouse_in)
 
@@ -1532,7 +1532,7 @@ Outputs:
 
 ### chan.clock
 
-Counts seconds from zero each time `run` turns on. Stop at `length`, loop or keep counting. Bind `run` to a channel from chan.sequence to time one piece of a show.
+Counts seconds from zero each time `run` turns on. Stop at `length`, loop or keep counting. Bind `run` to a channel from chan.sequence to time one piece of a show. For the time of day, use chan.date_time.
 
 Follows the show clock: cooks again whenever time moves. Keeps state from frame to frame. `node.reset`, the reset button or R starts the node over. Cooks in every frame, whether anything shows it or not, so it sees every change of its params.
 
@@ -1613,6 +1613,18 @@ Outputs:
 | `length` *(more)* | int | `0` (each read) | 0 to 64 (soft, held within 0 to 65536) | For bytes on a stream with an empty `delimiter`: every this many bytes is one message. 0 takes each read as it comes; 0: each read |
 | `rows` | int | `16` | 1 to 100 (soft, held within 1 to 1024) | Messages the table keeps, the newest last |
 | `max` *(more)* | int | `65536` | 256 to 65536 (soft, held within 16 to 1048576) | Longest message in bytes; longer ones are dropped and counted |
+
+### chan.date_time
+
+Gives the date and time of day from the computer's clock, so a piece can look different in the evening or on a Sunday. To count seconds from a start, use chan.clock.
+
+Follows the show clock: cooks again whenever time moves.
+
+Inputs: none.
+
+Outputs:
+
+- `out` (chan): Local time, with daylight saving: `hour` (0 to 23), `minute`, `second`, `weekday` (1 for Monday to 7 for Sunday), `day` (of the month, from 1), `month` (1 to 12), `year`, and `hours`: the time of day as one number from 0 to 24, 21.5 at half past nine in the evening. They change once a second, also while the show is paused
 
 ### chan.delay
 
