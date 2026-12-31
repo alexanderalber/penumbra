@@ -339,9 +339,11 @@ fn normal_y_reaches_the_material_and_a_model_without_uvs_names_every_map() {
     ops.clear();
     ops.extend([2, 3, 4, 6].map(|k| connect("/picture", "/m", k)));
     ops.push(set("/m.normal_y", "down".into()));
+    ops.push(set("/m.normal_strength", Value::Float(0.5)));
     rig.edit(&ops);
     cook_until(&mut rig, "/on", |rig| warning(rig, "/on").contains("normal map"));
     assert!(material(&rig, "/m").unwrap().material.normal_down);
+    assert_eq!(material(&rig, "/m").unwrap().material.normal_strength, 0.5);
     let why = warning(&rig, "/on");
     let all = "the normal map, occlusion map, emission map, roughness map and metallic map do not show: the model has no";
     assert!(why.starts_with(all), "{why}");

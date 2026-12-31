@@ -275,6 +275,27 @@ fn a_normal_map_shades_as_a_plane_really_tilted() {
 }
 
 #[test]
+fn the_strength_makes_a_normal_maps_slopes_steeper_or_turns_them_over() {
+    let Some(gpu) = crate::testing::gpu() else { return };
+    let t: V3 = [0.35, 0.25, 0.9];
+    let map = plain(&gpu, texel(t));
+    let model = plane(&gpu, |uv| uv);
+    let shot =
+        |m: Material| centre(&draw(&gpu, item(&model, IDENTITY, m), &look(), &front_view(), &lights()));
+    let with = |s: f32| shot(Material { normal_map: Some(map.clone()), normal_strength: s, ..matte() });
+    for s in [0.5, 2.0, -1.0] {
+        let k = f64::from(s);
+        let want = facing(&IDENTITY, sum(&[(t[0] * k, RIGHT), (t[1] * k, UP), (t[2], OUT)]));
+        assert!(near(with(s), want), "{s}: {:?}, want {want:?}", with(s));
+        assert!(!near(with(s), with(1.0)), "{s} shows");
+    }
+    assert_eq!(with(0.0), shot(matte()), "flat");
+    assert_eq!(with(f32::NAN), with(1.0));
+    assert_eq!(with(f32::MAX), with(crate::geo::MAX_NORMAL_STRENGTH));
+    no_errors(&gpu);
+}
+
+#[test]
 fn a_normal_map_turns_and_scales_with_the_copies() {
     let Some(gpu) = crate::testing::gpu() else { return };
     let model = plane(&gpu, |uv| uv);

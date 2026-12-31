@@ -665,6 +665,9 @@ impl Instances {
     }
 }
 
+/// Strongest [`Material::normal_strength`], either way.
+pub const MAX_NORMAL_STRENGTH: f32 = 10.0;
+
 /// How a material answers light.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Shading {
@@ -744,6 +747,8 @@ pub struct Material {
     pub normal_map: Option<Tex>,
     /// The normal map's green points down the picture, as made for DirectX.
     pub normal_down: bool,
+    /// How steep the normal map's slopes are: 1 as in the picture, 0 flat, below 0 bumps are dents.
+    pub normal_strength: f32,
     /// Red: how much of the ambient and environment light arrives.
     pub occlusion_map: Option<Tex>,
     /// Its colour is the light the surface gives off.
@@ -787,6 +792,7 @@ impl Material {
             moved: false,
             normal_map: None,
             normal_down: false,
+            normal_strength: 1.0,
             occlusion_map: None,
             emit_map: None,
             roughness_map: None,
@@ -840,6 +846,12 @@ impl Material {
         .into_iter()
         .filter_map(|(name, t)| t.map(|_| name))
         .collect()
+    }
+
+    /// [`Material::normal_strength`] as the renderer takes it: 0 without a normal map.
+    pub(crate) fn strength(&self) -> f32 {
+        let strength = if self.normal_strength.is_finite() { self.normal_strength } else { 1.0 };
+        self.maps()[0].map_or(0.0, |_| strength.clamp(-MAX_NORMAL_STRENGTH, MAX_NORMAL_STRENGTH))
     }
 
     /// [`Material::height_base`] as the renderer takes it.
