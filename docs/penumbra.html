@@ -6579,9 +6579,9 @@ claude mcp add penumbra -- C:\penumbra\penumbra-cli.exe --port 9881 mcp
 </table>
 <p class="mentions">Mentioned in: <a href="#getting-started-moving-around">Getting started › Moving around</a>, <a href="#concepts-keys">Concepts › Keys</a>, <a href="#concepts-a-clock-per-piece">Concepts › A clock per piece</a>, <a href="#concepts-components">Concepts › Components</a></p>
 </div></details>
-<details class="entry node" id="chan.lfo"><summary><code class="name">chan.lfo</code><span class="sum">Generates a repeating signal for pulses, blinks or movement. Choose a sine, triangle, square or sawtooth wave.</span></summary>
+<details class="entry node" id="chan.lfo"><summary><code class="name">chan.lfo</code><span class="sum">Generates a repeating signal for pulses, blinks or movement. Choose a sine, triangle, square, sawtooth or pulse wave.</span></summary>
 <div class="body">
-<p>Generates a repeating signal for pulses, blinks or movement. Choose a sine, triangle, square or sawtooth wave.</p>
+<p>Generates a repeating signal for pulses, blinks or movement. Choose a sine, triangle, square, sawtooth or pulse wave.</p>
 <p class="note">Follows the show clock: cooks again whenever time moves.</p>
 <h4>Inputs</h4>
 <p>none</p>
@@ -6594,9 +6594,12 @@ claude mcp add penumbra -- C:\penumbra\penumbra-cli.exe --port 9881 mcp
 <thead><tr><th>param</th><th>type</th><th>default</th><th>range</th><th>meaning</th></tr></thead>
 <tbody>
 <tr><td><code>rate</code></td><td>float</td><td><code>1</code></td><td>0.01 to 100 Hz (soft)</td><td>Full waves per second: 1 Hz is one up and down each second, 0.1 one every ten seconds</td></tr>
-<tr><td><code>shape</code></td><td>sine | triangle | square | saw</td><td><code>&quot;sine&quot;</code></td><td></td><td>The form of one wave, from -1 to 1 before amplitude and offset<ul><li><code>sine</code>: smoothly up and down, slow at the turns</li><li><code>triangle</code>: straight up and straight down at an even speed</li><li><code>square</code>: 1 for the first half of each wave, -1 for the second, jumping between</li><li><code>saw</code>: rising evenly from -1 to 1, then jumping back</li></ul></td></tr>
+<tr><td><code>shape</code></td><td>sine | triangle | square | saw | pulse</td><td><code>&quot;sine&quot;</code></td><td></td><td>The form of one wave, from -1 to 1 before amplitude and offset<ul><li><code>sine</code>: smoothly up and down, slow at the turns</li><li><code>triangle</code>: straight up and straight down at an even speed</li><li><code>square</code>: 1 for the first half of each wave, -1 for the second, jumping between</li><li><code>saw</code>: rising evenly from -1 to 1, then jumping back</li><li><code>pulse</code>: 1 for the first part of each wave, as long as <code>width</code> says, then -1</li></ul></td></tr>
+<tr><td><code>width</code></td><td>float</td><td><code>0.1</code></td><td>0 to 1 (soft)</td><td>Share of each wave that the pulse is up: 0.5 is a square wave, 0 never up, 1 always. A pulse shorter than a frame shows for one frame</td></tr>
 <tr><td><code>amplitude</code></td><td>float</td><td><code>1</code></td><td>0 to 2 (soft)</td><td>Half the swing: the value goes from offset - amplitude to offset + amplitude</td></tr>
 <tr><td><code>offset</code></td><td>float</td><td><code>0</code></td><td>-1 to 1 (soft)</td><td>The centre the wave swings around; 0.5 with amplitude 0.5 gives 0 to 1</td></tr>
+<tr><td><code>hold</code></td><td>bool</td><td><code>false</code></td><td></td><td>The wave stands still while on, and goes on from there without a jump when it turns off</td></tr>
+<tr><td><code>reset</code></td><td>bool</td><td><code>false</code></td><td></td><td>Holds the wave at its start while on; it runs from there when it turns off. Without a reset the wave follows the show clock, and lfos of one rate swing together</td></tr>
 <tr><td><code>name</code></td><td>text</td><td><code>&quot;value&quot;</code></td><td></td><td>Name of the channel it makes, as bindings and other nodes see it</td></tr>
 <tr class="section"><th colspan="5">more</th></tr>
 <tr><td><code>phase</code></td><td>float</td><td><code>0</code></td><td>0 to 1 (soft)</td><td>Shift along the wave, in waves: 0.25 is a quarter wave ahead. Sets lfos of one rate apart</td></tr>
