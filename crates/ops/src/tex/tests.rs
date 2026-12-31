@@ -4788,7 +4788,8 @@ fn readers_end_on_the_last_picture() {
         Some((mean, table.get::<penumbra_core::Table>()?.num_rows().saturating_sub(1)))
     };
     let settle = |rig: &mut Rig, want: (f64, usize)| {
-        let deadline = Instant::now() + Duration::from_secs(10);
+        // The other tests on this adapter can hold a readback up for seconds.
+        let deadline = Instant::now() + Duration::from_secs(60);
         loop {
             rig.clock.advance(1);
             rig.gpu.poll();
@@ -4812,6 +4813,48 @@ fn readers_end_on_the_last_picture() {
         rig.edit(&[set("/c.color", grey(1.0))]);
         settle(&mut rig, (1.0, 1));
     }
+}
+
+/// The GPU is busy for seconds just when the picture changes for the last time: the readback comes
+/// late, and nothing asks for another one.
+#[test]
+fn readers_take_the_last_picture_however_late_it_comes() {
+    let Some(gpu) = gpu() else { return };
+    let grey = |v: f64| Value::Vec4([v, v, v, 1.0]);
+    let blobs =
+        [("detect", "bright".into()), ("threshold", Value::Float(0.3)), ("max_area", Value::Float(100.0))];
+    let ops = [
+        create("/c", "tex.constant", &[("color", grey(1.0))]),
+        create("/m", "chan.from_tex", &[]),
+        create("/b", "tex.blob_track", &blobs),
+        connect("/c", "/m", 0),
+        connect("/c", "/b", 0),
+    ];
+    let mut rig = Rig::new(gpu, None, &ops);
+    rig.cooker.provide(crate::readback::ReadWaits::used_up());
+    let both = [rig.id("/m"), rig.id("/b")];
+    let cook = |rig: &mut Rig| {
+        rig.clock.advance(1);
+        rig.cooker.cook(&rig.net, rig.clock.now(), &both, &[]);
+        let mean = rig.cooker.output(Port { node: both[0], output: 0 })?;
+        let mean = *mean.get::<penumbra_core::Chans>()?.channels().first()?.samples.first()?;
+        let table = rig.cooker.output(Port { node: both[1], output: 1 })?;
+        Some((mean > 0.5, table.get::<penumbra_core::Table>()?.num_rows() > 1))
+    };
+    let settle = |rig: &mut Rig, want: bool| {
+        let deadline = Instant::now() + Duration::from_secs(60);
+        while cook(rig) != Some((want, want)) {
+            assert!(Instant::now() < deadline, "the readers never show the last picture ({want})");
+            rig.gpu.poll();
+            std::thread::sleep(Duration::from_millis(2));
+        }
+    };
+    settle(&mut rig, true);
+    rig.edit(&[set("/c.color", grey(0.0))]);
+    cook(&mut rig);
+    // Longer than a readback that has not arrived is waited for.
+    std::thread::sleep(Duration::from_millis(2200));
+    settle(&mut rig, false);
 }
 
 #[test]

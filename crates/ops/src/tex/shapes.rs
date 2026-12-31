@@ -272,7 +272,11 @@ impl Tracer {
                 Err(e) => self.error = Some(e),
             }
         }
-        if self.pending.as_ref().is_some_and(|(_, started)| started.elapsed() > STALE) {
+        // One that arrived late is taken.
+        let given_up = |(read, started): &(PendingRead, Instant)| {
+            started.elapsed() > STALE && read.state() != ReadState::Ready
+        };
+        if self.pending.as_ref().is_some_and(given_up) {
             self.pending = None;
             self.error = Some("the GPU did not read the picture back in time".into());
         }

@@ -306,7 +306,9 @@ impl Script {
             return Ok(true);
         }
         let gpu = crate::gpu(cx)?;
-        if self.pending.as_ref().is_some_and(|p| p.started.elapsed() > STALE) {
+        // One that arrived late is taken: reading the pictures again could take as long.
+        let given_up = |p: &Pending| p.started.elapsed() > STALE && p.read.state() != ReadState::Ready;
+        if self.pending.as_ref().is_some_and(given_up) {
             self.pending = None;
         }
         let exact = cx.exact_frames();

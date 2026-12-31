@@ -419,9 +419,14 @@ impl Operator for FromTex {
     fn cook(&mut self, cx: &CookContext<'_>) -> Result<Cooked, CookError> {
         let gpu = gpu(cx)?;
         let src = cx.input_as::<Tex>(0).ok_or_else(|| waiting(cx))?;
-        // A readback that never arrives (a lost device) must not stop the node for good.
-        if self.pending.as_ref().is_some_and(|(_, started, _)| started.elapsed() > STALE) {
+        // A readback that never arrives (a lost device) must not stop the node for good. One that
+        // arrived late is taken: the picture may stand still, and nothing would ask for another.
+        let given_up = |(read, started, _): &(PendingRead, Instant, Request)| {
+            started.elapsed() > STALE && read.state() != ReadState::Ready
+        };
+        if self.pending.as_ref().is_some_and(given_up) {
             self.pending = None;
+            self.redo = true;
         }
         self.redo |= cx.inputs_changed() || cx.params_changed();
         if (self.redo || cx.first_cook() || self.out.is_none()) && self.pending.is_none() {

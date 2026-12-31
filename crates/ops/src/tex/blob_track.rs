@@ -515,9 +515,14 @@ impl Operator for BlobTrack {
             self.tracker.learn();
         }
         let src = cx.input_as::<Tex>(0).ok_or_else(|| waiting(cx))?;
-        // A readback that never arrives (a lost device) must not stop the node for good.
-        if self.pending.as_ref().is_some_and(|(_, started)| started.elapsed() > stale(cx)) {
+        // A readback that never arrives (a lost device) must not stop the node for good. One that
+        // arrived late is taken: the picture may stand still, and nothing would ask for another.
+        let given_up = |(read, started): &(PendingRead, Instant)| {
+            started.elapsed() > stale(cx) && read.state() != ReadState::Ready
+        };
+        if self.pending.as_ref().is_some_and(given_up) {
             self.pending = None;
+            self.redo = true;
         }
         self.redo |= cx.inputs_changed() || cx.params_changed();
         if (cx.first_cook() || self.outputs.is_none() || self.redo) && self.pending.is_none() {
