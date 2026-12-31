@@ -39,6 +39,8 @@ SHOWCASE = [
     ("demo", None, "/show", 45),
     ("curl-noise", EXAMPLES / "curl-noise", "/out", 45),
     ("projection-room", EXAMPLES / "projection-room", "/view", 10),
+    # 45 s: the lamp stands to the right and throws the shadow of the gold onto the wall.
+    ("materials", EXAMPLES / "materials", "/out", 45),
     # 25 s: after the first drop, with the blocks, the sun and the display on.
     ("music-synthwave", EXAMPLES / "music-synthwave", "/out", 25),
     # 20 s: the basin has filled and keeps its level.

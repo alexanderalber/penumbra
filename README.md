@@ -27,6 +27,11 @@ These projects ship with penumbra. Open any of them for details.
 | ![Three columns of pale yellow flame turn pink and fade into purple smoke against a black background.](assets/gallery/smoke.jpg) | ![A projected title on the back wall of a room with a cube and a chrome ball. Sunlight through a side window casts the colours of a stained-glass panel onto the wall.](assets/gallery/projection-room.jpg) |
 | Combustion is simulated in real time, and the flames and smoke are rendered using ray marching. | A virtual projector illuminates a virtual room. You can try out a projection mapping idea before you go on site. |
 
+| [Materials](examples/materials/README.md) |
+|---|
+| ![A copper ball under green verdigris, a glazed blue and white ring and a black crust ball with glowing cracks lie on stone slabs. A lump of liquid gold floats above them.](assets/gallery/materials.jpg) |
+| Copper, glaze, lava and stone from pictures that shaders draw. A moving picture shapes the liquid gold. |
+
 <details>
 <summary>More examples</summary>
 
