@@ -13,7 +13,9 @@
 //! - **`out.midi`** sends its input's channels to a device, named as `chan.midi_in` makes
 //!   them (`cc_1_7`, `note_1_36`; `cc_7` and `note_36` on the node's `channel`): pad lights,
 //!   motor faders, another program. Only what changed is sent, and everything again when the
-//!   device is opened anew. A note whose channel is gone from the input goes off.
+//!   device is opened anew. A note whose channel is gone from the input goes off. With `clock` it
+//!   also sends MIDI clock, start and stop, following the beat channels among its input
+//!   ([`penumbra_midi::clock_out`]).
 //!
 //! The devices belong to the engine's [`Hub`], which opens what [`wants`] lists after every
 //! change of the network.
@@ -28,7 +30,7 @@ use penumbra_graph::{
     CookContext, CookError, Cooked, Data, DataKind, FnNodeType, Network, NodeDesc, NodeTypes, Operator,
 };
 use penumbra_midi::hub::{Holder, Hub, Want, Watch, matches};
-use penumbra_midi::{Control, Event, Snapshot, encode};
+use penumbra_midi::{Beat, ClockOut, Control, Event, Snapshot, clock_out, encode};
 
 use crate::osc::Made;
 use crate::pulse::Pulse;
@@ -72,7 +74,7 @@ pub fn register(types: &mut NodeTypes) -> Result<(), Error> {
     types.register(FnNodeType::new(
         NodeDesc::new(
             MIDI_OUT,
-            "Sends channels to a MIDI device: pad lights, motor faders, another program",
+            "Sends channels to a MIDI device: pad lights, motor faders, another program. With `clock` the other device also follows the tempo.",
         )
         .param(ParamSpec::text("device", "").doc(
             "Part of the output's name, any case, e.g. `easy control` (the … menu lists them)",
@@ -90,10 +92,13 @@ pub fn register(types: &mut NodeTypes) -> Result<(), Error> {
                 .more()
                 .doc("Sends per second at most"),
         )
+        .param(ParamSpec::bool("clock", false).doc(
+            "Sends MIDI clock, so that a drum machine, a synth or another program plays in time with the show. Wire in the tempo: chan.tap_tempo, chan.beat_grid, chan.beat_analysis, chan.prolink_in or chan.midi_in. Start goes out on the first beat of a bar. Stop goes out when `playing` of the source falls to 0, when its beat stands still and when the show is paused",
+        ))
         .input("chans", DataKind::Chan)
         .describe_input(
             "chans",
-            "Channels named as chan.midi_in makes them: cc_1_7 (0 to 1), note_1_36 (above 0 is on, its value the velocity, or note_1_36_vel's when that channel is there too), bend_1 (-1 to 1), pressure_1, program_1; cc_7, note_36 and so on use `channel`. A chan.midi_in wired straight in sends its controls back",
+            "Channels named as chan.midi_in makes them: cc_1_7 (0 to 1), note_1_36 (above 0 is on, its value the velocity, or note_1_36_vel's when that channel is there too), bend_1 (-1 to 1), pressure_1, program_1; cc_7, note_36 and so on use `channel`. A chan.midi_in wired straight in sends its controls back. For `clock` the channels bpm, beat, bar and bar_beat, which every tempo node makes; use chan.merge to send controls too",
         )
         .time_dependent(),
         || Box::new(MidiOut::default()) as Box<dyn Operator>,
@@ -425,6 +430,47 @@ pub fn event_of(name: &str, value: f64, default: u8) -> Option<Option<(Control, 
     }))
 }
 
+/// Whether an unknown name looks like a MIDI control that is misspelt. The other channels of a
+/// tempo source (`locked`, `level`) are none.
+fn meant_for_midi(name: &str) -> bool {
+    let kind = name.split('_').next().unwrap_or(name);
+    ["cc", "note", "bend", "pressure", "program", "key"].contains(&kind)
+}
+
+/// What the channels say about the beat.
+enum Heard {
+    /// There is no `bpm`.
+    Nothing,
+    /// `playing` is 0, or the source hears no beats.
+    Stopped,
+    Beat(Beat),
+}
+
+/// Reads the beat channels as the tempo nodes make them. `per_bar` is the beats per bar known so
+/// far: a source without `beats_per_bar` tells it only by how far `bar` is behind `bar_beat`, and
+/// says nothing at the start of a bar.
+fn beat_of(chans: &Chans, per_bar: &mut u32) -> Heard {
+    let v = |name: &str| chans.value(Some(name));
+    let Some(bpm) = v("bpm") else { return Heard::Nothing };
+    if ["playing", "linked"].iter().any(|n| v(n).is_some_and(|on| on < 0.5)) {
+        return Heard::Stopped;
+    }
+    let (at, beats) = match (v("beat"), v("bar_beat"), v("bar")) {
+        (None, ..) => (None, Some(1.0)),
+        (Some(beat), Some(bar_beat), bar) => {
+            let at = bar_beat + beat;
+            let told = v("beats_per_bar").or_else(|| bar.filter(|b| *b > 0.01).map(|b| at / b));
+            (Some(at), told)
+        }
+        (Some(beat), None, _) => (Some(beat), Some(1.0)),
+    };
+    if let Some(beats) = beats {
+        // `as`: clamped into 1 to 64 first.
+        *per_bar = beats.round().clamp(1.0, 64.0) as u32;
+    }
+    Heard::Beat(Beat { bpm, at, per_bar: *per_bar })
+}
+
 #[derive(Default)]
 struct MidiOut {
     /// The output and its generation the `sent` map belongs to.
@@ -437,6 +483,9 @@ struct MidiOut {
     on: BTreeSet<Control>,
     /// Says the same to the other nodes that send to this output.
     holder: Option<Holder>,
+    clock: Option<ClockOut>,
+    /// Beats per bar of the clock's source, as far as it said.
+    per_bar: Option<u32>,
 }
 
 impl MidiOut {
@@ -457,6 +506,42 @@ impl MidiOut {
             self.sent.remove(&control);
         }
         true
+    }
+
+    /// Hands the beat among `chans` to the MIDI clock of the output `name`. What keeps the clock
+    /// from running, as a warning.
+    fn send_clock(&mut self, hub: &Hub, name: &str, chans: &Chans) -> Option<String> {
+        if self.clock.as_ref().is_some_and(|c| c.output() != name) {
+            self.clock = None;
+        }
+        if self.clock.is_none() {
+            match hub.clock_to(name) {
+                Ok(clock) => self.clock = clock,
+                Err(e) => return Some(e),
+            }
+        }
+        let clock = self.clock.as_ref()?;
+        match beat_of(chans, self.per_bar.get_or_insert(4)) {
+            Heard::Nothing => {
+                clock.stop();
+                Some(
+                    "`clock` needs a tempo: wire in a chan.tap_tempo or another node with a channel `bpm`"
+                        .into(),
+                )
+            }
+            Heard::Stopped => {
+                clock.stop();
+                None
+            }
+            Heard::Beat(beat) => {
+                clock.follow(beat);
+                let [slowest, fastest] = clock_out::BPM;
+                // 0 is a source that has no tempo yet.
+                (beat.bpm != 0.0 && !(slowest..=fastest).contains(&beat.bpm)).then(|| {
+                    format!("no clock goes out at {} bpm, only from {slowest} to {fastest}", beat.bpm)
+                })
+            }
+        }
     }
 
     /// Whether no other node holds the note, which this one does no more.
@@ -497,6 +582,13 @@ impl Operator for MidiOut {
             }
             return Err(crate::waiting(cx));
         };
+        // In every frame, whatever `rate` says.
+        let clock = cx.bool("clock")?;
+        if !clock {
+            self.clock = None;
+        } else if let Some(warning) = self.send_clock(hub, &name, chans) {
+            cx.warn(warning);
+        }
         let now = cx.time().seconds();
         let period = 1.0 / cx.float("rate")?.max(1.0);
         if let Some(last) = self.last
@@ -528,6 +620,7 @@ impl Operator for MidiOut {
                 value = *v;
             }
             match event_of(&name, value, default) {
+                None if clock && !meant_for_midi(&name) => {}
                 None => unknown.push(name),
                 Some(None) => {}
                 Some(Some((control, event))) => {
@@ -601,5 +694,53 @@ mod tests {
         for bad in ["fader1", "cc_17_1", "cc_1_200", "cc", "note_a", "cc_1_2_3"] {
             assert_eq!(event_of(bad, 1.0, 1), None, "{bad}");
         }
+    }
+
+    /// The channels of the nodes that make a tempo send no control, and with `clock` on they are no
+    /// misspelt ones either.
+    #[test]
+    fn a_tempo_source_can_be_wired_in() {
+        let sources = crate::audio::FEATURES
+            .iter()
+            .chain(&crate::audio::beat_grid::CHANNELS)
+            .chain(&crate::chan::tap_tempo::CHANNELS)
+            .chain(&CLOCK_CHANNELS)
+            .chain(&["on_air", "pitch", "track_bpm", "following", "linked", "p1_playing", "p1_bpm"]);
+        for name in sources {
+            assert_eq!(event_of(name, 1.0, 1).flatten(), None, "{name}");
+            assert!(!meant_for_midi(name), "{name}");
+        }
+        for name in ["cc_17_1", "note_a", "bend_x", "key_pressure_1_200"] {
+            assert!(event_of(name, 1.0, 1).is_none() && meant_for_midi(name), "{name}");
+        }
+    }
+
+    #[test]
+    fn the_beat_is_read_from_the_channels() {
+        let chans = |values: &[(&str, f64)]| {
+            let of = |(n, v): &(&str, f64)| Channel { name: Name::new(n).unwrap(), samples: vec![*v] };
+            Chans::new(60.0, values.iter().map(of).collect()).unwrap()
+        };
+        let mut per_bar = 4;
+        let mut beat = |values: &[(&str, f64)]| match beat_of(&chans(values), &mut per_bar) {
+            Heard::Beat(b) => Some((b.bpm, b.at, b.per_bar)),
+            Heard::Stopped | Heard::Nothing => None,
+        };
+        // A waltz whose source says nothing about its bars: told by `bar`, and kept over its start.
+        let waltz = [("bpm", 90.0), ("beat", 0.5), ("bar_beat", 1.0), ("bar", 0.5)];
+        assert_eq!(beat(&waltz), Some((90.0, Some(1.5), 3)));
+        let one = [("bpm", 90.0), ("beat", 0.0), ("bar_beat", 0.0), ("bar", 0.0)];
+        assert_eq!(beat(&one), Some((90.0, Some(0.0), 3)));
+        let five = [("bpm", 90.0), ("beat", 0.0), ("bar_beat", 0.0), ("bar", 0.0), ("beats_per_bar", 5.0)];
+        assert_eq!(beat(&five), Some((90.0, Some(0.0), 5)));
+        // No bars, no beat, stopped, nothing.
+        assert_eq!(beat(&[("bpm", 90.0), ("beat", 0.25)]), Some((90.0, Some(0.25), 1)));
+        assert_eq!(beat(&[("bpm", 90.0)]), Some((90.0, None, 1)));
+        assert_eq!(beat(&[("bpm", 90.0), ("beat", 0.25), ("playing", 0.0)]), None);
+        assert_eq!(beat(&[("bpm", 90.0), ("beat", 0.0), ("playing", 1.0), ("linked", 0.0)]), None);
+        assert_eq!(beat(&[("beat", 0.25)]), None);
+        let huge =
+            [("bpm", 1e300), ("beat", 1e300), ("bar_beat", -1e300), ("bar", 0.02), ("beats_per_bar", 1e300)];
+        assert_eq!(beat(&huge).map(|b| b.2), Some(64));
     }
 }

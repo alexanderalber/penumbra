@@ -39,7 +39,7 @@ const OFF_BEAT: f64 = 0.2;
 const NEW_TEMPO: f64 = 0.12;
 
 /// The channels, in order. All but the last two are named as on `chan.beat_analysis`.
-const CHANNELS: [&str; 9] =
+pub(crate) const CHANNELS: [&str; 9] =
     ["beat", "tick", "bar", "bar_beat", "bpm", "beats_per_bar", "locked", "downbeat", "beats"];
 
 /// Registers `chan.tap_tempo`.

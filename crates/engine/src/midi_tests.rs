@@ -294,3 +294,94 @@ fn midi_out_leaves_a_note_on_that_another_node_holds() {
     f.call("node.delete", json!({"path": "/out1"}));
     renamed("/c2", "note_42", &[[0x90, 42, 127], [0x90, 41, 0]]);
 }
+
+/// A tempo wired into an `out.midi` with `clock` is enough: start on a first beat, then clocks at
+/// the tempo. The stop comes with every way the clock can end.
+#[test]
+fn midi_out_sends_the_clock_of_a_tempo() {
+    let f = Fixture::new("midi_clock_out");
+    f.engine.midi().capture("Test Drums");
+    f.call("node.create", json!({"path": "/tempo", "kind": "chan.tap_tempo", "params": {"bpm": 240}}));
+    f.call("node.create", json!({"path": "/out", "kind": "out.midi", "params": {"device": "test drums"}}));
+    f.call("node.connect", json!({"from": "/tempo", "to": "/out"}));
+    let warning = |path: &str| {
+        f.call("node.info", json!({"path": path}))["status"]["warning"].as_str().unwrap_or("").to_string()
+    };
+    let bytes = || f.engine.midi().captured("Test Drums").concat();
+    std::thread::sleep(Duration::from_millis(200));
+    assert!(bytes().is_empty(), "off by default");
+
+    // Runs until `end` made the clock stop; one start, on a clock, and one stop.
+    let run = |what: &str, end: &dyn Fn()| {
+        let mut got = Vec::new();
+        eventually(what, || {
+            got.extend(bytes());
+            got.contains(&0xFA) && got.last() == Some(&0xF8)
+        });
+        end();
+        eventually(what, || {
+            got.extend(bytes());
+            got.last() == Some(&0xFC)
+        });
+        std::thread::sleep(Duration::from_millis(150));
+        got.extend(bytes());
+        let count = |b: u8| got.iter().filter(|x| **x == b).count();
+        assert_eq!((count(0xFA), count(0xFC), got.last()), (1, 1, Some(&0xFC)), "{what}: {got:x?}");
+        assert_eq!(count(0xF8) + 2, got.len(), "{what}: {got:x?}");
+        let start = got.iter().position(|b| *b == 0xFA).unwrap();
+        assert_eq!(got[start + 1], 0xF8, "{what}");
+    };
+    let set = |params: serde_json::Value| {
+        f.call("node.set", json!({"path": "/out", "params": params}));
+    };
+    set(json!({"clock": true}));
+    run("switched off", &|| set(json!({"clock": false})));
+    assert_eq!(warning("/out").matches("clock").count(), 0, "{}", warning("/out"));
+    set(json!({"clock": true}));
+    run("the show paused", &|| f.engine.play(false));
+    f.engine.play(true);
+    run("the wire pulled", &|| {
+        f.call("node.disconnect", json!({"to": "/out", "input": 0}));
+    });
+    f.call("node.connect", json!({"from": "/tempo", "to": "/out"}));
+    run("stepping", &|| {
+        f.call("cook.stepping", json!({"on": true}));
+    });
+    f.call("cook.stepping", json!({"on": false}));
+    run("the node deleted", &|| {
+        f.call("node.delete", json!({"path": "/out"}));
+    });
+}
+
+#[test]
+fn midi_out_says_why_no_clock_goes_out() {
+    let f = Fixture::new("midi_clock_why");
+    f.engine.midi().capture("Test Drums");
+    let chan = |name: &str, value: f64| {
+        f.call("node.create", json!({"path": format!("/{name}"), "kind": "chan.constant", "params": {"name0": name, "value0": value}}));
+    };
+    chan("level", 1.0);
+    chan("bpm", 120.0);
+    for n in ["1", "2"] {
+        f.call(
+            "node.create",
+            json!({"path": format!("/out{n}"), "kind": "out.midi", "params": {"device": "test drums"}}),
+        );
+        f.call("node.connect", json!({"from": "/level", "to": format!("/out{n}")}));
+    }
+    let warning = |path: &str| {
+        f.call("node.info", json!({"path": path}))["status"]["warning"].as_str().unwrap_or("").to_string()
+    };
+    f.call("node.set", json!({"path": "/out1", "params": {"clock": true}}));
+    eventually("no tempo", || warning("/out1").contains("needs a tempo"));
+    assert!(!warning("/out1").contains("no MIDI control"), "{}", warning("/out1"));
+    f.call("node.connect", json!({"from": "/bpm", "to": "/out1"}));
+    let clock = || f.call("midi.status", json!({}))["outputs"][0]["clock"].clone();
+    eventually("a clock from a tempo alone", || clock()["playing"] == json!(true));
+    assert_eq!(warning("/out1"), "");
+    f.call("node.set", json!({"path": "/out2", "params": {"clock": true}}));
+    eventually("a second clock", || warning("/out2").contains("another out.midi sends the clock"));
+    f.call("node.set", json!({"path": "/bpm", "params": {"value0": 100_000}}));
+    eventually("a tempo out of range", || warning("/out1").contains("only from 20 to 400"));
+    eventually("its stop", || clock()["playing"] == json!(false));
+}

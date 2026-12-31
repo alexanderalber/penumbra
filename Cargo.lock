@@ -3986,6 +3986,7 @@ dependencies = [
  "midir",
  "penumbra-core",
  "penumbra-osc",
+ "penumbra-system",
  "serde",
 ]
 
