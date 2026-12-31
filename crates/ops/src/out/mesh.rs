@@ -384,38 +384,38 @@ fn check_budget(geo: &Geo, expand: bool) -> Result<(), String> {
     }
 }
 
-/// The mesh of one item, ready to be copied: only its parts with triangles, its material
-/// colours replaced by `color`, without images.
+/// The mesh of one item, ready to be copied: only its parts and materials with triangles, the
+/// materials' colours replaced by `color`, without images.
 fn template(mesh: &Mesh, color: Option<[f32; 4]>) -> Mesh {
-    let mut ids: HashMap<u32, u32> = HashMap::new();
-    let mut parts = Vec::new();
+    let (mut part_ids, mut material_ids) = (HashMap::new(), HashMap::new());
+    let (mut parts, mut materials) = (Vec::new(), Vec::new());
     let ranges = mesh
         .ranges
         .iter()
         .map(|r| {
-            let part = *ids.entry(r.part).or_insert_with(|| {
+            let part = *part_ids.entry(r.part).or_insert_with(|| {
                 parts.push(mesh.parts.get(r.part as usize).cloned().unwrap_or_default());
                 parts.len() as u32 - 1
             });
-            penumbra_mesh::Range { part, ..*r }
-        })
-        .collect();
-    let materials = mesh
-        .materials
-        .iter()
-        .map(|m| penumbra_mesh::Material {
-            name: m.name.clone(),
-            color: color.unwrap_or(m.color),
-            texture: None,
+            let material = *material_ids.entry(r.material).or_insert_with(|| {
+                let m = mesh.materials.get(r.material as usize);
+                materials.push(penumbra_mesh::Material {
+                    name: m.map(|m| m.name.clone()).unwrap_or_default(),
+                    color: color.or(m.map(|m| m.color)).unwrap_or([1.0; 4]),
+                    texture: None,
+                });
+                materials.len() as u32 - 1
+            });
+            penumbra_mesh::Range { part, material, ..*r }
         })
         .collect();
     Mesh {
         vertices: mesh.vertices.clone(),
         indices: mesh.indices.clone(),
         ranges,
-        parts,
-        materials,
-        images: Vec::new(),
+        parts: Arc::new(parts),
+        materials: Arc::new(materials),
+        images: Arc::default(),
         inner_edges: Vec::new(),
     }
 }
@@ -489,7 +489,7 @@ fn assemble(pieces: &[Piece], textures: &[Texels]) -> Result<(Mesh, Counts), Str
                 continue;
             }
             let mut copy = t.transformed(&m);
-            for p in &mut copy.parts {
+            for p in Arc::make_mut(&mut copy.parts) {
                 *p = format!("{p}_{i}");
             }
             out.append(&copy);
@@ -497,7 +497,7 @@ fn assemble(pieces: &[Piece], textures: &[Texels]) -> Result<(Mesh, Counts), Str
         }
     }
     dedupe_materials(&mut out);
-    unique_parts(&mut out.parts);
+    unique_parts(Arc::make_mut(&mut out.parts).as_mut_slice());
     let limits = Limits::default();
     if out.materials.len() > limits.max_materials {
         return Err(format!(
@@ -532,7 +532,7 @@ fn dedupe_materials(mesh: &mut Mesh) {
     for r in &mut mesh.ranges {
         r.material = map.get(r.material as usize).copied().unwrap_or(0);
     }
-    mesh.materials = kept;
+    mesh.materials = Arc::new(kept);
 }
 
 /// Names used twice get `.2`, `.3`, ... (as `geo.file` names glTF nodes sharing a name); an

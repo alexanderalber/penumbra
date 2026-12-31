@@ -950,8 +950,8 @@ fn mesh_of(m: OutMesh) -> Result<Mesh, Error> {
         vertices,
         indices,
         ranges: vec![Range { first: 0, count, part: 0, material: 0 }],
-        parts: vec!["script".into()],
-        materials: vec![Material::plain("default", [1.0; 4])],
+        parts: Arc::new(vec!["script".into()]),
+        materials: Arc::new(vec![Material::plain("default", [1.0; 4])]),
         ..Mesh::default()
     };
     if m.normals.is_none() {

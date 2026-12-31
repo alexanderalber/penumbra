@@ -21,7 +21,7 @@ const PARTS: [&str; 5] = ["wall", "window_1", "window_2", "Front Door", "roof"];
 fn house(dir: &Path) {
     let part = |name: &str, size: [f32; 3], at: [f32; 3]| {
         let mut m = prim::moved(prim::cuboid(size).unwrap(), at);
-        m.parts = vec![name.to_string()];
+        m.parts = vec![name.to_string()].into();
         m
     };
     let [wall, one, two, door, roof] = PARTS;

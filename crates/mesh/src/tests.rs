@@ -12,14 +12,14 @@ fn files(map: HashMap<&'static str, Vec<u8>>) -> impl Fn(&str) -> Result<Vec<u8>
 }
 
 fn named(mut m: Mesh, name: &str) -> Mesh {
-    m.parts = vec![name.to_string()];
+    m.parts = vec![name.to_string()].into();
     m
 }
 
 /// A box, a sphere beside it and a plane behind: three parts.
 fn scene() -> Mesh {
     let mut red = prim::cuboid([1.0, 1.0, 1.0]).unwrap();
-    red.materials = vec![Material::plain("red", [0.8, 0.1, 0.1, 1.0])];
+    red.materials = vec![Material::plain("red", [0.8, 0.1, 0.1, 1.0])].into();
     combine(&[
         named(red, "body"),
         named(prim::moved(prim::sphere(0.5, 24).unwrap(), [1.5, 0.0, 0.0]), "head"),
@@ -223,8 +223,8 @@ fn subdividing_keeps_the_surface_and_what_belongs_to_it() {
     let limits = Limits::default();
     let mut m = scene();
     m.append(&prim::grid([1.0, 1.0], 2).unwrap());
-    m.images = vec![Image { name: "i".into(), bytes: Arc::from([1u8, 2, 3]) }];
-    m.materials[1].texture = Some(0);
+    m.images = vec![Image { name: "i".into(), bytes: Arc::from([1u8, 2, 3]) }].into();
+    Arc::make_mut(&mut m.materials)[1].texture = Some(0);
     m.check().unwrap();
     for (levels, max_edge) in [(1, None), (3, None), (4, Some(0.3))] {
         let s = subdivide(&m, levels, max_edge, &limits).unwrap().unwrap();
@@ -380,7 +380,7 @@ fn joined_normals_close_hard_edges_and_leave_flat_faces() {
         [0.0, 0.0, 1.0, 0.0],
         [0.0, 0.0, 0.0, 1.0],
     ]);
-    back.parts = vec!["back".into()];
+    back.parts = vec!["back".into()].into();
     sheet.append(&back);
     let before = sheet.clone();
     join_normals(&mut sheet);
@@ -413,7 +413,7 @@ fn obj_round_trip_keeps_parts_and_numbers() {
     let mut back = parse("scene.obj", text.as_bytes(), &no_files, &Limits::default()).unwrap();
     back.mesh.to_z_up(Up::Y);
     let m = &back.mesh;
-    assert_eq!(m.parts, ["body", "head", "wall"]);
+    assert_eq!(*m.parts, ["body", "head", "wall"]);
     assert_eq!(m.triangle_count(), s.triangle_count());
     let info = m.part_info();
     assert_eq!(info.iter().map(|p| p.triangles).collect::<Vec<_>>(), [12, s.part_info()[1].triangles, 2]);
@@ -466,7 +466,7 @@ f 1 3 4
     let side = files(HashMap::from([("parts.mtl", mtl), ("tex/wood.png", b"PNG".to_vec())]));
     let l = parse("x.obj", obj.as_bytes(), &side, &Limits::default()).unwrap();
     let m = &l.mesh;
-    assert_eq!(m.parts, ["left", "right"]);
+    assert_eq!(*m.parts, ["left", "right"]);
     // A quad (two triangles), one, one with an unknown material, one more for `left`.
     assert_eq!(m.triangle_count(), 5);
     assert_eq!(m.part_info().iter().map(|p| p.triangles).collect::<Vec<_>>(), [3, 2]);
@@ -501,7 +501,7 @@ fn stl_binary_and_ascii() {
     let s = scene();
     let bin = to_stl(&s);
     let l = parse("thing.stl", &bin, &no_files, &Limits::default()).unwrap();
-    assert_eq!(l.mesh.parts, ["thing"]);
+    assert_eq!(*l.mesh.parts, ["thing"]);
     assert_eq!(l.mesh.triangle_count(), s.triangle_count());
     assert!(close(l.mesh.bounds().unwrap().min, s.bounds().unwrap().min));
     let ascii = "solid t\nfacet normal 0 0 0\nouter loop\nvertex 0 0 0\nvertex 1 0 0\nvertex 0 1 0\nendloop\nendfacet\n\
@@ -524,7 +524,7 @@ fn glb_round_trip_and_gltf_with_data_uri() {
     l.mesh.to_z_up(Up::Y);
     assert!(close(l.mesh.bounds().unwrap().min, s.bounds().unwrap().min));
     assert!(close(l.mesh.bounds().unwrap().max, s.bounds().unwrap().max));
-    assert_eq!(l.mesh.parts, ["body", "head", "wall"]);
+    assert_eq!(*l.mesh.parts, ["body", "head", "wall"]);
     assert_eq!(l.mesh.triangle_count(), s.triangle_count());
     assert!(close(l.mesh.part_info()[1].bounds.unwrap().center(), [1.5, 0.0, 0.0]));
     assert_eq!(l.mesh.materials.iter().find(|m| m.name == "red").unwrap().color, [0.8, 0.1, 0.1, 1.0]);
@@ -546,7 +546,7 @@ fn glb_round_trip_and_gltf_with_data_uri() {
     );
     let l = parse("t.gltf", json.as_bytes(), &no_files, &Limits::default()).unwrap();
     let m = &l.mesh;
-    assert_eq!(m.parts, ["tri"]);
+    assert_eq!(*m.parts, ["tri"]);
     let p: Vec<[f32; 3]> = m.indices.iter().map(|i| m.vertices[*i as usize].position).collect();
     // Mirrored, so the winding is flipped to keep facing the same way as the normal.
     assert!(close(p[0], [2.0, 0.0, 0.0]));
@@ -868,7 +868,7 @@ fn fbx_loads_as_parts_in_metres_and_z_up() {
     assert_eq!(parse("scene.bin", &bytes, &no_files, &Limits::default()).unwrap(), l);
     assert_eq!(Up::of_file("x.FBX"), Up::Z);
     let m = &l.mesh;
-    assert_eq!(m.parts, ["base", "top"]);
+    assert_eq!(*m.parts, ["base", "top"]);
     assert_eq!(m.triangle_count(), 24);
     assert!(l.warnings.is_empty(), "{:?}", l.warnings);
     let info = m.part_info();
@@ -1022,4 +1022,33 @@ fn some_ranges_make_a_mesh_of_their_own() {
     // All of them: the mesh as it is, and none: nothing.
     assert_eq!(mesh.only(&mesh.ranges), mesh);
     assert!(mesh.only(&[]).vertices.is_empty());
+}
+
+/// What one piece costs depends on its own triangles, not on how many parts lie beside it.
+#[test]
+fn a_mesh_of_many_parts_comes_apart_in_no_time() {
+    let n = 20_000u32;
+    let mut mesh = Mesh { materials: vec![Material::plain("default", [1.0; 4])].into(), ..Mesh::default() };
+    for k in 0..n {
+        let corner = |x: f32, z: f32| Vertex { position: [k as f32 + x, 0.0, z], ..Vertex::default() };
+        mesh.vertices.extend([corner(0.0, 0.0), corner(0.5, 0.0), corner(0.0, 0.5)]);
+        mesh.indices.extend([3 * k, 3 * k + 1, 3 * k + 2]);
+        mesh.ranges.push(Range { first: 3 * k, count: 3, part: k, material: 0 });
+    }
+    mesh.parts = (0..n).map(|k| format!("part number {k}")).collect::<Vec<_>>().into();
+    mesh.check().unwrap();
+    let start = std::time::Instant::now();
+    let mut last = Mesh::default();
+    for r in &mesh.ranges {
+        last = mesh.only(&[*r]);
+    }
+    assert!(start.elapsed() < std::time::Duration::from_secs(5), "{:?}", start.elapsed());
+    last.check().unwrap();
+    assert_eq!((last.vertices.len(), last.vertices[0].position[0]), (3, (n - 1) as f32));
+    // Vertices far apart in the list, as a file that shares them between parts has them.
+    let spread = Range { first: 0, count: 6, part: 0, material: 0 };
+    mesh.indices[3..6].copy_from_slice(&[0, 3 * n - 1, 1]);
+    let far = mesh.only(&[spread]);
+    assert_eq!((far.indices.as_slice(), far.vertices.len()), (&[0, 1, 2, 0, 3, 1][..], 4));
+    assert_eq!(far.vertices[3], mesh.vertices[3 * n as usize - 1]);
 }

@@ -392,10 +392,10 @@ fn mesh_files_load_with_their_parts_and_reload() {
     let Some(gpu) = gpu() else { return };
     let dir = scratch("geo-files");
     let mut red = prim::cuboid([1.0, 1.0, 1.0]).unwrap();
-    red.materials = vec![penumbra_mesh::Material::plain("red", [0.8, 0.05, 0.05, 1.0])];
-    red.parts = vec!["body".into()];
+    red.materials = vec![penumbra_mesh::Material::plain("red", [0.8, 0.05, 0.05, 1.0])].into();
+    red.parts = vec!["body".into()].into();
     let mut head = prim::moved(prim::sphere(0.45, 24).unwrap(), [0.0, 0.0, 0.95]);
-    head.parts = vec!["head".into()];
+    head.parts = vec!["head".into()].into();
     let model = write::combine(&[red, head]);
     std::fs::write(dir.join("figure.obj"), write::to_obj(&model, None)).unwrap();
     std::fs::write(dir.join("figure.stl"), write::to_stl(&model)).unwrap();
@@ -463,7 +463,7 @@ fn mesh_files_load_with_their_parts_and_reload() {
     assert!(error.contains("broken.glb"), "{error}");
     // Rewriting the file reloads it: now only the head.
     let mut only_head = prim::sphere(0.5, 12).unwrap();
-    only_head.parts = vec!["head".into()];
+    only_head.parts = vec!["head".into()].into();
     std::thread::sleep(std::time::Duration::from_millis(20));
     std::fs::write(dir.join("figure.obj"), write::to_obj(&only_head, None)).unwrap();
     let deadline = std::time::Instant::now() + std::time::Duration::from_secs(20);
@@ -837,7 +837,7 @@ fn a_material_replaces_the_files_colour() {
     let Some(gpu) = gpu() else { return };
     let dir = scratch("geo-material-over-file");
     let mut red = prim::cuboid([1.0, 1.0, 1.0]).unwrap();
-    red.materials = vec![penumbra_mesh::Material::plain("red", [0.8, 0.05, 0.05, 1.0])];
+    red.materials = vec![penumbra_mesh::Material::plain("red", [0.8, 0.05, 0.05, 1.0])].into();
     std::fs::write(dir.join("red.glb"), write::to_glb(&red)).unwrap();
     let cam = |path: &str| {
         render(path, &[("position", Value::Vec3([0.0, -4.0, 0.0])), ("fov", Value::Float(40.0))])

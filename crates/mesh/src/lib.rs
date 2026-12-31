@@ -82,10 +82,12 @@ pub struct Mesh {
     pub vertices: Vec<Vertex>,
     pub indices: Vec<u32>,
     pub ranges: Vec<Range>,
-    pub parts: Vec<String>,
+    /// Shared with the meshes made from this one, as the materials and images are: a model taken apart
+    /// into thousands of pieces has each name once.
+    pub parts: Arc<Vec<String>>,
     /// Never empty after [`Builder::finish`]: material 0 is the default (white).
-    pub materials: Vec<Material>,
-    pub images: Vec<Image>,
+    pub materials: Arc<Vec<Material>>,
+    pub images: Arc<Vec<Image>>,
     /// Per triangle, which of its edges lie inside a polygon of the file it was split from (bit
     /// k: the edge opposite corner k). Empty when the file had no polygons of more than three
     /// corners, or for a mesh made otherwise; a wireframe then guesses from flat neighbours.
@@ -399,45 +401,65 @@ impl Mesh {
             part: r.part + p0,
             material: r.material + m0,
         }));
-        self.parts.extend_from_slice(&other.parts);
-        self.materials.extend(
+        Arc::make_mut(&mut self.parts).extend_from_slice(&other.parts);
+        Arc::make_mut(&mut self.materials).extend(
             other
                 .materials
                 .iter()
                 .map(|mat| Material { texture: mat.texture.map(|t| t + t0), ..mat.clone() }),
         );
-        self.images.extend_from_slice(&other.images);
+        Arc::make_mut(&mut self.images).extend_from_slice(&other.images);
     }
 
     /// A mesh of its own with only the triangles of `ranges`, runs within this mesh's, and the
-    /// vertices they use. Parts, materials and images stay, so their ids do too.
+    /// vertices they use, in their order. Parts, materials and images are shared, so their ids stay.
+    /// Costs what these triangles cost, however large the mesh is.
     pub fn only(&self, ranges: &[Range]) -> Mesh {
         let run = |r: &Range| r.first as usize..(r.first as usize).saturating_add(r.count as usize);
-        // Each vertex's new place: first a mark on those in use, then their count.
-        const UNUSED: u32 = u32::MAX;
-        let mut places = vec![UNUSED; self.vertices.len()];
-        for i in ranges.iter().filter_map(|r| self.indices.get(run(r))).flatten() {
-            if let Some(p) = places.get_mut(*i as usize) {
-                *p = 0;
-            }
-        }
+        let count = ranges.iter().map(|r| r.count as usize).sum();
+        let used = || ranges.iter().filter_map(|r| self.indices.get(run(r))).flatten().copied();
         let mut out = Mesh {
             vertices: Vec::new(),
-            indices: Vec::with_capacity(ranges.iter().map(|r| r.count as usize).sum()),
+            indices: Vec::with_capacity(count),
             ranges: Vec::with_capacity(ranges.len()),
             parts: self.parts.clone(),
             materials: self.materials.clone(),
             images: self.images.clone(),
             inner_edges: Vec::new(),
         };
-        for (p, v) in places.iter_mut().zip(&self.vertices).filter(|(p, _)| **p != UNUSED) {
-            *p = out.vertices.len() as u32;
-            out.vertices.push(*v);
+        // The vertices in use, each once, in order.
+        let low = used().min().unwrap_or(0);
+        let span = used().max().map_or(0, |high| (high - low) as usize + 1);
+        let mut kept: Vec<u32> = Vec::new();
+        // A part's vertices mostly lie together in the list: then each one's new place is looked up.
+        // Else, a table would be longer than the piece, and it is searched for.
+        const UNUSED: u32 = u32::MAX;
+        let mut places = Vec::new();
+        if span <= 4 * count {
+            places = vec![UNUSED; span];
+            for i in used() {
+                if let Some(p) = places.get_mut((i - low) as usize) {
+                    *p = 0;
+                }
+            }
+            for (i, p) in (low..).zip(&mut places).filter(|(_, p)| **p != UNUSED) {
+                *p = kept.len() as u32;
+                kept.push(i);
+            }
+        } else {
+            kept.extend(used());
+            kept.sort_unstable();
+            kept.dedup();
         }
+        let place = |i: &u32| match places.get(i.wrapping_sub(low) as usize) {
+            Some(p) => *p,
+            None => kept.binary_search(i).map_or(0, |p| p as u32),
+        };
+        out.vertices.extend(kept.iter().filter_map(|i| self.vertices.get(*i as usize)));
         for r in ranges {
             let Some(indices) = self.indices.get(run(r)) else { continue };
             out.ranges.push(Range { first: out.indices.len() as u32, ..*r });
-            out.indices.extend(indices.iter().filter_map(|i| places.get(*i as usize)));
+            out.indices.extend(indices.iter().map(place));
             let triangles = run(r).start / 3..run(r).end / 3;
             out.inner_edges.extend(self.inner_edges.get(triangles).unwrap_or(&[]));
         }
@@ -492,7 +514,7 @@ impl Mesh {
         if next != self.indices.len() as u64 {
             return Err(Error::new("the ranges do not cover the triangles"));
         }
-        for m in &self.materials {
+        for m in self.materials.iter() {
             if m.texture.is_some_and(|t| t as usize >= self.images.len()) {
                 return Err(Error::new(format!("material `{}` names a missing image", m.name)));
             }
@@ -701,7 +723,8 @@ pub struct Builder<'l> {
 
 impl<'l> Builder<'l> {
     pub fn new(limits: &'l Limits) -> Self {
-        let mesh = Mesh { materials: vec![Material::plain("default", [1.0; 4])], ..Mesh::default() };
+        let mesh =
+            Mesh { materials: Arc::new(vec![Material::plain("default", [1.0; 4])]), ..Mesh::default() };
         Self { limits, mesh, part_ids: HashMap::new() }
     }
 
@@ -714,7 +737,7 @@ impl<'l> Builder<'l> {
             return Err(Error::new(format!("more than {} parts", self.limits.max_parts)));
         }
         let id = self.mesh.parts.len() as u32;
-        self.mesh.parts.push(name.to_string());
+        Arc::make_mut(&mut self.mesh.parts).push(name.to_string());
         self.part_ids.insert(name.to_string(), id);
         Ok(id)
     }
@@ -738,7 +761,7 @@ impl<'l> Builder<'l> {
         if self.mesh.materials.len() >= self.limits.max_materials {
             return Err(Error::new(format!("more than {} materials", self.limits.max_materials)));
         }
-        self.mesh.materials.push(m);
+        Arc::make_mut(&mut self.mesh.materials).push(m);
         Ok(self.mesh.materials.len() as u32 - 1)
     }
 
@@ -746,7 +769,7 @@ impl<'l> Builder<'l> {
         if self.mesh.images.len() >= self.limits.max_images {
             return Err(Error::new(format!("more than {} images", self.limits.max_images)));
         }
-        self.mesh.images.push(image);
+        Arc::make_mut(&mut self.mesh.images).push(image);
         Ok(self.mesh.images.len() as u32 - 1)
     }
 
