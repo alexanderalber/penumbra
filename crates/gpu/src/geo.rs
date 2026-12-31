@@ -761,6 +761,9 @@ pub struct Material {
     pub wire: Option<Wire>,
     /// Casts shadows from the lights that cast them, and tints their light where see-through.
     pub shadows: bool,
+    /// Adds its colour to what lies behind it instead of covering it, as [`Instances::add`] does.
+    /// An occluder and a wireframe with hidden faces ([`Faces::Hidden`]) take no notice.
+    pub add: bool,
     /// An occluder only: opaque black where it stands instead of the render's background, with
     /// its distance in the data pass, so a picture laid under the render stays hidden there too.
     pub cover: bool,
@@ -799,6 +802,7 @@ impl Material {
             metallic_map: None,
             wire: None,
             shadows: true,
+            add: false,
             cover: false,
             opacity: 1.0,
             program: None,

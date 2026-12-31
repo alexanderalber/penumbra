@@ -105,8 +105,8 @@ struct Draw {
     // the most points.
     lines: vec4u,
     // Sprites (inst.y bit 3): x 1 where a disc is cut out of the square, y how far in from the
-    // outline it fades (0 a hard edge, 1 from the centre); z 1 where the copies add their colour
-    // to what lies behind them (fs_add).
+    // outline it fades (0 a hard edge, 1 from the centre). z, of any draw: 1 where it adds its
+    // colour to what lies behind it (fs_add).
     sprite: vec4f,
     // x: the maps the material has, one bit each: bit 0 the height map. The same bit 8 higher:
     // that map's picture was decoded from sRGB. Bit 16: the height map moves the vertices
@@ -756,9 +756,9 @@ fn is_sprite() -> bool {
     return draw.inst.x == 1u && (draw.inst.y & 8u) != 0u && (draw.inst.y & 16u) == 0u;
 }
 
-// Whether this draw's copies add their colour to what lies behind them.
+// Whether this draw adds its colour to what lies behind it.
 fn adds() -> bool {
-    return draw.inst.x == 1u && draw.sprite.z > 0.5;
+    return draw.sprite.z > 0.5;
 }
 
 // How far `uv` lies from a sprite's centre: 0 there, 1 on its outline, the disc's circle or the
@@ -1220,7 +1220,7 @@ fn fs_blend(v: VOut) -> Colour {
     return Colour(c, line.mask);
 }
 
-// The colour pass's copies that add their colour to what lies behind them, after everything
+// The colour pass's draws that add their colour to what lies behind them, after everything
 // else: their premultiplied colour is added, the alpha behind them stays (render::Pass::Add).
 @fragment
 fn fs_add(v: VOut) -> Colour {

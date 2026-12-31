@@ -39,6 +39,7 @@ pub fn register(types: &mut NodeTypes) -> Result<(), Error> {
             "Shows a surface in its own colour, unaffected by lights. Use it for projection content that should stay the same brightness as lighting changes.",
         )
         .param(color())
+        .param(blend())
         .param(height())
         .param(height_base())
         .input("texture", DataKind::Tex)
@@ -63,6 +64,7 @@ pub fn register(types: &mut NodeTypes) -> Result<(), Error> {
                 .clamp(0.0, 1.0)
                 .doc("0: a mirror; 1: matte. Does nothing while `roughness_map` is wired"),
         )
+        .param(blend())
         .param(height())
         .param(height_base().applies_when("relief", &["moved"]))
         .param(relief())
@@ -99,6 +101,7 @@ pub fn register(types: &mut NodeTypes) -> Result<(), Error> {
                     .curve(Curve::Log)
                     .doc("Higher: a smaller, sharper highlight"),
             )
+            .param(blend())
             .param(height())
             .param(height_base().applies_when("relief", &["moved"]))
             .param(relief())
@@ -150,6 +153,7 @@ pub fn register(types: &mut NodeTypes) -> Result<(), Error> {
                 ParamSpec::color("fill", [0.0, 0.0, 0.0, 1.0])
                     .doc("The faces' colour where `faces` is filled: linear RGBA, straight alpha"),
             )
+            .param(blend().applies_when("faces", &["open", "filled"]))
             .param(
                 ParamSpec::bool("shadows", true)
                     .doc("Lines and filled faces cast shadows from the lights that cast them; off: none"),
@@ -205,6 +209,13 @@ const NORMAL_MAP_DOC: &str = "A normal map: fine bumps and grooves for the light
 const OCCLUSION_MAP_DOC: &str = "How much light from all around reaches each place: black in joints and corners, white in the open. It dims light.ambient and light.environment only. The red channel counts, so a grey picture and a packed glTF one both work";
 const EMIT_MAP_DOC: &str =
     "The light the surface gives off, in the picture's colours, in place of `emit`. Black gives off none";
+
+fn blend() -> ParamSpec {
+    ParamSpec::choice("blend", &crate::pts::to_geo::BLENDS)
+        .doc("How the surface meets what lies behind it")
+        .choice_doc("over", "it covers it: opaque where the colour is, see-through where its alpha says")
+        .choice_doc("add", "its colour is added to it, so the picture grows brighter where surfaces overlap: holograms, light beams, glowing glass. A closed model shows its far side too. Drawn after everything else, hidden by what stands in front, casting no shadow and left out of the `data` output. It covers nothing: the render stays see-through there, and tex.composite over a picture adds its light to it")
+}
 
 fn height() -> ParamSpec {
     ParamSpec::float("height", 0.1)
@@ -393,6 +404,9 @@ impl Operator for MatNode {
             let fill = rgba(cx, "fill")?;
             material.wire = Some(Wire { width: cx.float("line_width")? as f32, polygons, faces, fill });
             material.shadows = cx.bool("shadows")?;
+        }
+        if self.shading != Shading::Occluder {
+            material.add = cx.text("blend")? == "add";
         }
         if self.shading == Shading::Phong {
             let [r, g, b, _] = rgba(cx, "specular")?;

@@ -75,6 +75,8 @@ const SOURCE: &str =
     concat!(include_str!("common.wgsl"), include_str!("render.wgsl"), include_str!("render_builtin.wgsl"));
 
 #[cfg(test)]
+mod add_tests;
+#[cfg(test)]
 mod chains_tests;
 #[cfg(test)]
 mod indirect_tests;
@@ -1826,6 +1828,7 @@ fn draw_slot(
     part: u32,
     instances: Option<&Instances>,
     moved: Option<(&Material, &Finer)>,
+    adds: bool,
 ) -> Vec<u8> {
     let mut b = Vec::with_capacity(DRAW_BYTES as usize);
     let mut f = |v: f32| b.extend_from_slice(&(if v.is_finite() { v } else { 0.0 }).to_le_bytes());
@@ -1914,13 +1917,12 @@ fn draw_slot(
     for v in words {
         b.extend_from_slice(&v.to_le_bytes());
     }
-    // Sprites: a disc cut out of the square, the soft edge, whether the copies add their colour.
+    // Sprites: a disc cut out of the square, the soft edge; then whether the draw adds its colour.
     let flag = |on: bool| if on { 1.0f32 } else { 0.0 };
-    let sprite = instances.map_or([0.0; 4], |i| {
-        let soft = if i.softness.is_finite() { i.softness.clamp(0.0, 1.0) } else { 0.0 };
-        [flag(i.round), soft, flag(i.add), 0.0]
+    let (round, soft) = instances.map_or((0.0, 0.0), |i| {
+        (flag(i.round), if i.softness.is_finite() { i.softness.clamp(0.0, 1.0) } else { 0.0 })
     });
-    for v in sprite {
+    for v in [round, soft, flag(adds), 0.0] {
         b.extend_from_slice(&v.to_le_bytes());
     }
     // The material's maps, and the height map's reach. It moves the surface also where the render
