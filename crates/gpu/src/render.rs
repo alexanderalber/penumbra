@@ -1908,7 +1908,7 @@ fn draw_slot(
             | u32::from(i.face_camera) << 3
             | u32::from(i.lines.is_some()) << 4
             | u32::from(i.tile.is_some()) << 5
-            | u32::from(i.opacity.is_some()) << 6
+            | u32::from(i.opacity.is_some() && !solid) << 6
             | u32::from(i.glow.is_some()) << 7
             | u32::from(!i.unsteady) << 8
     });
@@ -1935,7 +1935,7 @@ fn draw_slot(
     let (round, soft) = instances.map_or((0.0, 0.0), |i| {
         (flag(i.round), if i.softness.is_finite() { i.softness.clamp(0.0, 1.0) } else { 0.0 })
     });
-    let opacity = if copy.opacity.is_nan() { 1.0 } else { copy.opacity.clamp(0.0, 1.0) };
+    let opacity = if solid || copy.opacity.is_nan() { 1.0 } else { copy.opacity.clamp(0.0, 1.0) };
     for v in [round, soft, flag(adds), opacity] {
         b.extend_from_slice(&v.to_le_bytes());
     }
@@ -1948,6 +1948,8 @@ fn draw_slot(
     if let Some((_, finer)) = moved {
         maps |= MOVED;
         for (one, bit) in finer.one_repeat.iter().zip(ONE_REPEAT) {
+    // An occluder hides what it hides, however faint the copy.
+    let solid = m.shading == Shading::Occluder;
             maps |= if *one { bit } else { 0 };
         }
     }
@@ -1955,7 +1957,10 @@ fn draw_slot(
         maps |= if map.is_some() { bit } else { 0 };
     }
     maps |= if m.normal_down && m.maps()[0].is_some() { NORMAL_DOWN } else { 0 };
-    for v in [maps, source.tiles(), copy.tile, 0] {
+    // Tiles count on past the last one, and back from it below 0.
+    let tiles = source.tiles();
+    let tile = copy.tile.rem_euclid(((tiles & 0xffff) * (tiles >> 16)).max(1) as i32);
+    for v in [maps, tiles, tile as u32, 0] {
         b.extend_from_slice(&v.to_le_bytes());
     }
     let height = relief.map_or(0.0, |_| source.height.clamp(-MAX_HEIGHT, MAX_HEIGHT));

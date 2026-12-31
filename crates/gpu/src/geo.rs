@@ -575,10 +575,10 @@ pub struct Item {
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct CopyLook {
     /// Which tile of the material's sheet ([`Material::sheet`]), counted along the rows from the top
-    /// left; past the last one it starts over.
-    pub tile: u32,
+    /// left; past the last one, and below 0, it starts over.
+    pub tile: i32,
     /// 0 to 1, times the material's own. Of its whole look: highlights, reflections and a wireframe's
-    /// faces fade too.
+    /// faces fade too. An occluder takes no notice.
     pub opacity: f32,
     /// Multiplies the light the surface gives off ([`Material::emit`], [`Material::emit_map`]).
     pub glow: f32,
@@ -613,6 +613,11 @@ impl Item {
         let e = if inst.extent.is_finite() { inst.extent.max(0.0) } else { 0.0 } + reach;
         Some(Bounds { min: [-e; 3], max: [e; 3] })
     }
+    /// Whether its material or its copies add their colour to what lies behind them.
+    pub fn adds(&self) -> bool {
+        self.material.as_ref().is_some_and(|m| m.add) || self.instances.as_ref().is_some_and(|i| i.add)
+    }
+
 
     /// The height map that moves this item's surface, `None` where nothing moves it: sprites, lines,
     /// models without texture coordinates and models with new vertices every frame.

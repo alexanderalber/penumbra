@@ -61,7 +61,8 @@ fn pictures(dir: &std::path::Path) {
     three("glows.exr", GLOWS);
 }
 
-const TILES: [f32; 3] = [1.0, 0.0, 1.0];
+/// Of a sheet of two: below 0 it starts over, and a hair below a whole number is that number.
+const TILES: [f32; 3] = [-1.0, 0.0, 2.9999];
 const OPACITIES: [f32; 3] = [1.0, 0.5, 1.0];
 const GLOWS: [f32; 3] = [1.0, 2.0, 0.0];
 const WANT: [[f32; 4]; 3] = [[0.0, 1.0, 0.2, 1.0], [0.5, 0.0, 0.2, 0.5], [0.0, 1.0, 0.0, 1.0]];
@@ -151,4 +152,22 @@ fn particles_show_the_first_tile_until_they_are_given_one() {
     assert_eq!(looks(&mut rig, false), Some((true, false)), "their place in the list says nothing");
     rig.edit(&[connect("/tile", "/sprites", 0), set("/tile.seed", Value::Int(3))]);
     assert_eq!(looks(&mut rig, true), Some((true, true)));
+}
+
+#[test]
+fn points_that_stay_in_their_place_take_the_tiles_one_by_one() {
+    let Some(gpu) = gpu() else { return };
+    let text = "x,id\n-1.5,7\n0.0,8\n1.5,9\n";
+    let ops = vec![
+        create("/table", "table.text", &[("format", "csv".into()), ("text", text.into())]),
+        create("/points", "pts.from_table", &[]),
+        connect("/table", "/points", 0),
+        create("/sprites", "geo.from_pts", &[]),
+        connect("/points", "/sprites", 0),
+    ];
+    let mut rig = rig(gpu, None, &ops);
+    rig.cook("/sprites");
+    let port = Port { node: rig.id("/sprites"), output: 0 };
+    let geo = rig.cooker.output(port).and_then(|d| d.get::<Geo>().cloned()).unwrap();
+    assert!(!geo.items[0].instances.as_ref().unwrap().unsteady, "an `id` alone moves nothing in the list");
 }

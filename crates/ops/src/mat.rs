@@ -185,7 +185,7 @@ pub fn register(types: &mut NodeTypes) -> Result<(), Error> {
         .param(
             ParamSpec::float("opacity", 1.0)
                 .clamp(0.0, 1.0)
-                .doc("How much of the black shows where `shows` is black: 1 opaque; towards 0 a picture laid under the render shows through, and the occluder still hides what is behind it"),
+                .doc("How much of the black shows where `shows` is black: 1 opaque; towards 0 a picture laid under the render shows through, and the occluder still hides what is behind it. The `opacity` of a point or a copy does nothing to an occluder"),
         )
         .output("out", DataKind::Mat),
         || Box::new(MatNode::new(Shading::Occluder)) as Box<dyn Operator>,

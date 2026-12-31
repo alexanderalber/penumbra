@@ -374,8 +374,9 @@ impl Operator for FromPts {
             tile,
             opacity,
             glow,
-            // Points that carry a name move in the list as others go.
-            unsteady: points.attr("id").is_some(),
+            // Points that carry a name and whose number the GPU knows are particles: they move up in the
+            // list as others go.
+            unsteady: points.attr("id").is_some() && points.count().known().is_none(),
             extent,
             late: late.is_some(),
             guess: points.bounds().is_none() && late.is_none(),

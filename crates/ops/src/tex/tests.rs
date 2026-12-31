@@ -20,7 +20,7 @@ use crate::tex::SCREEN_IN;
 const W: i64 = 96;
 const H: i64 = 64;
 
-fn gpu() -> Option<Gpu> {
+pub(super) fn gpu() -> Option<Gpu> {
     static GPU: OnceLock<Option<Gpu>> = OnceLock::new();
     GPU.get_or_init(|| match Gpu::headless(AdapterChoice::Software) {
         Ok(g) => Some(g),
