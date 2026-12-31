@@ -5,9 +5,10 @@
 //! taskbar is light, for the app icon ([`appearance`]). How busy CPU and GPU are ([`load`]),
 //! with NVIDIA GPUs' power, temperature and clock ([`nvml`]). Keeping the displays on while
 //! output windows are open ([`awake`]). The console window's closing and Ctrl+C ([`console`]). Where the mouse pointer is ([`pointer`]).
+//! The local date and time ([`local_time`]).
 //!
 //! OS-specific code lives here and in the output crate only; the Windows calls are in one module
-//! (the console's handler in [`console`]) and NVIDIA's library in another, with macOS process counters and thread priorities in
+//! (the console's handler in [`console`], the local time in [`local_time`]) and NVIDIA's library in another, with macOS process counters and thread priorities in
 //! [`process`]: the crate's only `unsafe`. No graphics API, no UI.
 
 pub mod appearance;
@@ -17,6 +18,7 @@ pub mod checks;
 pub mod console;
 pub mod display;
 pub mod load;
+pub mod local_time;
 pub mod nvml;
 pub mod pointer;
 pub mod process;

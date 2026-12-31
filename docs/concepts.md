@@ -649,6 +649,16 @@ Hiding a scene doesn't reset its clock. A clock with `run` fixed at 1 keeps coun
 when `tex.switch` or `tex.sequence` skips the scene. Clocks check `run` every frame,
 even with thumbnails disabled or in a headless run.
 
+### Time of day
+
+`chan.date_time` gives the computer's local date and time as channels. `hours` is the time of day
+as one number: 18.75 is a quarter to seven in the evening. To fade a look in between 6 and 9 pm,
+wire `chan.date_time` into a `chan.select` with `channels` at `hours`. Wire that into a
+`chan.range` with `from` 18, 21 and `clamp` on, and bind the look's `opacity` to it. `weekday`
+runs from 1 for Monday to 7 for Sunday.
+
+To see the evening's look at noon, bind to a `chan.slider` for a while.
+
 ### Shows
 
 Use `chan.sequence` to decide when each piece plays and `tex.sequence` to display it.

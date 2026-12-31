@@ -17,6 +17,7 @@ use crate::{Null, waiting};
 mod analyze;
 pub mod controls;
 mod count;
+pub mod date_time;
 mod delay;
 mod envelope;
 mod filter;
@@ -159,6 +160,7 @@ pub fn register(types: &mut NodeTypes) -> Result<(), Error> {
     analyze::register(types)?;
     delay::register(types)?;
     tap_tempo::register(types)?;
+    date_time::register(types)?;
     types.register(FnNodeType::new(
         NodeDesc::new(
             "chan.integrator",
@@ -239,7 +241,8 @@ pub fn register(types: &mut NodeTypes) -> Result<(), Error> {
         NodeDesc::new(
             CLOCK,
             "Counts seconds from zero each time `run` turns on. Stop at `length`, loop or keep counting. \
-             Bind `run` to a channel from chan.sequence to time one piece of a show.",
+             Bind `run` to a channel from chan.sequence to time one piece of a show. For the time \
+             of day, use chan.date_time.",
         )
         .stateful()
         .param(ParamSpec::float("run", 1.0).range(0.0, 1.0).doc(

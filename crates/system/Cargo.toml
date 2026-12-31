@@ -15,13 +15,14 @@ log.workspace = true
 # NVIDIA's management library (GPU power, temperature, clock), loaded at runtime when present.
 libloading.workspace = true
 
-[target.'cfg(target_os = "macos")'.dependencies]
+[target.'cfg(unix)'.dependencies]
 libc = "0.2"
 
 [target.'cfg(windows)'.dependencies]
 windows-sys = { workspace = true, features = [
     "Win32_Devices_Display",
     "Win32_System_Registry",
+    "Win32_System_SystemInformation",
     "Win32_System_Console",
     "Win32_System_ProcessStatus",
     "Win32_System_Threading",

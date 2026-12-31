@@ -589,6 +589,9 @@ moss = #1b4332 #52b788
 <p>If one channel selects the scene, bind <code>run</code> to that channel and set <code>equals</code> to the scene number. For example, if <code>last</code> on <a class="ref" href="#chan.keyboard_in"><code>chan.keyboard_in</code></a> selects scene 3, bind <code>run</code> to <code>last</code> and set <code>equals</code> to 3. The clock now runs only while that value is 3. The same setup works with a <a class="ref" href="#chan.constant"><code>chan.constant</code></a> bound to <code>last</code>.</p>
 <p>After <code>length</code> seconds, <code>once</code> holds the final value, <code>loop</code> starts over and <code>free</code> keeps counting. The outputs give elapsed time (<code>seconds</code>), the fraction of <code>length</code> elapsed (<code>fraction</code>) and whether a full interval has elapsed (<code>done</code>). Seeking backwards resets all clocks. To compare values elsewhere, set <code>op</code> on <a class="ref" href="#chan.math"><code>chan.math</code></a> to <code>equal</code>. The result is 1 when a equals b and 0 otherwise.</p>
 <p>Hiding a scene doesn't reset its clock. A clock with <code>run</code> fixed at 1 keeps counting when <a class="ref" href="#tex.switch"><code>tex.switch</code></a> or <a class="ref" href="#tex.sequence"><code>tex.sequence</code></a> skips the scene. Clocks check <code>run</code> every frame, even with thumbnails disabled or in a headless run.</p>
+<h4 id="concepts-time-of-day">Time of day</h4>
+<p><a class="ref" href="#chan.date_time"><code>chan.date_time</code></a> gives the computer's local date and time as channels. <code>hours</code> is the time of day as one number: 18.75 is a quarter to seven in the evening. To fade a look in between 6 and 9 pm, wire <a class="ref" href="#chan.date_time"><code>chan.date_time</code></a> into a <a class="ref" href="#chan.select"><code>chan.select</code></a> with <code>channels</code> at <code>hours</code>. Wire that into a <a class="ref" href="#chan.range"><code>chan.range</code></a> with <code>from</code> 18, 21 and <code>clamp</code> on, and bind the look's <code>opacity</code> to it. <code>weekday</code> runs from 1 for Monday to 7 for Sunday.</p>
+<p>To see the evening's look at noon, bind to a <a class="ref" href="#chan.slider"><code>chan.slider</code></a> for a while.</p>
 <h4 id="concepts-shows">Shows</h4>
 <p>Use <a class="ref" href="#chan.sequence"><code>chan.sequence</code></a> to decide when each piece plays and <a class="ref" href="#tex.sequence"><code>tex.sequence</code></a> to display it. For example, the following show opens with a 21-second introduction. The second piece, <code>faces</code>, lasts 10 seconds, including a two-second cross-fade into <code>pumpkin</code>.</p>
 <ul>
@@ -5870,7 +5873,7 @@ claude mcp add penumbra -- C:\penumbra\penumbra-cli.exe --port 9881 mcp
 </div>
 <div class="group" id="family-chan">
 <h3>chan</h3>
-<p class="kinds"><a href="#chan.analyze">chan.analyze</a> <a href="#chan.audio_envelope">chan.audio_envelope</a> <a href="#chan.audio_pitch">chan.audio_pitch</a> <a href="#chan.audio_spectrum">chan.audio_spectrum</a> <a href="#chan.beat_analysis">chan.beat_analysis</a> <a href="#chan.beat_grid">chan.beat_grid</a> <a href="#chan.button">chan.button</a> <a href="#chan.clock">chan.clock</a> <a href="#chan.constant">chan.constant</a> <a href="#chan.count">chan.count</a> <a href="#chan.data_in">chan.data_in</a> <a href="#chan.delay">chan.delay</a> <a href="#chan.derivative">chan.derivative</a> <a href="#chan.dmx_in">chan.dmx_in</a> <a href="#chan.dropdown">chan.dropdown</a> <a href="#chan.envelope">chan.envelope</a> <a href="#chan.feedback">chan.feedback</a> <a href="#chan.filter">chan.filter</a> <a href="#chan.from_pts">chan.from_pts</a> <a href="#chan.from_table">chan.from_table</a> <a href="#chan.from_tex">chan.from_tex</a> <a href="#chan.http_in">chan.http_in</a> <a href="#chan.integrator">chan.integrator</a> <a href="#chan.keyboard_in">chan.keyboard_in</a> <a href="#chan.lfo">chan.lfo</a> <a href="#chan.math">chan.math</a> <a href="#chan.merge">chan.merge</a> <a href="#chan.midi_in">chan.midi_in</a> <a href="#chan.mouse_in">chan.mouse_in</a> <a href="#chan.noise">chan.noise</a> <a href="#chan.null">chan.null</a> <a href="#chan.osc_in">chan.osc_in</a> <a href="#chan.prolink_in">chan.prolink_in</a> <a href="#chan.range">chan.range</a> <a href="#chan.rename">chan.rename</a> <a href="#chan.select">chan.select</a> <a href="#chan.sequence">chan.sequence</a> <a href="#chan.slider">chan.slider</a> <a href="#chan.spacemouse_in">chan.spacemouse_in</a> <a href="#chan.switch">chan.switch</a> <a href="#chan.tap_tempo">chan.tap_tempo</a> <a href="#chan.trail">chan.trail</a></p>
+<p class="kinds"><a href="#chan.analyze">chan.analyze</a> <a href="#chan.audio_envelope">chan.audio_envelope</a> <a href="#chan.audio_pitch">chan.audio_pitch</a> <a href="#chan.audio_spectrum">chan.audio_spectrum</a> <a href="#chan.beat_analysis">chan.beat_analysis</a> <a href="#chan.beat_grid">chan.beat_grid</a> <a href="#chan.button">chan.button</a> <a href="#chan.clock">chan.clock</a> <a href="#chan.constant">chan.constant</a> <a href="#chan.count">chan.count</a> <a href="#chan.data_in">chan.data_in</a> <a href="#chan.date_time">chan.date_time</a> <a href="#chan.delay">chan.delay</a> <a href="#chan.derivative">chan.derivative</a> <a href="#chan.dmx_in">chan.dmx_in</a> <a href="#chan.dropdown">chan.dropdown</a> <a href="#chan.envelope">chan.envelope</a> <a href="#chan.feedback">chan.feedback</a> <a href="#chan.filter">chan.filter</a> <a href="#chan.from_pts">chan.from_pts</a> <a href="#chan.from_table">chan.from_table</a> <a href="#chan.from_tex">chan.from_tex</a> <a href="#chan.http_in">chan.http_in</a> <a href="#chan.integrator">chan.integrator</a> <a href="#chan.keyboard_in">chan.keyboard_in</a> <a href="#chan.lfo">chan.lfo</a> <a href="#chan.math">chan.math</a> <a href="#chan.merge">chan.merge</a> <a href="#chan.midi_in">chan.midi_in</a> <a href="#chan.mouse_in">chan.mouse_in</a> <a href="#chan.noise">chan.noise</a> <a href="#chan.null">chan.null</a> <a href="#chan.osc_in">chan.osc_in</a> <a href="#chan.prolink_in">chan.prolink_in</a> <a href="#chan.range">chan.range</a> <a href="#chan.rename">chan.rename</a> <a href="#chan.select">chan.select</a> <a href="#chan.sequence">chan.sequence</a> <a href="#chan.slider">chan.slider</a> <a href="#chan.spacemouse_in">chan.spacemouse_in</a> <a href="#chan.switch">chan.switch</a> <a href="#chan.tap_tempo">chan.tap_tempo</a> <a href="#chan.trail">chan.trail</a></p>
 <details class="entry node" id="chan.analyze"><summary><code class="name">chan.analyze</code><span class="sum">Reduces many channel values to one: their sum, mean, smallest or largest value, their length as a vector, or which of them is the largest.</span></summary>
 <div class="body">
 <p>Reduces many channel values to one: their sum, mean, smallest or largest value, their length as a vector, or which of them is the largest.</p>
@@ -6068,9 +6071,9 @@ claude mcp add penumbra -- C:\penumbra\penumbra-cli.exe --port 9881 mcp
 </table>
 <p class="mentions">Mentioned in: <a href="#getting-started-show-mode">Getting started › Show mode</a>, <a href="#concepts-buttons-sliders-and-dropdowns-on-the-node">Concepts › Buttons, sliders and dropdowns on the node</a>, <a href="#concepts-a-control-page-in-the-browser">Concepts › A control page in the browser</a>, <a href="#audio-tempo-by-hand">Audio › Tempo by hand</a>, <a href="#web-data-keys-and-buttons">Data from the web › Keys and buttons</a>, <a href="#recording-recording-1">Recording › Recording</a></p>
 </div></details>
-<details class="entry node" id="chan.clock"><summary><code class="name">chan.clock</code><span class="sum">Counts seconds from zero each time <code>run</code> turns on. Stop at <code>length</code>, loop or keep counting. Bind <code>run</code> to a channel from chan.sequence to time one piece of a show.</span></summary>
+<details class="entry node" id="chan.clock"><summary><code class="name">chan.clock</code><span class="sum">Counts seconds from zero each time <code>run</code> turns on. Stop at <code>length</code>, loop or keep counting. Bind <code>run</code> to a channel from chan.sequence to time one piece of a show. For the time of day, use chan.date_time.</span></summary>
 <div class="body">
-<p>Counts seconds from zero each time <code>run</code> turns on. Stop at <code>length</code>, loop or keep counting. Bind <code>run</code> to a channel from chan.sequence to time one piece of a show.</p>
+<p>Counts seconds from zero each time <code>run</code> turns on. Stop at <code>length</code>, loop or keep counting. Bind <code>run</code> to a channel from chan.sequence to time one piece of a show. For the time of day, use chan.date_time.</p>
 <p class="note">Follows the show clock: cooks again whenever time moves. Keeps state from frame to frame. <a class="ref" href="#node.reset"><code>node.reset</code></a>, the reset button or R starts the node over. Cooks in every frame, whether anything shows it or not, so it sees every change of its params.</p>
 <h4>Inputs</h4>
 <p>none</p>
@@ -6168,6 +6171,18 @@ claude mcp add penumbra -- C:\penumbra\penumbra-cli.exe --port 9881 mcp
 </tbody>
 </table>
 <p class="mentions">Mentioned in: <a href="#serial-udp-tcp">Serial, UDP and TCP</a>, <a href="#serial-udp-tcp-reading">Serial, UDP and TCP › Reading</a>, <a href="#serial-udp-tcp-one-device-both-ways">Serial, UDP and TCP › One device both ways</a>, <a href="#serial-udp-tcp-trying-it-without-a-device">Serial, UDP and TCP › Trying it without a device</a></p>
+</div></details>
+<details class="entry node" id="chan.date_time"><summary><code class="name">chan.date_time</code><span class="sum">Gives the date and time of day from the computer's clock, so a piece can look different in the evening or on a Sunday. To count seconds from a start, use chan.clock.</span></summary>
+<div class="body">
+<p>Gives the date and time of day from the computer's clock, so a piece can look different in the evening or on a Sunday. To count seconds from a start, use chan.clock.</p>
+<p class="note">Follows the show clock: cooks again whenever time moves.</p>
+<h4>Inputs</h4>
+<p>none</p>
+<h4>Outputs</h4>
+<ul>
+<li><code>out</code> <span class="kind">chan</span>: Local time, with daylight saving: <code>hour</code> (0 to 23), <code>minute</code>, <code>second</code>, <code>weekday</code> (1 for Monday to 7 for Sunday), <code>day</code> (of the month, from 1), <code>month</code> (1 to 12), <code>year</code>, and <code>hours</code>: the time of day as one number from 0 to 24, 21.5 at half past nine in the evening. They change once a second, also while the show is paused</li>
+</ul>
+<p class="mentions">Mentioned in: <a href="#concepts-time-of-day">Concepts › Time of day</a></p>
 </div></details>
 <details class="entry node" id="chan.delay"><summary><code class="name">chan.delay</code><span class="sum">Gives the channels back some seconds later. Let a second light follow the first, or line up a fast sensor with a slow picture.</span></summary>
 <div class="body">
@@ -6901,6 +6916,7 @@ claude mcp add penumbra -- C:\penumbra\penumbra-cli.exe --port 9881 mcp
 <tr><td><code>curve</code></td><td>linear | ease_in | ease_out | ease_in_out</td><td><code>&quot;linear&quot;</code></td><td></td><td>How the output runs from the low to the high end. Past an end it goes straight on<ul><li><code>linear</code>: evenly</li><li><code>ease_in</code>: slow at the low end, fast at the high end</li><li><code>ease_out</code>: fast at the low end, slow at the high end</li><li><code>ease_in_out</code>: slow at both ends, fast in the middle</li></ul></td></tr>
 </tbody>
 </table>
+<p class="mentions">Mentioned in: <a href="#concepts-time-of-day">Concepts › Time of day</a></p>
 </div></details>
 <details class="entry node" id="chan.rename"><summary><code class="name">chan.rename</code><span class="sum">Renames channels using <code>from=to</code> pairs. Enter <code>tx=x ty=y</code> to rename two channels, or use <code>pos*=p*</code> to rename every channel that starts with <code>pos</code>.</span></summary>
 <div class="body">
@@ -6940,7 +6956,7 @@ claude mcp add penumbra -- C:\penumbra\penumbra-cli.exe --port 9881 mcp
 <tr><td><code>channels</code></td><td>text</td><td><code>&quot;*&quot;</code></td><td></td><td>Space-separated names, <code>*</code> matches any run of characters: <code>x y pos*</code>; <code>^name</code> leaves channels out. To rename, add a chan.rename</td></tr>
 </tbody>
 </table>
-<p class="mentions">Mentioned in: <a href="#audio-pitch">Audio › Pitch</a>, <a href="#dmx-setting-up">DMX › Setting up</a>, <a href="#dmx-lights-from-a-music-stage">DMX › Lights from a music stage</a></p>
+<p class="mentions">Mentioned in: <a href="#concepts-time-of-day">Concepts › Time of day</a>, <a href="#audio-pitch">Audio › Pitch</a>, <a href="#dmx-setting-up">DMX › Setting up</a>, <a href="#dmx-lights-from-a-music-stage">DMX › Lights from a music stage</a></p>
 </div></details>
 <details class="entry node" id="chan.sequence"><summary><code class="name">chan.sequence</code><span class="sum">Sets the timing of a show and its transitions. Connect tex.sequence for cuts, fades, dips to black or flashes. Each piece has a channel that reads 1 while it is on screen.</span></summary>
 <div class="body">
@@ -6990,7 +7006,7 @@ claude mcp add penumbra -- C:\penumbra\penumbra-cli.exe --port 9881 mcp
 <tr><td><code>name</code></td><td>text</td><td><code>&quot;value&quot;</code></td><td></td><td>Name of the channel it makes, as bindings and other nodes see it</td></tr>
 </tbody>
 </table>
-<p class="mentions">Mentioned in: <a href="#getting-started-show-mode">Getting started › Show mode</a>, <a href="#concepts-buttons-sliders-and-dropdowns-on-the-node">Concepts › Buttons, sliders and dropdowns on the node</a>, <a href="#concepts-a-control-page-in-the-browser">Concepts › A control page in the browser</a>, <a href="#concepts-scrubbing-a-clip">Concepts › Scrubbing a clip</a></p>
+<p class="mentions">Mentioned in: <a href="#getting-started-show-mode">Getting started › Show mode</a>, <a href="#concepts-buttons-sliders-and-dropdowns-on-the-node">Concepts › Buttons, sliders and dropdowns on the node</a>, <a href="#concepts-a-control-page-in-the-browser">Concepts › A control page in the browser</a>, <a href="#concepts-time-of-day">Concepts › Time of day</a>, <a href="#concepts-scrubbing-a-clip">Concepts › Scrubbing a clip</a></p>
 </div></details>
 <details class="entry node" id="chan.spacemouse_in"><summary><code class="name">chan.spacemouse_in</code><span class="sum">Reads a 3D mouse such as a SpaceNavigator. Use the six axes and two buttons as channels to move and rotate objects.</span></summary>
 <div class="body">
