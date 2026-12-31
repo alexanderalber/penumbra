@@ -385,10 +385,14 @@ pub fn preview_lit(
         f64::from((s[0] * s[0] + s[1] * s[1] + s[2] * s[2]).sqrt()).max(1e-3)
     });
     let view = view_of(&camera, b * 0.01, b * 20.0).ok_or_else(|| Error::new("cannot frame the geometry"))?;
+    // Light alone leaves the picture see-through, and the editor would show an empty one.
+    let adds =
+        |i: &Item| i.material.as_ref().is_some_and(|m| m.add) || i.instances.as_ref().is_some_and(|c| c.add);
+    let glows = !geo.items.is_empty() && geo.items.iter().all(adds);
     let look = Look {
         surface: Surface::Material,
         shade_all: kind == Preview::Geometry,
-        background: [0.0; 4],
+        background: if glows { [0.0, 0.0, 0.0, 1.0] } else { [0.0; 4] },
         cull: false,
         antialias: true,
         overlay: None,

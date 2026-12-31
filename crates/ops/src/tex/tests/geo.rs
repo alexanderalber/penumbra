@@ -2459,3 +2459,25 @@ fn subdivide_follows_an_animated_model() {
     }
     assert_eq!(rig.gpu.errors().count, 0, "{:?}", rig.gpu.errors().last);
 }
+
+/// `blend` add on every material that has it: the picture of the material is lit up and opaque, since
+/// light alone would leave it empty, and the material says so to the render.
+#[test]
+fn materials_that_add_light_show_in_their_picture() {
+    let Some(gpu) = gpu() else { return };
+    for kind in ["mat.constant", "mat.phong", "mat.pbr", "mat.wireframe"] {
+        let mut rig = Rig::new(gpu.clone(), None, &[create("/m", kind, &[("blend", "add".into())])]);
+        rig.cook("/m");
+        let data = rig.cooker.output(Port { node: rig.id("/m"), output: 0 }).unwrap();
+        let mat = data.get::<penumbra_gpu::Mat>().unwrap();
+        assert!(mat.material.add, "{kind}");
+        let px = rig.gpu.read(mat.preview.as_ref().unwrap()).unwrap();
+        let all: Vec<[f32; 4]> = (0..px.height)
+            .flat_map(|y| (0..px.width).map(move |x| (x, y)))
+            .filter_map(|(x, y)| px.get(x, y))
+            .collect();
+        assert!(all.iter().all(|p| p[3] > 0.99), "{kind}: see-through");
+        assert!(all.iter().any(|p| p[1] > 0.3), "{kind}: dark");
+        assert_eq!(rig.gpu.errors().count, 0, "{:?}", rig.gpu.errors().last);
+    }
+}

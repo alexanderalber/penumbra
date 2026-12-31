@@ -220,7 +220,7 @@ impl Calls {
                 let occluder = m.shading == Shading::Occluder && !look.shade_all;
                 let hides = m.wire.is_some_and(|w| w.faces == Faces::Hidden);
                 let inst = item.instances.as_deref();
-                let adds = !occluder && !hides && inst.is_some_and(|i| i.add);
+                let adds = !occluder && !hides && (m.add || inst.is_some_and(|i| i.add));
                 // A soft sprite's edge is see-through.
                 let soft = inst.is_some_and(|i| i.face_camera && i.lines.is_none() && i.softness > 0.0);
                 // Filled faces are see-through where their colour is.
@@ -266,6 +266,7 @@ impl Calls {
                     item.part_offset.saturating_add(r.part),
                     item.instances.as_deref(),
                     moved,
+                    adds,
                 ));
                 calls.push(DrawCall {
                     model: index,
@@ -343,13 +344,19 @@ impl Calls {
             );
         }
         let extra = [
+            (!self.adding.is_empty(), Pass::Add, cull),
             (wanted.data, Pass::Data, cull),
             (wanted.measure, Pass::Measure, cull),
             (wanted.shadows, Pass::Shadow, None),
             (wanted.tinted, Pass::Tint, None),
             (wanted.ao, Pass::Prepass, cull),
         ];
-        keys.extend(extra.iter().filter(|(on, ..)| *on).map(|(_, pass, cull)| (1, *pass, *cull)));
+        keys.extend(
+            extra
+                .iter()
+                .filter(|(on, ..)| *on)
+                .map(|(_, pass, cull)| (if *pass == Pass::Add { wanted.samples } else { 1 }, *pass, *cull)),
+        );
         keys.into_iter().map(|(n, pass, cull)| (n, pass, cull, Shape::Moved, Stage::Draw)).collect()
     }
 

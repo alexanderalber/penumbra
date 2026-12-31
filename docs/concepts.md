@@ -248,6 +248,11 @@ project an image through a virtual camera onto a model of the room.
   packed glTF picture can go into all three. Load the files with `tex.image_file` as they are.
   If the bumps of a normal map look lit from below, set `normal_y` to `down`.
   The [materials example](../examples/materials/README.md) uses each of these maps.
+- **Glow.** `blend` on `add` makes a surface pure light: its colour is added to what lies behind
+  it. Use it for holograms and light beams. Surfaces in front still hide it. It casts no shadow
+  and is missing from the `data` output. A closed model such as a sphere also shows its far side.
+  `mat.constant`, `mat.phong`, `mat.pbr` and `mat.wireframe` have it. For points, use `blend` on
+  `geo.from_pts`.
 - **More triangles.** `pn_vertex` in a `mat.shader` can only move the vertices a model has, and a
   box has 24. A height map does not need this node.
   `geo.subdivide` splits the triangles and keeps the shape. `levels` halves every edge that
