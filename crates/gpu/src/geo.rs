@@ -502,7 +502,7 @@ impl Item {
         let moves = self.moved_by().is_some() && !self.model.finer.failed();
         self.material.as_deref().filter(|_| moves).map_or(0.0, |m| {
             let base = m.base();
-            m.height.abs().min(crate::render::MAX_HEIGHT) * base.max(1.0 - base)
+            m.height.abs().min(crate::render::MAX_HEIGHT) * base.max(1.0 - base) * self.model.finer.reach()
         })
     }
 
