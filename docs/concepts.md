@@ -247,6 +247,7 @@ project an image through a virtual camera onto a model of the room.
   Occlusion reads red, roughness green and metallic blue. A grey picture works in each, and one
   packed glTF picture can go into all three. Load the files with `tex.image_file` as they are.
   If the bumps of a normal map look lit from below, set `normal_y` to `down`.
+  The [materials example](../examples/materials/README.md) uses each of these maps.
 - **More triangles.** `pn_vertex` in a `mat.shader` can only move the vertices a model has, and a
   box has 24. A height map does not need this node.
   `geo.subdivide` splits the triangles and keeps the shape. `levels` halves every edge that
