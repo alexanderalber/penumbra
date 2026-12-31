@@ -28,7 +28,7 @@ fn picture(tex: &Tex) -> Material {
 /// A plane showing `material`, half as large as its picture, so the level after the first shows.
 fn show(gpu: &Gpu, renderer: &mut Renderer, model: &Arc<Model>, material: Material) -> Tex {
     let out = Tex::new(gpu, SIDE, SIDE, "colour").unwrap();
-    let geo = Geo { items: vec![item(model, IDENTITY, material)], preview: None };
+    let geo = Geo { items: vec![item(model, IDENTITY, material)], ..Geo::default() };
     renderer.render(gpu, &geo, &[], &front_view(), &look(), None, &out, None).unwrap();
     out
 }
@@ -196,7 +196,7 @@ fn writers(gpu: &Gpu) -> Vec<Write<'_>> {
             "render",
             Box::new(move |t: &Tex, v| {
                 let material = Material { color: [v, v, v, 1.0], ..Material::constant() };
-                let geo = Geo { items: vec![item(&model, IDENTITY, material)], preview: None };
+                let geo = Geo { items: vec![item(&model, IDENTITY, material)], ..Geo::default() };
                 renderer.render(gpu, &geo, &[], &front_view(), &look(), None, t, None).unwrap();
             }),
         ),
@@ -381,7 +381,7 @@ fn a_chain_that_could_not_be_filled_is_made_again() {
     let tex = uploaded(&gpu, 0.75);
     let small = |r: &mut Renderer| {
         let out = Tex::new(&gpu, SIDE, SIDE, "colour").unwrap();
-        let geo = Geo { items: vec![item(&model, IDENTITY, picture(&tex))], preview: None };
+        let geo = Geo { items: vec![item(&model, IDENTITY, picture(&tex))], ..Geo::default() };
         r.render(&gpu, &geo, &[], &front_view(), &look(), None, &out, None).map(|()| out)
     };
     let pipelines = gpu.render_pipelines().unwrap();
@@ -473,7 +473,7 @@ fn a_render_of_many_draws_waits_with_the_others() {
             let color = [k as f32 / 1024.0 + shift, 0.0, 0.0, 1.0];
             item(&model, world, Material { color, ..Material::constant() })
         });
-        Geo { items: items.collect(), preview: None }
+        Geo { items: items.collect(), ..Geo::default() }
     };
     let pass = flat_pass(&gpu);
     let mut renderer = Renderer::new();

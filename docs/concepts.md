@@ -238,6 +238,8 @@ project an image through a virtual camera onto a model of the room.
   in `rotate`. The second moves the door back by the same half width.
   An STL file and a `geo.primitive` are one part. Copies from `geo.tex_instance` and `geo.from_pts`
   share their parts: move a part before the node that makes the copies.
+  A height map keeps the edge between two parts closed where one material covers both. With the map
+  on one of them only, a gap can open there.
 - **Shapes.** `geo.primitive` makes a box, sphere, plane, cylinder, cone, torus or disc, each
   with texture coordinates.
 - **Height maps.** A picture gives a surface a relief. Wire it into `height_map` of `mat.pbr`,

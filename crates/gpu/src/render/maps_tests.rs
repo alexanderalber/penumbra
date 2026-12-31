@@ -117,7 +117,7 @@ fn occlusion_from_a_map_and_the_renders_own_multiply() {
         let color = Tex::new(&gpu, SIDE, SIDE, "colour").unwrap();
         let geo = Geo {
             items: vec![item(&cube, turned(0.0, 30.0), m.clone()), item(&wall, IDENTITY, m)],
-            preview: None,
+            ..Geo::default()
         };
         Renderer::new().render(&gpu, &geo, &ambient, &front_view(), look, None, &color, None).unwrap();
         gpu.read(&color).unwrap()
@@ -349,7 +349,7 @@ fn a_normal_map_lies_on_the_relief() {
                 let m = Material { height_map: Some(hills.clone()), height: 0.8, moved, ..matte() };
                 let shot = |m: Material| {
                     let color = Tex::new(&gpu, SIDE, SIDE, "colour").unwrap();
-                    let geo = Geo { items: vec![item(&model, world, m)], preview: None };
+                    let geo = Geo { items: vec![item(&model, world, m)], ..Geo::default() };
                     let mut r = Renderer::new();
                     r.relief_at_once(true);
                     r.render(&gpu, &geo, &lights(), &front_view(), &look(), None, &color, None).unwrap();

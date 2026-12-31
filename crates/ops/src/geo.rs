@@ -10,7 +10,7 @@ use std::sync::Arc;
 
 use penumbra_calib::{Camera, Intrinsics, Pose};
 use penumbra_core::{Curve, Error, ParamSpec, Table, Unit};
-use penumbra_gpu::geo::{CopyLook, Instances, Item, Mat4, Model, mul, transform};
+use penumbra_gpu::geo::{CopyLook, Instances, Item, Mat4, Model, Removed, mul, transform};
 use penumbra_gpu::render::{Light, Look, MAX_DRAWS, Renderer, Surface, View};
 use penumbra_gpu::{Geo, Gpu, Mat, Tex};
 use penumbra_graph::{
@@ -737,6 +737,10 @@ struct Transform {
 }
 
 impl Operator for Transform {
+    fn gpu_bytes(&self) -> u64 {
+        self.pieces.gpu_bytes()
+    }
+
     fn cook(&mut self, cx: &CookContext<'_>) -> Result<Cooked, CookError> {
         let Some(input) = cx.input_as::<Geo>(0) else { return Err(waiting(cx)) };
         gpu(cx)?;
@@ -773,7 +777,7 @@ impl Operator for Transform {
         } else {
             input.items.clone()
         };
-        let geo = Geo { items, preview: None };
+        let geo = Geo { items, removed: input.removed.clone(), preview: None };
         Ok(Cooked::Outputs(vec![Data::new(DataKind::Geo, geo)]))
     }
 }
@@ -796,6 +800,7 @@ impl Operator for Merge {
     fn cook(&mut self, cx: &CookContext<'_>) -> Result<Cooked, CookError> {
         gpu(cx)?;
         let mut items = Vec::new();
+        let mut removed = Vec::new();
         let mut offset = 0u32;
         let mut any = false;
         let inputs = cx.def().inputs.len();
@@ -815,13 +820,18 @@ impl Operator for Merge {
                     .iter()
                     .map(|i| Item { part_offset: i.part_offset.saturating_add(offset), ..i.clone() }),
             );
+            removed.extend(
+                g.removed
+                    .iter()
+                    .map(|r| Removed { part_offset: r.part_offset.saturating_add(offset), ..r.clone() }),
+            );
             *count = g.part_count();
             offset = offset.saturating_add(*count);
         }
         if !any && !crate::show::all_hidden(cx) {
             return Err(waiting(cx));
         }
-        let geo = Geo { items, preview: None };
+        let geo = Geo { items, removed, preview: None };
         Ok(Cooked::Outputs(vec![Data::new(DataKind::Geo, geo)]))
     }
 }
@@ -931,7 +941,7 @@ impl Operator for Instance {
                 ..i.clone()
             }));
         }
-        let geo = Geo { items, preview: None };
+        let geo = Geo { items, removed: input.removed_in_copies(places.len()), preview: None };
         Ok(Cooked::Outputs(vec![Data::new(DataKind::Geo, geo)]))
     }
 }
@@ -973,7 +983,7 @@ impl Operator for TexInstance {
         }
         let items =
             input.items.iter().map(|i| Item { instances: Some(instances.clone()), ..i.clone() }).collect();
-        let geo = Geo { items, preview: None };
+        let geo = Geo { items, removed: input.removed.clone(), preview: None };
         Ok(Cooked::Outputs(vec![Data::new(DataKind::Geo, geo)]))
     }
 }
@@ -1004,7 +1014,7 @@ struct Projected {
 
 impl Operator for UvProject {
     fn gpu_bytes(&self) -> u64 {
-        self.0.iter().map(|p| p.made.triangle_bytes()).sum()
+        self.0.iter().map(|p| p.made.own_bytes()).sum()
     }
 
     fn cook(&mut self, cx: &CookContext<'_>) -> Result<Cooked, CookError> {
@@ -1070,7 +1080,7 @@ impl Operator for UvProject {
             items.push(Item { model, ..item.clone() });
         }
         self.0 = models;
-        let geo = Geo { items, preview: None };
+        let geo = Geo { items, removed: input.removed.clone(), preview: None };
         Ok(Cooked::Outputs(vec![Data::new(DataKind::Geo, geo)]))
     }
 }
@@ -1088,6 +1098,10 @@ struct PutMaterial {
 }
 
 impl Operator for PutMaterial {
+    fn gpu_bytes(&self) -> u64 {
+        self.pieces.gpu_bytes()
+    }
+
     fn cook(&mut self, cx: &CookContext<'_>) -> Result<Cooked, CookError> {
         gpu(cx)?;
         let Some(input) = cx.input_as::<Geo>(0) else { return Err(waiting(cx)) };
@@ -1134,7 +1148,7 @@ impl Operator for PutMaterial {
             cx.warn("the height map only shades a model whose vertices are new in every frame and does not move it (`relief` of the material on `shading` says the same without this warning)");
         }
         items.extend(picked.into_iter().map(|i| Item { material: Some(mat.material.clone()), ..i }));
-        let geo = Geo { items, preview: None };
+        let geo = Geo { items, removed: input.removed.clone(), preview: None };
         Ok(Cooked::Outputs(vec![Data::new(DataKind::Geo, geo)]))
     }
 }

@@ -38,7 +38,7 @@ fn model(gpu: &Gpu, mesh: Mesh) -> Arc<Model> {
 fn shoot(gpu: &Gpu, r: &mut Renderer, items: Vec<Item>, look: &Look, view: &View, lights: &[Light]) -> Shot {
     let color = Tex::new(gpu, SIDE, SIDE, "colour").unwrap();
     let data = Tex::new(gpu, SIDE, SIDE, "data").unwrap();
-    let geo = Geo { items, preview: None };
+    let geo = Geo { items, ..Geo::default() };
     r.render(gpu, &geo, lights, view, look, None, &color, Some(&data)).unwrap();
     (gpu.read(&color).unwrap(), gpu.read(&data).unwrap())
 }
@@ -266,7 +266,7 @@ fn the_bounds_hold_the_moved_surface_and_grow_only_where_it_moves() {
     let Some(gpu) = crate::testing::gpu() else { return };
     let map = noise(&gpu);
     let flat = plane(&gpu, |uv| uv);
-    let bounds = |i: &Item| Geo { items: vec![i.clone()], preview: None }.bounds().unwrap();
+    let bounds = |i: &Item| Geo { items: vec![i.clone()], ..Geo::default() }.bounds().unwrap();
     let plain = bounds(&item(&flat, scaled(2.0, 3.0, 1.0), matte()));
     let grown = |m: Material| bounds(&item(&flat, scaled(2.0, 3.0, 1.0), m));
     let reach = |b: Bounds| -b.min[1];
@@ -372,7 +372,7 @@ fn frame_time() {
     let color = Tex::new(&gpu, 1920, 1080, "colour").unwrap();
     let data = Tex::new(&gpu, 1920, 1080, "data").unwrap();
     let measure = |name: &str, items: Vec<Item>| {
-        let geo = Geo { items, preview: None };
+        let geo = Geo { items, ..Geo::default() };
         let mut r = Renderer::new();
         r.relief_at_once(true);
         let mut run = |n: u32| {

@@ -346,3 +346,132 @@ fn the_parts_of_an_animated_file_turn_where_they_are_now() {
     assert!(close(center(&turned), center(&base)), "{:?}", center(&turned));
     assert_eq!(base.triangle_count(), still.triangle_count());
 }
+
+/// Every part id of `geo` with its name and triangles, as `geo.info` lists them.
+fn listed(geo: &Geo) -> Vec<(u32, String, usize)> {
+    geo.part_info().into_iter().map(|(id, (name, n))| (id, name.to_string(), n)).collect()
+}
+
+#[test]
+fn a_part_that_is_gone_keeps_its_id_from_those_after_it() {
+    let Some(gpu) = gpu() else { return };
+    let dir = scratch("parts-ids");
+    house(&dir);
+    let rows = |t: &str| [("text", Value::from(t)), ("format", Value::from("csv"))];
+    let mut rig = Rig::new(
+        gpu,
+        Some(&dir),
+        &[
+            file(),
+            create("/box", "geo.primitive", &[]),
+            create("/ball", "geo.primitive", &[("shape", "sphere".into())]),
+            create("/first", "geo.merge", &[]),
+            connect("/house", "/first", 0),
+            connect("/box", "/first", 1),
+            create("/d", "geo.delete", &[("parts", "".into())]),
+            connect("/first", "/d", 0),
+            create("/plain", "mat.constant", &[]),
+            create("/painted", "geo.assign_material", &[]),
+            connect("/d", "/painted", 0),
+            connect("/plain", "/painted", 1),
+            create("/moved", "geo.transform", &[]),
+            connect("/painted", "/moved", 0),
+            create("/both", "geo.merge", &[]),
+            connect("/moved", "/both", 0),
+            connect("/ball", "/both", 1),
+            create("/two", "table.text", &rows("tx,tz\n0,3\n9,3")),
+            create("/copies", "geo.instance", &[]),
+            connect("/both", "/copies", 0),
+            connect("/two", "/copies", 1),
+            create("/group", "physics.bodies", &[("shape", "box".into())]),
+            connect("/two", "/group", 0),
+            connect("/both", "/group", 1),
+            create("/solver", "physics.rigid_bodies", &[]),
+            connect("/group", "/solver", 0),
+            create("/bodies", "geo.null", &[]),
+            connect("/solver", "/bodies", 0),
+        ],
+    );
+    geo_of(&mut rig, "/house");
+    let balls = |g: &Geo| -> Vec<u32> {
+        listed(g).into_iter().filter(|(_, name, _)| name == "sphere").map(|(id, ..)| id).collect()
+    };
+    for (pattern, gone) in [("", 0), ("box", 1), ("^box", 5), ("*", 6)] {
+        rig.edit(&[set("/d.parts", pattern.into())]);
+        let g = geo_of(&mut rig, "/both");
+        assert_eq!((g.part_count(), balls(&g)), (7, vec![6]), "`{pattern}`");
+        let empty: Vec<_> = listed(&g).into_iter().filter(|(.., n)| *n == 0).collect();
+        assert_eq!(empty.len(), gone, "`{pattern}`: {empty:?}");
+        assert_eq!(listed(&g)[4].1, "roof", "`{pattern}`: a part that is gone keeps its name");
+        for path in ["/copies", "/bodies"] {
+            let g = geo_of(&mut rig, path);
+            assert_eq!((g.part_count(), balls(&g)), (14, vec![6, 13]), "`{pattern}` {path}");
+            assert_eq!(listed(&g).iter().filter(|(.., n)| *n == 0).count(), 2 * gone, "`{pattern}` {path}");
+        }
+    }
+}
+
+#[test]
+fn what_a_piece_takes_on_the_gpu_is_counted_once_and_somewhere() {
+    let Some(gpu) = gpu() else { return };
+    let dir = scratch("parts-bytes");
+    house(&dir);
+    let mut rig = Rig::new(
+        gpu.clone(),
+        Some(&dir),
+        &[file(), create("/t", "geo.transform", &[("parts", "*Door".into())]), connect("/house", "/t", 0)],
+    );
+    let bytes = |rig: &Rig, path: &str| rig.cooker.gpu_bytes(rig.id(path)).unwrap();
+    let g = geo_of(&mut rig, "/t");
+    assert_eq!(bytes(&rig, "/t"), 0, "the pieces draw from the file's buffers");
+    // The door alone has a height map: its finer copy is the piece's own.
+    let map = penumbra_gpu::Tex::new(&gpu, 4, 4, "map").unwrap();
+    let raised = penumbra_gpu::geo::Material {
+        height_map: Some(map),
+        height: 0.1,
+        moved: true,
+        ..penumbra_gpu::geo::Material::constant()
+    };
+    let mut items = g.items.clone();
+    items[1].material = Some(Arc::new(raised));
+    let door = items[1].model.clone();
+    let mut r = penumbra_gpu::render::Renderer::new();
+    r.relief_at_once(true);
+    let (before, file) = (door.bytes(), bytes(&rig, "/house"));
+    crate::geo::preview(&gpu, &mut r, &Geo { items, ..Geo::default() }, crate::geo::Preview::Geometry)
+        .unwrap();
+    assert!(door.bytes() > before);
+    assert_eq!(bytes(&rig, "/t"), door.bytes(), "in the node that made the piece");
+    assert_eq!(bytes(&rig, "/house"), file);
+}
+
+#[test]
+fn a_model_baked_for_copies_counts_no_texture_of_the_file() {
+    let Some(gpu) = gpu() else { return };
+    let dir = scratch("parts-baked");
+    let obj = "mtllib m.mtl\nv 0 0 0\nv 1 0 0\nv 0 0 1\nvt 0 0\nvt 1 0\nvt 0 1\nusemtl wood\nf 1/1 2/2 3/3\n";
+    std::fs::write(dir.join("one.obj"), obj).unwrap();
+    std::fs::write(dir.join("m.mtl"), "newmtl wood\nmap_Kd wood.png\n").unwrap();
+    super::write_png16(&dir.join("wood.png"));
+    let mut rig = Rig::new(
+        gpu,
+        Some(&dir),
+        &[
+            create("/file", "geo.file", &[("file", "one.obj".into())]),
+            create("/up", "geo.transform", &[("translate", Value::Vec3([0.0, 0.0, 1.0]))]),
+            connect("/file", "/up", 0),
+            create("/one", "pts.generate", &[("rows", Value::Int(1)), ("cols", Value::Int(1))]),
+            create("/copies", "geo.from_pts", &[("mode", "copies".into())]),
+            connect("/one", "/copies", 0),
+            connect("/up", "/copies", 1),
+        ],
+    );
+    let file = geo_of(&mut rig, "/file").items[0].model.clone();
+    let item = geo_of(&mut rig, "/copies").items[0].clone();
+    assert!(!Arc::ptr_eq(&file, &item.model));
+    let textures = file.bytes() - file.own_bytes();
+    assert!(textures > 0);
+    let places = item.instances.unwrap().position.bytes();
+    let counted = rig.cooker.gpu_bytes(rig.id("/copies")).unwrap();
+    assert_eq!(counted, places + item.model.own_bytes(), "{textures} bytes are the file's");
+}

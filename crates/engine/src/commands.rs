@@ -1570,14 +1570,8 @@ fn geo_info(e: &Engine, p: &Json) -> Result<Json> {
     let a: A = args(p)?;
     let (data, status) = read_output(e, &a.path, a.output.as_ref(), penumbra_graph::DataKind::Geo)?;
     let geo = data.get::<Geo>().ok_or_else(|| format!("{} output is not geometry", a.path))?;
-    let mut parts: BTreeMap<u32, (String, usize)> = BTreeMap::new();
-    for item in &geo.items {
-        for p in item.model.mesh().part_info() {
-            let entry = parts.entry(item.part_offset + p.id).or_insert_with(|| (p.name.clone(), 0));
-            entry.1 += p.triangles;
-        }
-    }
-    let parts: Vec<Json> = parts
+    let parts: Vec<Json> = geo
+        .part_info()
         .into_iter()
         .map(|(id, (name, triangles))| json!({"id": id, "name": name, "triangles": triangles}))
         .collect();

@@ -6,7 +6,7 @@
 
 use penumbra_core::{Curve, Error, ParamSpec, Table};
 use penumbra_gpu::Geo;
-use penumbra_gpu::geo::{Item, Mat4};
+use penumbra_gpu::geo::Mat4;
 use penumbra_graph::{
     CookContext, CookError, Cooked, Data, DataKind, FnNodeType, NodeDesc, NodeTypes, Operator,
 };
@@ -51,8 +51,8 @@ pub struct Bodies {
     pub held: Vec<bool>,
     /// Who moves the bodies.
     pub mode: Mode,
-    /// What every body is drawn as. Empty: a box of 1 m.
-    pub model: Vec<Item>,
+    /// What every body is drawn as. `None`: a box of 1 m. One without items: nothing.
+    pub model: Option<Geo>,
     /// What every body collides as, at scale 1.
     pub shape: Shape,
     pub material: Material,
@@ -155,7 +155,7 @@ pub fn register(types: &mut NodeTypes) -> Result<(), Error> {
         )
         .describe_input(
             "model",
-            "What each body looks like, with its material, and what `shape` is taken from. A change to its form puts the bodies of this group back to their start",
+            "What each body looks like, with its material, and what `shape` is taken from. An empty model, such as one whose parts were all deleted, draws nothing. A change to its form puts the bodies of this group back to their start",
         )
         .output("out", DataKind::Bodies)
         .describe_output("out", "The group, for a `bodies` input of physics.rigid_bodies"),
@@ -217,10 +217,16 @@ impl Operator for Group {
                 (shape, note)
             }
         };
+        // An empty model has the same shape as none, so what it says is not kept with the shape.
+        let empty_note = geo.filter(|g| g.items.is_empty()).map(|_| {
+            let shape = if matches!(shape, Shape::Sphere { .. }) { "ball" } else { "box" };
+            format!("the model is empty: the bodies are not drawn, and collide as a {shape} of 1 m")
+        });
         let (starts, held, table_note) = starts(table);
         let notes: Vec<String> = table_note
             .into_iter()
             .chain(shape_note)
+            .chain(empty_note)
             .chain(push_note)
             .chain(target_note)
             .chain(failed)
@@ -238,7 +244,7 @@ impl Operator for Group {
             stiffness: cx.float("stiffness")? as f32,
             damping: cx.float("pull_damping")? as f32,
         };
-        let model = geo.map(|g| g.items.clone()).unwrap_or_default();
+        let model = geo.map(|g| Geo { preview: None, ..g.clone() });
         let mode = mode_of(cx.text("mode")?);
         Ok(Cooked::Outputs(vec![Data::new(
             DataKind::Bodies,

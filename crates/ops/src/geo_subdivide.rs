@@ -214,7 +214,7 @@ impl Operator for Subdivide {
     fn gpu_bytes(&self) -> u64 {
         self.slot.latest().map_or(0, |m| {
             let made = m.models.values().filter(|(s, made)| !Arc::ptr_eq(&s.model, made));
-            made.map(|(_, made)| made.triangle_bytes()).sum()
+            made.map(|(_, made)| made.own_bytes()).sum()
         })
     }
 
@@ -227,7 +227,10 @@ impl Operator for Subdivide {
         let Some(input) = cx.input_as::<Geo>(0) else { return Err(waiting(cx)) };
         let levels = u32::try_from(cx.int("levels")?).unwrap_or(0).min(MAX_LEVELS);
         let out = |items: Vec<Item>| {
-            Ok(Cooked::Outputs(vec![Data::new(DataKind::Geo, Geo { items, preview: None })]))
+            Ok(Cooked::Outputs(vec![Data::new(
+                DataKind::Geo,
+                Geo { items, removed: input.removed.clone(), preview: None },
+            )]))
         };
         if levels == 0 {
             *self = Self::default();

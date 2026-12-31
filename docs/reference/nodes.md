@@ -2421,7 +2421,7 @@ Inputs: none.
 
 Outputs:
 
-- `out` (pts): One point per vertex or line, in the file's order. Colours stored as bytes (0 to 255) are taken as sRGB and made linear, as penumbra's colours are. Points hold at most 32 attributes: position, normal, colour and the other standard ones come first, then the file's others in their order, and the node warns about those left out. Exact bounds
+- `out` (pts): One point per vertex or line, in the file's order. Colours stored as bytes (0 to 255) are taken as sRGB and made linear, as penumbra's colours are. An `opacity` stored as whole numbers, or as a Gaussian splat stores it, becomes 0 to 1. Points hold at most 32 attributes: position, normal, colour and the other standard ones come first, then the file's others in their order, and the node warns about those left out. Exact bounds
 
 | param | type | default | range | meaning |
 |---|---|---|---|---|
@@ -2896,7 +2896,7 @@ Inputs:
 
 Outputs:
 
-- `out` (geo): The geometry without these parts. The other parts keep their ids
+- `out` (geo): The geometry without these parts. All other parts keep their ids, also those a geo.merge adds after them
 
 | param | type | default | range | meaning |
 |---|---|---|---|---|
@@ -3146,7 +3146,7 @@ Outputs: `out` (mat).
 | param | type | default | range | meaning |
 |---|---|---|---|---|
 | `shows` | background \| black | `"background"` |  | What shows where it stands; background: the render's background, as if nothing were there; black: opaque black, with its distance in the render's data output: it also hides a picture laid under the render, such as a sky, and fades with distance like any surface |
-| `opacity` | float | `1` | 0 to 1 | How much of the black shows where `shows` is black: 1 opaque; towards 0 a picture laid under the render shows through, and the occluder still hides what is behind it |
+| `opacity` | float | `1` | 0 to 1 | How much of the black shows where `shows` is black: 1 opaque; towards 0 a picture laid under the render shows through, and the occluder still hides what is behind it. The `opacity` of a point or a copy does nothing to an occluder |
 
 ### mat.pbr
 
@@ -3529,7 +3529,7 @@ Defines a group of bodies for physics.rigid_bodies. Each table row places one bo
 Inputs:
 
 - `table` (table): One row per body: row k is body k. The first row names the columns: tx ty tz to place, rx ry rz to turn (degrees), sx sy sz to scale, vx vy vz for a speed at the start (metres per second), wx wy wz for a spin (degrees per second). With mode dynamic a change puts the bodies of this group back to their start. With driven and fixed the bodies follow the table, and the speed and spin columns do nothing. A cell that is not a number counts as 0 (1 for a scale), and a driven or fixed body stays where it is while its row holds one
-- `model` (geo): What each body looks like, with its material, and what `shape` is taken from. A change to its form puts the bodies of this group back to their start
+- `model` (geo): What each body looks like, with its material, and what `shape` is taken from. An empty model, such as one whose parts were all deleted, draws nothing. A change to its form puts the bodies of this group back to their start
 - `accelerations` (table): A push per body, read on every frame: row k pushes body k of the table. The first row names the columns: ax ay az for the speed the body gains per second along x, y and z (metres per second squared), wax way waz for the spin it gains per second about them (degrees per second squared). A heavy body gains as much as a light one. A change here never puts the bodies back to their start. Bodies without a row are not pushed. Only with mode dynamic
 - `targets` (table): A place per body that a spring pulls it to: row k pulls body k of the table. The first row names the columns tx ty tz, in metres. The bodies form the figure these places draw, and collide on their way. `pull` at 0 lets them go. A change here never puts the bodies back to their start. Bodies without a row are not pulled. Only with mode dynamic
 

@@ -251,3 +251,40 @@ fn an_obstacle_flattened_by_its_transform_collides_where_it_is_drawn() {
     let at = [world[0][3], world[1][3], world[2][3]];
     assert!((at[2] - 2.5).abs() < 0.03 && (at[0] - 3.0).abs() < 0.05, "it rests on the sheet: {at:?}");
 }
+
+#[test]
+fn a_model_without_a_part_left_draws_nothing_and_says_how_it_collides() {
+    let Some(gpu) = gpu() else { return };
+    let ops = [
+        create("/cube", "geo.primitive", &[("size", Value::Vec3([0.4; 3]))]),
+        create("/d", "geo.delete", &[("parts", "*".into())]),
+        connect("/cube", "/d", 0),
+        create("/t0", "table.text", &[("text", "tx,tz\n0,3\n2,3".into()), ("format", "csv".into())]),
+        create("/b0", "physics.bodies", &[]),
+        connect("/t0", "/b0", 0),
+        create("/r", "physics.rigid_bodies", &[]),
+        connect("/b0", "/r", 0),
+        create("/show", "geo.null", &[]),
+        connect("/r", "/show", 0),
+    ];
+    let mut rig = Rig::new(gpu, None, &ops);
+    let look = |rig: &mut Rig| {
+        rig.clock.advance(1);
+        rig.cook("/show");
+        let geo = rig.cooker.output(Port { node: rig.id("/show"), output: 0 }).unwrap();
+        let geo = geo.get::<Geo>().unwrap();
+        (geo.items.len(), rig.cooker.status(rig.id("/b0")).unwrap().warning)
+    };
+    assert_eq!(look(&mut rig), (2, None), "no model: a box of 1 m each");
+    // The shape is the same with and without the empty model, the warning is not.
+    rig.edit(&[connect("/d", "/b0", 1)]);
+    let (drawn, warning) = look(&mut rig);
+    assert_eq!(drawn, 0);
+    let warning = warning.unwrap();
+    assert!(warning.contains("empty") && warning.contains("box of 1 m"), "{warning}");
+    rig.edit(&[set("/b0.shape", "sphere".into())]);
+    let warning = look(&mut rig).1.unwrap();
+    assert!(warning.contains("ball of 1 m"), "{warning}");
+    rig.edit(&[set("/d.parts", "".into())]);
+    assert_eq!(look(&mut rig), (2, None));
+}

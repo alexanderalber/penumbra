@@ -10,7 +10,7 @@ use std::sync::Arc;
 
 use penumbra_core::{Error, ParamSpec};
 use penumbra_gpu::Geo;
-use penumbra_gpu::geo::{Item, Model};
+use penumbra_gpu::geo::{Item, Model, Removed};
 use penumbra_graph::{
     CookContext, CookError, Cooked, Data, DataKind, FnNodeType, NodeDesc, NodeTypes, Operator,
 };
@@ -34,7 +34,7 @@ pub fn register(types: &mut NodeTypes) -> Result<(), Error> {
         ))
         .input("in", DataKind::Geo)
         .output("out", DataKind::Geo)
-        .describe_output("out", "The geometry without these parts. The other parts keep their ids"),
+        .describe_output("out", "The geometry without these parts. All other parts keep their ids, also those a geo.merge adds after them"),
         || Box::new(Delete::default()) as Box<dyn Operator>,
     ))
 }
@@ -96,6 +96,16 @@ pub(crate) struct Pieces {
 }
 
 impl Pieces {
+    /// GPU memory of the pieces beyond the models they were made from: finer copies for height maps.
+    pub(crate) fn gpu_bytes(&self) -> u64 {
+        // A model whose parts stay together is no piece made here.
+        let made = |(id, s): (&u64, &Arc<Split>)| {
+            let pieces = s.rest.iter().chain(&s.picked).filter(|m| m.id != *id);
+            pieces.map(|m| m.bytes()).sum::<u64>()
+        };
+        self.made.iter().map(made).sum()
+    }
+
     /// Splits the model of each item of `input` by the pattern `text`, with `each` picked part on its
     /// own. `None` where no word of the pattern matches: then the node changes nothing, whatever it
     /// does. Warns about words without a match.
@@ -171,17 +181,33 @@ struct Delete {
 }
 
 impl Operator for Delete {
+    fn gpu_bytes(&self) -> u64 {
+        self.pieces.gpu_bytes()
+    }
+
     fn cook(&mut self, cx: &CookContext<'_>) -> Result<Cooked, CookError> {
         let Some(input) = cx.input_as::<Geo>(0) else { return Err(waiting(cx)) };
         gpu(cx)?;
-        let items = match self.pieces.split(cx, input, cx.text("parts")?, false) {
-            Some(splits) => {
-                let left = input.items.iter().zip(&splits);
-                left.filter_map(|(i, s)| Some(Item { model: s.rest.clone()?, ..i.clone() })).collect()
-            }
-            None => input.items.clone(),
+        let Some(splits) = self.pieces.split(cx, input, cx.text("parts")?, false) else {
+            let geo = Geo { preview: None, ..input.clone() };
+            return Ok(Cooked::Outputs(vec![Data::new(DataKind::Geo, geo)]));
         };
-        Ok(Cooked::Outputs(vec![Data::new(DataKind::Geo, Geo { items, preview: None })]))
+        let (mut items, mut removed) = (Vec::with_capacity(input.items.len()), input.removed.clone());
+        // Pieces of one model have one list of names: it is kept once.
+        let mut kept = HashSet::new();
+        for (item, split) in input.items.iter().zip(&splits) {
+            match &split.rest {
+                Some(model) => items.push(Item { model: model.clone(), ..item.clone() }),
+                // Its ids stay taken, or those of whatever is merged after it would move.
+                None => {
+                    let parts = item.model.parts();
+                    if kept.insert((item.part_offset, Arc::as_ptr(parts))) {
+                        removed.push(Removed { part_offset: item.part_offset, parts: parts.clone() });
+                    }
+                }
+            }
+        }
+        Ok(Cooked::Outputs(vec![Data::new(DataKind::Geo, Geo { items, removed, preview: None })]))
     }
 }
 
