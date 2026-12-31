@@ -25,8 +25,8 @@ use penumbra_gpu::render::{
 };
 use penumbra_gpu::{Geo, Lights, Tex, TexRing};
 use penumbra_graph::{
-    CookContext, CookError, Cooked, Data, DataKind, Density, FnNodeType, Network, NodeDef, NodeDesc,
-    NodeTypes, Operator, Waker,
+    CookContext, CookError, Cooked, Data, DataKind, Density, FnNodeType, JobStatus, Network, NodeDef,
+    NodeDesc, NodeTypes, Operator, Waker,
 };
 
 use crate::mapping::{DEMAND_PERCENTILE, quantile};
@@ -302,6 +302,11 @@ fn field_key(geo: &Geo, view: &View, cull: bool, size: (u32, u32)) -> u64 {
     for item in &geo.items {
         item.model.id.hash(&mut h);
         item.world.iter().flatten().for_each(|v| v.to_bits().hash(&mut h));
+        // A height map that moves the surface: how far, not its picture, which may change every
+        // frame.
+        if let Some(m) = item.material.as_deref().filter(|_| item.moved_by().is_some()) {
+            (m.height.to_bits(), m.height_base.to_bits()).hash(&mut h);
+        }
     }
     view.clip_from_world.iter().flatten().for_each(|v| v.to_bits().hash(&mut h));
     (cull, size).hash(&mut h);
@@ -495,6 +500,8 @@ impl Operator for Render {
         let color = self.ring.next(gpu, w, h, RENDER)?;
         let data = self.data_ring.next(gpu, w, h, "tex.render data")?;
         let key = shown.then(|| field_key(geo, &view, look.cull, (w, h)));
+        // A recording waits for the surfaces that height maps move, however long that takes.
+        self.renderer.relief_at_once(cx.exact_frames());
         let scene = RenderScene { viewpoint, size: (w, h), look };
         let measure = renders.is_some_and(|r| r.publish(cx.node(), cx.waker(), key, scene));
         match (renders, key) {
@@ -509,11 +516,26 @@ impl Operator for Render {
                     &color,
                     Some(&data),
                 )?;
+                // Of a surface that is still to move: outdated from the start, so it is measured again.
+                let key = if self.renderer.waits() { !key } else { key };
                 renders.start(cx.node(), key, m);
             }
             _ => self.renderer.render(gpu, geo, lights, &view, &look, texture, &color, Some(&data))?,
         }
+        if self.renderer.waits() {
+            let waker = cx.waker();
+            self.renderer.on_relief(Arc::new(move || waker.wake()));
+        }
+        if let Some(why) = self.renderer.only_shaded() {
+            cx.warn(why);
+        }
         Ok(Cooked::Outputs(vec![Data::new(DataKind::Tex, color), Data::new(DataKind::Tex, data)]))
+    }
+
+    /// Running while a height map waits for the finer model it moves: whoever takes a picture of
+    /// this node waits for the moved surface.
+    fn job_status(&self) -> Option<JobStatus> {
+        self.renderer.waits().then_some(JobStatus::Running { progress: None })
     }
 
     /// The texture input is shown through the camera: measured per pixel ([`Renders`]).

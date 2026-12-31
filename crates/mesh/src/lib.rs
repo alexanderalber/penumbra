@@ -19,6 +19,7 @@ mod gltf;
 pub mod motion;
 mod obj;
 pub mod prim;
+pub mod relief;
 mod stl;
 pub mod subdivide;
 pub mod uv_project;

@@ -451,7 +451,9 @@ mark { background: var(--mark); color: inherit; }
 </li>
 <li><strong>Shapes.</strong> <a class="ref" href="#geo.primitive"><code>geo.primitive</code></a> makes a box, sphere, plane, cylinder, cone, torus or disc, each with texture coordinates.
 </li>
-<li><strong>More triangles.</strong> A material can only move the vertices a model has, and a box has 24. <a class="ref" href="#geo.subdivide"><code>geo.subdivide</code></a> splits the triangles and keeps the shape. <code>levels</code> halves every edge that many times. <code>max_edge</code> leaves edges alone that are short enough already, measured with the size the model has at this node. Set <code>normals</code> to <code>smooth</code> to keep hard edges closed when the surface moves. The split runs on the CPU, once for each change of the model. A model that is animated from a file is split again for every pose and shows a little late when that takes longer than a frame. All models at one node may have 4 Mi triangles together after the split.
+<li><strong>Height maps.</strong> A picture gives a surface a relief. Wire it into <code>height_map</code> of <a class="ref" href="#mat.pbr"><code>mat.pbr</code></a>, <a class="ref" href="#mat.phong"><code>mat.phong</code></a> or <a class="ref" href="#mat.constant"><code>mat.constant</code></a> and set <code>height</code>: white stands out that far, black stays. Outlines, shadows and the render's <code>data</code> output follow, and a video moves the surface. The model needs texture coordinates. A plane of two triangles is enough: the render splits a copy of the model into up to 262,144 triangles by itself, and shows only light and shade until that copy is ready. Many copies of a model share that number, so each gets a coarser relief. With more than 2,048 copies in one render the surfaces stay in place and only light and shade change. An animated file gets light and shade only as well. <code>height_base</code> picks the brightness that stays on the surface. <code>relief</code> on <code>shading</code> keeps the surface in place, for projection onto a real object. Two things to know about shapes: where the left and right edge of the picture meet on a sphere, a picture that does not tile leaves a step, and on a box a surface that goes in far (<code>height</code> below 0) sticks out past its neighbours at the edges. Other nodes, such as <a class="ref" href="#out.mesh"><code>out.mesh</code></a> and <a class="ref" href="#pts.from_geo"><code>pts.from_geo</code></a>, get the model without the relief.
+</li>
+<li><strong>More triangles.</strong> <code>pn_vertex</code> in a <a class="ref" href="#mat.shader"><code>mat.shader</code></a> can only move the vertices a model has, and a box has 24. A height map does not need this node. <a class="ref" href="#geo.subdivide"><code>geo.subdivide</code></a> splits the triangles and keeps the shape. <code>levels</code> halves every edge that many times. <code>max_edge</code> leaves edges alone that are short enough already, measured with the size the model has at this node. Set <code>normals</code> to <code>smooth</code> to keep hard edges closed when the surface moves. The split runs on the CPU, once for each change of the model. A model that is animated from a file is split again for every pose and shows a little late when that takes longer than a frame. All models at one node may have 4 Mi triangles together after the split.
 </li>
 <li><strong>Export.</strong> <a class="ref" href="#out.mesh"><code>out.mesh</code></a> writes OBJ, STL or GLB with each model in its scene position. OBJ stores parts as objects and glTF stores them as nodes. Only GLB retains material colours. No format exports textures. File naming, <code>overwrite</code> and the <code>changes</code> and <code>manual</code> modes work as for <a class="ref" href="#out.table"><code>out.table</code></a>. Use <a class="ref" href="#mesh_out.write"><code>mesh_out.write</code></a> for manual export.
 </li>
@@ -7409,7 +7411,7 @@ claude mcp add penumbra -- C:\penumbra\penumbra-cli.exe --port 9881 mcp
 <tr><td><code>seed</code></td><td>int</td><td><code>0</code></td><td>0 to 1000000000</td><td>surface: another seed gives other places; the same seed the same ones</td></tr>
 </tbody>
 </table>
-<p class="mentions">Mentioned in: <a href="#points-if-you-know-touchdesigner">Points › If you know TouchDesigner</a>, <a href="#points-emit-from-a-model-or-a-text">Points › Emit from a model or a text</a></p>
+<p class="mentions">Mentioned in: <a href="#concepts-nodes-families-and-data-kinds">Concepts › Nodes, families and data kinds</a>, <a href="#points-if-you-know-touchdesigner">Points › If you know TouchDesigner</a>, <a href="#points-emit-from-a-model-or-a-text">Points › Emit from a model or a text</a></p>
 </div></details>
 <details class="entry node" id="pts.from_table"><summary><code class="name">pts.from_table</code><span class="sum">Creates one point per data row in a table. The first row names the attributes. Use columns <code>x</code>, <code>y</code> and <code>z</code> to place the points.</span></summary>
 <div class="body">
@@ -8014,9 +8016,9 @@ claude mcp add penumbra -- C:\penumbra\penumbra-cli.exe --port 9881 mcp
 </table>
 <p class="mentions">Mentioned in: <a href="#concepts-nodes-families-and-data-kinds">Concepts › Nodes, families and data kinds</a></p>
 </div></details>
-<details class="entry node" id="geo.subdivide"><summary><code class="name">geo.subdivide</code><span class="sum">Splits the triangles of a model into smaller ones. The shape stays the same. Use it before a material that moves the surface, which needs many vertices.</span></summary>
+<details class="entry node" id="geo.subdivide"><summary><code class="name">geo.subdivide</code><span class="sum">Splits the triangles of a model into smaller ones. The shape stays the same. Use it before a <a class="ref" href="#mat.shader"><code>mat.shader</code></a> that moves the surface, which needs many vertices. A height map splits the model by itself.</span></summary>
 <div class="body">
-<p>Splits the triangles of a model into smaller ones. The shape stays the same. Use it before a material that moves the surface, which needs many vertices.</p>
+<p>Splits the triangles of a model into smaller ones. The shape stays the same. Use it before a <a class="ref" href="#mat.shader"><code>mat.shader</code></a> that moves the surface, which needs many vertices. A height map splits the model by itself.</p>
 <h4>Inputs</h4>
 <ul>
 <li><code>in</code> <span class="kind">geo</span>: The geometry to split. Sprites and lines pass through as they are</li>
@@ -8172,6 +8174,7 @@ claude mcp add penumbra -- C:\penumbra\penumbra-cli.exe --port 9881 mcp
 <h4>Inputs</h4>
 <ul>
 <li><code>texture</code> <span class="kind">tex</span></li>
+<li><code>height_map</code> <span class="kind">tex</span>: A picture that moves the surface, still or moving: white stands out by <code>height</code>, black stays. This material has no light and shade, so the relief shows in its outline and where it hides what is behind it. The model needs texture coordinates, but not many triangles</li>
 </ul>
 <h4>Outputs</h4>
 <ul>
@@ -8182,8 +8185,12 @@ claude mcp add penumbra -- C:\penumbra\penumbra-cli.exe --port 9881 mcp
 <thead><tr><th>param</th><th>type</th><th>default</th><th>range</th><th>meaning</th></tr></thead>
 <tbody>
 <tr><td><code>color</code></td><td>colour</td><td><code>[1, 1, 1, 1]</code></td><td></td><td>Linear RGBA, straight alpha; replaces the file's colour; times the texture input</td></tr>
+<tr><td><code>height</code></td><td>float</td><td><code>0.1</code></td><td>-1 to 1 m (soft, held within -1000 to 1000 m)</td><td>How far white in the height map stands out, measured at the model's own size: scaling the model scales it too. Below 0 white goes in; 0 is flat</td></tr>
+<tr class="section"><th colspan="5">more</th></tr>
+<tr><td><code>height_base</code></td><td>float</td><td><code>0</code></td><td>0 to 1</td><td>The brightness that stays on the surface: darker goes in, brighter stands out. 0.5 moves it as far in as out</td></tr>
 </tbody>
 </table>
+<p class="mentions">Mentioned in: <a href="#concepts-nodes-families-and-data-kinds">Concepts › Nodes, families and data kinds</a></p>
 </div></details>
 <details class="entry node" id="mat.null"><summary><code class="name">mat.null</code><span class="sum">Passes a material through unchanged. Connect other nodes here so you can replace the material with one wire.</span></summary>
 <div class="body">
@@ -8227,7 +8234,7 @@ claude mcp add penumbra -- C:\penumbra\penumbra-cli.exe --port 9881 mcp
 <h4>Inputs</h4>
 <ul>
 <li><code>texture</code> <span class="kind">tex</span></li>
-<li><code>height_map</code> <span class="kind">tex</span>: A picture that gives the surface a relief, still or moving: white stands out by <code>height</code>, black stays. Only light and shade change, so it needs a light, and outlines and shadows stay as the model has them. The model needs texture coordinates</li>
+<li><code>height_map</code> <span class="kind">tex</span>: A picture that gives the surface a relief, still or moving: white stands out by <code>height</code>, black stays. The surface really moves, and outlines, shadows and the <code>data</code> output follow; <code>relief</code> can keep it in place. The model needs texture coordinates, but not many triangles</li>
 </ul>
 <h4>Outputs</h4>
 <ul>
@@ -8242,9 +8249,12 @@ claude mcp add penumbra -- C:\penumbra\penumbra-cli.exe --port 9881 mcp
 <tr><td><code>roughness</code></td><td>float</td><td><code>0.5</code></td><td>0 to 1</td><td>0: a mirror; 1: matte</td></tr>
 <tr><td><code>height</code></td><td>float</td><td><code>0.1</code></td><td>-1 to 1 m (soft, held within -1000 to 1000 m)</td><td>How far white in the height map stands out, measured at the model's own size: scaling the model scales it too. Below 0 white goes in; 0 is flat</td></tr>
 <tr class="section"><th colspan="5">more</th></tr>
+<tr><td><code>height_base</code></td><td>float</td><td><code>0</code></td><td>0 to 1</td><td>The brightness that stays on the surface: darker goes in, brighter stands out. 0.5 moves it as far in as out</td></tr>
+<tr><td><code>relief</code></td><td>moved | shading</td><td><code>&quot;moved&quot;</code></td><td></td><td>What the height map changes<ul><li><code>moved</code>: the surface itself. A model whose vertices are new in every frame, as an animated file's are, is only shaded</li><li><code>shading</code>: only light and shade: outlines and shadows stay the model's. For projection onto a real object, where a moved surface would shift the picture on it</li></ul></td></tr>
 <tr><td><code>emit</code></td><td>colour</td><td><code>[0, 0, 0, 1]</code></td><td></td><td>Light the surface gives off by itself; alpha is unused</td></tr>
 </tbody>
 </table>
+<p class="mentions">Mentioned in: <a href="#concepts-nodes-families-and-data-kinds">Concepts › Nodes, families and data kinds</a></p>
 </div></details>
 <details class="entry node" id="mat.phong"><summary><code class="name">mat.phong</code><span class="sum">Adds a shiny highlight to a lit surface. Without lights it looks black.</span></summary>
 <div class="body">
@@ -8252,7 +8262,7 @@ claude mcp add penumbra -- C:\penumbra\penumbra-cli.exe --port 9881 mcp
 <h4>Inputs</h4>
 <ul>
 <li><code>texture</code> <span class="kind">tex</span></li>
-<li><code>height_map</code> <span class="kind">tex</span>: A picture that gives the surface a relief, still or moving: white stands out by <code>height</code>, black stays. Only light and shade change, so it needs a light, and outlines and shadows stay as the model has them. The model needs texture coordinates</li>
+<li><code>height_map</code> <span class="kind">tex</span>: A picture that gives the surface a relief, still or moving: white stands out by <code>height</code>, black stays. The surface really moves, and outlines, shadows and the <code>data</code> output follow; <code>relief</code> can keep it in place. The model needs texture coordinates, but not many triangles</li>
 </ul>
 <h4>Outputs</h4>
 <ul>
@@ -8267,9 +8277,12 @@ claude mcp add penumbra -- C:\penumbra\penumbra-cli.exe --port 9881 mcp
 <tr><td><code>shininess</code></td><td>float</td><td><code>32</code></td><td>1 to 512 (soft, held within 1 to 4096)</td><td>Higher: a smaller, sharper highlight</td></tr>
 <tr><td><code>height</code></td><td>float</td><td><code>0.1</code></td><td>-1 to 1 m (soft, held within -1000 to 1000 m)</td><td>How far white in the height map stands out, measured at the model's own size: scaling the model scales it too. Below 0 white goes in; 0 is flat</td></tr>
 <tr class="section"><th colspan="5">more</th></tr>
+<tr><td><code>height_base</code></td><td>float</td><td><code>0</code></td><td>0 to 1</td><td>The brightness that stays on the surface: darker goes in, brighter stands out. 0.5 moves it as far in as out</td></tr>
+<tr><td><code>relief</code></td><td>moved | shading</td><td><code>&quot;moved&quot;</code></td><td></td><td>What the height map changes<ul><li><code>moved</code>: the surface itself. A model whose vertices are new in every frame, as an animated file's are, is only shaded</li><li><code>shading</code>: only light and shade: outlines and shadows stay the model's. For projection onto a real object, where a moved surface would shift the picture on it</li></ul></td></tr>
 <tr><td><code>emit</code></td><td>colour</td><td><code>[0, 0, 0, 1]</code></td><td></td><td>Light the surface gives off by itself; alpha is unused</td></tr>
 </tbody>
 </table>
+<p class="mentions">Mentioned in: <a href="#concepts-nodes-families-and-data-kinds">Concepts › Nodes, families and data kinds</a></p>
 </div></details>
 <details class="entry node" id="mat.shader"><summary><code class="name">mat.shader</code><span class="sum">Runs a custom WGSL material shader. Use <code>pn_vertex</code> to move vertices and <code>pn_surface</code> to colour the surface. Changes also apply to copies, shadows and the data output. Save to reload the file. Lines starting with <code>// @param</code> add controls.</span></summary>
 <div class="body">
@@ -8299,7 +8312,7 @@ claude mcp add penumbra -- C:\penumbra\penumbra-cli.exe --port 9881 mcp
 <tr><td><code>emit</code></td><td>colour</td><td><code>[0, 0, 0, 1]</code></td><td></td><td>Light the surface gives off by itself; alpha is unused</td></tr>
 </tbody>
 </table>
-<p class="mentions">Mentioned in: <a href="#shaders-on-windows-direct3d-12">Shaders › On Windows (Direct3D 12)</a>, <a href="#shaders-material-shaders">Shaders › Material shaders</a></p>
+<p class="mentions">Mentioned in: <a href="#concepts-nodes-families-and-data-kinds">Concepts › Nodes, families and data kinds</a>, <a href="#shaders-on-windows-direct3d-12">Shaders › On Windows (Direct3D 12)</a>, <a href="#shaders-material-shaders">Shaders › Material shaders</a></p>
 </div></details>
 <details class="entry node" id="mat.wireframe"><summary><code class="name">mat.wireframe</code><span class="sum">Draws the edges of a model as lines. Leave the faces open, fill them with colour or hide the lines behind them.</span></summary>
 <div class="body">

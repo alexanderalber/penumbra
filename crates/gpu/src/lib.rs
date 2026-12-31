@@ -25,6 +25,7 @@ pub mod chain;
 pub mod compute;
 pub mod deferred;
 pub mod environment;
+pub(crate) mod finer;
 pub mod geo;
 pub mod header;
 pub mod image;
@@ -209,6 +210,8 @@ struct Inner {
     quiet: Mutex<Vec<std::thread::ThreadId>>,
     /// Render attachments that renderers of one size share (see [`render::Attachments`]).
     attachments: render::Attachments,
+    /// Models waiting for a finer copy (see [`finer`]).
+    refiner: finer::Refiner,
     /// Passes recorded and not yet submitted (see [`deferred`]).
     deferred: Mutex<deferred::Deferred>,
     /// The input bind groups of every pass (see [`Gpu::sweep_bind_groups`]).
@@ -431,6 +434,7 @@ impl Gpu {
                 held_until: Mutex::new(None),
                 quiet: Mutex::new(Vec::new()),
                 attachments: render::Attachments::default(),
+                refiner: finer::Refiner::default(),
                 deferred: Mutex::new(deferred::Deferred::default()),
                 input_groups: Mutex::new(Vec::new()),
                 buffer_groups: Mutex::new(Vec::new()),

@@ -1711,13 +1711,12 @@ fn node_snapshot(e: &Engine, p: &Json) -> Result<Json> {
     let tex = match data.get::<Geo>() {
         Some(geo) => match &geo.preview {
             Some(t) => t.clone(),
-            None => penumbra_ops::geo::preview(
-                &gpu,
-                &mut penumbra_gpu::render::Renderer::new(),
-                geo,
-                penumbra_ops::geo::Preview::Geometry,
-            )
-            .map_err(|e| format!("{}: no picture of its geometry: {e}", a.path))?,
+            None => {
+                let mut renderer = penumbra_gpu::render::Renderer::new();
+                renderer.relief_at_once(true);
+                penumbra_ops::geo::preview(&gpu, &mut renderer, geo, penumbra_ops::geo::Preview::Geometry)
+                    .map_err(|e| format!("{}: no picture of its geometry: {e}", a.path))?
+            }
         },
         None => {
             data.get::<Tex>().ok_or_else(|| format!("{} output {output} is not a texture", a.path))?.clone()

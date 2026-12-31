@@ -828,6 +828,9 @@ impl Operator for MeshOut {
                     "{n} items of lines (geo.from_pts in lines mode) are left out: a file holds no lines yet"
                 ));
             }
+            if geo.items.iter().any(|i| i.moved_by().is_some()) {
+                cx.warn("a height map moves the surface in renders only: the file gets the model without it");
+            }
         }
         if self.left_out > 0 {
             cx.warn(format!("{} copies left out: their place is not a finite number", self.left_out));

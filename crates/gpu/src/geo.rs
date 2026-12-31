@@ -16,6 +16,7 @@ use std::sync::{Arc, Mutex};
 use penumbra_core::{Error, lock};
 use penumbra_mesh::{Bounds, Mesh};
 
+use crate::finer::Finers;
 use crate::{Gpu, Tex};
 
 /// Bytes of one vertex on the GPU: position, normal, uv as `f32`.
@@ -56,6 +57,12 @@ pub struct Model {
     /// Every triangle's corners on their own, for wireframes: made on the first wireframe draw,
     /// since it takes three times the vertices.
     wire: Mutex<Option<wgpu::Buffer>>,
+    /// Its vertices are new every frame ([`Model::with_vertices`]), and so are those of a model
+    /// made from it: a height map shades it but does not move it, since a finer copy would be
+    /// made again and again.
+    posed: bool,
+    /// The finer copies a height map moves, made when a render first needs them.
+    pub(crate) finer: Finers,
 }
 
 impl Model {
@@ -140,8 +147,20 @@ impl Model {
         }
         let (centers, bounds, uvs) = (centers(&mesh), mesh.bounds(), spread_uvs(&mesh));
         let id = next_id();
-        let wire = Mutex::new(None);
-        Ok((Model { mesh, id, vertices, indices, textures, centers, bounds, uvs, wire }, warnings))
+        let model = Model {
+            mesh,
+            id,
+            vertices,
+            indices,
+            textures,
+            centers,
+            bounds,
+            uvs,
+            wire: Mutex::new(None),
+            posed: false,
+            finer: Finers::default(),
+        };
+        Ok((model, warnings))
     }
 
     /// The same model with other vertices, as many as before: an animated mesh at a new time.
@@ -182,6 +201,8 @@ impl Model {
             bounds,
             uvs,
             wire: Mutex::new(None),
+            posed: true,
+            finer: Finers::default(),
         })
     }
 
@@ -194,7 +215,7 @@ impl Model {
         indices: Vec<u32>,
     ) -> Result<Model, Error> {
         if vertices.len() == self.mesh.vertices.len() && indices == self.mesh.indices {
-            return self.with_vertices(gpu, vertices);
+            return Ok(Model { posed: self.posed, ..self.with_vertices(gpu, vertices)? });
         }
         self.with_mesh(gpu, Mesh { vertices, indices, ..self.mesh.clone() })
     }
@@ -248,6 +269,8 @@ impl Model {
             bounds,
             uvs,
             wire: Mutex::new(None),
+            posed: self.posed,
+            finer: Finers::default(),
         })
     }
 
@@ -332,6 +355,20 @@ impl Model {
             + self.indices.size()
             + self.textures.iter().flatten().map(Tex::bytes).sum::<u64>()
             + lock(&self.wire).as_ref().map_or(0, wgpu::Buffer::size)
+            + self.finer.bytes()
+    }
+
+    /// Whether a height map can move this model: it needs texture coordinates and vertices that
+    /// stay from frame to frame.
+    pub fn takes_relief(&self) -> bool {
+        self.uvs && !self.posed
+    }
+
+    /// The model with at most about `triangles` triangles in the copies a height map moves: for one
+    /// that is only ever drawn small.
+    pub fn with_relief_of(mut self, triangles: usize) -> Self {
+        self.finer.limit = triangles;
+        self
     }
 }
 
@@ -442,11 +479,31 @@ impl Item {
     /// units, so their reach is left out here: [`Item::sprite_reach`], which [`Geo::bounds`]
     /// adds in the world.
     pub fn bounds(&self) -> Option<Bounds> {
-        let b = self.model.bounds?;
+        let mut b = self.model.bounds?;
+        let lift = self.lift();
+        if lift > 0.0 {
+            b = Bounds { min: b.min.map(|x| x - lift), max: b.max.map(|x| x + lift) };
+        }
         let Some(inst) = &self.instances else { return Some(b) };
         let reach = if inst.world_sized() { 0.0 } else { self.reach(b, inst) };
         let e = if inst.extent.is_finite() { inst.extent.max(0.0) } else { 0.0 } + reach;
         Some(Bounds { min: [-e; 3], max: [e; 3] })
+    }
+
+    /// The height map that moves this item's surface, `None` where nothing moves it: sprites, lines,
+    /// models without texture coordinates and models with new vertices every frame.
+    pub fn moved_by(&self) -> Option<&Tex> {
+        let drawn = self.model.takes_relief() && !self.instances.as_ref().is_some_and(|i| i.world_sized());
+        self.material.as_deref().filter(|_| drawn).and_then(Material::moves)
+    }
+
+    /// How far the height map can move the surface, in the model's units; 0 where it does not.
+    pub fn lift(&self) -> f32 {
+        let moves = self.moved_by().is_some() && !self.model.finer.failed();
+        self.material.as_deref().filter(|_| moves).map_or(0.0, |m| {
+            let base = m.base();
+            m.height.abs().min(crate::render::MAX_HEIGHT) * base.max(1.0 - base)
+        })
     }
 
     /// How far a sprite or a line reaches from its points in any direction, in the world's
@@ -674,6 +731,12 @@ pub struct Material {
     /// How far white stands out along the normal, in the model's own units (metres, before the
     /// model is placed); below 0 it goes in.
     pub height: f32,
+    /// The brightness, 0 to 1, that stays on the surface where the height map moves it: darker
+    /// goes in, brighter stands out.
+    pub height_base: f32,
+    /// The height map moves the surface itself: outlines, shadows and the data output follow.
+    /// Else it only shades it. A constant material shows a height map in no other way.
+    pub moved: bool,
     /// Only the triangles' edges show; `None`: the whole surface.
     pub wire: Option<Wire>,
     /// Casts shadows from the lights that cast them, and tints their light where see-through.
@@ -705,6 +768,8 @@ impl Material {
             texture: None,
             height_map: None,
             height: 0.0,
+            height_base: 0.0,
+            moved: false,
             wire: None,
             shadows: true,
             cover: false,
@@ -718,6 +783,16 @@ impl Material {
     pub fn relief(&self) -> Option<&Tex> {
         let shows = self.program.is_none() && self.height.is_finite() && self.height != 0.0;
         self.height_map.as_ref().filter(|_| shows)
+    }
+
+    /// The height map, where it moves the surface. A wireframe keeps its place.
+    pub fn moves(&self) -> Option<&Tex> {
+        self.relief().filter(|_| self.moved && self.wire.is_none())
+    }
+
+    /// [`Material::height_base`] as the renderer takes it.
+    pub(crate) fn base(&self) -> f32 {
+        if self.height_base.is_finite() { self.height_base.clamp(0.0, 1.0) } else { 0.0 }
     }
 }
 

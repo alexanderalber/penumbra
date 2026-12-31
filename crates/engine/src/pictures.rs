@@ -46,7 +46,8 @@ impl GeoPictures {
             let address = data.address();
             let shown = self.shown.entry((id, k)).or_default();
             let made = shown.made.as_ref();
-            let fresh = made.is_some_and(|m| m.data == address);
+            // Drawn before a height map could move the surface: again, now that it can.
+            let fresh = made.is_some_and(|m| m.data == address) && !shown.renderer.relief_arrived();
             let wait = made.is_some_and(|m| pass.saturating_sub(m.pass) < every.max(1));
             let tex = match made {
                 Some(m) if fresh || wait => m.tex.clone(),
@@ -125,6 +126,39 @@ mod tests {
         assert!(!picture(&out).same(&b));
         pictures.prune(|_| false);
         assert!(pictures.shown.is_empty());
+    }
+
+    #[test]
+    fn a_picture_is_made_again_once_a_height_map_can_move_the_surface() {
+        use penumbra_gpu::geo::Material;
+        let Some(gpu) = crate::testing::gpu() else { return };
+        let plane = penumbra_mesh::prim::plane([1.0; 2]).unwrap();
+        let mut geo = Geo::single(Arc::new(Model::upload(&gpu, plane, "plane").unwrap().0));
+        let map = Tex::new(&gpu, 4, 4, "height").unwrap();
+        for item in &mut geo.items {
+            let height_map = Some(map.clone());
+            item.material =
+                Some(Arc::new(Material { height_map, height: 0.1, moved: true, ..Material::constant() }));
+        }
+        let geo = Data::new(DataKind::Geo, geo);
+        let picture = |out: &[Data]| out.first().and_then(|d| d.get::<Geo>()?.preview.clone()).unwrap();
+        let mut pictures = GeoPictures::default();
+        let mut attach = |pass: u64| {
+            let mut out = vec![geo.clone()];
+            pictures.attach(&gpu, NodeId(1), &mut out, pass, 1);
+            picture(&out)
+        };
+        let first = attach(1);
+        let start = std::time::Instant::now();
+        let mut pass = 2;
+        while attach(pass).same(&first) {
+            assert!(start.elapsed() < std::time::Duration::from_secs(60), "never made again");
+            std::thread::sleep(std::time::Duration::from_millis(20));
+            pass += 1;
+        }
+        // ... and then it stays.
+        let second = attach(pass + 1);
+        assert!(attach(pass + 2).same(&second));
     }
 
     #[test]
