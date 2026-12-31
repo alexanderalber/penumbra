@@ -10,6 +10,12 @@
 //! by the matrix exponential), so they stay exact and stable for any step length. Each prototype
 //! is scaled in time so that its step response reaches 63 % after `rise`, as a first-order lag
 //! does after its time constant: switching the type keeps the felt speed.
+//!
+//! `spring` is a weight on a damped spring, stepped by the closed solution of its equation for a
+//! target that rests during the step. It keeps its speed in units per second, so its rate can
+//! change in mid-swing without a kink.
+//!
+//! `box`, `median`, `max` and `min` weigh each sample by the time it held inside the window.
 
 use std::collections::{BTreeMap, VecDeque};
 
@@ -29,6 +35,13 @@ const MAX_ORDER: usize = 4;
 const GAUSSIAN_MAX: usize = 4096;
 /// Most history entries `box` keeps per channel; a longer window is shortened.
 const BOX_MAX: usize = 1 << 18;
+/// Most history entries `median` sorts per channel: a minute at 60 values per second.
+const MEDIAN_MAX: usize = 4096;
+/// Most history entries `max` and `min` keep per channel. Only a signal that falls (or rises)
+/// all through the window needs one per sample.
+const EXTREME_MAX: usize = 1 << 18;
+/// Most history entries all channels of a `median`, `max` or `min` keep together.
+const HISTORY_MAX: usize = 1 << 22;
 /// Corner frequency of the speed estimate in `one_euro`, as in the paper by Casiez et al. (2012).
 const EURO_SPEED_CUTOFF_HZ: f64 = 1.0;
 /// A step longer than this many prototype time units lands on the steady state: the response
@@ -48,7 +61,20 @@ pub(super) fn register(types: &mut NodeTypes) -> Result<(), Error> {
             .param(
                 ParamSpec::choice(
                     "type",
-                    &["first_order", "critical", "bessel", "butterworth", "gaussian", "box", "slew", "one_euro"],
+                    &[
+                        "first_order",
+                        "critical",
+                        "bessel",
+                        "butterworth",
+                        "gaussian",
+                        "box",
+                        "slew",
+                        "one_euro",
+                        "spring",
+                        "median",
+                        "max",
+                        "min",
+                    ],
                 )
                 .doc("How it smooths")
                 .choice_doc(
@@ -79,7 +105,23 @@ pub(super) fn register(types: &mut NodeTypes) -> Result<(), Error> {
                     "one_euro",
                     "smooths strongly while the input rests and follows fast moves with little lag: for \
                      tracked positions. `rise` sets the smoothing at rest, `beta` how fast it follows",
-                ),
+                )
+                .choice_doc(
+                    "spring",
+                    "hangs on the input by a spring and swings past it before it rests, like a hand that \
+                     stops. `rate` sets how fast it swings, `damping` how soon it rests",
+                )
+                .choice_doc(
+                    "median",
+                    "the middle value of the last `window` seconds: a single wrong reading leaves no trace, \
+                     and a jump stays a jump, half of `window` late",
+                )
+                .choice_doc(
+                    "max",
+                    "the largest value of the last `window` seconds. Divide a level by it to even out loud \
+                     and quiet music",
+                )
+                .choice_doc("min", "the smallest value of the last `window` seconds"),
             )
             .param(
                 ParamSpec::int("order", 2)
@@ -112,7 +154,10 @@ pub(super) fn register(types: &mut NodeTypes) -> Result<(), Error> {
                     .range(0.0, 5.0)
                     .curve(Curve::Power(2.0))
                     .unit(Unit::Seconds)
-                    .doc("How far back the average reaches; 0 follows at once"),
+                    .doc(
+                        "How far back gaussian, box, median, max and min look; 0 follows at once. median \
+                         drops a wrong reading that lasts less than half of it",
+                    ),
             )
             .param(
                 ParamSpec::float("up", 1.0)
@@ -140,6 +185,24 @@ pub(super) fn register(types: &mut NodeTypes) -> Result<(), Error> {
                          follows fast moves more closely. Depends on the units of the input",
                     ),
             )
+            .param(
+                ParamSpec::float("rate", 2.0)
+                    .clamp(0.01, 1000.0)
+                    .range(0.1, 20.0)
+                    .curve(Curve::Log)
+                    .unit(Unit::Hertz)
+                    .doc("Swings per second of the spring without damping. Higher follows the input faster"),
+            )
+            .param(
+                ParamSpec::float("damping", 0.5)
+                    .clamp(0.0, 100.0)
+                    .range(0.0, 2.0)
+                    .doc(
+                        "How much the spring brakes. At 1 it arrives without swinging past the input. At 0.5 \
+                         it shoots past a jump by 16 %, at 0.2 by 53 %, at 0 it swings for ever. Above 1 it \
+                         creeps",
+                    ),
+            )
             .input("in", DataKind::Chan)
             .output("out", DataKind::Chan)
             .time_dependent(),
@@ -153,16 +216,18 @@ pub(super) fn register(types: &mut NodeTypes) -> Result<(), Error> {
 fn inactive(node: &NodeDef, desc: &NodeDesc, name: &str) -> Option<&'static str> {
     let kind = node.param(desc, "type").and_then(Value::as_str).unwrap_or("first_order");
     let linear = matches!(kind, "critical" | "bessel" | "butterworth");
-    let window = matches!(kind, "gaussian" | "box");
+    let window = matches!(kind, "gaussian" | "box" | "median" | "max" | "min");
     match name {
         "order" if !linear => Some("Only critical, bessel and butterworth have an order"),
+        "rise" if kind == "spring" => Some("The speed of a spring is its `rate`"),
         "rise" if window || kind == "slew" => Some("This type has no time constant; see `window` or `up`"),
         "fall" if kind != "first_order" => {
             Some("Only first_order has its own time down; the others treat both ways alike")
         }
-        "window" if !window => Some("Only gaussian and box average over a window"),
+        "window" if !window => Some("Only gaussian, box, median, max and min look back over a window"),
         "up" | "down" if kind != "slew" => Some("Only slew limits the speed"),
         "beta" if kind != "one_euro" => Some("Only one_euro adapts to the speed"),
+        "rate" | "damping" if kind != "spring" => Some("Only spring swings"),
         _ => None,
     }
 }
@@ -194,6 +259,17 @@ enum Mode {
         rise: f64,
         beta: f64,
     },
+    Spring(Swing),
+    /// `max` is the most history entries for a channel.
+    Median {
+        window: f64,
+        max: usize,
+    },
+    Extreme {
+        largest: bool,
+        window: f64,
+        max: usize,
+    },
 }
 
 /// One exactly discretised step of a linear prototype: `x' = phi x + gamma u`, `y = a0 x[0]`.
@@ -223,6 +299,16 @@ enum Inner {
     Euro {
         dx: f64,
     },
+    /// The spring's speed, in units per second.
+    Spring {
+        v: f64,
+    },
+    Median {
+        window: Window,
+        /// The window's entries by value (then by time, which tells equal values apart).
+        sorted: Vec<Entry>,
+    },
+    Extreme(Extreme),
 }
 
 /// The recent samples of a channel: each holds its value for `w` seconds up to its time `t`.
@@ -268,7 +354,7 @@ impl Operator for Filter {
         };
         self.last = Some(now);
         let step = if input.len() > 1 { 1.0 / input.rate() } else { dt };
-        let mode = mode(cx, step)?;
+        let mode = mode(cx, step, input.channels().len())?;
         let mut shortened = None;
         let mut state = BTreeMap::new();
         let mut channels = Vec::with_capacity(input.channels().len());
@@ -280,6 +366,9 @@ impl Operator for Filter {
                     None => State::fresh(x, &mode),
                     Some(prev) => prev.advance(x, step, &mode, &mut shortened),
                 };
+                // Values near the end of the number range can overflow inside a filter, which
+                // would never recover from it: start over from the input.
+                let next = if next.y.is_finite() { next } else { State::fresh(x, &mode) };
                 samples.push(next.y);
                 s = Some(next);
             }
@@ -291,16 +380,18 @@ impl Operator for Filter {
         self.state = state;
         if let Some(seconds) = shortened {
             cx.warn(format!(
-                "`window` is too long for this many samples per second; it averages over the last {seconds:.3} s"
+                "`window` is too long for this many samples per second; it looks back over the last {seconds:.3} s"
             ));
         }
         out(Chans::new(input.rate(), channels)?.shaped_like(input))
     }
 }
 
-/// The mode for this cook from the params, with the linear step for `step` seconds.
-fn mode(cx: &CookContext<'_>, step: f64) -> Result<Mode, CookError> {
+/// The mode for this cook from the params, with the linear step for `step` seconds, for an input
+/// with `channels` channels.
+fn mode(cx: &CookContext<'_>, step: f64, channels: usize) -> Result<Mode, CookError> {
     let rise = cx.float("rise")?;
+    let share = HISTORY_MAX / channels.max(1);
     Ok(match cx.text("type")? {
         kind @ ("critical" | "bessel" | "butterworth") => {
             let kind = match kind {
@@ -317,6 +408,11 @@ fn mode(cx: &CookContext<'_>, step: f64) -> Result<Mode, CookError> {
         "box" => Mode::Box { window: cx.float("window")? },
         "slew" => Mode::Slew { up: cx.float("up")?, down: cx.float("down")? },
         "one_euro" => Mode::OneEuro { rise, beta: cx.float("beta")? },
+        "spring" => Mode::Spring(Swing::over(step, cx.float("rate")?, cx.float("damping")?)),
+        "median" => Mode::Median { window: cx.float("window")?, max: share.min(MEDIAN_MAX) },
+        kind @ ("max" | "min") => {
+            Mode::Extreme { largest: kind == "max", window: cx.float("window")?, max: share.min(EXTREME_MAX) }
+        }
         _ => Mode::FirstOrder { rise, fall: cx.float("fall")? },
     })
 }
@@ -342,6 +438,15 @@ impl State {
             }
             (Mode::OneEuro { .. }, Inner::Euro { dx }) => Inner::Euro { dx },
             (Mode::OneEuro { .. }, _) => Inner::Euro { dx: 0.0 },
+            (Mode::Spring(_), Inner::Spring { v }) => Inner::Spring { v },
+            (Mode::Spring(_), _) => Inner::Spring { v: 0.0 },
+            (Mode::Median { .. }, Inner::Median { window, sorted }) => Inner::Median { window, sorted },
+            (Mode::Median { window, .. }, _) => {
+                let window = Window::resting(y, *window);
+                Inner::Median { sorted: window.entries.iter().copied().collect(), window }
+            }
+            (Mode::Extreme { largest, .. }, Inner::Extreme(e)) if e.largest == *largest => Inner::Extreme(e),
+            (Mode::Extreme { largest, .. }, _) => Inner::Extreme(Extreme::resting(y, *largest)),
             (Mode::FirstOrder { .. } | Mode::Slew { .. }, _) => Inner::None,
         };
         State { y, inner }
@@ -374,12 +479,12 @@ impl State {
                 }
             }
             (Mode::Gaussian { window }, Inner::Window(mut w)) => {
-                let y = w.push(x, step, *window, GAUSSIAN_MAX, shortened);
+                let y = w.push(x, step, *window, GAUSSIAN_MAX, shortened, |_| {});
                 let y = y.unwrap_or_else(|| w.gaussian(*window));
                 State { y, inner: Inner::Window(w) }
             }
             (Mode::Box { window }, Inner::Window(mut w)) => {
-                let y = w.push(x, step, *window, BOX_MAX, shortened);
+                let y = w.push(x, step, *window, BOX_MAX, shortened, |_| {});
                 let y = y.unwrap_or_else(|| w.average(*window));
                 State { y, inner: Inner::Window(w) }
             }
@@ -396,6 +501,37 @@ impl State {
                 let dx = dx + (speed - dx) * smoothing(EURO_SPEED_CUTOFF_HZ, step);
                 let cutoff = 1.0 / (std::f64::consts::TAU * rise) + beta * dx.abs();
                 State { y: y + (x - y) * smoothing(cutoff, step), inner: Inner::Euro { dx } }
+            }
+            (Mode::Spring(swing), Inner::Spring { v }) => {
+                let (y, v) = swing.step(x, y, v);
+                let v = if v.is_finite() { v } else { 0.0 };
+                State { y, inner: Inner::Spring { v } }
+            }
+            (Mode::Median { window, max }, Inner::Median { window: mut w, mut sorted }) => {
+                let y = w.push(x, step, *window, *max, shortened, |gone| {
+                    if let Ok(i) = sorted.binary_search_by(|e| e.by_value(&gone)) {
+                        sorted.remove(i);
+                    }
+                });
+                let y = match y {
+                    Some(x) => {
+                        sorted.clear();
+                        x
+                    }
+                    None => {
+                        if let Some(new) = w.entries.back()
+                            && let Err(i) = sorted.binary_search_by(|e| e.by_value(new))
+                        {
+                            sorted.insert(i, *new);
+                        }
+                        w.median(&sorted, *window)
+                    }
+                };
+                State { y, inner: Inner::Median { window: w, sorted } }
+            }
+            (Mode::Extreme { window, max, .. }, Inner::Extreme(mut e)) => {
+                let y = e.push(x, step, *window, *max, shortened);
+                State { y, inner: Inner::Extreme(e) }
             }
             // `adopted` made the inner state fit the mode.
             (_, inner) => State { y, inner },
@@ -426,8 +562,8 @@ impl Window {
     }
 
     /// Adds sample `x`, held for `step`, and drops what fell out of `window`; keeps at most `max`
-    /// entries and notes in `shortened` the window that leaves. Returns `x` itself when the window
-    /// is 0.
+    /// entries and notes in `shortened` the window that leaves. Each entry dropped goes to `gone`.
+    /// Returns `x` itself, with no entry left, when the window is 0.
     fn push(
         &mut self,
         x: f64,
@@ -435,6 +571,7 @@ impl Window {
         window: f64,
         max: usize,
         shortened: &mut Option<f64>,
+        mut gone: impl FnMut(Entry),
     ) -> Option<f64> {
         self.t += step;
         if window <= 0.0 {
@@ -458,6 +595,7 @@ impl Window {
             self.entries.pop_front();
             self.sum_xw -= front.x * front.w;
             self.sum_w -= front.w;
+            gone(front);
         }
         self.pushes += 1;
         if self.pushes >= 4096 {
@@ -466,6 +604,33 @@ impl Window {
             self.sum_w = self.entries.iter().map(|e| e.w).sum();
         }
         None
+    }
+
+    /// The middle value of the last `window` seconds: half of the time lies below it, half above.
+    /// `sorted` holds the window's entries by value.
+    fn median(&self, sorted: &[Entry], window: f64) -> f64 {
+        let start = self.t - window;
+        let front = self.entries.front();
+        // The oldest entry may reach back past the window's start: count only its part inside.
+        let held = |e: &Entry| match front {
+            Some(f) if f.t == e.t => e.w.min(e.t - start).max(0.0),
+            _ => e.w,
+        };
+        let half = sorted.iter().map(held).sum::<f64>() / 2.0;
+        let slack = half * 1e-9;
+        let mut below = 0.0;
+        let mut lower = None;
+        for e in sorted {
+            below += held(e);
+            if lower.is_none() && below >= half - slack {
+                lower = Some(e.x);
+            }
+            if below > half + slack {
+                // An even split has two middle values: the point between them.
+                return lower.map_or(e.x, |l| l / 2.0 + e.x / 2.0);
+            }
+        }
+        lower.or(self.entries.back().map(|e| e.x)).unwrap_or(0.0)
     }
 
     /// The time-weighted average over the last `window` seconds.
@@ -500,6 +665,99 @@ impl Window {
         }
         let last = self.entries.back().map_or(0.0, |e| e.x);
         if w > 1e-300 { xw / w } else { last }
+    }
+}
+
+impl Entry {
+    /// The order by value, then by time.
+    fn by_value(&self, other: &Entry) -> std::cmp::Ordering {
+        self.x.total_cmp(&other.x).then(self.t.total_cmp(&other.t))
+    }
+}
+
+/// The largest (or smallest) value of a window, in constant time per sample on average: only the
+/// samples that can still become the largest are kept, so the oldest kept one always is it.
+struct Extreme {
+    largest: bool,
+    t: f64,
+    /// Values with the time they last held, oldest first; each beats all after it.
+    entries: VecDeque<(f64, f64)>,
+}
+
+impl Extreme {
+    /// A window that has held `y` until now.
+    fn resting(y: f64, largest: bool) -> Extreme {
+        Extreme { largest, t: 0.0, entries: VecDeque::from([(0.0, y)]) }
+    }
+
+    /// Adds sample `x`, held for `step`, and gives the largest (smallest) value of the last
+    /// `window` seconds. Keeps at most `max` entries and notes in `shortened` the window that
+    /// leaves.
+    fn push(&mut self, x: f64, step: f64, window: f64, max: usize, shortened: &mut Option<f64>) -> f64 {
+        self.t += step;
+        while self.entries.back().is_some_and(|&(_, v)| if self.largest { v <= x } else { v >= x }) {
+            self.entries.pop_back();
+        }
+        self.entries.push_back((self.t, x));
+        let start = self.t - window;
+        // A value that ends at the window's start is out; the slack keeps rounding from holding
+        // it for a sample more.
+        while let Some(&(t, _)) = self.entries.front()
+            && self.entries.len() > 1
+        {
+            let inside = t > start + step * 1e-6;
+            if inside && self.entries.len() <= max {
+                break;
+            }
+            if inside {
+                *shortened = Some(self.t - t);
+            }
+            self.entries.pop_front();
+        }
+        self.entries.front().map_or(x, |&(_, v)| v)
+    }
+}
+
+/// One step of a damped spring that pulls towards a target at rest: the closed solution of
+/// `y'' = w^2 (target - y) - 2 damping w y'`, as factors on the distance to the target and the
+/// speed.
+#[derive(Clone, Copy)]
+struct Swing {
+    /// The distance left of a distance, and of a speed.
+    keep: f64,
+    drift: f64,
+    /// The speed that comes of a distance, and is left of a speed.
+    pull: f64,
+    coast: f64,
+}
+
+impl Swing {
+    /// The step over `dt` seconds of a spring that swings `rate` times per second when undamped.
+    fn over(dt: f64, rate: f64, damping: f64) -> Swing {
+        let w = std::f64::consts::TAU * rate;
+        let (z, h) = (damping, w * dt);
+        // e^(-z h) cos(k h) and e^(-z h) sin(k h) / k with k = sqrt(1 - z^2), or their hyperbolic
+        // forms past z = 1.
+        let k = (1.0 - z * z).abs().sqrt();
+        let (cos, sin) = if z < 1.0 {
+            let fade = (-z * h).exp();
+            (fade * (k * h).cos(), fade * if k * h > 0.0 { (k * h).sin() / k } else { h })
+        } else if k * h < 1e-3 {
+            // Close to z = 1 both exponentials below agree and their difference loses its digits.
+            let fade = (-z * h).exp();
+            let q = (k * h) * (k * h);
+            (fade * (1.0 + q / 2.0), fade * h * (1.0 + q / 6.0))
+        } else {
+            let (slow, fast) = ((-h / (z + k)).exp(), (-h * (z + k)).exp());
+            ((slow + fast) / 2.0, (slow - fast) / (2.0 * k))
+        };
+        Swing { keep: cos + z * sin, drift: sin / w, pull: -w * sin, coast: cos - z * sin }
+    }
+
+    /// Place and speed after the step from `y` at speed `v`, pulled to `target`.
+    fn step(&self, target: f64, y: f64, v: f64) -> (f64, f64) {
+        let d = y - target;
+        (target + self.keep * d + self.drift * v, self.pull * d + self.coast * v)
     }
 }
 
@@ -655,6 +913,142 @@ mod tests {
                 assert!((t - p.t63).abs() < 1e-9, "{kind} {order}: t63 is {t:.12}, table says {}", p.t63);
                 // Unit gain at rest.
                 assert!((step_response(&p, 200.0) - 1.0).abs() < 1e-12, "{kind} {order}");
+            }
+        }
+    }
+
+    /// The spring after `seconds` in steps of `dt`, from rest at 0 towards 1.
+    fn swing(rate: f64, damping: f64, seconds: f64, dt: f64) -> (f64, f64) {
+        let s = Swing::over(dt, rate, damping);
+        (0..(seconds / dt).round() as usize).fold((0.0, 0.0), |(y, v), _| s.step(1.0, y, v))
+    }
+
+    #[test]
+    fn a_spring_lands_in_the_same_place_at_any_step() {
+        for damping in [0.0, 0.2, 0.9999, 1.0, 1.000_000_1, 1.0001, 1.5, 40.0, 100.0] {
+            let (y, v) = swing(1.5, damping, 0.5, 0.5);
+            for dt in [0.25, 0.1, 1.0 / 60.0, 1.0 / 500.0] {
+                let (y2, v2) = swing(1.5, damping, 0.5, dt);
+                assert!((y - y2).abs() < 1e-9 && (v - v2).abs() < 1e-7, "{damping} {dt}: {y} {y2}, {v} {v2}");
+            }
+        }
+        // Against the equation itself, in small steps.
+        for damping in [0.3, 1.0, 1.7] {
+            let w = std::f64::consts::TAU * 1.5;
+            let (mut y, mut v, dt) = (0.0, 0.0, 1e-6);
+            for _ in 0..300_000 {
+                v += dt * (w * w * (1.0 - y) - 2.0 * damping * w * v);
+                y += dt * v;
+            }
+            let (want, _) = swing(1.5, damping, 0.3, 0.3);
+            assert!((y - want).abs() < 1e-4, "{damping}: {y} {want}");
+        }
+    }
+
+    #[test]
+    fn a_spring_overshoots_as_documented_and_never_from_1_up() {
+        let peak = |damping: f64| {
+            (1..4000)
+                .map(|i| swing(1.0, damping, f64::from(i) * 0.002, f64::from(i) * 0.002).0)
+                .fold(0.0, f64::max)
+                - 1.0
+        };
+        assert!((peak(0.5) - 0.163).abs() < 0.001, "{}", peak(0.5));
+        assert!((peak(0.2) - 0.527).abs() < 0.001, "{}", peak(0.2));
+        assert!((peak(0.0) - 1.0).abs() < 0.001, "{}", peak(0.0));
+        for damping in [1.0, 1.3, 2.0, 100.0] {
+            assert!(peak(damping) <= 1e-12, "{damping}: {}", peak(damping));
+        }
+        // Steps far longer than a swing stay bounded; a damped spring has arrived.
+        for damping in [0.0, 0.5, 1.0, 100.0] {
+            let (y, v) = swing(1000.0, damping, 1e6, 1e6);
+            assert!(y.abs() <= 2.0 + 1e-6 && v.is_finite(), "{damping}: {y} {v}");
+            assert!(damping == 0.0 || (y - 1.0).abs() < 1e-9, "{damping}: {y}");
+        }
+    }
+
+    /// `samples` through the type of `mode`, one every `step` seconds, and whether its history
+    /// was cut.
+    fn run(mode: &Mode, step: f64, samples: &[f64]) -> (Vec<f64>, Option<f64>) {
+        let mut cut = None;
+        let mut s: Option<State> = None;
+        let out = samples
+            .iter()
+            .map(|&x| {
+                let next = match s.take() {
+                    None => State::fresh(x, mode),
+                    Some(s) => s.advance(x, step, mode, &mut cut),
+                };
+                let y = next.y;
+                s = Some(next);
+                y
+            })
+            .collect();
+        (out, cut)
+    }
+
+    /// Reproducible values from 0 to 9, many of them equal.
+    fn digits(n: i64) -> Vec<f64> {
+        (0..n).map(|i| f64::from(super::super::hash(i, 3) % 10)).collect()
+    }
+
+    #[test]
+    fn median_largest_and_smallest_match_a_search_through_the_window() {
+        let samples = digits(500);
+        for len in [1_usize, 2, 3, 5, 8, 31] {
+            // Samples of 10 ms, `len` of them in the window.
+            let window = len as f64 * 0.01;
+            let slices: Vec<Vec<f64>> = (0..samples.len())
+                .map(|i| {
+                    let mut w: Vec<f64> = (0..len).map(|k| samples[i.saturating_sub(k)]).collect();
+                    w.sort_by(f64::total_cmp);
+                    w
+                })
+                .collect();
+            let (median, _) = run(&Mode::Median { window, max: MEDIAN_MAX }, 0.01, &samples);
+            let (max, _) = run(&Mode::Extreme { largest: true, window, max: EXTREME_MAX }, 0.01, &samples);
+            let (min, _) = run(&Mode::Extreme { largest: false, window, max: EXTREME_MAX }, 0.01, &samples);
+            for (i, w) in slices.iter().enumerate() {
+                let want = (w[(len - 1) / 2] + w[len / 2]) / 2.0;
+                assert_eq!(median[i], want, "median of {len} at {i}: {w:?}");
+                assert_eq!((max[i], min[i]), (w[len - 1], w[0]), "{len} at {i}: {w:?}");
+            }
+        }
+    }
+
+    #[test]
+    fn a_history_that_is_too_long_is_cut_and_says_so() {
+        let falling: Vec<f64> = (0..300).map(|i| -f64::from(i)).collect();
+        let (max, cut) = run(&Mode::Extreme { largest: true, window: 60.0, max: 100 }, 0.01, &falling);
+        assert_eq!(max.last(), Some(&-200.0));
+        assert!(cut.is_some_and(|s| (s - 1.0).abs() < 0.02), "{cut:?}");
+        let (median, cut) = run(&Mode::Median { window: 60.0, max: 101 }, 0.01, &falling);
+        assert_eq!(median.last(), Some(&-249.0));
+        assert!(cut.is_some());
+        // The largest needs no room for what can no longer be it.
+        let (_, cut) = run(&Mode::Extreme { largest: false, window: 60.0, max: 100 }, 0.01, &falling);
+        assert_eq!(cut, None);
+    }
+
+    #[test]
+    fn a_window_that_changes_while_it_runs_and_a_window_of_0() {
+        let samples = digits(60);
+        for kind in 0..3 {
+            let mode = |window: f64| match kind {
+                0 => Mode::Median { window, max: MEDIAN_MAX },
+                k => Mode::Extreme { largest: k == 1, window, max: EXTREME_MAX },
+            };
+            let mut s = State::fresh(4.0, &mode(0.0));
+            for (i, &x) in samples.iter().enumerate() {
+                let window = [0.3, 0.05, 0.0, 60.0][i / 15];
+                s = s.advance(x, 0.01, &mode(window), &mut None);
+                assert!((0.0..=9.0).contains(&s.y));
+                if window == 0.0 {
+                    assert_eq!(s.y, x);
+                }
+                if let Inner::Median { window, sorted } = &s.inner {
+                    assert_eq!(window.entries.len(), sorted.len());
+                }
             }
         }
     }

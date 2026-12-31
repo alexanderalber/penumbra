@@ -10,6 +10,9 @@
 | Average samples equally to cancel an oscillation with the same period as the window | `box` | `window` |
 | Limit the rate of change | `slew` | `up`, `down` |
 | Reduce jitter when a tracked object is stationary and follow it closely when it moves | `one_euro` | `rise`, `beta` |
+| Swing past the target and settle, like a hand or a pendulum | `spring` | `rate`, `damping` |
+| Remove single wrong readings | `median` | `window` |
+| Follow the peaks or the lowest values | `max`, `min` | `window` |
 
 The panel greys out parameters that don't apply to the selected filter.
 
@@ -31,6 +34,39 @@ Only `first_order` has a separate `fall`. The other linear types use `rise` both
 weighs recent values more (a half bell curve, sigma a third of the window) and lags about a quarter
 of it. Channels with many samples per second (audio, a long trail) can need more history than the
 node keeps; the node then shortens the window and says so in a warning.
+
+## Median, largest and smallest
+
+`median` gives the middle value of the last `window` seconds. A wrong reading vanishes when it lasts
+less than half of `window`. At 60 frames per second a `window` of 0.05 holds three values and drops a
+single wrong one. A real jump stays a jump and comes half of `window` late. The median looks at up to
+4096 values: a minute at 60 values per second, less than a tenth of a second of audio.
+
+`max` and `min` give the largest and the smallest value of the last `window` seconds. They follow a
+new peak at once and hold it for `window`.
+
+**Even out loud and quiet music.** Wire the level into a `chan.filter` with `type` `max` and `window`
+10. Then divide the level by it: a `chan.math` with `op` `divide`, the level in `a`, the filter in
+`b`. The loudest moment of the last ten seconds is now 1, however loud the music plays. The division
+gives 0 where the largest value is 0. Almost silent passages are raised too: put a `chan.math` with
+`op` `max` and `b` 0.05 between the filter and the division to leave them quiet.
+
+## spring
+
+`spring` moves as if a weight hung on the input by a spring. `rate` is how often it would swing per
+second without a brake. `damping` is the brake:
+
+| `damping` | After a jump of 1 |
+|---|---|
+| 0 | swings for ever |
+| 0.2 | shoots past by 53 % and swings a few times |
+| 0.5 | shoots past by 16 % and settles |
+| 1 | arrives as fast as it can without swinging past |
+| 2 | creeps |
+
+Bind the filter's output to a position or an angle, and move the input from place to place: the
+object overshoots and settles at each stop. `rate` and `damping` may change in mid-swing. A jump
+gives the same curve at any frame rate.
 
 ## one_euro
 

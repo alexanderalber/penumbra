@@ -1883,7 +1883,7 @@ water      15
 <ul>
 <li>Analyse one channel with <code>channel</code> (e.g. <code>ch1</code>) when the others carry something else.
 </li>
-<li><a class="ref" href="#chan.filter"><code>chan.filter</code></a> smooths a channel; <a class="ref" href="#chan.math"><code>chan.math</code></a> scales it.
+<li><a class="ref" href="#chan.filter"><code>chan.filter</code></a> smooths a channel; <a class="ref" href="#chan.math"><code>chan.math</code></a> scales it. To <a href="nodes/chan.filter.md">even out loud and quiet music</a>, divide a level by its largest value of the last seconds (<code>type</code> <code>max</code>).
 </li>
 <li><a class="ref" href="#chan.envelope"><code>chan.envelope</code></a> in <code>trigger</code> mode turns <code>onset</code>, <code>kick</code> or a beat's <code>tick</code> into a flash: attack, decay, <code>hold</code>, release, each in seconds.
 </li>
@@ -6252,7 +6252,7 @@ claude mcp add penumbra -- C:\penumbra\penumbra-cli.exe --port 9881 mcp
 <details class="entry node" id="chan.filter"><summary><code class="name">chan.filter</code><span class="sum">Smooths sudden changes in channel values. Average noisy sensor readings, limit how fast a value can change or use the adaptive filter for tracking.</span></summary>
 <div class="body">
 <p>Smooths sudden changes in channel values. Average noisy sensor readings, limit how fast a value can change or use the adaptive filter for tracking.</p>
-<p class="jump">In detail: <a href="#chan.filter-which-type-for-what">Which type for what</a> · <a href="#chan.filter-same-speed-across-types">Same speed across types</a> · <a href="#chan.filter-averages">Averages</a> · <a href="#chan.filter-one_euro">one_euro</a> · <a href="#chan.filter-timing">Timing</a></p>
+<p class="jump">In detail: <a href="#chan.filter-which-type-for-what">Which type for what</a> · <a href="#chan.filter-same-speed-across-types">Same speed across types</a> · <a href="#chan.filter-averages">Averages</a> · <a href="#chan.filter-median-largest-and-smallest">Median, largest and smallest</a> · <a href="#chan.filter-spring">spring</a> · <a href="#chan.filter-one_euro">one_euro</a> · <a href="#chan.filter-timing">Timing</a></p>
 <p class="note">Follows the show clock: cooks again whenever time moves. Keeps state from frame to frame. <a class="ref" href="#node.reset"><code>node.reset</code></a>, the reset button or R starts the node over.</p>
 <h4>Inputs</h4>
 <ul>
@@ -6266,14 +6266,16 @@ claude mcp add penumbra -- C:\penumbra\penumbra-cli.exe --port 9881 mcp
 <table class="params">
 <thead><tr><th>param</th><th>type</th><th>default</th><th>range</th><th>meaning</th></tr></thead>
 <tbody>
-<tr><td><code>type</code></td><td>first_order | critical | bessel | butterworth | gaussian | box | slew | one_euro</td><td><code>&quot;first_order&quot;</code></td><td></td><td>How it smooths<ul><li><code>first_order</code>: a lag with its own times up and down: 63 % of a step after <code>rise</code> or <code>fall</code></li><li><code>critical</code>: starts and stops softer than first_order and never overshoots; a higher <code>order</code> is softer</li><li><code>bessel</code>: keeps the shape of a movement best and overshoots by less than 1 %</li><li><code>butterworth</code>: removes fast wiggle most cleanly and overshoots a step: 4 % at order 2, 11 % at order 4</li><li><code>gaussian</code>: average over the last <code>window</code> seconds, the newest values count most; lags about a quarter of <code>window</code></li><li><code>box</code>: plain average over the last <code>window</code> seconds; lags half of <code>window</code>, and a wobble that repeats every <code>window</code> seconds vanishes</li><li><code>slew</code>: moves at most <code>up</code> per second upwards and <code>down</code> per second downwards</li><li><code>one_euro</code>: smooths strongly while the input rests and follows fast moves with little lag: for tracked positions. <code>rise</code> sets the smoothing at rest, <code>beta</code> how fast it follows</li></ul></td></tr>
+<tr><td><code>type</code></td><td>first_order | critical | bessel | butterworth | gaussian | box | slew | one_euro | spring | median | max | min</td><td><code>&quot;first_order&quot;</code></td><td></td><td>How it smooths<ul><li><code>first_order</code>: a lag with its own times up and down: 63 % of a step after <code>rise</code> or <code>fall</code></li><li><code>critical</code>: starts and stops softer than first_order and never overshoots; a higher <code>order</code> is softer</li><li><code>bessel</code>: keeps the shape of a movement best and overshoots by less than 1 %</li><li><code>butterworth</code>: removes fast wiggle most cleanly and overshoots a step: 4 % at order 2, 11 % at order 4</li><li><code>gaussian</code>: average over the last <code>window</code> seconds, the newest values count most; lags about a quarter of <code>window</code></li><li><code>box</code>: plain average over the last <code>window</code> seconds; lags half of <code>window</code>, and a wobble that repeats every <code>window</code> seconds vanishes</li><li><code>slew</code>: moves at most <code>up</code> per second upwards and <code>down</code> per second downwards</li><li><code>one_euro</code>: smooths strongly while the input rests and follows fast moves with little lag: for tracked positions. <code>rise</code> sets the smoothing at rest, <code>beta</code> how fast it follows</li><li><code>spring</code>: hangs on the input by a spring and swings past it before it rests, like a hand that stops. <code>rate</code> sets how fast it swings, <code>damping</code> how soon it rests</li><li><code>median</code>: the middle value of the last <code>window</code> seconds: a single wrong reading leaves no trace, and a jump stays a jump, half of <code>window</code> late</li><li><code>max</code>: the largest value of the last <code>window</code> seconds. Divide a level by it to even out loud and quiet music</li><li><code>min</code>: the smallest value of the last <code>window</code> seconds</li></ul></td></tr>
 <tr><td><code>order</code></td><td>int</td><td><code>2</code></td><td>2 to 4 (soft)</td><td>Steepness of critical, bessel and butterworth: a higher order lets less wiggle through and starts slower</td></tr>
 <tr><td><code>rise</code></td><td>float</td><td><code>0.2</code></td><td>0 to 5 s (soft, held within 0 to 3600 s)</td><td>Time to cover 63 % of a step up (first_order) or of any step (critical, bessel, butterworth); 0 follows at once. For one_euro the smoothing at rest</td></tr>
 <tr><td><code>fall</code></td><td>float</td><td><code>0.2</code></td><td>0 to 5 s (soft, held within 0 to 3600 s)</td><td>Time to cover 63 % of a step down</td></tr>
-<tr><td><code>window</code></td><td>float</td><td><code>0.5</code></td><td>0 to 5 s (soft, held within 0 to 60 s)</td><td>How far back the average reaches; 0 follows at once</td></tr>
+<tr><td><code>window</code></td><td>float</td><td><code>0.5</code></td><td>0 to 5 s (soft, held within 0 to 60 s)</td><td>How far back gaussian, box, median, max and min look; 0 follows at once. median drops a wrong reading that lasts less than half of it</td></tr>
 <tr><td><code>up</code></td><td>float</td><td><code>1</code></td><td>0 to 10 (soft, held within 0 to 1000000000)</td><td>Fastest rise, in units per second<ul><li>0: no limit</li></ul></td></tr>
 <tr><td><code>down</code></td><td>float</td><td><code>1</code></td><td>0 to 10 (soft, held within 0 to 1000000000)</td><td>Fastest fall, in units per second<ul><li>0: no limit</li></ul></td></tr>
 <tr><td><code>beta</code></td><td>float</td><td><code>1</code></td><td>0 to 10 (soft, held within 0 to 1000000)</td><td>How much a fast move loosens the smoothing: 0 smooths like first_order, higher follows fast moves more closely. Depends on the units of the input</td></tr>
+<tr><td><code>rate</code></td><td>float</td><td><code>2</code></td><td>0.1 to 20 Hz (soft, held within 0.01 to 1000 Hz)</td><td>Swings per second of the spring without damping. Higher follows the input faster</td></tr>
+<tr><td><code>damping</code></td><td>float</td><td><code>0.5</code></td><td>0 to 2 (soft, held within 0 to 100)</td><td>How much the spring brakes. At 1 it arrives without swinging past the input. At 0.5 it shoots past a jump by 16 %, at 0.2 by 53 %, at 0 it swings for ever. Above 1 it creeps</td></tr>
 </tbody>
 </table>
 <div class="more">
@@ -6289,6 +6291,9 @@ claude mcp add penumbra -- C:\penumbra\penumbra-cli.exe --port 9881 mcp
 <tr><td>Average samples equally to cancel an oscillation with the same period as the window</td><td><code>box</code></td><td><code>window</code></td></tr>
 <tr><td>Limit the rate of change</td><td><code>slew</code></td><td><code>up</code>, <code>down</code></td></tr>
 <tr><td>Reduce jitter when a tracked object is stationary and follow it closely when it moves</td><td><code>one_euro</code></td><td><code>rise</code>, <code>beta</code></td></tr>
+<tr><td>Swing past the target and settle, like a hand or a pendulum</td><td><code>spring</code></td><td><code>rate</code>, <code>damping</code></td></tr>
+<tr><td>Remove single wrong readings</td><td><code>median</code></td><td><code>window</code></td></tr>
+<tr><td>Follow the peaks or the lowest values</td><td><code>max</code>, <code>min</code></td><td><code>window</code></td></tr>
 </tbody>
 </table>
 <p>The panel greys out parameters that don't apply to the selected filter.</p>
@@ -6298,6 +6303,27 @@ claude mcp add penumbra -- C:\penumbra\penumbra-cli.exe --port 9881 mcp
 <p>Only <code>first_order</code> has a separate <code>fall</code>. The other linear types use <code>rise</code> both ways.</p>
 <h5 id="chan.filter-averages">Averages</h5>
 <p><code>box</code> and <code>gaussian</code> look at the last <code>window</code> seconds. <code>box</code> lags by half the window. <code>gaussian</code> weighs recent values more (a half bell curve, sigma a third of the window) and lags about a quarter of it. Channels with many samples per second (audio, a long trail) can need more history than the node keeps; the node then shortens the window and says so in a warning.</p>
+<h5 id="chan.filter-median-largest-and-smallest">Median, largest and smallest</h5>
+<p><code>median</code> gives the middle value of the last <code>window</code> seconds. A wrong reading vanishes when it lasts less than half of <code>window</code>. At 60 frames per second a <code>window</code> of 0.05 holds three values and drops a single wrong one. A real jump stays a jump and comes half of <code>window</code> late. The median looks at up to 4096 values: a minute at 60 values per second, less than a tenth of a second of audio.</p>
+<p><code>max</code> and <code>min</code> give the largest and the smallest value of the last <code>window</code> seconds. They follow a new peak at once and hold it for <code>window</code>.</p>
+<p><strong>Even out loud and quiet music.</strong> Wire the level into a <a class="ref" href="#chan.filter"><code>chan.filter</code></a> with <code>type</code> <code>max</code> and <code>window</code></p>
+<ol start="10">
+<li>Then divide the level by it: a <a class="ref" href="#chan.math"><code>chan.math</code></a> with <code>op</code> <code>divide</code>, the level in <code>a</code>, the filter in <code>b</code>. The loudest moment of the last ten seconds is now 1, however loud the music plays. The division gives 0 where the largest value is 0. Almost silent passages are raised too: put a <a class="ref" href="#chan.math"><code>chan.math</code></a> with <code>op</code> <code>max</code> and <code>b</code> 0.05 between the filter and the division to leave them quiet.
+</li>
+</ol>
+<h5 id="chan.filter-spring">spring</h5>
+<p><code>spring</code> moves as if a weight hung on the input by a spring. <code>rate</code> is how often it would swing per second without a brake. <code>damping</code> is the brake:</p>
+<table>
+<thead><tr><th><code>damping</code></th><th>After a jump of 1</th></tr></thead>
+<tbody>
+<tr><td>0</td><td>swings for ever</td></tr>
+<tr><td>0.2</td><td>shoots past by 53 % and swings a few times</td></tr>
+<tr><td>0.5</td><td>shoots past by 16 % and settles</td></tr>
+<tr><td>1</td><td>arrives as fast as it can without swinging past</td></tr>
+<tr><td>2</td><td>creeps</td></tr>
+</tbody>
+</table>
+<p>Bind the filter's output to a position or an angle, and move the input from place to place: the object overshoots and settles at each stop. <code>rate</code> and <code>damping</code> may change in mid-swing. A jump gives the same curve at any frame rate.</p>
 <h5 id="chan.filter-one_euro">one_euro</h5>
 <p><code>one_euro</code> (Casiez, Roussel and Vogel, 2012) changes its smoothing with the speed of the input. At rest it smooths like <code>first_order</code> with time constant <code>rise</code>. The faster the input moves, the less it smooths: <code>beta</code> sets how much. Start with <code>beta</code> 0, set <code>rise</code> until the jitter at rest is gone, then raise <code>beta</code> until fast moves no longer lag. <code>beta</code> depends on the input's units: a position from 0 to 1 needs a larger <code>beta</code> than one in pixels.</p>
 <h5 id="chan.filter-timing">Timing</h5>
