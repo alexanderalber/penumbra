@@ -241,7 +241,7 @@ pub const TAGS: &[(&str, &[&str])] = &[
     ("chan.data_in", &["serial", "udp in", "tcp", "arduino", "com port", "socket", "json", "uart"]),
     ("chan.derivative", &["slope"]),
     ("chan.dropdown", &["drop down menu", "menu", "combo box", "radio buttons", "preset"]),
-    ("chan.envelope", &["trigger", "adsr"]),
+    ("chan.envelope", &["trigger", "adsr", "release threshold", "re-trigger delay"]),
     ("chan.filter", &["lag", "overshoot", "spring", "median", "despike", "peak hold", "maximum", "minimum"]),
     ("chan.from_table", &["dat to", "lookup", "select dat"]),
     ("chan.feedback", &["delay", "previous frame"]),
