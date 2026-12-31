@@ -1792,10 +1792,11 @@ Outputs: `out` (chan).
 
 | param | type | default | range | meaning |
 |---|---|---|---|---|
-| `limit` | none \| loop \| clamp | `"none"` |  | Whether the sum is kept within min and max; none: the sum grows without end; loop: past max it starts again from min (and the other way round): an angle, a scroll; clamp: the sum stops at min and max |
-| `min` | float | `0` | -10 to 10 (soft) | Lower end of the range the sum stays in (limit loop or clamp) |
-| `max` | float | `1` | -10 to 10 (soft) | Upper end of the range the sum stays in (limit loop or clamp) |
-| `reset` | bool | `false` |  | Hold the sum at 0 (or min) while on |
+| `limit` | none \| loop \| clamp \| pingpong | `"none"` |  | Whether the sum is kept within min and max; none: the sum grows without end; loop: past max it starts again from min (and the other way round): an angle, a scroll; clamp: the sum stops at min and max; pingpong: the sum turns back at max and at min: a steady input runs to and fro between them |
+| `min` | float | `0` | -10 to 10 (soft) | Lower end of the range the sum stays in. Does something only with limit loop, clamp or pingpong. |
+| `max` | float | `1` | -10 to 10 (soft) | Upper end of the range the sum stays in. Does something only with limit loop, clamp or pingpong. |
+| `start` | float | `0` | -10 to 10 (soft) | What the sum starts from, and where `reset` puts it; brought into the range that `limit` sets. A change shows at the next reset, a sum that runs goes on |
+| `reset` | bool | `false` |  | Hold the sum at `start` while on |
 
 ### chan.keyboard_in
 
@@ -1891,7 +1892,7 @@ Outputs:
 
 ### chan.noise
 
-Generates a smoothly changing random value. Use it to vary a light's brightness or make an object drift.
+Generates a smoothly changing random value, or a new one every frame. Use it to vary a light's brightness or make an object drift.
 
 Follows the show clock: cooks again whenever time moves.
 
@@ -1901,12 +1902,13 @@ Outputs: `out` (chan).
 
 | param | type | default | range | meaning |
 |---|---|---|---|---|
-| `frequency` | float | `1` | 0.01 to 50 Hz (soft) | How fast the noise wanders: about this many rises and falls per second |
+| `basis` | gradient \| random | `"gradient"` |  | The kind of noise; gradient: wanders smoothly from value to value; random: a new value every frame that owes nothing to the one before, every value of the swing as likely as any other. A frame gives the same value each time it plays |
+| `frequency` | float | `1` | 0.01 to 50 Hz (soft) | How fast the noise wanders: about this many rises and falls per second. Does something only with basis gradient. |
 | `amplitude` | float | `1` | 0 to 2 (soft) | Half the swing: the value stays within about offset - amplitude to offset + amplitude |
 | `offset` | float | `0` | -1 to 1 (soft) | The centre the noise wanders around |
 | `seed` | int | `0` | 0 to 100 (soft) | Picks another motion of the same character; one seed always gives the same motion |
-| `octaves` *(more)* | int | `2` | 1 to 8 | How much fine wiggle rides on the motion: 1 is smoothest. Each octave adds a layer at twice the frequency of the one before |
-| `roughness` *(more)* | float | `0.5` | 0 to 1 (soft) | Strength of each octave relative to the one before; higher is more jittery |
+| `octaves` *(more)* | int | `2` | 1 to 8 | How much fine wiggle rides on the motion: 1 is smoothest. Each octave adds a layer at twice the frequency of the one before. Does something only with basis gradient. |
+| `roughness` *(more)* | float | `0.5` | 0 to 1 (soft) | Strength of each octave relative to the one before; higher is more jittery. Does something only with basis gradient. |
 | `name` | text | `"value"` |  | Name of the channel it makes, as bindings and other nodes see it |
 
 ### chan.null

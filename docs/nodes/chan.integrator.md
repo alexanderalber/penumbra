@@ -14,13 +14,18 @@ such as a trail or audio, the node integrates each sample at the channel's own r
 
 - `limit: loop` wraps from `max` back to `min` and the other way round: an angle (`min` 0, `max`
   360) or a scroll position that never runs away.
+- `limit: pingpong` turns back at `max` and at `min`: a steady input makes the output run to and fro.
+  A negative input goes the way back.
 - `limit: clamp` stops at `min` and `max`.
 - `limit: none` keeps adding without end.
 
-The initial value is 0, adjusted according to `limit`. For example, if the range excludes
-0 and `limit` is `clamp`, the initial value is the endpoint nearest 0. Turning on `reset`
-holds the output at its initial value. Seeking backwards, running `node.reset` or
-pressing R also resets the total.
+## Start and reset
+
+The total starts at `start`, adjusted according to `limit`. For example, if the range excludes
+`start` and `limit` is `clamp`, the initial value is the endpoint nearest to it. Turning on
+`reset` holds the output at its initial value. Seeking backwards, running `node.reset` or
+pressing R also resets the total. A new `start` takes effect at the next reset. A channel that
+appears later begins at the `start` of that moment.
 
 ## Example
 
@@ -28,3 +33,10 @@ To make an object spin faster as the music gets louder, use `chan.math` to scale
 `level` channel from `chan.beat_analysis` to degrees per second. Feed the result into
 `chan.integrator` with `limit: loop`, `min` 0 and `max` 360. Bind the object's rotation
 to the output.
+
+## A random walk
+
+Set `basis` of a `chan.noise` to `random` and wire it into `chan.integrator`. The output wanders
+without a goal. `amplitude` of the noise sets how far each frame may go. `limit: pingpong` keeps the
+walk within `min` and `max`. The steps belong to the frames, so another frame rate gives another
+walk, and a higher one a calmer walk.

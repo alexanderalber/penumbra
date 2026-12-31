@@ -6516,7 +6516,7 @@ claude mcp add penumbra -- C:\penumbra\penumbra-cli.exe --port 9881 mcp
 <details class="entry node" id="chan.integrator"><summary><code class="name">chan.integrator</code><span class="sum">Adds up each channel over time. Feed in a speed to get a position, or a rotation rate to get an angle.</span></summary>
 <div class="body">
 <p>Adds up each channel over time. Feed in a speed to get a position, or a rotation rate to get an angle.</p>
-<p class="jump">In detail: <a href="#chan.integrator-what-it-adds-up">What it adds up</a> · <a href="#chan.integrator-limits">Limits</a> · <a href="#chan.integrator-example">Example</a></p>
+<p class="jump">In detail: <a href="#chan.integrator-what-it-adds-up">What it adds up</a> · <a href="#chan.integrator-limits">Limits</a> · <a href="#chan.integrator-start-and-reset">Start and reset</a> · <a href="#chan.integrator-example">Example</a> · <a href="#chan.integrator-a-random-walk">A random walk</a></p>
 <p class="note">Follows the show clock: cooks again whenever time moves. Keeps state from frame to frame. <a class="ref" href="#node.reset"><code>node.reset</code></a>, the reset button or R starts the node over.</p>
 <h4>Inputs</h4>
 <ul>
@@ -6530,10 +6530,11 @@ claude mcp add penumbra -- C:\penumbra\penumbra-cli.exe --port 9881 mcp
 <table class="params">
 <thead><tr><th>param</th><th>type</th><th>default</th><th>range</th><th>meaning</th></tr></thead>
 <tbody>
-<tr><td><code>limit</code></td><td>none | loop | clamp</td><td><code>&quot;none&quot;</code></td><td></td><td>Whether the sum is kept within min and max<ul><li><code>none</code>: the sum grows without end</li><li><code>loop</code>: past max it starts again from min (and the other way round): an angle, a scroll</li><li><code>clamp</code>: the sum stops at min and max</li></ul></td></tr>
-<tr><td><code>min</code></td><td>float</td><td><code>0</code></td><td>-10 to 10 (soft)</td><td>Lower end of the range the sum stays in (limit loop or clamp)</td></tr>
-<tr><td><code>max</code></td><td>float</td><td><code>1</code></td><td>-10 to 10 (soft)</td><td>Upper end of the range the sum stays in (limit loop or clamp)</td></tr>
-<tr><td><code>reset</code></td><td>bool</td><td><code>false</code></td><td></td><td>Hold the sum at 0 (or min) while on</td></tr>
+<tr><td><code>limit</code></td><td>none | loop | clamp | pingpong</td><td><code>&quot;none&quot;</code></td><td></td><td>Whether the sum is kept within min and max<ul><li><code>none</code>: the sum grows without end</li><li><code>loop</code>: past max it starts again from min (and the other way round): an angle, a scroll</li><li><code>clamp</code>: the sum stops at min and max</li><li><code>pingpong</code>: the sum turns back at max and at min: a steady input runs to and fro between them</li></ul></td></tr>
+<tr><td><code>min</code></td><td>float</td><td><code>0</code></td><td>-10 to 10 (soft)</td><td>Lower end of the range the sum stays in</td></tr>
+<tr><td><code>max</code></td><td>float</td><td><code>1</code></td><td>-10 to 10 (soft)</td><td>Upper end of the range the sum stays in</td></tr>
+<tr><td><code>start</code></td><td>float</td><td><code>0</code></td><td>-10 to 10 (soft)</td><td>What the sum starts from, and where <code>reset</code> puts it; brought into the range that <code>limit</code> sets. A change shows at the next reset, a sum that runs goes on</td></tr>
+<tr><td><code>reset</code></td><td>bool</td><td><code>false</code></td><td></td><td>Hold the sum at <code>start</code> while on</td></tr>
 </tbody>
 </table>
 <div class="more">
@@ -6544,14 +6545,19 @@ claude mcp add penumbra -- C:\penumbra\penumbra-cli.exe --port 9881 mcp
 <ul>
 <li><code>limit: loop</code> wraps from <code>max</code> back to <code>min</code> and the other way round: an angle (<code>min</code> 0, <code>max</code> 360) or a scroll position that never runs away.
 </li>
+<li><code>limit: pingpong</code> turns back at <code>max</code> and at <code>min</code>: a steady input makes the output run to and fro. A negative input goes the way back.
+</li>
 <li><code>limit: clamp</code> stops at <code>min</code> and <code>max</code>.
 </li>
 <li><code>limit: none</code> keeps adding without end.
 </li>
 </ul>
-<p>The initial value is 0, adjusted according to <code>limit</code>. For example, if the range excludes 0 and <code>limit</code> is <code>clamp</code>, the initial value is the endpoint nearest 0. Turning on <code>reset</code> holds the output at its initial value. Seeking backwards, running <a class="ref" href="#node.reset"><code>node.reset</code></a> or pressing R also resets the total.</p>
+<h5 id="chan.integrator-start-and-reset">Start and reset</h5>
+<p>The total starts at <code>start</code>, adjusted according to <code>limit</code>. For example, if the range excludes <code>start</code> and <code>limit</code> is <code>clamp</code>, the initial value is the endpoint nearest to it. Turning on <code>reset</code> holds the output at its initial value. Seeking backwards, running <a class="ref" href="#node.reset"><code>node.reset</code></a> or pressing R also resets the total. A new <code>start</code> takes effect at the next reset. A channel that appears later begins at the <code>start</code> of that moment.</p>
 <h5 id="chan.integrator-example">Example</h5>
 <p>To make an object spin faster as the music gets louder, use <a class="ref" href="#chan.math"><code>chan.math</code></a> to scale the <code>level</code> channel from <a class="ref" href="#chan.beat_analysis"><code>chan.beat_analysis</code></a> to degrees per second. Feed the result into <a class="ref" href="#chan.integrator"><code>chan.integrator</code></a> with <code>limit: loop</code>, <code>min</code> 0 and <code>max</code> 360. Bind the object's rotation to the output.</p>
+<h5 id="chan.integrator-a-random-walk">A random walk</h5>
+<p>Set <code>basis</code> of a <a class="ref" href="#chan.noise"><code>chan.noise</code></a> to <code>random</code> and wire it into <a class="ref" href="#chan.integrator"><code>chan.integrator</code></a>. The output wanders without a goal. <code>amplitude</code> of the noise sets how far each frame may go. <code>limit: pingpong</code> keeps the walk within <code>min</code> and <code>max</code>. The steps belong to the frames, so another frame rate gives another walk, and a higher one a calmer walk.</p>
 </div>
 <p class="mentions">Mentioned in: <a href="#concepts-the-project-directory">Concepts › The project directory</a></p>
 </div></details>
@@ -6710,9 +6716,9 @@ claude mcp add penumbra -- C:\penumbra\penumbra-cli.exe --port 9881 mcp
 </table>
 <p class="mentions">Mentioned in: <a href="#concepts-mouse-and-3d-mouse">Concepts › Mouse and 3D mouse</a>, <a href="#shaders-from-shadertoy-and-glsl">Shaders › From Shadertoy and GLSL</a></p>
 </div></details>
-<details class="entry node" id="chan.noise"><summary><code class="name">chan.noise</code><span class="sum">Generates a smoothly changing random value. Use it to vary a light's brightness or make an object drift.</span></summary>
+<details class="entry node" id="chan.noise"><summary><code class="name">chan.noise</code><span class="sum">Generates a smoothly changing random value, or a new one every frame. Use it to vary a light's brightness or make an object drift.</span></summary>
 <div class="body">
-<p>Generates a smoothly changing random value. Use it to vary a light's brightness or make an object drift.</p>
+<p>Generates a smoothly changing random value, or a new one every frame. Use it to vary a light's brightness or make an object drift.</p>
 <p class="note">Follows the show clock: cooks again whenever time moves.</p>
 <h4>Inputs</h4>
 <p>none</p>
@@ -6724,6 +6730,7 @@ claude mcp add penumbra -- C:\penumbra\penumbra-cli.exe --port 9881 mcp
 <table class="params">
 <thead><tr><th>param</th><th>type</th><th>default</th><th>range</th><th>meaning</th></tr></thead>
 <tbody>
+<tr><td><code>basis</code></td><td>gradient | random</td><td><code>&quot;gradient&quot;</code></td><td></td><td>The kind of noise<ul><li><code>gradient</code>: wanders smoothly from value to value</li><li><code>random</code>: a new value every frame that owes nothing to the one before, every value of the swing as likely as any other. A frame gives the same value each time it plays</li></ul></td></tr>
 <tr><td><code>frequency</code></td><td>float</td><td><code>1</code></td><td>0.01 to 50 Hz (soft)</td><td>How fast the noise wanders: about this many rises and falls per second</td></tr>
 <tr><td><code>amplitude</code></td><td>float</td><td><code>1</code></td><td>0 to 2 (soft)</td><td>Half the swing: the value stays within about offset - amplitude to offset + amplitude</td></tr>
 <tr><td><code>offset</code></td><td>float</td><td><code>0</code></td><td>-1 to 1 (soft)</td><td>The centre the noise wanders around</td></tr>
