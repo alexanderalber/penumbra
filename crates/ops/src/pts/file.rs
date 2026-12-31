@@ -38,6 +38,9 @@ pub const MAX_PROPERTIES: usize = 1024;
 /// numbers read on the way there (eight bytes each) stay within it as well.
 pub const MAX_WORDS: usize = 1 << 27;
 
+/// The attribute that fades a point.
+const OPACITY: &str = "opacity";
+
 /// Largest file read: 4 M points of a few dozen bytes each, with room to spare.
 const MAX_FILE_BYTES: u64 = 1 << 30;
 
@@ -53,7 +56,7 @@ pub fn register(types: &mut NodeTypes) -> Result<(), Error> {
         .output("out", DataKind::Pts)
         .describe_output(
             "out",
-            "One point per vertex or line, in the file's order. Colours stored as bytes (0 to 255) are taken as sRGB and made linear, as penumbra's colours are. Points hold at most 32 attributes: position, normal, colour and the other standard ones come first, then the file's others in their order, and the node warns about those left out. Exact bounds",
+            "One point per vertex or line, in the file's order. Colours stored as bytes (0 to 255) are taken as sRGB and made linear, as penumbra's colours are. An `opacity` stored as whole numbers, or as a Gaussian splat stores it, becomes 0 to 1. Points hold at most 32 attributes: position, normal, colour and the other standard ones come first, then the file's others in their order, and the node warns about those left out. Exact bounds",
         ),
         || Box::new(PtsFile::default()) as Box<dyn Operator>,
     ))
@@ -311,8 +314,8 @@ fn ply(bytes: &[u8]) -> Result<Cloud, String> {
     }
     let body = bytes.get(body_at..).unwrap_or(&[]);
     let mut warnings = Vec::new();
-    // Where each property goes, and for a colour stored as whole numbers their full scale (255
-    // for bytes, 65535 for ushort), to make it linear.
+    // Where each property goes, and for a colour or an opacity stored as whole numbers their full
+    // scale (255 for bytes, 65535 for ushort), to make it linear.
     let targets: Vec<Option<(String, usize, Option<f64>)>> = props
         .iter()
         .map(|(name, num)| {
@@ -322,7 +325,7 @@ fn ply(bytes: &[u8]) -> Result<Cloud, String> {
                     Num::U16 => Some(65535.0),
                     _ => None,
                 };
-                (a.clone(), k, full.filter(|_| a == "color"))
+                (a.clone(), k, full.filter(|_| a == "color" || a == OPACITY))
             })
         })
         .collect();
@@ -386,13 +389,19 @@ fn ply(bytes: &[u8]) -> Result<Cloud, String> {
             warnings.push(format!("the header claims {claimed} vertices, the file holds {}", cells.count()));
         }
     }
-    // A colour of whole numbers: red, green and blue in sRGB, alpha straight.
-    let whole =
-        |v: f64, k: usize, full: f64| if k == 3 { (v / full).clamp(0.0, 1.0) } else { linear(v, full) };
+    // A colour of whole numbers: red, green and blue in sRGB, alpha and an opacity straight.
+    let whole = |v: f64, a: &str, k: usize, full: f64| {
+        if k == 3 || a == OPACITY { (v / full).clamp(0.0, 1.0) } else { linear(v, full) }
+    };
+    // A Gaussian splat, told by its own properties, keeps an opacity as a number from minus to plus
+    // infinity.
+    let has = |name: &str| props.iter().any(|(n, _)| n == name);
+    let splat = has("f_dc_0") && has("rot_0");
     let value = |i: usize, p: usize| {
         let v = cells.get(i, p)?;
         Some(match targets.get(i) {
-            Some(Some((_, k, Some(full)))) => whole(v, *k, *full),
+            Some(Some((a, k, Some(full)))) => whole(v, a, *k, *full),
+            Some(Some((a, ..))) if splat && a == OPACITY => 1.0 / (1.0 + (-v).exp()),
             _ => v,
         })
     };
@@ -922,6 +931,29 @@ mod tests {
         let rgba = floats(col(&c, "color"));
         assert_eq!((rgba[0], rgba[1], rgba[3]), (1.0, 0.0, 1.0));
         assert!((rgba[2] - 0.214).abs() < 1e-3, "sRGB 0.5 is about 0.214 linear: {}", rgba[2]);
+    }
+
+    #[test]
+    fn an_opacity_is_read_as_the_file_means_it() {
+        let read = |kind: &str, others: &[&str], v: &[&str]| {
+            let others: String = others.iter().map(|p| format!("property float {p}\n")).collect();
+            let zeros = " 0".repeat(others.lines().count());
+            let rows: String = v.iter().map(|v| format!("1 2 3 {v}{zeros}\n")).collect();
+            let file = format!(
+                "ply\nformat ascii 1.0\nelement vertex {}\nproperty float x\nproperty float y\n\
+                 property float z\nproperty {kind} opacity\n{others}end_header\n{rows}",
+                v.len()
+            );
+            floats(col(&ply(file.as_bytes()).unwrap(), "opacity"))
+        };
+        // Whole numbers count from none to all, as an alpha does.
+        assert_eq!(read("uchar", &[], &["0", "51", "255"]), [0.0, 0.2, 1.0]);
+        assert_eq!(read("ushort", &[], &["0", "65535"]), [0.0, 1.0]);
+        assert_eq!(read("float", &[], &["0.25", "1"]), [0.25, 1.0]);
+        // A Gaussian splat keeps a number from minus to plus infinity.
+        let splat = read("float", &["f_dc_0", "scale_0", "rot_0"], &["-4", "0", "4"]);
+        assert!((splat[0] - 0.018).abs() < 1e-3 && (splat[2] - 0.982).abs() < 1e-3, "{splat:?}");
+        assert_eq!(splat[1], 0.5);
     }
 
     /// NaN and infinity as C runtimes print them are numbers: a first row holding them is data,
