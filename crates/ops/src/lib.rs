@@ -330,6 +330,7 @@ pub const TAGS: &[(&str, &[&str])] = &[
         ],
     ),
     ("chan.spacemouse_in", &["joystick"]),
+    ("chan.stagger", &["cascade", "one by one", "in turn", "domino", "sequence", "delay per item", "easing"]),
     ("chan.switch", &["cross", "blend", "crossfade", "select", "choose", "mix"]),
     (
         "chan.tap_tempo",

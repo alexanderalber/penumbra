@@ -1359,7 +1359,7 @@ Outputs:
 
 ## chan
 
-[chan.analyze](#chananalyze), [chan.audio_envelope](#chanaudio_envelope), [chan.audio_pitch](#chanaudio_pitch), [chan.audio_spectrum](#chanaudio_spectrum), [chan.beat_analysis](#chanbeat_analysis), [chan.beat_grid](#chanbeat_grid), [chan.button](#chanbutton), [chan.clock](#chanclock), [chan.constant](#chanconstant), [chan.count](#chancount), [chan.date_time](#chandate_time), [chan.delay](#chandelay), [chan.derivative](#chanderivative), [chan.dropdown](#chandropdown), [chan.envelope](#chanenvelope), [chan.feedback](#chanfeedback), [chan.filter](#chanfilter), [chan.from_pts](#chanfrom_pts), [chan.from_table](#chanfrom_table), [chan.from_tex](#chanfrom_tex), [chan.integrator](#chanintegrator), [chan.lfo](#chanlfo), [chan.math](#chanmath), [chan.merge](#chanmerge), [chan.noise](#channoise), [chan.null](#channull), [chan.range](#chanrange), [chan.rename](#chanrename), [chan.select](#chanselect), [chan.sequence](#chansequence), [chan.slider](#chanslider), [chan.switch](#chanswitch), [chan.tap_tempo](#chantap_tempo), [chan.trail](#chantrail)
+[chan.analyze](#chananalyze), [chan.audio_envelope](#chanaudio_envelope), [chan.audio_pitch](#chanaudio_pitch), [chan.audio_spectrum](#chanaudio_spectrum), [chan.beat_analysis](#chanbeat_analysis), [chan.beat_grid](#chanbeat_grid), [chan.button](#chanbutton), [chan.clock](#chanclock), [chan.constant](#chanconstant), [chan.count](#chancount), [chan.date_time](#chandate_time), [chan.delay](#chandelay), [chan.derivative](#chanderivative), [chan.dropdown](#chandropdown), [chan.envelope](#chanenvelope), [chan.feedback](#chanfeedback), [chan.filter](#chanfilter), [chan.from_pts](#chanfrom_pts), [chan.from_table](#chanfrom_table), [chan.from_tex](#chanfrom_tex), [chan.integrator](#chanintegrator), [chan.lfo](#chanlfo), [chan.math](#chanmath), [chan.merge](#chanmerge), [chan.noise](#channoise), [chan.null](#channull), [chan.range](#chanrange), [chan.rename](#chanrename), [chan.select](#chanselect), [chan.sequence](#chansequence), [chan.slider](#chanslider), [chan.stagger](#chanstagger), [chan.switch](#chanswitch), [chan.tap_tempo](#chantap_tempo), [chan.trail](#chantrail)
 
 *inputs:* [chan.data_in](#chandata_in), [chan.dmx_in](#chandmx_in), [chan.http_in](#chanhttp_in), [chan.keyboard_in](#chankeyboard_in), [chan.midi_in](#chanmidi_in), [chan.mouse_in](#chanmouse_in), [chan.osc_in](#chanosc_in), [chan.prolink_in](#chanprolink_in), [chan.spacemouse_in](#chanspacemouse_in)
 
@@ -2133,6 +2133,25 @@ Inputs: none.
 Outputs:
 
 - `out` (chan): -1 to 1 each: `right` (slide the cap right), `up` (lift it), `forward` (push it away), `pitch` (tilt it, nose up), `yaw` (twist it clockwise), `roll` (tilt it sideways, to the right); `button_left`, `button_right`: 1 while held; `connected`: 1 while the device is there
+
+### chan.stagger
+
+Turns one value into many that rise from 0 to 1 one after the other: ten surfaces open in turn. Bind `position` to a slider or to `fraction` of a chan.clock.
+
+Inputs: none.
+
+Outputs:
+
+- `out` (chan): The values, 0 to 1. As channels value0, value1, ... they can be wired into `show` of a tex.composite or geo.merge: an input shows as soon as its value leaves 0
+
+| param | type | default | range | meaning |
+|---|---|---|---|---|
+| `position` | float | `0` | 0 to 1 (soft) | How far the whole run is: at 0 every value is 0, at 1 every value is 1. From 1 back to 0 the last one closes first |
+| `count` | int | `4` | 1 to 32 (soft, held within 1 to 4096) | How many values it makes |
+| `overlap` | float | `0` | 0 to 1 | How much each value overlaps the one before. 0: a value starts when the one before has arrived. 0.5: it starts when the one before is half way. 1: all rise together |
+| `curve` | linear \| ease_in \| ease_out \| ease_in_out | `"linear"` |  | How each value runs from 0 to 1; linear: evenly; ease_in: slow at the low end, fast at the high end; ease_out: fast at the low end, slow at the high end; ease_in_out: slow at both ends, fast in the middle |
+| `layout` | channels \| samples | `"channels"` |  | How the values come out; channels: one channel each, `name` with a number from 0, to bind one by one; samples: one channel `name` with a sample each, for pts.from_chan: named `scale` it sizes the points in turn |
+| `name` | text | `"value"` |  | Name of the channel it makes, as bindings and other nodes see it |
 
 ### chan.switch
 

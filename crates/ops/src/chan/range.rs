@@ -26,20 +26,25 @@ pub(super) fn register(types: &mut NodeTypes) -> Result<(), Error> {
             "Keeps the output within `to`. Off: an input past the end of `from` gives an output past the \
              end of `to`",
         ))
-        .param(
-            ParamSpec::choice("curve", &["linear", "ease_in", "ease_out", "ease_in_out"])
-                .doc("How the output runs from the low to the high end. Past an end it goes straight on")
-                .choice_doc("linear", "evenly")
-                .choice_doc("ease_in", "slow at the low end, fast at the high end")
-                .choice_doc("ease_out", "fast at the low end, slow at the high end")
-                .choice_doc("ease_in_out", "slow at both ends, fast in the middle"),
-        )
+        .param(curve_param(
+            "How the output runs from the low to the high end. Past an end it goes straight on",
+        ))
         .input("in", DataKind::Chan)
         .describe_input("in", "The channels to convert, all by the same range")
         .output("out", DataKind::Chan)
         .describe_output("out", "The input's channels by name, sample by sample"),
         || Box::new(Range) as Box<dyn Operator>,
     ))
+}
+
+/// The choice of a curve for [`bend`].
+pub(super) fn curve_param(doc: &str) -> ParamSpec {
+    ParamSpec::choice("curve", &["linear", "ease_in", "ease_out", "ease_in_out"])
+        .doc(doc)
+        .choice_doc("linear", "evenly")
+        .choice_doc("ease_in", "slow at the low end, fast at the high end")
+        .choice_doc("ease_out", "fast at the low end, slow at the high end")
+        .choice_doc("ease_in_out", "slow at both ends, fast in the middle")
 }
 
 /// Where `x` lies between `lo` (0) and `hi` (1). Of a range without width everything from `lo`
@@ -53,7 +58,7 @@ fn place(x: f64, lo: f64, hi: f64) -> f64 {
 }
 
 /// The curve at `t`. Outside 0 to 1 it goes on straight in the direction it has at that end.
-fn bend(t: f64, curve: &str) -> f64 {
+pub(super) fn bend(t: f64, curve: &str) -> f64 {
     let (inside, start, end): (fn(f64) -> f64, f64, f64) = match curve {
         "ease_in" => (|t| t * t, 0.0, 2.0),
         "ease_out" => (|t| t * (2.0 - t), 2.0, 0.0),

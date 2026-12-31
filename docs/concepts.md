@@ -649,6 +649,11 @@ Hiding a scene doesn't reset its clock. A clock with `run` fixed at 1 keeps coun
 when `tex.switch` or `tex.sequence` skips the scene. Clocks check `run` every frame,
 even with thumbnails disabled or in a headless run.
 
+**One after the other.** To open ten surfaces in turn, bind `position` of a `chan.stagger` to the
+clock's `fraction` and set `count` to 10. Bind the first surface's opacity to its channel `value0`,
+the next one's to `value1`, and so on. Raise `overlap` and a surface starts before the one before
+it is done. Bind `position` to a `chan.slider` instead to move through the run by hand.
+
 ### Time of day
 
 `chan.date_time` gives the computer's local date and time as channels. `hours` is the time of day
