@@ -4,17 +4,18 @@
 //! the CPU copy kept beside it (bounds, parts, picking in the calibration mode later). A [`Geo`]
 //! is a list of models, each placed by a matrix and with its part ids moved by an offset: a
 //! transform changes matrices and a merge concatenates lists, so neither copies or re-uploads
-//! geometry.
+//! geometry. Some of a model's parts are a model too ([`Model::split`]): it draws from the same buffers
+//! and has a mesh of its own, so whoever takes a model need not know that it is a piece of one.
 //!
-//! A [`Material`] can be put on every model of a [`Geo`] by `geo.assign_material`; without one, a model
+//! A [`Material`] can be put on the models of a [`Geo`] by `geo.assign_material`; without one, a model
 //! shows its file's materials as they are (unlit, as [`Shading::Constant`]).
 
-use std::collections::HashMap;
+use std::collections::{BTreeMap, HashMap, HashSet};
 use std::sync::atomic::{AtomicU64, Ordering};
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, Mutex, OnceLock};
 
 use penumbra_core::{Error, lock};
-use penumbra_mesh::{Bounds, Mesh};
+use penumbra_mesh::{Bounds, Mesh, Range};
 
 use crate::finer::Finers;
 use crate::{Gpu, Tex};
@@ -37,18 +38,31 @@ pub type Mat4 = [[f64; 4]; 4];
 pub const IDENTITY: Mat4 =
     [[1.0, 0.0, 0.0, 0.0], [0.0, 1.0, 0.0, 0.0], [0.0, 0.0, 1.0, 0.0], [0.0, 0.0, 0.0, 1.0]];
 
-/// An uploaded mesh.
+/// A run of a model's triangles that share a part and a material.
+#[derive(Clone, Copy)]
+pub(crate) struct Run {
+    /// Where the triangles lie in [`Model::indices`].
+    pub(crate) range: Range,
+    /// The box around them.
+    pub(crate) bounds: Option<Bounds>,
+}
+
+/// An uploaded mesh, or some parts of one ([`Model::split`]).
 pub struct Model {
-    pub mesh: Mesh,
+    /// Of a piece only once somebody asks for it ([`Model::mesh`]).
+    mesh: OnceLock<Mesh>,
+    /// The model this one is a piece of, itself no piece.
+    whole: Option<Arc<Model>>,
     /// Unique per upload, for caches keyed by geometry.
     pub id: u64,
     pub(crate) vertices: wgpu::Buffer,
     pub(crate) indices: wgpu::Buffer,
     /// One per [`Mesh::images`]; `None` where the image could not be decoded.
     pub(crate) textures: Vec<Option<Tex>>,
-    /// One per [`Mesh::ranges`]: the middle of its triangles' box, for drawing transparent
-    /// surfaces back to front.
-    pub(crate) centers: Vec<[f32; 3]>,
+    /// One per [`Mesh::ranges`], in the same order.
+    pub(crate) runs: Vec<Run>,
+    /// How many different parts the runs belong to, counted when somebody asks.
+    shown: OnceLock<u32>,
     /// The mesh's box, measured once: a render asks for it on every cook, and walking millions
     /// of vertices each time cost a frame's budget several times over.
     pub(crate) bounds: Option<Bounds>,
@@ -145,15 +159,17 @@ impl Model {
             };
             textures.push(tex);
         }
-        let (centers, bounds, uvs) = (centers(&mesh), mesh.bounds(), spread_uvs(&mesh));
+        let (runs, bounds, uvs) = (runs(&mesh), mesh.bounds(), spread_uvs(&mesh));
         let id = next_id();
         let model = Model {
-            mesh,
+            mesh: OnceLock::from(mesh),
+            whole: None,
             id,
             vertices,
             indices,
             textures,
-            centers,
+            runs,
+            shown: OnceLock::new(),
             bounds,
             uvs,
             wire: Mutex::new(None),
@@ -167,8 +183,13 @@ impl Model {
     /// Shares the index buffer and the textures; uploads only the vertices. Gets an id of its
     /// own, so caches keyed by geometry see the change.
     pub fn with_vertices(&self, gpu: &Gpu, vertices: Vec<penumbra_mesh::Vertex>) -> Result<Model, Error> {
-        if vertices.len() != self.mesh.vertices.len() {
+        if vertices.len() != self.mesh().vertices.len() {
             return Err(Error::new("the new vertices do not match the model's"));
+        }
+        if self.whole.is_some() {
+            // Its indices are those of the whole model.
+            let model = self.with_mesh(gpu, Mesh { vertices, ..self.mesh().clone() })?;
+            return Ok(Model { posed: true, ..model });
         }
         let mut v = Vec::with_capacity(vertices.len() * VERTEX_BYTES as usize);
         for x in &vertices {
@@ -189,15 +210,17 @@ impl Model {
         if let Some(e) = error {
             return Err(Error::new(format!("cannot upload the vertices: {e}")));
         }
-        let mesh = Mesh { vertices, ..self.mesh.clone() };
-        let (centers, bounds, uvs) = (centers(&mesh), mesh.bounds(), spread_uvs(&mesh));
+        let mesh = Mesh { vertices, ..self.mesh().clone() };
+        let (runs, bounds, uvs) = (runs(&mesh), mesh.bounds(), spread_uvs(&mesh));
         Ok(Model {
-            mesh,
+            mesh: OnceLock::from(mesh),
+            whole: None,
             id: next_id(),
             vertices: buffer,
             indices: self.indices.clone(),
             textures: self.textures.clone(),
-            centers,
+            runs,
+            shown: OnceLock::new(),
             bounds,
             uvs,
             wire: Mutex::new(None),
@@ -214,10 +237,10 @@ impl Model {
         vertices: Vec<penumbra_mesh::Vertex>,
         indices: Vec<u32>,
     ) -> Result<Model, Error> {
-        if vertices.len() == self.mesh.vertices.len() && indices == self.mesh.indices {
+        if vertices.len() == self.mesh().vertices.len() && indices == self.mesh().indices {
             return Ok(Model { posed: self.posed, ..self.with_vertices(gpu, vertices)? });
         }
-        self.with_mesh(gpu, Mesh { vertices, indices, ..self.mesh.clone() })
+        self.with_mesh(gpu, Mesh { vertices, indices, ..self.mesh().clone() })
     }
 
     /// Another mesh with the same materials and images: a finer split of this one. Shares the
@@ -258,14 +281,16 @@ impl Model {
         };
         let vertices = buffer(&v, wgpu::BufferUsages::VERTEX, "vertices")?;
         let indices = buffer(&i, wgpu::BufferUsages::INDEX, "indices")?;
-        let (centers, bounds, uvs) = (centers(&mesh), mesh.bounds(), spread_uvs(&mesh));
+        let (runs, bounds, uvs) = (runs(&mesh), mesh.bounds(), spread_uvs(&mesh));
         Ok(Model {
-            mesh,
+            mesh: OnceLock::from(mesh),
+            whole: None,
             id: next_id(),
             vertices,
             indices,
             textures: self.textures.clone(),
-            centers,
+            runs,
+            shown: OnceLock::new(),
             bounds,
             uvs,
             wire: Mutex::new(None),
@@ -274,32 +299,105 @@ impl Model {
         })
     }
 
+    /// The triangles, parts, materials and images. A piece has only its own triangles and the vertices
+    /// they use, but every part and material of the whole, so their ids stay.
+    pub fn mesh(&self) -> &Mesh {
+        self.mesh.get_or_init(|| {
+            let ranges: Vec<Range> = self.runs.iter().map(|r| r.range).collect();
+            self.whole.as_ref().map(|w| w.mesh().only(&ranges)).unwrap_or_default()
+        })
+    }
+
+    /// The model whose buffers this one draws from: itself unless it is a piece.
+    fn whole(&self) -> &Model {
+        self.whole.as_deref().unwrap_or(self)
+    }
+
+    /// The names of all parts by id, also of those a piece does not have.
+    pub fn parts(&self) -> &[String] {
+        &self.whole().mesh().parts
+    }
+
+    /// The file's materials.
+    pub(crate) fn materials(&self) -> &[penumbra_mesh::Material] {
+        &self.whole().mesh().materials
+    }
+
+    /// The ids of the parts this model has triangles of, in no order, some more than once.
+    pub fn part_ids(&self) -> impl Iterator<Item = u32> {
+        self.runs.iter().map(|r| r.range.part)
+    }
+
+    /// How many parts it has triangles of.
+    fn shown_parts(&self) -> u32 {
+        *self.shown.get_or_init(|| self.part_ids().collect::<HashSet<_>>().len() as u32)
+    }
+
+    pub fn triangle_count(&self) -> usize {
+        self.runs.iter().map(|r| r.range.count as usize / 3).sum()
+    }
+
+    /// The middle of the box around the triangles, in the model's own space.
+    pub fn middle(&self) -> [f32; 3] {
+        let bounds = self.runs.iter().filter_map(|r| r.bounds).reduce(Bounds::union);
+        bounds.map_or([0.0; 3], |b| b.center())
+    }
+
+    /// The model in pieces: the parts `group` gives the same number are one of them. Nothing is
+    /// uploaded, the pieces draw from this model's buffers. The model itself where all parts stay together.
+    pub fn split(self: &Arc<Self>, group: impl Fn(u32) -> u32) -> BTreeMap<u32, Arc<Model>> {
+        let mut groups: BTreeMap<u32, Vec<Run>> = BTreeMap::new();
+        for run in &self.runs {
+            groups.entry(group(run.range.part)).or_default().push(*run);
+        }
+        if groups.len() < 2 {
+            return groups.into_keys().map(|k| (k, self.clone())).collect();
+        }
+        let whole = self.whole.as_ref().unwrap_or(self);
+        let piece = |runs: Vec<Run>| Model {
+            mesh: OnceLock::new(),
+            whole: Some(whole.clone()),
+            id: next_id(),
+            vertices: self.vertices.clone(),
+            indices: self.indices.clone(),
+            textures: self.textures.clone(),
+            bounds: runs.iter().filter_map(|r| r.bounds).reduce(Bounds::union),
+            runs,
+            shown: OnceLock::new(),
+            uvs: self.uvs,
+            wire: Mutex::new(None),
+            posed: self.posed,
+            finer: Finers::up_to(self.finer.limit),
+        };
+        groups.into_iter().map(|(k, runs)| (k, Arc::new(piece(runs)))).collect()
+    }
+
     /// The vertices a wireframe draws: three per triangle in index order (so a run of indices
     /// draws the same corners unindexed), each with its barycentric coordinates and, in the
     /// fourth float, a bit per edge that lies inside a flat polygon (bit k: the edge opposite
     /// corner k), then the next and the previous corner's position. Made once, on first use.
     pub(crate) fn wire(&self, gpu: &Gpu) -> Result<wgpu::Buffer, Error> {
+        if let Some(whole) = &self.whole {
+            return whole.wire(gpu);
+        }
+        let mesh = self.mesh();
         let mut slot = lock(&self.wire);
         if let Some(b) = slot.as_ref() {
             return Ok(b.clone());
         }
-        let bytes = self.mesh.indices.len() as u64 * WIRE_BYTES;
+        let bytes = mesh.indices.len() as u64 * WIRE_BYTES;
         if bytes > gpu.device().limits().max_buffer_size {
             return Err(Error::new(format!(
                 "{} triangles are too many for a wireframe",
-                self.mesh.triangle_count()
+                mesh.triangle_count()
             )));
         }
-        let inside = inner_edges(&self.mesh);
+        let inside = inner_edges(mesh);
         let mut data = Vec::with_capacity(bytes as usize);
-        for (t, corners) in self.mesh.indices.as_chunks::<3>().0.iter().enumerate() {
+        for (t, corners) in mesh.indices.as_chunks::<3>().0.iter().enumerate() {
             let mask = f32::from(inside.get(t).copied().unwrap_or(0));
             let at = |k: usize| {
-                corners
-                    .get(k % 3)
-                    .and_then(|i| self.mesh.vertices.get(*i as usize))
-                    .copied()
-                    .unwrap_or_default()
+                corners.get(k % 3).and_then(|i| mesh.vertices.get(*i as usize)).copied().unwrap_or_default()
             };
             for k in 0..3 {
                 let v = at(k);
@@ -349,8 +447,12 @@ impl Model {
         self.vertices.size() + self.indices.size()
     }
 
-    /// GPU memory of the buffers and textures.
+    /// GPU memory of the buffers and textures; of a piece only what it does not share with the whole
+    /// model.
     pub fn bytes(&self) -> u64 {
+        if self.whole.is_some() {
+            return self.finer.bytes();
+        }
         self.vertices.size()
             + self.indices.size()
             + self.textures.iter().flatten().map(Tex::bytes).sum::<u64>()
@@ -378,8 +480,8 @@ fn spread_uvs(mesh: &Mesh) -> bool {
     mesh.vertices.first().is_some_and(|a| mesh.vertices.iter().any(|v| v.uv != a.uv))
 }
 
-/// Per range of `mesh`, the middle of its triangles' box ([`Model::centers`]).
-fn centers(mesh: &Mesh) -> Vec<[f32; 3]> {
+/// The ranges of `mesh`, each with its triangles' box ([`Model::runs`]).
+fn runs(mesh: &Mesh) -> Vec<Run> {
     mesh.ranges
         .iter()
         .map(|r| {
@@ -389,7 +491,7 @@ fn centers(mesh: &Mesh) -> Vec<[f32; 3]> {
                 .unwrap_or(&[])
                 .iter()
                 .filter_map(|i| mesh.vertices.get(*i as usize).map(|v| v.position));
-            Bounds::of(corners).map_or([0.0; 3], |b| b.center())
+            Run { range: *r, bounds: Bounds::of(corners) }
         })
         .collect()
 }
@@ -951,18 +1053,25 @@ impl Geo {
     pub fn part_count(&self) -> u32 {
         self.items
             .iter()
-            .map(|i| {
-                i.part_offset.saturating_add(u32::try_from(i.model.mesh.parts.len()).unwrap_or(u32::MAX))
-            })
+            .map(|i| i.part_offset.saturating_add(u32::try_from(i.model.parts().len()).unwrap_or(u32::MAX)))
             .max()
             .unwrap_or(0)
+    }
+
+    /// How many parts there are to see: ids of parts that were removed, or are empty in the file, do
+    /// not count.
+    pub fn shown_parts(&self) -> u32 {
+        // Items that share an id are pieces of one model, which have no part in common, or lines of the
+        // same points.
+        let shown = self.items.iter().fold(0u32, |n, i| n.saturating_add(i.model.shown_parts()));
+        shown.min(self.part_count())
     }
 
     /// Name of every part id (later items win where ids overlap, which merges never make).
     pub fn part_names(&self) -> Vec<String> {
         let mut names = vec![String::new(); self.part_count() as usize];
         for item in &self.items {
-            for (k, n) in item.model.mesh.parts.iter().enumerate() {
+            for (k, n) in item.model.parts().iter().enumerate() {
                 if let Some(slot) = names.get_mut(item.part_offset as usize + k) {
                     slot.clone_from(n);
                 }
@@ -971,13 +1080,24 @@ impl Geo {
         names
     }
 
+    /// GPU memory of the models, each once however many items show it or pieces of it.
+    pub fn gpu_bytes(&self) -> u64 {
+        let mut models: HashMap<u64, u64> = HashMap::new();
+        for model in self.items.iter().map(|i| &*i.model) {
+            let whole = model.whole();
+            models.entry(whole.id).or_insert_with(|| whole.bytes());
+            models.entry(model.id).or_insert_with(|| model.bytes());
+        }
+        models.values().sum()
+    }
+
     /// Every copy's, counting every copy there may be where their number is on the GPU.
     pub fn triangle_count(&self) -> usize {
-        self.items.iter().map(|i| i.model.mesh.triangle_count() * i.copies()).sum()
+        self.items.iter().map(|i| i.model.triangle_count() * i.copies()).sum()
     }
 
     pub fn vertex_count(&self) -> usize {
-        self.items.iter().map(|i| i.model.mesh.vertices.len()).sum()
+        self.items.iter().map(|i| i.model.mesh().vertices.len()).sum()
     }
 
     /// The world bounds: each model's box moved by its matrix, sprites grown by their size.

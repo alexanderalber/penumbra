@@ -293,7 +293,7 @@ fn parts_of(e: &Engine, path: &NodePath) -> Result<Vec<(String, Vec<Triangle>)>>
     let geo = data.get::<Geo>().ok_or_else(|| CommandError(format!("{path} delivers no geometry")))?;
     let mut parts: BTreeMap<u32, (String, Vec<Triangle>)> = BTreeMap::new();
     for item in &geo.items {
-        let mesh = &item.model.mesh;
+        let mesh = item.model.mesh();
         let place = |i: u32| {
             let p = mesh.vertices.get(i as usize)?.position.map(f64::from);
             Some(transform(&item.world, p).map(|v| v as f32))

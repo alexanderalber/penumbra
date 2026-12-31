@@ -225,6 +225,19 @@ project an image through a virtual camera onto a model of the room.
   playback. Posing runs on the CPU and costs about 20 ns per vertex per frame.
   If a file requests dual quaternion skinning, penumbra warns and uses linear blending.
   Twisted joints may look thinner. The importer skips blend shapes, cameras and lights.
+- **Parts of a model.** The parts of a file have names, and the `parts` output of `geo.file` lists
+  them. Three nodes take a pattern of names in `parts`. `geo.assign_material` with `window*` lets
+  only the windows of a house glow. `geo.transform` with `door` moves the door. `geo.delete` with
+  `roof` hides the roof, and with `^window*` it leaves nothing but the windows. Separate several
+  names with spaces. `*` matches any run of characters. `^` leaves a part out. For a name with a
+  space in it, write `*` in its place: `Front*Door`. The nodes work in a row, and a part keeps its
+  name and id in all of them.
+  A picked part turns and scales about the middle of its own box. In an animated file that is the
+  box of the current frame. To swing a door on its hinge, use two `geo.transform` nodes with the
+  same `parts`. The first has `order` on `str`, half the door's width in `translate` and the angle
+  in `rotate`. The second moves the door back by the same half width.
+  An STL file and a `geo.primitive` are one part. Copies from `geo.tex_instance` and `geo.from_pts`
+  share their parts: move a part before the node that makes the copies.
 - **Shapes.** `geo.primitive` makes a box, sphere, plane, cylinder, cone, torus or disc, each
   with texture coordinates.
 - **Height maps.** A picture gives a surface a relief. Wire it into `height_map` of `mat.pbr`,

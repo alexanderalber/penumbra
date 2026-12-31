@@ -9,6 +9,7 @@ pub mod dmx;
 mod file_place;
 pub mod freeview;
 pub mod geo;
+mod geo_parts;
 pub mod geo_subdivide;
 pub mod geo_text;
 pub mod http;
@@ -58,6 +59,7 @@ pub fn register(types: &mut NodeTypes) -> Result<(), Error> {
     data_io::register(types)?;
     dmx::register(types)?;
     geo::register(types)?;
+    geo_parts::register(types)?;
     geo_subdivide::register(types)?;
     geo_text::register(types)?;
     http::register(types)?;
@@ -286,6 +288,7 @@ pub const TAGS: &[(&str, &[&str])] = &[
     ("table.from_chan", &["chop to dat", "chop to", "chan to table", "channels to table"]),
     ("table.from_pts", &["pop to dat", "points to table", "attributes", "spreadsheet", "inspect"]),
     ("geo.assign_material", &["material"]),
+    ("geo.delete", &["delete sop", "remove", "hide", "parts", "group", "isolate"]),
     ("geo.file", &["file in"]),
     (
         "geo.from_pts",

@@ -74,7 +74,7 @@ fn a_ramp_moves_a_plane_to_where_a_tilted_one_lies() {
     for (name, world) in worlds {
         for (height, base) in [(0.8, 0.0), (-0.8, 0.0), (0.8, 0.5)] {
             // The plane with its corners where the map puts them.
-            let mut tilted = flat.mesh.clone();
+            let mut tilted = flat.mesh().clone();
             for v in &mut tilted.vertices {
                 v.position[1] -= height * (v.uv[0] * 0.5 + v.uv[1] * 0.3 + 0.1 - base);
                 v.normal = [0.0; 3];
@@ -295,8 +295,8 @@ fn the_bounds_hold_the_moved_surface_and_grow_only_where_it_moves() {
     copies.instances = Some(Arc::new(Instances { face_camera: true, ..Instances::of(place) }));
     assert!(copies.moved_by().is_none());
     let bare = plane(&gpu, |_| [0.0; 2]);
-    let posed = Arc::new(flat.with_vertices(&gpu, flat.mesh.vertices.clone()).unwrap());
-    let split = penumbra_mesh::subdivide::subdivide(&posed.mesh, 1, None, &Default::default());
+    let posed = Arc::new(flat.with_vertices(&gpu, flat.mesh().vertices.clone()).unwrap());
+    let split = penumbra_mesh::subdivide::subdivide(posed.mesh(), 1, None, &Default::default());
     let split = Arc::new(posed.with_mesh(&gpu, split.unwrap().unwrap()).unwrap());
     for m in [bare, posed, split] {
         assert_eq!(bounds(&item(&m, scaled(2.0, 3.0, 1.0), moved(&map, 0.5))), plain);

@@ -10,7 +10,7 @@ use std::sync::Arc;
 
 use penumbra_calib::{Camera, Intrinsics, Pose};
 use penumbra_core::{Curve, Error, ParamSpec, Table, Unit};
-use penumbra_gpu::geo::{CopyLook, Instances, Item, Mat4, Model, mul};
+use penumbra_gpu::geo::{CopyLook, Instances, Item, Mat4, Model, mul, transform};
 use penumbra_gpu::render::{Light, Look, MAX_DRAWS, Renderer, Surface, View};
 use penumbra_gpu::{Geo, Gpu, Mat, Tex};
 use penumbra_graph::{
@@ -19,6 +19,7 @@ use penumbra_graph::{
 };
 use penumbra_mesh::{Bounds, Limits, Mesh, Motion, Up, prim};
 
+use crate::geo_parts::{Pieces, is_all, parts_param};
 use crate::{gpu, waiting};
 
 /// Choices of `geo.file`'s `up`.
@@ -145,7 +146,7 @@ pub fn register(types: &mut NodeTypes) -> Result<(), Error> {
         || Box::new(Primitive::default()) as Box<dyn Operator>,
     ))?;
     types.register(FnNodeType::new(
-        NodeDesc::new("geo.transform", "Moves, turns and scales geometry")
+        NodeDesc::new("geo.transform", "Moves, turns and scales geometry, or single parts of it")
             .param(
                 ParamSpec::vec3("translate", [0.0; 3])
                     .range(-10.0, 10.0)
@@ -155,12 +156,12 @@ pub fn register(types: &mut NodeTypes) -> Result<(), Error> {
                 ParamSpec::vec3("rotate", [0.0; 3])
                     .range(-180.0, 180.0)
                     .unit(Unit::Degrees)
-                    .doc("Turn about the origin: about x, then y, then z"),
+                    .doc("Turn about the origin: about x, then y, then z. Parts picked by name in `parts` turn about their own centre"),
             )
             .param(
                 ParamSpec::vec3("scale", [1.0; 3])
                     .range(0.0, 4.0)
-                    .doc("Size along x, y, z around the origin: 1 keeps the size, negative mirrors"),
+                    .doc("Size along x, y, z around the origin: 1 keeps the size, negative mirrors. Parts picked by name in `parts` scale around their own centre"),
             )
             .param(
                 ParamSpec::float("uniform", 1.0)
@@ -168,10 +169,13 @@ pub fn register(types: &mut NodeTypes) -> Result<(), Error> {
                     .curve(Curve::Log)
                     .doc("Times the scale: 0.001 turns millimetres into metres"),
             )
+            .param(parts_param(
+                "Which parts to transform", "`*` alone moves the geometry as a whole, about the origin. With any other pattern each part turns and scales about the middle of its own box.",
+            ))
             .param(order_param("object", "the origin", "world"))
             .input("in", DataKind::Geo)
             .output("out", DataKind::Geo),
-        || Box::new(Transform) as Box<dyn Operator>,
+        || Box::new(Transform::default()) as Box<dyn Operator>,
     ))?;
     types.register(FnNodeType::new(
         NodeDesc::new(
@@ -223,11 +227,15 @@ pub fn register(types: &mut NodeTypes) -> Result<(), Error> {
         || Box::new(UvProject::default()) as Box<dyn Operator>,
     ))?;
     types.register(FnNodeType::new(
-        NodeDesc::new("geo.assign_material", "Applies a material to the surface of a 3D model")
-            .input("in", DataKind::Geo)
-            .input("mat", DataKind::Mat)
-            .output("out", DataKind::Geo),
-        || Box::new(PutMaterial) as Box<dyn Operator>,
+        NodeDesc::new(
+            "geo.assign_material",
+            "Applies a material to the surface of a 3D model, or to single parts of it",
+        )
+        .param(parts_param("Which parts get the material", "The others keep what they have."))
+        .input("in", DataKind::Geo)
+        .input("mat", DataKind::Mat)
+        .output("out", DataKind::Geo),
+        || Box::new(PutMaterial::default()) as Box<dyn Operator>,
     ))?;
     types.register(
         FnNodeType::new(
@@ -608,7 +616,7 @@ impl Operator for GeoFile {
                     return Err(CookError::failed("the mesh is empty"));
                 };
                 let mut vertices = std::mem::take(&mut self.scratch);
-                m.deform(&base.model.mesh.vertices, take, at, &mut vertices);
+                m.deform(&base.model.mesh().vertices, take, at, &mut vertices);
                 let model = base.model.with_vertices(&gpu, vertices)?;
                 self.posed_bytes = model.vertex_bytes();
                 Geo::single(Arc::new(model))
@@ -726,7 +734,9 @@ pub fn ordered(order: &str, translate: [f64; 3], rotate_degrees: [f64; 3], scale
 }
 
 #[derive(Default)]
-struct Transform;
+struct Transform {
+    pieces: Pieces,
+}
 
 impl Operator for Transform {
     fn cook(&mut self, cx: &CookContext<'_>) -> Result<Cooked, CookError> {
@@ -738,10 +748,43 @@ impl Operator for Transform {
         if !m.iter().flatten().all(|v| v.is_finite()) {
             return Err(CookError::failed("the transform is not finite"));
         }
-        let items = input.items.iter().map(|i| Item { world: mul(&m, &i.world), ..i.clone() }).collect();
+        let parts = cx.text("parts")?;
+        let items = if is_all(parts) {
+            self.pieces = Pieces::default();
+            input.items.iter().map(|i| Item { world: mul(&m, &i.world), ..i.clone() }).collect()
+        } else if let Some(splits) = self.pieces.split(cx, input, parts, true) {
+            let mut items = Vec::with_capacity(input.items.len());
+            let mut copies = false;
+            for (item, split) in input.items.iter().zip(&splits) {
+                if item.instances.is_some() && !split.picked.is_empty() {
+                    copies = true;
+                    items.push(item.clone());
+                    continue;
+                }
+                items.extend(split.rest.iter().map(|model| Item { model: model.clone(), ..item.clone() }));
+                items.extend(split.picked.iter().map(|model| {
+                    let center = transform(&item.world, model.middle().map(f64::from));
+                    let world = mul(&about(center, &m), &item.world);
+                    Item { model: model.clone(), world, ..item.clone() }
+                }));
+            }
+            if copies {
+                cx.warn("parts of copies placed by textures or points stay where they are. Put this node before the one that makes the copies");
+            }
+            items
+        } else {
+            input.items.clone()
+        };
         let geo = Geo { items, preview: None };
         Ok(Cooked::Outputs(vec![Data::new(DataKind::Geo, geo)]))
     }
+}
+
+/// `m` acting about `center` in place of the origin.
+fn about(center: [f64; 3], m: &Mat4) -> Mat4 {
+    let still = [1.0; 3];
+    let there = trs(center, [0.0; 3], still);
+    mul(&there, &mul(m, &trs(center.map(|c| -c), [0.0; 3], still)))
 }
 
 #[derive(Default)]
@@ -970,7 +1013,7 @@ impl Operator for UvProject {
         let Some(input) = cx.input_as::<Geo>(0) else { return Err(waiting(cx)) };
         if input.items.len() > MAX_UV_ITEMS {
             return Err(CookError::failed(format!(
-                "{} pieces of geometry, at most {MAX_UV_ITEMS} work here: put this node before geo.instance",
+                "{} pieces of geometry, at most {MAX_UV_ITEMS} work here: put this node before geo.instance, and before a geo.transform that picks many parts",
                 input.items.len()
             )));
         }
@@ -993,7 +1036,7 @@ impl Operator for UvProject {
             input
                 .items
                 .iter()
-                .filter_map(|i| placed_bounds(&i.model.mesh, &i.world))
+                .filter_map(|i| placed_bounds(i.model.mesh(), &i.world))
                 .reduce(|a, b| a.union(b))
         };
         let projection = Projection {
@@ -1014,7 +1057,7 @@ impl Operator for UvProject {
             let model = match self.0.iter().find(same) {
                 Some(p) => p.made.clone(),
                 None => {
-                    let p = project(&item.model.mesh, &item.world, &projection, max)?;
+                    let p = project(item.model.mesh(), &item.world, &projection, max)?;
                     Arc::new(item.model.with_triangles(gpu, p.vertices, p.indices)?)
                 }
             };
@@ -1040,7 +1083,9 @@ fn vec2(cx: &CookContext<'_>, name: &str) -> Result<[f64; 2], CookError> {
 }
 
 #[derive(Default)]
-struct PutMaterial;
+struct PutMaterial {
+    pieces: Pieces,
+}
 
 impl Operator for PutMaterial {
     fn cook(&mut self, cx: &CookContext<'_>) -> Result<Cooked, CookError> {
@@ -1053,28 +1098,42 @@ impl Operator for PutMaterial {
                 CookError::failed("connect a material (a mat node)")
             });
         };
+        let parts = cx.text("parts")?;
+        // The pieces that keep their material, and those that get this one.
+        let (mut items, mut picked) = (Vec::new(), Vec::new());
+        if is_all(parts) {
+            self.pieces = Pieces::default();
+            picked.clone_from(&input.items);
+        } else if let Some(splits) = self.pieces.split(cx, input, parts, false) {
+            for (item, split) in input.items.iter().zip(&splits) {
+                let piece = |model: &Arc<Model>| Item { model: model.clone(), ..item.clone() };
+                items.extend(split.rest.iter().map(piece));
+                picked.extend(split.picked.iter().map(piece));
+            }
+        } else {
+            items.clone_from(&input.items);
+        }
         // Lines bring texture coordinates of their own.
         let bare = |i: &Item| !i.model.has_uvs() && i.instances.as_ref().is_none_or(|n| n.lines.is_none());
         let maps = mat.material.map_names();
-        if !maps.is_empty() && input.items.iter().any(bare) {
+        if !maps.is_empty() && picked.iter().any(bare) {
             let maps = match maps.split_last() {
                 Some((last, [])) => format!("the {last} does not show"),
                 Some((last, rest)) => format!("the {} and {last} do not show", rest.join(", ")),
                 None => String::new(),
             };
-            cx.warn(if input.items.iter().all(bare) {
+            cx.warn(if picked.iter().all(bare) {
                 format!("{maps}: the model has no texture coordinates. Put a geo.uv_project before this node")
             } else {
                 format!("{maps} on every model: some have no texture coordinates. Put a geo.uv_project before this node")
             });
         }
         if mat.material.moves().is_some()
-            && input.items.iter().any(|i| i.model.has_uvs() && !i.model.takes_relief())
+            && picked.iter().any(|i| i.model.has_uvs() && !i.model.takes_relief())
         {
             cx.warn("the height map only shades a model whose vertices are new in every frame and does not move it (`relief` of the material on `shading` says the same without this warning)");
         }
-        let items =
-            input.items.iter().map(|i| Item { material: Some(mat.material.clone()), ..i.clone() }).collect();
+        items.extend(picked.into_iter().map(|i| Item { material: Some(mat.material.clone()), ..i }));
         let geo = Geo { items, preview: None };
         Ok(Cooked::Outputs(vec![Data::new(DataKind::Geo, geo)]))
     }

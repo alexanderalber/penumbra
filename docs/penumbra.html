@@ -449,6 +449,8 @@ mark { background: var(--mark); color: inherit; }
 </li>
 <li><strong>Animation.</strong> Each part follows the animation stored in the file. For skinned models, linear blend skinning combines the effects of each bone using the vertex weights. Pick an animation with <code>take</code> from the list in <code>takes</code>. The <code>play</code>, <code>speed</code> and <code>loop</code> controls work as for video. With <code>play</code> off, bind a channel to <code>time</code> to control playback. Posing runs on the CPU and costs about 20 ns per vertex per frame. If a file requests dual quaternion skinning, penumbra warns and uses linear blending. Twisted joints may look thinner. The importer skips blend shapes, cameras and lights.
 </li>
+<li><strong>Parts of a model.</strong> The parts of a file have names, and the <code>parts</code> output of <a class="ref" href="#geo.file"><code>geo.file</code></a> lists them. Three nodes take a pattern of names in <code>parts</code>. <a class="ref" href="#geo.assign_material"><code>geo.assign_material</code></a> with <code>window*</code> lets only the windows of a house glow. <a class="ref" href="#geo.transform"><code>geo.transform</code></a> with <code>door</code> moves the door. <a class="ref" href="#geo.delete"><code>geo.delete</code></a> with <code>roof</code> hides the roof, and with <code>^window*</code> it leaves nothing but the windows. Separate several names with spaces. <code>*</code> matches any run of characters. <code>^</code> leaves a part out. For a name with a space in it, write <code>*</code> in its place: <code>Front*Door</code>. The nodes work in a row, and a part keeps its name and id in all of them. A picked part turns and scales about the middle of its own box. In an animated file that is the box of the current frame. To swing a door on its hinge, use two <a class="ref" href="#geo.transform"><code>geo.transform</code></a> nodes with the same <code>parts</code>. The first has <code>order</code> on <code>str</code>, half the door's width in <code>translate</code> and the angle in <code>rotate</code>. The second moves the door back by the same half width. An STL file and a <a class="ref" href="#geo.primitive"><code>geo.primitive</code></a> are one part. Copies from <a class="ref" href="#geo.tex_instance"><code>geo.tex_instance</code></a> and <a class="ref" href="#geo.from_pts"><code>geo.from_pts</code></a> share their parts: move a part before the node that makes the copies.
+</li>
 <li><strong>Shapes.</strong> <a class="ref" href="#geo.primitive"><code>geo.primitive</code></a> makes a box, sphere, plane, cylinder, cone, torus or disc, each with texture coordinates.
 </li>
 <li><strong>Height maps.</strong> A picture gives a surface a relief. Wire it into <code>height_map</code> of <a class="ref" href="#mat.pbr"><code>mat.pbr</code></a>, <a class="ref" href="#mat.phong"><code>mat.phong</code></a> or <a class="ref" href="#mat.constant"><code>mat.constant</code></a> and set <code>height</code>: white stands out that far, black stays. Outlines, shadows and the render's <code>data</code> output follow, and a video moves the surface. The model needs texture coordinates. A plane of two triangles is enough: the render splits a copy of the model into up to 262,144 triangles by itself, and shows only light and shade until that copy is ready. Many copies of a model share that number, so each gets a coarser relief. With more than 2,048 copies in one render the surfaces stay in place and only light and shade change. An animated file gets light and shade only as well. <code>height_base</code> picks the brightness that stays on the surface. <code>relief</code> on <code>shading</code> keeps the surface in place, for projection onto a real object. Two things to know about shapes: where the left and right edge of the picture meet on a sphere, a picture that does not tile leaves a step, and on a box a surface that goes in far (<code>height</code> below 0) sticks out past its neighbours at the edges. Other nodes, such as <a class="ref" href="#out.mesh"><code>out.mesh</code></a> and <a class="ref" href="#pts.from_geo"><code>pts.from_geo</code></a>, get the model without the relief.
@@ -7909,10 +7911,10 @@ claude mcp add penumbra -- C:\penumbra\penumbra-cli.exe --port 9881 mcp
 </div>
 <div class="group" id="family-geo">
 <h3>geo</h3>
-<p class="kinds"><a href="#geo.assign_material">geo.assign_material</a> <a href="#geo.file">geo.file</a> <a href="#geo.from_pts">geo.from_pts</a> <a href="#geo.instance">geo.instance</a> <a href="#geo.merge">geo.merge</a> <a href="#geo.null">geo.null</a> <a href="#geo.primitive">geo.primitive</a> <a href="#geo.subdivide">geo.subdivide</a> <a href="#geo.tex_instance">geo.tex_instance</a> <a href="#geo.text">geo.text</a> <a href="#geo.transform">geo.transform</a> <a href="#geo.uv_project">geo.uv_project</a></p>
-<details class="entry node" id="geo.assign_material"><summary><code class="name">geo.assign_material</code><span class="sum">Applies a material to the surface of a 3D model</span></summary>
+<p class="kinds"><a href="#geo.assign_material">geo.assign_material</a> <a href="#geo.delete">geo.delete</a> <a href="#geo.file">geo.file</a> <a href="#geo.from_pts">geo.from_pts</a> <a href="#geo.instance">geo.instance</a> <a href="#geo.merge">geo.merge</a> <a href="#geo.null">geo.null</a> <a href="#geo.primitive">geo.primitive</a> <a href="#geo.subdivide">geo.subdivide</a> <a href="#geo.tex_instance">geo.tex_instance</a> <a href="#geo.text">geo.text</a> <a href="#geo.transform">geo.transform</a> <a href="#geo.uv_project">geo.uv_project</a></p>
+<details class="entry node" id="geo.assign_material"><summary><code class="name">geo.assign_material</code><span class="sum">Applies a material to the surface of a 3D model, or to single parts of it</span></summary>
 <div class="body">
-<p>Applies a material to the surface of a 3D model</p>
+<p>Applies a material to the surface of a 3D model, or to single parts of it</p>
 <h4>Inputs</h4>
 <ul>
 <li><code>in</code> <span class="kind">geo</span></li>
@@ -7922,7 +7924,34 @@ claude mcp add penumbra -- C:\penumbra\penumbra-cli.exe --port 9881 mcp
 <ul>
 <li><code>out</code> <span class="kind">geo</span></li>
 </ul>
+<h4>Params</h4>
+<table class="params">
+<thead><tr><th>param</th><th>type</th><th>default</th><th>range</th><th>meaning</th></tr></thead>
+<tbody>
+<tr><td><code>parts</code></td><td>text</td><td><code>&quot;*&quot;</code></td><td></td><td>Which parts get the material: names separated by spaces. <code>*</code> matches any run of characters: <code>window* door</code>. <code>^name</code> leaves a part out. The others keep what they have. The <code>parts</code> output of geo.file lists the names</td></tr>
+</tbody>
+</table>
 <p class="mentions">Mentioned in: <a href="#concepts-nodes-families-and-data-kinds">Concepts › Nodes, families and data kinds</a>, <a href="#points-points-on-screen">Points › Points on screen</a>, <a href="#points-a-picture-for-each-point">Points › A picture for each point</a>, <a href="#shaders-material-shaders">Shaders › Material shaders</a>, <a href="#scripts-pictures-and-meshes">Scripts › Pictures and meshes</a></p>
+</div></details>
+<details class="entry node" id="geo.delete"><summary><code class="name">geo.delete</code><span class="sum">Removes parts of a model by name. Hide the roof of a house, or keep only its windows.</span></summary>
+<div class="body">
+<p>Removes parts of a model by name. Hide the roof of a house, or keep only its windows.</p>
+<h4>Inputs</h4>
+<ul>
+<li><code>in</code> <span class="kind">geo</span></li>
+</ul>
+<h4>Outputs</h4>
+<ul>
+<li><code>out</code> <span class="kind">geo</span>: The geometry without these parts. The other parts keep their ids</li>
+</ul>
+<h4>Params</h4>
+<table class="params">
+<thead><tr><th>param</th><th>type</th><th>default</th><th>range</th><th>meaning</th></tr></thead>
+<tbody>
+<tr><td><code>parts</code></td><td>text</td><td></td><td></td><td>The parts to remove: names separated by spaces. <code>*</code> matches any run of characters: <code>roof door*</code>. <code>^name</code> keeps a part: <code>^window*</code> removes everything but the windows. The <code>parts</code> output of geo.file lists the names</td></tr>
+</tbody>
+</table>
+<p class="mentions">Mentioned in: <a href="#concepts-nodes-families-and-data-kinds">Concepts › Nodes, families and data kinds</a></p>
 </div></details>
 <details class="entry node" id="geo.file"><summary><code class="name">geo.file</code><span class="sum">Loads a 3D model and its parts from a file. Supports OBJ, STL, glTF, GLB and FBX. Changes to the file reload the model. Animated FBX files can move parts and bend meshes with bones.</span></summary>
 <div class="body">
@@ -8157,9 +8186,9 @@ claude mcp add penumbra -- C:\penumbra\penumbra-cli.exe --port 9881 mcp
 </div>
 <p class="mentions">Mentioned in: <a href="#points-emit-from-a-model-or-a-text">Points › Emit from a model or a text</a></p>
 </div></details>
-<details class="entry node" id="geo.transform"><summary><code class="name">geo.transform</code><span class="sum">Moves, turns and scales geometry</span></summary>
+<details class="entry node" id="geo.transform"><summary><code class="name">geo.transform</code><span class="sum">Moves, turns and scales geometry, or single parts of it</span></summary>
 <div class="body">
-<p>Moves, turns and scales geometry</p>
+<p>Moves, turns and scales geometry, or single parts of it</p>
 <h4>Inputs</h4>
 <ul>
 <li><code>in</code> <span class="kind">geo</span></li>
@@ -8173,14 +8202,15 @@ claude mcp add penumbra -- C:\penumbra\penumbra-cli.exe --port 9881 mcp
 <thead><tr><th>param</th><th>type</th><th>default</th><th>range</th><th>meaning</th></tr></thead>
 <tbody>
 <tr><td><code>translate</code></td><td>vec3</td><td><code>[0, 0, 0]</code></td><td>-10 to 10 (soft)</td><td>Move along x, y, z (z up), in scene units (metres)</td></tr>
-<tr><td><code>rotate</code></td><td>vec3</td><td><code>[0, 0, 0]</code></td><td>-180 to 180° (soft)</td><td>Turn about the origin: about x, then y, then z</td></tr>
-<tr><td><code>scale</code></td><td>vec3</td><td><code>[1, 1, 1]</code></td><td>0 to 4 (soft)</td><td>Size along x, y, z around the origin: 1 keeps the size, negative mirrors</td></tr>
+<tr><td><code>rotate</code></td><td>vec3</td><td><code>[0, 0, 0]</code></td><td>-180 to 180° (soft)</td><td>Turn about the origin: about x, then y, then z. Parts picked by name in <code>parts</code> turn about their own centre</td></tr>
+<tr><td><code>scale</code></td><td>vec3</td><td><code>[1, 1, 1]</code></td><td>0 to 4 (soft)</td><td>Size along x, y, z around the origin: 1 keeps the size, negative mirrors. Parts picked by name in <code>parts</code> scale around their own centre</td></tr>
 <tr><td><code>uniform</code></td><td>float</td><td><code>1</code></td><td>0.001 to 1000 (soft)</td><td>Times the scale: 0.001 turns millimetres into metres</td></tr>
+<tr><td><code>parts</code></td><td>text</td><td><code>&quot;*&quot;</code></td><td></td><td>Which parts to transform: names separated by spaces. <code>*</code> matches any run of characters: <code>window* door</code>. <code>^name</code> leaves a part out. <code>*</code> alone moves the geometry as a whole, about the origin. With any other pattern each part turns and scales about the middle of its own box. The <code>parts</code> output of geo.file lists the names</td></tr>
 <tr class="section"><th colspan="5">more</th></tr>
 <tr><td><code>order</code></td><td>srt | str | rst | rts | tsr | trs</td><td><code>&quot;srt&quot;</code></td><td></td><td>The order of scale, rotate and translate. Each step also acts on what the steps before it did<ul><li><code>srt</code>: scale, rotate, translate: the move follows the world axes, whatever the turn and size</li><li><code>str</code>: scale, translate, rotate: the move turns with rotate, so the object circles the origin</li><li><code>rst</code>: rotate, scale, translate: a non-uniform scale stretches along the world axes and skews a turned object</li><li><code>rts</code>: rotate, translate, scale: the move grows with scale, and a non-uniform scale skews a turned object</li><li><code>tsr</code>: translate, scale, rotate: the move grows with scale and turns with rotate, circling the origin</li><li><code>trs</code>: translate, rotate, scale: the move turns and grows, and a non-uniform scale skews a turned object</li></ul></td></tr>
 </tbody>
 </table>
-<p class="mentions">Mentioned in: <a href="#points-emit-from-a-model-or-a-text">Points › Emit from a model or a text</a></p>
+<p class="mentions">Mentioned in: <a href="#concepts-nodes-families-and-data-kinds">Concepts › Nodes, families and data kinds</a>, <a href="#points-emit-from-a-model-or-a-text">Points › Emit from a model or a text</a></p>
 </div></details>
 <details class="entry node" id="geo.uv_project"><summary><code class="name">geo.uv_project</code><span class="sum">Sets how a texture wraps around a model. Choose a flat, cylindrical, spherical or box projection. This replaces the model's texture coordinates.</span></summary>
 <div class="body">

@@ -426,7 +426,7 @@ impl Operator for FromGeo {
 
 /// A source's mesh in world space, for the area of its triangles.
 fn placed(s: &Source) -> Vec<[f64; 3]> {
-    s.model.mesh.vertices.iter().map(|v| transform(&s.world, v.position.map(f64::from))).collect()
+    s.model.mesh().vertices.iter().map(|v| transform(&s.world, v.position.map(f64::from))).collect()
 }
 
 /// `w[0] a + w[1] b + w[2] c` for the corners `[a, b, c]`, component by component.
@@ -456,14 +456,14 @@ fn sub(a: [f64; 3], b: [f64; 3]) -> [f64; 3] {
 
 /// The colour a source's material `m` shows: the item's, else the file's.
 fn color_of(s: &Source, material: u32) -> [f32; 4] {
-    s.color.or_else(|| s.model.mesh.materials.get(material as usize).map(|m| m.color)).unwrap_or([1.0; 4])
+    s.color.or_else(|| s.model.mesh().materials.get(material as usize).map(|m| m.color)).unwrap_or([1.0; 4])
 }
 
 /// Whether any of the sources shows a colour other than plain white.
 fn coloured(sources: &[Source]) -> bool {
     sources.iter().any(|s| {
         s.color.is_some_and(|c| c != [1.0; 4])
-            || s.model.mesh.ranges.iter().any(|r| color_of(s, r.material) != [1.0; 4])
+            || s.model.mesh().ranges.iter().any(|r| color_of(s, r.material) != [1.0; 4])
     })
 }
 
@@ -506,7 +506,7 @@ fn make(r: &Request) -> Made {
         let mut total = 0.0f64;
         for (k, s) in r.items.iter().enumerate() {
             let world = placed(s);
-            let mesh = &s.model.mesh;
+            let mesh = s.model.mesh();
             for range in &mesh.ranges {
                 let first = range.first as usize;
                 let end = first.saturating_add(range.count as usize).min(mesh.indices.len());
@@ -541,7 +541,7 @@ fn make(r: &Request) -> Made {
             let t = tris.partition_point(|x| x.3 <= at).min(tris.len() - 1);
             let Some(&(k, i, material, _)) = tris.get(t) else { continue };
             let Some(s) = r.items.get(k) else { continue };
-            let mesh = &s.model.mesh;
+            let mesh = s.model.mesh();
             let vertex = |j: usize| mesh.indices.get(i + j).and_then(|v| mesh.vertices.get(*v as usize));
             let (Some(va), Some(vb), Some(vc)) = (vertex(0), vertex(1), vertex(2)) else { continue };
             // Uniform over the triangle.
@@ -566,7 +566,7 @@ fn make(r: &Request) -> Made {
         }
     } else {
         for (k, s) in r.items.iter().enumerate() {
-            let mesh = &s.model.mesh;
+            let mesh = s.model.mesh();
             // Each vertex's material: the first run of triangles that uses it.
             let mut material = vec![0u32; mesh.vertices.len()];
             let mut seen = vec![false; mesh.vertices.len()];

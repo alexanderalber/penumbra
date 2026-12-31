@@ -162,12 +162,12 @@ impl Calls {
             // A height map moves the vertices whatever the surface shows, as a program does.
             let finer = finer.get(index).and_then(Option::as_ref);
             let moved = item.material.as_deref().zip(finer.map(Arc::as_ref));
-            for (k, r) in model.mesh.ranges.iter().enumerate() {
+            for (k, run) in model.runs.iter().enumerate() {
                 if calls.len() >= MAX_DRAWS {
                     return Err(Error::new(format!("more than {MAX_DRAWS} draws")));
                 }
-                let r = finer.map_or(r, |f| f.ranges.get(k).unwrap_or(r));
-                let file = model.mesh.materials.get(r.material as usize);
+                let r = finer.and_then(|f| f.ranges.get(k)).unwrap_or(&run.range);
+                let file = model.materials().get(r.material as usize);
                 let plain = Material::constant();
                 // The geometry's material where the surface shows one; parts, uv and normals
                 // are flat.
@@ -255,7 +255,7 @@ impl Calls {
                             Surface::Texture => tex.is_some(),
                             _ => false,
                         });
-                let center = model.centers.get(k).copied().unwrap_or_default().map(f64::from);
+                let center = run.bounds.map_or([0.0; 3], |b| b.center()).map(f64::from);
                 let [cx, cy, cz] = crate::geo::transform(&item.world, center);
                 let z = view.view_z;
                 let depth = z[0] * cx + z[1] * cy + z[2] * cz + z[3];

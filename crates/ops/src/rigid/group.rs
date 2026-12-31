@@ -263,7 +263,7 @@ pub fn mode_of(name: &str) -> Mode {
 /// are is known on the GPU only.
 pub(crate) fn placed(geo: Option<&Geo>) -> impl Iterator<Item = (&Mesh, &Mat4)> {
     let items = geo.map(|g| g.items.as_slice()).unwrap_or_default();
-    items.iter().filter(|i| i.instances.is_none()).map(|i| (&i.model.mesh, &i.world))
+    items.iter().filter(|i| i.instances.is_none()).map(|i| (i.model.mesh(), &i.world))
 }
 
 /// `p` moved by `m` (model to world).

@@ -2869,11 +2869,11 @@ Outputs:
 
 ## geo
 
-[geo.assign_material](#geoassign_material), [geo.file](#geofile), [geo.from_pts](#geofrom_pts), [geo.instance](#geoinstance), [geo.merge](#geomerge), [geo.null](#geonull), [geo.primitive](#geoprimitive), [geo.subdivide](#geosubdivide), [geo.tex_instance](#geotex_instance), [geo.text](#geotext), [geo.transform](#geotransform), [geo.uv_project](#geouv_project)
+[geo.assign_material](#geoassign_material), [geo.delete](#geodelete), [geo.file](#geofile), [geo.from_pts](#geofrom_pts), [geo.instance](#geoinstance), [geo.merge](#geomerge), [geo.null](#geonull), [geo.primitive](#geoprimitive), [geo.subdivide](#geosubdivide), [geo.tex_instance](#geotex_instance), [geo.text](#geotext), [geo.transform](#geotransform), [geo.uv_project](#geouv_project)
 
 ### geo.assign_material
 
-Applies a material to the surface of a 3D model
+Applies a material to the surface of a 3D model, or to single parts of it
 
 Inputs:
 
@@ -2881,6 +2881,26 @@ Inputs:
 - `mat` (mat)
 
 Outputs: `out` (geo).
+
+| param | type | default | range | meaning |
+|---|---|---|---|---|
+| `parts` | text | `"*"` |  | Which parts get the material: names separated by spaces. `*` matches any run of characters: `window* door`. `^name` leaves a part out. The others keep what they have. The `parts` output of geo.file lists the names |
+
+### geo.delete
+
+Removes parts of a model by name. Hide the roof of a house, or keep only its windows.
+
+Inputs:
+
+- `in` (geo)
+
+Outputs:
+
+- `out` (geo): The geometry without these parts. The other parts keep their ids
+
+| param | type | default | range | meaning |
+|---|---|---|---|---|
+| `parts` | text |  |  | The parts to remove: names separated by spaces. `*` matches any run of characters: `roof door*`. `^name` keeps a part: `^window*` removes everything but the windows. The `parts` output of geo.file lists the names |
 
 ### geo.file
 
@@ -3043,7 +3063,7 @@ Outputs:
 
 ### geo.transform
 
-Moves, turns and scales geometry
+Moves, turns and scales geometry, or single parts of it
 
 Inputs:
 
@@ -3054,9 +3074,10 @@ Outputs: `out` (geo).
 | param | type | default | range | meaning |
 |---|---|---|---|---|
 | `translate` | vec3 | `[0, 0, 0]` | -10 to 10 (soft) | Move along x, y, z (z up), in scene units (metres) |
-| `rotate` | vec3 | `[0, 0, 0]` | -180 to 180° (soft) | Turn about the origin: about x, then y, then z |
-| `scale` | vec3 | `[1, 1, 1]` | 0 to 4 (soft) | Size along x, y, z around the origin: 1 keeps the size, negative mirrors |
+| `rotate` | vec3 | `[0, 0, 0]` | -180 to 180° (soft) | Turn about the origin: about x, then y, then z. Parts picked by name in `parts` turn about their own centre |
+| `scale` | vec3 | `[1, 1, 1]` | 0 to 4 (soft) | Size along x, y, z around the origin: 1 keeps the size, negative mirrors. Parts picked by name in `parts` scale around their own centre |
 | `uniform` | float | `1` | 0.001 to 1000 (soft) | Times the scale: 0.001 turns millimetres into metres |
+| `parts` | text | `"*"` |  | Which parts to transform: names separated by spaces. `*` matches any run of characters: `window* door`. `^name` leaves a part out. `*` alone moves the geometry as a whole, about the origin. With any other pattern each part turns and scales about the middle of its own box. The `parts` output of geo.file lists the names |
 | `order` *(more)* | srt \| str \| rst \| rts \| tsr \| trs | `"srt"` |  | The order of scale, rotate and translate. Each step also acts on what the steps before it did; srt: scale, rotate, translate: the move follows the world axes, whatever the turn and size; str: scale, translate, rotate: the move turns with rotate, so the object circles the origin; rst: rotate, scale, translate: a non-uniform scale stretches along the world axes and skews a turned object; rts: rotate, translate, scale: the move grows with scale, and a non-uniform scale skews a turned object; tsr: translate, scale, rotate: the move grows with scale and turns with rotate, circling the origin; trs: translate, rotate, scale: the move turns and grows, and a non-uniform scale skews a turned object |
 
 ### geo.uv_project

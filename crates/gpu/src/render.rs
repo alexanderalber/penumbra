@@ -91,6 +91,8 @@ pub(crate) use mips::Chains;
 #[cfg(test)]
 mod moved_tests;
 mod passes;
+#[cfg(test)]
+mod pieces_tests;
 pub mod program;
 #[cfg(test)]
 mod program_tests;
