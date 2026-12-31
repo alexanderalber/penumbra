@@ -3129,18 +3129,24 @@ Inputs:
 
 - `texture` (tex)
 - `height_map` (tex): A picture that gives the surface a relief, still or moving: white stands out by `height`, black stays. The surface really moves, and outlines, shadows and the `data` output follow; `relief` can keep it in place. The model needs texture coordinates, but not many triangles
+- `normal_map` (tex): A normal map: fine bumps and grooves for the light, as texture sites and bakers make them. Outlines and shadows stay. With a height map its detail lies on the relief. The model needs texture coordinates
+- `occlusion_map` (tex): How much light from all around reaches each place: black in joints and corners, white in the open. It dims light.ambient and light.environment only. The red channel counts, so a grey picture and a packed glTF one both work
+- `emit_map` (tex): The light the surface gives off, in the picture's colours, in place of `emit`. Black gives off none
+- `roughness_map` (tex): The roughness at each place, in place of `roughness`: 0 a mirror, 1 matte. The green channel counts, so a grey picture and a packed glTF one both work
+- `metallic_map` (tex): Where the surface is metal, in place of `metallic`: 0 none, 1 metal. The blue channel counts, so a grey picture and a packed glTF one both work
 
 Outputs: `out` (mat).
 
 | param | type | default | range | meaning |
 |---|---|---|---|---|
 | `color` | colour | `[1, 1, 1, 1]` |  | Linear RGBA, straight alpha; replaces the file's colour; times the texture input |
-| `metallic` | float | `0` | 0 to 1 | 0: plastic, paint, glass; 1: metal, whose colour tints its reflections |
-| `roughness` | float | `0.5` | 0 to 1 | 0: a mirror; 1: matte |
+| `metallic` | float | `0` | 0 to 1 | 0: plastic, paint, glass; 1: metal, whose colour tints its reflections. Does nothing while `metallic_map` is wired |
+| `roughness` | float | `0.5` | 0 to 1 | 0: a mirror; 1: matte. Does nothing while `roughness_map` is wired |
 | `height` | float | `0.1` | -1 to 1 m (soft, held within -1000 to 1000 m) | How far white in the height map stands out, measured at the model's own size: scaling the model scales it too. Below 0 white goes in; 0 is flat. Does something only while height_map is wired. |
 | `height_base` *(more)* | float | `0` | 0 to 1 | The brightness that stays on the surface: darker goes in, brighter stands out. 0.5 moves it as far in as out. Does something only while height_map is wired and only with relief moved. |
 | `relief` *(more)* | moved \| shading | `"moved"` |  | What the height map changes; moved: the surface itself. A model whose vertices are new in every frame, as an animated file's are, is only shaded; shading: only light and shade: outlines and shadows stay the model's. For projection onto a real object, where a moved surface would shift the picture on it. Does something only while height_map is wired. |
-| `emit` *(more)* | colour | `[0, 0, 0, 1]` |  | Light the surface gives off by itself; alpha is unused |
+| `normal_y` *(more)* | up \| down | `"up"` |  | Which way green points in the normal map. Switch it where bumps look lit from below; up: as in glTF, OpenGL and Blender; down: as in maps made for DirectX or Unreal. Does something only while normal_map is wired. |
+| `emit` *(more)* | colour | `[0, 0, 0, 1]` |  | Light the surface gives off by itself; alpha is unused. Does nothing while `emit_map` is wired |
 
 ### mat.phong
 
@@ -3150,6 +3156,9 @@ Inputs:
 
 - `texture` (tex)
 - `height_map` (tex): A picture that gives the surface a relief, still or moving: white stands out by `height`, black stays. The surface really moves, and outlines, shadows and the `data` output follow; `relief` can keep it in place. The model needs texture coordinates, but not many triangles
+- `normal_map` (tex): A normal map: fine bumps and grooves for the light, as texture sites and bakers make them. Outlines and shadows stay. With a height map its detail lies on the relief. The model needs texture coordinates
+- `occlusion_map` (tex): How much light from all around reaches each place: black in joints and corners, white in the open. It dims light.ambient and light.environment only. The red channel counts, so a grey picture and a packed glTF one both work
+- `emit_map` (tex): The light the surface gives off, in the picture's colours, in place of `emit`. Black gives off none
 
 Outputs: `out` (mat).
 
@@ -3161,7 +3170,8 @@ Outputs: `out` (mat).
 | `height` | float | `0.1` | -1 to 1 m (soft, held within -1000 to 1000 m) | How far white in the height map stands out, measured at the model's own size: scaling the model scales it too. Below 0 white goes in; 0 is flat. Does something only while height_map is wired. |
 | `height_base` *(more)* | float | `0` | 0 to 1 | The brightness that stays on the surface: darker goes in, brighter stands out. 0.5 moves it as far in as out. Does something only while height_map is wired and only with relief moved. |
 | `relief` *(more)* | moved \| shading | `"moved"` |  | What the height map changes; moved: the surface itself. A model whose vertices are new in every frame, as an animated file's are, is only shaded; shading: only light and shade: outlines and shadows stay the model's. For projection onto a real object, where a moved surface would shift the picture on it. Does something only while height_map is wired. |
-| `emit` *(more)* | colour | `[0, 0, 0, 1]` |  | Light the surface gives off by itself; alpha is unused |
+| `normal_y` *(more)* | up \| down | `"up"` |  | Which way green points in the normal map. Switch it where bumps look lit from below; up: as in glTF, OpenGL and Blender; down: as in maps made for DirectX or Unreal. Does something only while normal_map is wired. |
+| `emit` *(more)* | colour | `[0, 0, 0, 1]` |  | Light the surface gives off by itself; alpha is unused. Does nothing while `emit_map` is wired |
 
 ### mat.shader
 
@@ -3185,7 +3195,7 @@ Outputs: `out` (mat).
 | `shininess` *(more)* | float | `32` | 1 to 512 (soft, held within 1 to 4096) | With lighting phong: higher gives a smaller, sharper highlight |
 | `metallic` *(more)* | float | `0` | 0 to 1 | With lighting pbr: 0 plastic, paint, glass; 1 metal, whose colour tints its reflections |
 | `roughness` *(more)* | float | `0.5` | 0 to 1 | With lighting pbr: 0 a mirror, 1 matte |
-| `emit` *(more)* | colour | `[0, 0, 0, 1]` |  | Light the surface gives off by itself; alpha is unused |
+| `emit` *(more)* | colour | `[0, 0, 0, 1]` |  | Light the surface gives off by itself; alpha is unused. Does nothing while `emit_map` is wired |
 
 ### mat.wireframe
 

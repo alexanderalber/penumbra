@@ -9,11 +9,11 @@ use std::sync::atomic::{AtomicU8, Ordering};
 
 use penumbra_core::Error;
 
-use super::mips::Mipped;
+use super::mips::{Mipped, Sampled};
 use super::{
-    DEPTH, Light, Look, MAX_DRAWS, MAX_PROJECTORS, MEASURE, MaterialProgram, Measurement, OPAQUE, PICTURES,
-    Pass, PipelineKey, Pipelines, Pipes, Placed, Renderer, Shape, Stage, Surface, TIME_BYTES, View,
-    draw_slot, measure_size,
+    DEPTH, Light, Look, MAPS, MAX_DRAWS, MAX_PROJECTORS, MEASURE, MaterialProgram, Measurement, OPAQUE, Pass,
+    PipelineKey, Pipelines, Pipes, Placed, Renderer, Shape, Stage, Surface, TIME_BYTES, View, draw_slot,
+    measure_size,
 };
 use crate::finer::Finer;
 use crate::geo::{Faces, Geo, Instances, Material, Shading, normal_matrix};
@@ -53,8 +53,9 @@ pub(super) struct DrawCall {
     /// params (0: the slot of zeros).
     program: Option<usize>,
     program_slot: u32,
-    /// The program's pictures, or a built-in material's maps: the height map in the first.
-    pictures: [Option<Tex>; PICTURES],
+    /// The program's pictures, or a built-in material's maps: the height map in the first, then
+    /// those of [`Material::maps`].
+    pictures: [Option<Sampled>; MAPS],
 }
 
 impl DrawCall {
@@ -189,10 +190,23 @@ impl Calls {
                     None => 0,
                 };
                 let pictures = match used {
-                    Some(u) => u.pictures.clone(),
+                    Some(u) => {
+                        let mut own = u.pictures.iter().map(|t| t.clone().map(Sampled::plain));
+                        std::array::from_fn(|_| own.next().flatten())
+                    }
                     None => {
-                        let map = moved.map_or(m.relief(), |(by, _)| by.moves());
-                        [map.cloned(), None, None, None]
+                        let height = moved.map_or(m.relief(), |(by, _)| by.moves());
+                        let numbers = |t: Option<&Tex>| t.cloned().map(Sampled::numbers);
+                        let [normal, occlusion, emit, roughness, metallic] = m.maps();
+                        [
+                            // Its decoding is undone where it is read, after its levels are made.
+                            height.cloned().map(Sampled::plain),
+                            numbers(normal),
+                            numbers(occlusion),
+                            emit.cloned().map(Sampled::plain),
+                            numbers(roughness),
+                            numbers(metallic),
+                        ]
                     }
                 };
                 let surface_hook = shows_material && used.is_some_and(|u| u.program.has_surface());
@@ -304,8 +318,10 @@ impl Calls {
 
     /// The textures the draws sample, maps and programs' pictures included, a texture as often as draws
     /// name it.
-    pub(super) fn textures(&self) -> impl Iterator<Item = &Tex> {
-        self.calls.iter().flat_map(|c| c.texture.iter().chain(c.pictures.iter().flatten()))
+    pub(super) fn textures(&self) -> impl Iterator<Item = Sampled> {
+        self.calls.iter().flat_map(|c| {
+            c.texture.iter().cloned().map(Sampled::plain).chain(c.pictures.iter().flatten().cloned())
+        })
     }
 
     /// The pipelines this render needs once its height maps move their surfaces, for building them
@@ -667,9 +683,9 @@ pub(super) fn texture_groups(
     shared: &Shared,
     mipped: &Mipped,
 ) -> Vec<wgpu::BindGroup> {
-    type Key = (Tex, Option<Arc<Instances>>, [Option<Tex>; PICTURES]);
+    type Key = (Sampled, Option<Arc<Instances>>, [Option<Sampled>; MAPS]);
     let white = &shared.white;
-    let same_tex = |a: &Option<Tex>, b: &Option<Tex>| match (a, b) {
+    let same_tex = |a: &Option<Sampled>, b: &Option<Sampled>| match (a, b) {
         (Some(x), Some(y)) => x.same(y),
         (None, None) => true,
         _ => false,
@@ -692,15 +708,16 @@ pub(super) fn texture_groups(
         fn or<'a>(t: Option<&'a Tex>, white: &'a Tex) -> &'a wgpu::TextureView {
             t.unwrap_or(white).view()
         }
-        let picture =
-            |k: usize| key.2.get(k).and_then(Option::as_ref).map_or(white.view(), |t| mipped.view(t));
+        let picture = |k: usize| {
+            key.2.get(k).and_then(Option::as_ref).map_or(white.view(), |t| mipped.view(&t.tex, t.own))
+        };
         let sampler =
             |binding, s| wgpu::BindGroupEntry { binding, resource: wgpu::BindingResource::Sampler(s) };
         let g = device.create_bind_group(&wgpu::BindGroupDescriptor {
             label: Some("render texture"),
             layout: &pipelines.tex_layout,
             entries: &[
-                view_entry(0, mipped.view(&key.0)),
+                view_entry(0, mipped.view(&key.0.tex, key.0.own)),
                 view_entry(1, or(inst.map(|i| &i.position), white)),
                 view_entry(2, or(inst.and_then(|i| i.aim.as_ref()), white)),
                 view_entry(3, or(inst.and_then(|i| i.scale.as_ref()), white)),
@@ -711,6 +728,8 @@ pub(super) fn texture_groups(
                 view_entry(8, picture(3)),
                 sampler(9, &shared.sampler),
                 sampler(10, &shared.clamp),
+                view_entry(11, picture(4)),
+                view_entry(12, picture(5)),
             ],
         });
         made.push((key, g.clone()));
@@ -721,7 +740,7 @@ pub(super) fn texture_groups(
         .iter()
         .map(|c| {
             group_of((
-                c.texture.clone().unwrap_or_else(|| white.clone()),
+                Sampled::plain(c.texture.clone().unwrap_or_else(|| white.clone())),
                 c.instances.clone(),
                 c.pictures.clone(),
             ))
@@ -844,7 +863,7 @@ impl Renderer {
         for (p, l) in placed.iter().zip(lights) {
             let picture = l.projector.as_ref().and_then(|j| j.texture.as_ref());
             if let (Some(slot), Some(t)) = (p.slot.and_then(|k| pictures.get_mut(k as usize)), picture) {
-                *slot = mipped.view(t);
+                *slot = mipped.view(t, false);
             }
         }
         let [p0, p1, p2, p3] = pictures;

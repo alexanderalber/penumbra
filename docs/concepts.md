@@ -240,6 +240,13 @@ project an image through a virtual camera onto a model of the room.
   left and right edge of the picture meet on a sphere, a picture that does not tile leaves a step,
   and on a box a surface that goes in far (`height` below 0) sticks out past its neighbours at the
   edges. Other nodes, such as `out.mesh` and `pts.from_geo`, get the model without the relief.
+- **Other maps.** `mat.pbr` and `mat.phong` take pictures for more than colour, as texture sites
+  offer them. `normal_map` adds fine bumps for the light. `occlusion_map` darkens joints under
+  `light.ambient` and `light.environment`. `emit_map` glows in the picture's colours. `mat.pbr` also
+  has `roughness_map` and `metallic_map`. A wired map replaces the param of the same name.
+  Occlusion reads red, roughness green and metallic blue. A grey picture works in each, and one
+  packed glTF picture can go into all three. Load the files with `tex.image_file` as they are.
+  If the bumps of a normal map look lit from below, set `normal_y` to `down`.
 - **More triangles.** `pn_vertex` in a `mat.shader` can only move the vertices a model has, and a
   box has 24. A height map does not need this node.
   `geo.subdivide` splits the triangles and keeps the shape. `levels` halves every edge that

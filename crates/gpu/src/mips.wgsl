@@ -20,6 +20,18 @@ fn vs(@builtin(vertex_index) i: u32) -> V {
     return v;
 }
 
+// A chain's first level for a picture decoded from sRGB whose file holds numbers, such as a normal
+// map: each texel's own values as the file has them, straight. Undone here, before the levels
+// average, since a mean taken in linear light leans to the bright side: seen from afar a normal map
+// would tilt the surface.
+@fragment
+fn fs_own(v: V) -> @location(0) vec4f {
+    let t = textureLoad(src, vec2i(v.pos.xy), 0);
+    let l = clamp(t.rgb / max(t.a, 1e-4), vec3f(0.0), vec3f(1.0));
+    let own = select(1.055 * pow(max(l, vec3f(1e-6)), vec3f(1.0 / 2.4)) - 0.055, l * 12.92, l <= vec3f(0.0031308));
+    return vec4f(own, 1.0);
+}
+
 @fragment
 fn fs(v: V) -> @location(0) vec4f {
     return textureSampleLevel(src, samp, v.uv, 0.0);

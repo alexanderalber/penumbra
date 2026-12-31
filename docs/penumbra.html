@@ -453,6 +453,8 @@ mark { background: var(--mark); color: inherit; }
 </li>
 <li><strong>Height maps.</strong> A picture gives a surface a relief. Wire it into <code>height_map</code> of <a class="ref" href="#mat.pbr"><code>mat.pbr</code></a>, <a class="ref" href="#mat.phong"><code>mat.phong</code></a> or <a class="ref" href="#mat.constant"><code>mat.constant</code></a> and set <code>height</code>: white stands out that far, black stays. Outlines, shadows and the render's <code>data</code> output follow, and a video moves the surface. The model needs texture coordinates. A plane of two triangles is enough: the render splits a copy of the model into up to 262,144 triangles by itself, and shows only light and shade until that copy is ready. Many copies of a model share that number, so each gets a coarser relief. With more than 2,048 copies in one render the surfaces stay in place and only light and shade change. An animated file gets light and shade only as well. <code>height_base</code> picks the brightness that stays on the surface. <code>relief</code> on <code>shading</code> keeps the surface in place, for projection onto a real object. Two things to know about shapes: where the left and right edge of the picture meet on a sphere, a picture that does not tile leaves a step, and on a box a surface that goes in far (<code>height</code> below 0) sticks out past its neighbours at the edges. Other nodes, such as <a class="ref" href="#out.mesh"><code>out.mesh</code></a> and <a class="ref" href="#pts.from_geo"><code>pts.from_geo</code></a>, get the model without the relief.
 </li>
+<li><strong>Other maps.</strong> <a class="ref" href="#mat.pbr"><code>mat.pbr</code></a> and <a class="ref" href="#mat.phong"><code>mat.phong</code></a> take pictures for more than colour, as texture sites offer them. <code>normal_map</code> adds fine bumps for the light. <code>occlusion_map</code> darkens joints under <a class="ref" href="#light.ambient"><code>light.ambient</code></a> and <a class="ref" href="#light.environment"><code>light.environment</code></a>. <code>emit_map</code> glows in the picture's colours. <a class="ref" href="#mat.pbr"><code>mat.pbr</code></a> also has <code>roughness_map</code> and <code>metallic_map</code>. A wired map replaces the param of the same name. Occlusion reads red, roughness green and metallic blue. A grey picture works in each, and one packed glTF picture can go into all three. Load the files with <a class="ref" href="#tex.image_file"><code>tex.image_file</code></a> as they are. If the bumps of a normal map look lit from below, set <code>normal_y</code> to <code>down</code>.
+</li>
 <li><strong>More triangles.</strong> <code>pn_vertex</code> in a <a class="ref" href="#mat.shader"><code>mat.shader</code></a> can only move the vertices a model has, and a box has 24. A height map does not need this node. <a class="ref" href="#geo.subdivide"><code>geo.subdivide</code></a> splits the triangles and keeps the shape. <code>levels</code> halves every edge that many times. <code>max_edge</code> leaves edges alone that are short enough already, measured with the size the model has at this node. Set <code>normals</code> to <code>smooth</code> to keep hard edges closed when the surface moves. The split runs on the CPU, once for each change of the model. A model that is animated from a file is split again for every pose and shows a little late when that takes longer than a frame. All models at one node may have 4 Mi triangles together after the split.
 </li>
 <li><strong>Export.</strong> <a class="ref" href="#out.mesh"><code>out.mesh</code></a> writes OBJ, STL or GLB with each model in its scene position. OBJ stores parts as objects and glTF stores them as nodes. Only GLB retains material colours. No format exports textures. File naming, <code>overwrite</code> and the <code>changes</code> and <code>manual</code> modes work as for <a class="ref" href="#out.table"><code>out.table</code></a>. Use <a class="ref" href="#mesh_out.write"><code>mesh_out.write</code></a> for manual export.
@@ -4490,7 +4492,7 @@ claude mcp add penumbra -- C:\penumbra\penumbra-cli.exe --port 9881 mcp
 <tr><td><code>values</code></td><td>color | data</td><td><code>&quot;color&quot;</code></td><td></td><td>How the file's samples become the picture<ul><li><code>color</code>: a picture: 8- and 16-bit files are sRGB, colour is multiplied by alpha; EXR colour is taken as stored, since EXR stores it premultiplied</li><li><code>data</code>: every channel as stored, for maps, positions and normals: no sRGB decode, colour kept where alpha is 0; 16-bit files keep their precision</li></ul></td></tr>
 </tbody>
 </table>
-<p class="mentions">Mentioned in: <a href="#getting-started-the-viewer">Getting started › The viewer</a>, <a href="#helpers-even-light-across-a-projector-and-black-in-overlaps">The Helpers window › Even light across a projector, and black in overlaps</a>, <a href="#scanning">Scanning</a>, <a href="#scanning-the-scan-button-texscan">Scanning › The scan button: tex.scan</a>, <a href="#scanning-1-scan-scancapture">Scanning › 1. Scan: scan.capture</a>, <a href="#scanning-4-relief-scanrelief">Scanning › 4. Relief: scan.relief</a>, <a href="#scanning-51-regions-scanregions">Scanning › 5.1 Regions: scan.regions</a>, <a href="#scanning-6-blend-scanblend">Scanning › 6. Blend: scan.blend</a>, <a href="#scanning-7-the-network">Scanning › 7. The network</a>, <a href="#scanning-8-content-delivered-per-face">Scanning › 8. Content delivered per face</a>, <a href="#scanning-a-relief-from-scan-to-picture">Scanning › A relief from scan to picture</a>, <a href="#tracking-setting-up">Tracking › Setting up</a>, <a href="#shaders-precision-8-16f-or-32f">Shaders › Precision: 8, 16f or 32f</a></p>
+<p class="mentions">Mentioned in: <a href="#getting-started-the-viewer">Getting started › The viewer</a>, <a href="#concepts-nodes-families-and-data-kinds">Concepts › Nodes, families and data kinds</a>, <a href="#helpers-even-light-across-a-projector-and-black-in-overlaps">The Helpers window › Even light across a projector, and black in overlaps</a>, <a href="#scanning">Scanning</a>, <a href="#scanning-the-scan-button-texscan">Scanning › The scan button: tex.scan</a>, <a href="#scanning-1-scan-scancapture">Scanning › 1. Scan: scan.capture</a>, <a href="#scanning-4-relief-scanrelief">Scanning › 4. Relief: scan.relief</a>, <a href="#scanning-51-regions-scanregions">Scanning › 5.1 Regions: scan.regions</a>, <a href="#scanning-6-blend-scanblend">Scanning › 6. Blend: scan.blend</a>, <a href="#scanning-7-the-network">Scanning › 7. The network</a>, <a href="#scanning-8-content-delivered-per-face">Scanning › 8. Content delivered per face</a>, <a href="#scanning-a-relief-from-scan-to-picture">Scanning › A relief from scan to picture</a>, <a href="#tracking-setting-up">Tracking › Setting up</a>, <a href="#shaders-precision-8-16f-or-32f">Shaders › Precision: 8, 16f or 32f</a></p>
 </div></details>
 <details class="entry node" id="tex.layer"><summary><code class="name">tex.layer</code><span class="sum">Loads a layer from a Photoshop file or image folder. Choose a single layer or the whole picture. PSD and PSB files reload when they change.</span></summary>
 <div class="body">
@@ -8235,6 +8237,11 @@ claude mcp add penumbra -- C:\penumbra\penumbra-cli.exe --port 9881 mcp
 <ul>
 <li><code>texture</code> <span class="kind">tex</span></li>
 <li><code>height_map</code> <span class="kind">tex</span>: A picture that gives the surface a relief, still or moving: white stands out by <code>height</code>, black stays. The surface really moves, and outlines, shadows and the <code>data</code> output follow; <code>relief</code> can keep it in place. The model needs texture coordinates, but not many triangles</li>
+<li><code>normal_map</code> <span class="kind">tex</span>: A normal map: fine bumps and grooves for the light, as texture sites and bakers make them. Outlines and shadows stay. With a height map its detail lies on the relief. The model needs texture coordinates</li>
+<li><code>occlusion_map</code> <span class="kind">tex</span>: How much light from all around reaches each place: black in joints and corners, white in the open. It dims light.ambient and light.environment only. The red channel counts, so a grey picture and a packed glTF one both work</li>
+<li><code>emit_map</code> <span class="kind">tex</span>: The light the surface gives off, in the picture's colours, in place of <code>emit</code>. Black gives off none</li>
+<li><code>roughness_map</code> <span class="kind">tex</span>: The roughness at each place, in place of <code>roughness</code>: 0 a mirror, 1 matte. The green channel counts, so a grey picture and a packed glTF one both work</li>
+<li><code>metallic_map</code> <span class="kind">tex</span>: Where the surface is metal, in place of <code>metallic</code>: 0 none, 1 metal. The blue channel counts, so a grey picture and a packed glTF one both work</li>
 </ul>
 <h4>Outputs</h4>
 <ul>
@@ -8245,13 +8252,14 @@ claude mcp add penumbra -- C:\penumbra\penumbra-cli.exe --port 9881 mcp
 <thead><tr><th>param</th><th>type</th><th>default</th><th>range</th><th>meaning</th></tr></thead>
 <tbody>
 <tr><td><code>color</code></td><td>colour</td><td><code>[1, 1, 1, 1]</code></td><td></td><td>Linear RGBA, straight alpha; replaces the file's colour; times the texture input</td></tr>
-<tr><td><code>metallic</code></td><td>float</td><td><code>0</code></td><td>0 to 1</td><td>0: plastic, paint, glass; 1: metal, whose colour tints its reflections</td></tr>
-<tr><td><code>roughness</code></td><td>float</td><td><code>0.5</code></td><td>0 to 1</td><td>0: a mirror; 1: matte</td></tr>
+<tr><td><code>metallic</code></td><td>float</td><td><code>0</code></td><td>0 to 1</td><td>0: plastic, paint, glass; 1: metal, whose colour tints its reflections. Does nothing while <code>metallic_map</code> is wired</td></tr>
+<tr><td><code>roughness</code></td><td>float</td><td><code>0.5</code></td><td>0 to 1</td><td>0: a mirror; 1: matte. Does nothing while <code>roughness_map</code> is wired</td></tr>
 <tr><td><code>height</code></td><td>float</td><td><code>0.1</code></td><td>-1 to 1 m (soft, held within -1000 to 1000 m)</td><td>How far white in the height map stands out, measured at the model's own size: scaling the model scales it too. Below 0 white goes in; 0 is flat</td></tr>
 <tr class="section"><th colspan="5">more</th></tr>
 <tr><td><code>height_base</code></td><td>float</td><td><code>0</code></td><td>0 to 1</td><td>The brightness that stays on the surface: darker goes in, brighter stands out. 0.5 moves it as far in as out</td></tr>
 <tr><td><code>relief</code></td><td>moved | shading</td><td><code>&quot;moved&quot;</code></td><td></td><td>What the height map changes<ul><li><code>moved</code>: the surface itself. A model whose vertices are new in every frame, as an animated file's are, is only shaded</li><li><code>shading</code>: only light and shade: outlines and shadows stay the model's. For projection onto a real object, where a moved surface would shift the picture on it</li></ul></td></tr>
-<tr><td><code>emit</code></td><td>colour</td><td><code>[0, 0, 0, 1]</code></td><td></td><td>Light the surface gives off by itself; alpha is unused</td></tr>
+<tr><td><code>normal_y</code></td><td>up | down</td><td><code>&quot;up&quot;</code></td><td></td><td>Which way green points in the normal map. Switch it where bumps look lit from below<ul><li><code>up</code>: as in glTF, OpenGL and Blender</li><li><code>down</code>: as in maps made for DirectX or Unreal</li></ul></td></tr>
+<tr><td><code>emit</code></td><td>colour</td><td><code>[0, 0, 0, 1]</code></td><td></td><td>Light the surface gives off by itself; alpha is unused. Does nothing while <code>emit_map</code> is wired</td></tr>
 </tbody>
 </table>
 <p class="mentions">Mentioned in: <a href="#concepts-nodes-families-and-data-kinds">Concepts › Nodes, families and data kinds</a></p>
@@ -8263,6 +8271,9 @@ claude mcp add penumbra -- C:\penumbra\penumbra-cli.exe --port 9881 mcp
 <ul>
 <li><code>texture</code> <span class="kind">tex</span></li>
 <li><code>height_map</code> <span class="kind">tex</span>: A picture that gives the surface a relief, still or moving: white stands out by <code>height</code>, black stays. The surface really moves, and outlines, shadows and the <code>data</code> output follow; <code>relief</code> can keep it in place. The model needs texture coordinates, but not many triangles</li>
+<li><code>normal_map</code> <span class="kind">tex</span>: A normal map: fine bumps and grooves for the light, as texture sites and bakers make them. Outlines and shadows stay. With a height map its detail lies on the relief. The model needs texture coordinates</li>
+<li><code>occlusion_map</code> <span class="kind">tex</span>: How much light from all around reaches each place: black in joints and corners, white in the open. It dims light.ambient and light.environment only. The red channel counts, so a grey picture and a packed glTF one both work</li>
+<li><code>emit_map</code> <span class="kind">tex</span>: The light the surface gives off, in the picture's colours, in place of <code>emit</code>. Black gives off none</li>
 </ul>
 <h4>Outputs</h4>
 <ul>
@@ -8279,7 +8290,8 @@ claude mcp add penumbra -- C:\penumbra\penumbra-cli.exe --port 9881 mcp
 <tr class="section"><th colspan="5">more</th></tr>
 <tr><td><code>height_base</code></td><td>float</td><td><code>0</code></td><td>0 to 1</td><td>The brightness that stays on the surface: darker goes in, brighter stands out. 0.5 moves it as far in as out</td></tr>
 <tr><td><code>relief</code></td><td>moved | shading</td><td><code>&quot;moved&quot;</code></td><td></td><td>What the height map changes<ul><li><code>moved</code>: the surface itself. A model whose vertices are new in every frame, as an animated file's are, is only shaded</li><li><code>shading</code>: only light and shade: outlines and shadows stay the model's. For projection onto a real object, where a moved surface would shift the picture on it</li></ul></td></tr>
-<tr><td><code>emit</code></td><td>colour</td><td><code>[0, 0, 0, 1]</code></td><td></td><td>Light the surface gives off by itself; alpha is unused</td></tr>
+<tr><td><code>normal_y</code></td><td>up | down</td><td><code>&quot;up&quot;</code></td><td></td><td>Which way green points in the normal map. Switch it where bumps look lit from below<ul><li><code>up</code>: as in glTF, OpenGL and Blender</li><li><code>down</code>: as in maps made for DirectX or Unreal</li></ul></td></tr>
+<tr><td><code>emit</code></td><td>colour</td><td><code>[0, 0, 0, 1]</code></td><td></td><td>Light the surface gives off by itself; alpha is unused. Does nothing while <code>emit_map</code> is wired</td></tr>
 </tbody>
 </table>
 <p class="mentions">Mentioned in: <a href="#concepts-nodes-families-and-data-kinds">Concepts › Nodes, families and data kinds</a></p>
@@ -8309,7 +8321,7 @@ claude mcp add penumbra -- C:\penumbra\penumbra-cli.exe --port 9881 mcp
 <tr><td><code>shininess</code></td><td>float</td><td><code>32</code></td><td>1 to 512 (soft, held within 1 to 4096)</td><td>With lighting phong: higher gives a smaller, sharper highlight</td></tr>
 <tr><td><code>metallic</code></td><td>float</td><td><code>0</code></td><td>0 to 1</td><td>With lighting pbr: 0 plastic, paint, glass; 1 metal, whose colour tints its reflections</td></tr>
 <tr><td><code>roughness</code></td><td>float</td><td><code>0.5</code></td><td>0 to 1</td><td>With lighting pbr: 0 a mirror, 1 matte</td></tr>
-<tr><td><code>emit</code></td><td>colour</td><td><code>[0, 0, 0, 1]</code></td><td></td><td>Light the surface gives off by itself; alpha is unused</td></tr>
+<tr><td><code>emit</code></td><td>colour</td><td><code>[0, 0, 0, 1]</code></td><td></td><td>Light the surface gives off by itself; alpha is unused. Does nothing while <code>emit_map</code> is wired</td></tr>
 </tbody>
 </table>
 <p class="mentions">Mentioned in: <a href="#concepts-nodes-families-and-data-kinds">Concepts › Nodes, families and data kinds</a>, <a href="#shaders-on-windows-direct3d-12">Shaders › On Windows (Direct3D 12)</a>, <a href="#shaders-material-shaders">Shaders › Material shaders</a></p>
@@ -8359,6 +8371,7 @@ claude mcp add penumbra -- C:\penumbra\penumbra-cli.exe --port 9881 mcp
 <tr><td><code>intensity</code></td><td>float</td><td><code>0.2</code></td><td>0 to 4 (soft, held within 0 to 10000)</td><td>Brightness: multiplies the colour; 0 is off, 2 twice as bright</td></tr>
 </tbody>
 </table>
+<p class="mentions">Mentioned in: <a href="#concepts-nodes-families-and-data-kinds">Concepts › Nodes, families and data kinds</a></p>
 </div></details>
 <details class="entry node" id="light.directional"><summary><code class="name">light.directional</code><span class="sum">Parallel light from far away, like the sun</span></summary>
 <div class="body">
@@ -8405,6 +8418,7 @@ claude mcp add penumbra -- C:\penumbra\penumbra-cli.exe --port 9881 mcp
 <tr><td><code>size</code></td><td>int</td><td><code>1024</code></td><td>128 to 2048 (soft, held within 16 to 4096)</td><td>Texels across the baked reflections: sharper mirrors, more memory and a longer bake</td></tr>
 </tbody>
 </table>
+<p class="mentions">Mentioned in: <a href="#concepts-nodes-families-and-data-kinds">Concepts › Nodes, families and data kinds</a></p>
 </div></details>
 <details class="entry node" id="light.merge"><summary><code class="name">light.merge</code><span class="sum">Combines several lights for one render</span></summary>
 <div class="body">

@@ -1,8 +1,8 @@
 
 // The built-in materials: no program, so both hooks are stubs and the branches on PN_PROGRAM fold
 // away. A material program puts its own code and the same stubs for the hooks it leaves out, and a
-// flat stub for the height map's slopes below (render/program.rs); height maps move no program's
-// vertices.
+// stub for the maps below (render/program.rs): it has pictures of its own in their slots, and
+// height maps move no program's vertices.
 const PN_PROGRAM: bool = false;
 fn pn_vertex(v: PnModelVertex) -> PnModelVertex { return v; }
 fn pn_surface(s: PnSurfaceIn) -> PnSurface { return pn_material(s); }
@@ -11,6 +11,26 @@ fn pn_surface(s: PnSurfaceIn) -> PnSurface { return pn_material(s); }
 @group(2) @binding(5) var height_map: texture_2d<f32>;
 // The sampler of the surfaces' textures, for the vertex stage.
 @group(2) @binding(9) var height_samp: sampler;
+
+// The other maps; their pictures' mip chains hold the values the material reads (render/mips.rs).
+@group(2) @binding(6) var normal_map: texture_2d<f32>;
+@group(2) @binding(7) var occlusion_map: texture_2d<f32>;
+@group(2) @binding(8) var emit_map: texture_2d<f32>;
+@group(2) @binding(11) var roughness_map: texture_2d<f32>;
+@group(2) @binding(12) var metallic_map: texture_2d<f32>;
+
+// The texel of map `which` (one of the PN_..._MAP bits) at `uv`; `dx` and `dy` (uv's change per
+// pixel) choose the mip.
+fn pn_map(which: u32, uv: vec2f, dx: vec2f, dy: vec2f) -> vec4f {
+    switch which {
+        case PN_NORMAL_MAP: { return textureSampleGrad(normal_map, samp, uv, dx, dy); }
+        case PN_OCCLUSION_MAP: { return textureSampleGrad(occlusion_map, samp, uv, dx, dy); }
+        case PN_EMIT_MAP: { return textureSampleGrad(emit_map, samp, uv, dx, dy); }
+        case PN_ROUGHNESS_MAP: { return textureSampleGrad(roughness_map, samp, uv, dx, dy); }
+        case PN_METALLIC_MAP: { return textureSampleGrad(metallic_map, samp, uv, dx, dy); }
+        default: { return vec4f(0.0); }
+    }
+}
 
 // The height at `uv`, 0 to 1; `dx` and `dy` (uv's change per pixel) choose the mip.
 fn height_at(uv: vec2f, dx: vec2f, dy: vec2f) -> f32 {
@@ -87,6 +107,7 @@ fn vs_moved(
     let own = select(vec3f(0.0), n / length(n), length(n) > 1e-12);
     let aside = along - own;
     let hard = dot(aside, aside) > 4e-4;
-    o.edge = vec4f(place(p + select(vec3f(0.0), aside * h, hard), n, uv, i).world, select(0.0, 1.0, hard));
+    o.own = p + select(vec3f(0.0), aside * h, hard);
+    o.edge = vec4f(place(o.own, n, uv, i).world, select(0.0, 1.0, hard));
     return o;
 }
