@@ -17,6 +17,7 @@ use crate::{Null, waiting};
 pub mod controls;
 mod envelope;
 mod filter;
+mod lfo;
 
 /// Registers the `chan` node types.
 pub fn register(types: &mut NodeTypes) -> Result<(), Error> {
@@ -34,57 +35,7 @@ pub fn register(types: &mut NodeTypes) -> Result<(), Error> {
             .extra_params(),
         || Box::new(Constant { rows: CONSTANT_MAX_ROWS }) as Box<dyn Operator>,
     ))?;
-    phased(
-        types,
-        NodeDesc::new("chan.lfo", "Generates a repeating signal for pulses, blinks or movement. Choose a sine, triangle, square or sawtooth wave.")
-            .param(
-                ParamSpec::float("rate", 1.0).range(0.01, 100.0).curve(Curve::Log).unit(Unit::Hertz).doc(
-                    "Full waves per second: 1 Hz is one up and down each second, 0.1 one every ten seconds",
-                ),
-            )
-            .param(
-                ParamSpec::choice("shape", &["sine", "triangle", "square", "saw"])
-                    .doc("The form of one wave, from -1 to 1 before amplitude and offset")
-                    .choice_doc("sine", "smoothly up and down, slow at the turns")
-                    .choice_doc("triangle", "straight up and straight down at an even speed")
-                    .choice_doc(
-                        "square",
-                        "1 for the first half of each wave, -1 for the second, jumping between",
-                    )
-                    .choice_doc("saw", "rising evenly from -1 to 1, then jumping back"),
-            )
-            .param(
-                ParamSpec::float("amplitude", 1.0)
-                    .range(0.0, 2.0)
-                    .doc("Half the swing: the value goes from offset - amplitude to offset + amplitude"),
-            )
-            .param(
-                ParamSpec::float("offset", 0.0)
-                    .range(-1.0, 1.0)
-                    .doc("The centre the wave swings around; 0.5 with amplitude 0.5 gives 0 to 1"),
-            )
-            .param(ParamSpec::float("phase", 0.0).range(0.0, 1.0).more().doc(
-                "Shift along the wave, in waves: 0.25 is a quarter wave ahead. Sets lfos of one rate apart",
-            ))
-            .time_dependent(),
-        "rate",
-        |cx, cycles| {
-            let x = (cycles + cx.float("phase")?).rem_euclid(1.0);
-            let wave = match cx.text("shape")? {
-                "triangle" => 1.0 - 4.0 * (x - 0.5).abs(),
-                "square" => {
-                    if x < 0.5 {
-                        1.0
-                    } else {
-                        -1.0
-                    }
-                }
-                "saw" => 2.0 * x - 1.0,
-                _ => (x * std::f64::consts::TAU).sin(),
-            };
-            Ok(cx.float("offset")? + cx.float("amplitude")? * wave)
-        },
-    )?;
+    lfo::register(types)?;
     phased(
         types,
         NodeDesc::new(
@@ -1385,6 +1336,44 @@ mod tests {
         // A jump of more than half a second forward starts over too.
         f.clock.advance(60);
         assert!((f.value("/lfo") - saw(72.0 / 60.0 + 0.25)).abs() < 1e-9);
+    }
+
+    #[test]
+    fn lfo_pulse_hold_and_a_reset_from_a_key() {
+        // A pulse of a quarter wave from 0 to 1, with `reset` bound to a one-frame press.
+        let mut f = F::new(&[
+            create("/key", "chan.constant"),
+            create("/lfo", "chan.lfo"),
+            set("/lfo.shape", "pulse"),
+            set("/lfo.width", 0.25),
+            set("/lfo.amplitude", 0.5),
+            set("/lfo.offset", 0.5),
+            Op::Bind {
+                param: ParamPath::parse("/lfo.reset").unwrap(),
+                component: None,
+                from: "/key".parse().unwrap(),
+                channel: None,
+                cell: None,
+                format: None,
+                from_param: None,
+            },
+        ]);
+        let mut seen = Vec::new();
+        for k in 0..90 {
+            f.edit(&[set("/key.value0", if k == 40 { 1.0 } else { 0.0 })]);
+            seen.push(f.value("/lfo"));
+            f.clock.advance(1);
+        }
+        let up: Vec<usize> = (0..90).filter(|&k| seen[k] == 1.0).collect();
+        assert_eq!(up, (0..15).chain(40..55).collect::<Vec<_>>(), "the press starts a new wave");
+        assert!(seen.iter().all(|v| [0.0, 1.0].contains(v)));
+        f.edit(&[set("/lfo.shape", "saw"), set("/lfo.hold", true)]);
+        let stood = f.value("/lfo");
+        f.clock.advance(200);
+        assert_eq!(f.value("/lfo"), stood);
+        f.edit(&[set("/lfo.hold", false)]);
+        f.clock.advance(6);
+        assert!((f.value("/lfo") - stood - 0.1).abs() < 1e-9, "{stood} {}", f.value("/lfo"));
     }
 
     #[test]

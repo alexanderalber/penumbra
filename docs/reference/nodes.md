@@ -1814,7 +1814,7 @@ Outputs:
 
 ### chan.lfo
 
-Generates a repeating signal for pulses, blinks or movement. Choose a sine, triangle, square or sawtooth wave.
+Generates a repeating signal for pulses, blinks or movement. Choose a sine, triangle, square, sawtooth or pulse wave.
 
 Follows the show clock: cooks again whenever time moves.
 
@@ -1825,10 +1825,13 @@ Outputs: `out` (chan).
 | param | type | default | range | meaning |
 |---|---|---|---|---|
 | `rate` | float | `1` | 0.01 to 100 Hz (soft) | Full waves per second: 1 Hz is one up and down each second, 0.1 one every ten seconds |
-| `shape` | sine \| triangle \| square \| saw | `"sine"` |  | The form of one wave, from -1 to 1 before amplitude and offset; sine: smoothly up and down, slow at the turns; triangle: straight up and straight down at an even speed; square: 1 for the first half of each wave, -1 for the second, jumping between; saw: rising evenly from -1 to 1, then jumping back |
+| `shape` | sine \| triangle \| square \| saw \| pulse | `"sine"` |  | The form of one wave, from -1 to 1 before amplitude and offset; sine: smoothly up and down, slow at the turns; triangle: straight up and straight down at an even speed; square: 1 for the first half of each wave, -1 for the second, jumping between; saw: rising evenly from -1 to 1, then jumping back; pulse: 1 for the first part of each wave, as long as `width` says, then -1 |
+| `width` | float | `0.1` | 0 to 1 (soft) | Share of each wave that the pulse is up: 0.5 is a square wave, 0 never up, 1 always. A pulse shorter than a frame shows for one frame. Does something only with shape pulse. |
 | `amplitude` | float | `1` | 0 to 2 (soft) | Half the swing: the value goes from offset - amplitude to offset + amplitude |
 | `offset` | float | `0` | -1 to 1 (soft) | The centre the wave swings around; 0.5 with amplitude 0.5 gives 0 to 1 |
 | `phase` *(more)* | float | `0` | 0 to 1 (soft) | Shift along the wave, in waves: 0.25 is a quarter wave ahead. Sets lfos of one rate apart |
+| `hold` | bool | `false` |  | The wave stands still while on, and goes on from there without a jump when it turns off |
+| `reset` | bool | `false` |  | Holds the wave at its start while on; it runs from there when it turns off. Without a reset the wave follows the show clock, and lfos of one rate swing together |
 | `name` | text | `"value"` |  | Name of the channel it makes, as bindings and other nodes see it |
 
 ### chan.math
