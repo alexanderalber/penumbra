@@ -9,6 +9,8 @@ To know whether to reset, penumbra would need the result of the very frame it's 
 to compute. `chan.feedback` breaks this dependency by supplying the previous frame's
 result. The simulation restarts one frame after the count reaches zero.
 
+To play channels back a chosen number of seconds later, use `chan.delay`. It can't close a loop.
+
 ## Wiring it
 
 1. Connect the result of the test to the `previous` input of `chan.feedback`.

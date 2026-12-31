@@ -45,6 +45,7 @@ mod time_machine;
 pub mod video_file;
 pub mod video_in;
 
+pub(crate) use flow::switch_position;
 pub use ndi_in::NDI_IN;
 pub use screen_in::SCREEN_IN;
 pub use spout_in::SPOUT_IN;

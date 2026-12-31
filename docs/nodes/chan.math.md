@@ -37,7 +37,8 @@ independently, including samples in a spectrum or trail.
 | drop the sign (how far from 0, either way) | `abs` | not used |
 | find the direction of a movement (from a speed in x and y) | `atan2` | the x channel, with y in `a` |
 
-To map 0 to 1 onto 20 to 80, chain two nodes. Multiply by 60, then add 20.
+To map 0 to 1 onto 20 to 80, use `chan.range`. To add up the channels of one input or find the
+largest of them, use `chan.analyze`.
 
 `sin`, `cos`, `tan` and `abs` ignore `b` even when connected. Angles are in radians.
 To convert degrees to radians before `sin`, multiply by 0.0174533 (pi / 180). The result

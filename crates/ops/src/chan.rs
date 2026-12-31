@@ -14,10 +14,15 @@ use penumbra_graph::{
 
 use crate::{Null, waiting};
 
+mod analyze;
 pub mod controls;
+mod count;
+mod delay;
 mod envelope;
 mod filter;
 mod lfo;
+mod range;
+mod switch;
 
 /// Registers the `chan` node types.
 pub fn register(types: &mut NodeTypes) -> Result<(), Error> {
@@ -147,6 +152,11 @@ pub fn register(types: &mut NodeTypes) -> Result<(), Error> {
     filter::register(types)?;
     envelope::register(types)?;
     controls::register(types)?;
+    range::register(types)?;
+    count::register(types)?;
+    switch::register(types)?;
+    analyze::register(types)?;
+    delay::register(types)?;
     types.register(FnNodeType::new(
         NodeDesc::new(
             "chan.integrator",
@@ -1232,6 +1242,9 @@ impl Operator for Merge {
 }
 
 #[cfg(test)]
+mod helpers_tests;
+
+#[cfg(test)]
 mod tests {
     use crate::builtin_types;
     use std::sync::Arc;
@@ -1239,21 +1252,21 @@ mod tests {
     use penumbra_core::{Chans, LatePolicy, NodePath, ParamPath, Rate, ShowClock, Value};
     use penumbra_graph::{Cooker, JobPool, Network, Op, Port};
 
-    struct F {
-        net: Arc<Network>,
-        cooker: Cooker,
-        clock: ShowClock,
+    pub(super) struct F {
+        pub(super) net: Arc<Network>,
+        pub(super) cooker: Cooker,
+        pub(super) clock: ShowClock,
     }
 
     impl F {
-        fn new(ops: &[Op]) -> Self {
+        pub(super) fn new(ops: &[Op]) -> Self {
             let types = Arc::new(builtin_types().unwrap());
             let net = Arc::new(Network::new().apply(&types, ops).unwrap().network);
             let cooker = Cooker::new(types, Arc::new(JobPool::new(1).unwrap()));
             Self { net, cooker, clock: ShowClock::new(Rate::FPS_60, LatePolicy::Realtime) }
         }
 
-        fn chans(&mut self, path: &str) -> Chans {
+        pub(super) fn chans(&mut self, path: &str) -> Chans {
             let id = self.net.resolve(&path.parse().unwrap()).unwrap();
             self.cooker.cook(&self.net, self.clock.now(), &[id], &[]);
             if let Some(s) = self.cooker.status(id) {
@@ -1262,20 +1275,20 @@ mod tests {
             self.cooker.output(Port { node: id, output: 0 }).unwrap().get::<Chans>().unwrap().clone()
         }
 
-        fn value(&mut self, path: &str) -> f64 {
+        pub(super) fn value(&mut self, path: &str) -> f64 {
             self.chans(path).value(None).unwrap()
         }
     }
 
-    fn create(path: &str, kind: &str) -> Op {
+    pub(super) fn create(path: &str, kind: &str) -> Op {
         Op::Create { path: NodePath::parse(path).unwrap(), kind: kind.into(), params: Default::default() }
     }
 
-    fn set(p: &str, v: impl Into<Value>) -> Op {
+    pub(super) fn set(p: &str, v: impl Into<Value>) -> Op {
         Op::Set { param: ParamPath::parse(p).unwrap(), value: v.into() }
     }
 
-    fn connect(from: &str, to: &str, input: u32) -> Op {
+    pub(super) fn connect(from: &str, to: &str, input: u32) -> Op {
         Op::Connect { from: from.parse().unwrap(), output: 0, to: to.parse().unwrap(), input }
     }
 
@@ -1641,7 +1654,7 @@ mod tests {
     }
 
     impl F {
-        fn edit(&mut self, ops: &[Op]) {
+        pub(super) fn edit(&mut self, ops: &[Op]) {
             self.net = Arc::new(self.net.apply(&builtin_types().unwrap(), ops).unwrap().network);
         }
 

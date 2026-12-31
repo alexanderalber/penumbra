@@ -364,7 +364,7 @@ mark { background: var(--mark); color: inherit; }
 </li>
 <li><strong>Input selection.</strong> penumbra evaluates the <code>sequence</code> input of <a class="ref" href="#tex.sequence"><code>tex.sequence</code></a> and the <code>show</code> input of <a class="ref" href="#geo.merge"><code>geo.merge</code></a> and <a class="ref" href="#tex.composite"><code>tex.composite</code></a> first. Their values determine which other inputs the node needs.
 </li>
-<li><strong>Every frame (eager).</strong> <a class="ref" href="#chan.clock"><code>chan.clock</code></a> and <a class="ref" href="#chan.sequence"><code>chan.sequence</code></a> run on every pass. A clock can therefore detect changes to <code>run</code> even while its scene is hidden. The reference marks these nodes &quot;Cooks in every frame&quot;.
+<li><strong>Every frame (eager).</strong> <a class="ref" href="#chan.clock"><code>chan.clock</code></a>, <a class="ref" href="#chan.sequence"><code>chan.sequence</code></a> and <a class="ref" href="#chan.count"><code>chan.count</code></a> run on every pass. A clock can therefore detect changes to <code>run</code> even while its scene is hidden, and a count misses no press. The nodes they're wired to run as well. The reference marks these nodes &quot;Cooks in every frame&quot;.
 </li>
 <li><strong>On demand (lazy).</strong> Some nodes produce extra outputs only when you connect them, view them or refer to them from another node. Examples include <code>meters</code> on <a class="ref" href="#chan.beat_analysis"><code>chan.beat_analysis</code></a>, <code>audio</code> on <a class="ref" href="#tex.ndi_in"><code>tex.ndi_in</code></a> and <code>velocity</code> on <a class="ref" href="#tex.fluid"><code>tex.fluid</code></a>.
 </li>
@@ -398,9 +398,9 @@ mark { background: var(--mark); color: inherit; }
 <tr><td><code>bodies</code></td><td>brick red</td><td>a group of rigid bodies with initial positions, models, collision shapes and material properties</td><td><code>physics</code></td></tr>
 </tbody>
 </table>
-<p><strong>Adding inputs.</strong> <a class="ref" href="#tex.composite"><code>tex.composite</code></a>, <a class="ref" href="#tex.switch"><code>tex.switch</code></a>, <a class="ref" href="#tex.sequence"><code>tex.sequence</code></a>, <a class="ref" href="#chan.merge"><code>chan.merge</code></a>, <a class="ref" href="#geo.merge"><code>geo.merge</code></a> and <a class="ref" href="#light.merge"><code>light.merge</code></a> accept up to 64 inputs of the same kind. The editor numbers them from zero (<code>in0</code>, <code>in1</code>, ...). Connect the spare input at the bottom to reveal another. Disconnecting an input in the middle leaves a gap so that layer order and switch indices stay the same. Omit <code>input</code> in <a class="ref" href="#node.connect"><code>node.connect</code></a> to use the next free input.</p>
+<p><strong>Adding inputs.</strong> <a class="ref" href="#tex.composite"><code>tex.composite</code></a>, <a class="ref" href="#tex.switch"><code>tex.switch</code></a>, <a class="ref" href="#tex.sequence"><code>tex.sequence</code></a>, <a class="ref" href="#chan.merge"><code>chan.merge</code></a>, <a class="ref" href="#chan.switch"><code>chan.switch</code></a>, <a class="ref" href="#geo.merge"><code>geo.merge</code></a> and <a class="ref" href="#light.merge"><code>light.merge</code></a> accept up to 64 inputs of the same kind. The editor numbers them from zero (<code>in0</code>, <code>in1</code>, ...). Connect the spare input at the bottom to reveal another. Disconnecting an input in the middle leaves a gap so that layer order and switch indices stay the same. Omit <code>input</code> in <a class="ref" href="#node.connect"><code>node.connect</code></a> to use the next free input.</p>
 <p><strong>Images (<code>tex</code>).</strong> Start with noise, a solid colour, text, an image, a video or a PSD layer. You can adjust levels, blur or transform the image, combine layers and write custom shaders. Use <a class="ref" href="#tex.mapper"><code>tex.mapper</code></a> for projection mapping and <a class="ref" href="#tex.render"><code>tex.render</code></a> for 3D scenes.</p>
-<p><strong>Channels (<code>chan</code>).</strong> Generate signals with <code>lfo</code>, <code>noise</code> or <code>constant</code>, process them with <code>math</code> and <code>filter</code>, or exchange values over OSC. Use <a href="#concepts-bindings">bindings</a> to control parameters. <code>trail</code> stores recent samples for plotting or further processing. It starts empty and fills as samples arrive.</p>
+<p><strong>Channels (<code>chan</code>).</strong> Generate signals with <code>lfo</code>, <code>noise</code> or <code>constant</code>, process them with <code>math</code> and <code>filter</code>, or exchange values over OSC. Use <a href="#concepts-bindings">bindings</a> to control parameters. <code>trail</code> stores recent samples for plotting or further processing. It starts empty and fills as samples arrive. <code>range</code> brings values into the range a parameter needs, <code>count</code> counts presses, <code>switch</code> chooses between sets of channels, <code>analyze</code> gives the sum or the largest of many values and <code>delay</code> plays channels back later.</p>
 <ul>
 <li><a class="ref" href="#tex.from_chan"><code>tex.from_chan</code></a> converts channels into an image with one row per channel and one pixel per sample. A shader can then look up values in the image. Channels named <code>r</code>, <code>g</code>, <code>b</code> and optionally <code>a</code> can also reconstruct a colour from <a class="ref" href="#chan.from_tex"><code>chan.from_tex</code></a>.
 </li>
@@ -553,6 +553,7 @@ moss = #1b4332 #52b788
 <p><a class="ref" href="#chan.button"><code>chan.button</code></a>, <a class="ref" href="#chan.slider"><code>chan.slider</code></a> and <a class="ref" href="#chan.dropdown"><code>chan.dropdown</code></a> are steered right on their node in the network editor, without selecting it. <strong>Button:</strong> with <code>mode</code> <code>momentary</code> its channel is 1 while the mouse button is held on it; with <code>mode</code> <code>toggle</code> each click switches it between 1 and 0. <strong>Slider:</strong> dragging on it sets <code>value</code> between <code>min</code> and <code>max</code>. With Shift held, the slider moves a tenth of the mouse's way, for fine steps; pressing or letting go of Shift mid-drag does not make it jump. One drag is one undo step. <strong>Dropdown:</strong> a click opens the list of its <code>entries</code>, and picking one sets <code>value</code> to that entry's name. One pick is one undo step. <code>entries</code> holds one entry per line. The line above the control shows the channel's value: <code>1</code> or <code>0</code> for a button, three decimals for a slider, the entry's place for a dropdown (0 for the first). A toggle's state, a slider's value and a dropdown's <code>value</code> are params, saved with the project. A momentary press is no edit: it leaves no history and works while Claude edits. A press shorter than a frame still shows for one frame. Presses that follow each other faster than the frames come out one after the other, with a frame at 0 between them. This also holds for keys, MIDI notes and the 3D mouse's buttons. Bind params to their channel like to any other. From the control channel: <a class="ref" href="#chan.press"><code>chan.press {path}</code></a> (or <code>{path, down}</code> to hold and let go) presses a button, <a class="ref" href="#node.set"><code>node.set</code></a> moves a slider. <a class="ref" href="#chan.pick"><code>chan.pick {path, entry}</code></a> picks a dropdown's entry by its name (<code>&quot;maze&quot;</code>) or its place (<code>2</code>); <a class="ref" href="#node.set"><code>node.set</code></a> on <code>value</code> picks by name too. A <code>value</code> that names no entry leaves the dropdown at the entry it gave last, and the node shows a warning. With <code>show</code> ticked, the control also appears on the show screen while <a href="#getting-started-show-mode">show mode</a> is on. There it still works, but a change makes no undo step and is saved only after show mode ends. A crash restart in show mode keeps it.</p>
 <h4 id="concepts-keys">Keys</h4>
 <p><a class="ref" href="#chan.keyboard_in"><code>chan.keyboard_in</code></a> turns keys into channels: with <code>keys</code> at <code>1 2 3 4</code> (the default) it has <code>key_1</code> to <code>key_4</code>, each 1 while its key is held, and <code>last</code>, the index in <code>keys</code> (from 0) of the key pressed last, which stays until another listed key is pressed and starts at 0 when the project opens. Bind a switch's <code>index</code> (or a <a class="ref" href="#chan.constant"><code>chan.constant</code></a> that several switches follow) to <code>last</code>, and the number keys switch the show's pieces. Keys count only while a penumbra window has the focus: the editor, the viewer's own window or a projector output (click it once). A key typed into a text field and a key held with Ctrl, Alt or the Windows key do not count. The number pad's digits are the digits; letters are named as the keyboard layout labels them. <strong>learn from OSC</strong> in a param's link menu also takes a key a <a class="ref" href="#chan.keyboard_in"><code>chan.keyboard_in</code></a> lists, and binds its gate. From the control channel: <a class="ref" href="#keyboard.press"><code>keyboard.press {key}</code></a> (or <code>{key, down}</code> to hold and let go) and <a class="ref" href="#keyboard.status"><code>keyboard.status</code></a>.</p>
+<p>One key can also go through all the pieces. Wire a <a class="ref" href="#chan.keyboard_in"><code>chan.keyboard_in</code></a> with that one key in <code>keys</code> into a <a class="ref" href="#chan.count"><code>chan.count</code></a>, set <code>limit</code> to <code>loop</code> and <code>max</code> to the number of the switch's last input, and bind <code>index</code> to the count's <code>key_1</code>.</p>
 <h4 id="concepts-mouse-and-3d-mouse">Mouse and 3D mouse</h4>
 <p><a class="ref" href="#chan.mouse_in"><code>chan.mouse_in</code></a> turns the mouse pointer into channels, wherever it is on the desktop, inside penumbra or not: <code>x</code> and <code>y</code> are shares of a display, 0 to 1 from its bottom left (<code>y</code> is 1 at the top); <code>inside</code> is 1 while the pointer is on that display; <code>left</code>, <code>right</code> and <code>middle</code> are 1 while held. Its <code>display</code> names the display as an output's <code>display</code> does (or <code>\\.\DISPLAY2</code>); empty, it is the display the pointer is on. On a named display <code>x</code> and <code>y</code> keep following the pointer past 0 and 1 when it leaves. Name a projector's display, and the pointer over the projection is a position in the projector's picture. <code>wheel</code> sums the notches turned anywhere (up positive); headless runs have no wheel. The node reads the pointer once a frame, so a click shorter than a frame can be missed. From the control channel: <a class="ref" href="#mouse.status"><code>mouse.status</code></a> (pointer, displays, wheel) and <a class="ref" href="#mouse.fake"><code>mouse.fake {x, y, buttons?}</code></a> (desktop pixels; <code>{real: true}</code> ends it; <code>{wheel}</code> turns the wheel).</p>
 <p><a class="ref" href="#chan.spacemouse_in"><code>chan.spacemouse_in</code></a> turns the 3D mouse (see <a href="#navigation">navigation</a>) into channels, each -1 to 1: <code>right</code>, <code>up</code>, <code>forward</code> (slide, lift, push the cap away), <code>pitch</code>, <code>yaw</code>, <code>roll</code> (tilt it nose up, twist it clockwise, tilt it to the right), <code>button_left</code> and <code>button_right</code> (1 while held), <code>connected</code>. A viewer flying a free view and the node both follow the cap at the same time. <strong>learn from OSC</strong> also takes the 3D mouse while such a node exists: press a button, or push the cap clearly along one axis.</p>
@@ -5861,7 +5862,27 @@ claude mcp add penumbra -- C:\penumbra\penumbra-cli.exe --port 9881 mcp
 </div>
 <div class="group" id="family-chan">
 <h3>chan</h3>
-<p class="kinds"><a href="#chan.audio_envelope">chan.audio_envelope</a> <a href="#chan.audio_pitch">chan.audio_pitch</a> <a href="#chan.audio_spectrum">chan.audio_spectrum</a> <a href="#chan.beat_analysis">chan.beat_analysis</a> <a href="#chan.beat_grid">chan.beat_grid</a> <a href="#chan.button">chan.button</a> <a href="#chan.clock">chan.clock</a> <a href="#chan.constant">chan.constant</a> <a href="#chan.data_in">chan.data_in</a> <a href="#chan.derivative">chan.derivative</a> <a href="#chan.dmx_in">chan.dmx_in</a> <a href="#chan.dropdown">chan.dropdown</a> <a href="#chan.envelope">chan.envelope</a> <a href="#chan.feedback">chan.feedback</a> <a href="#chan.filter">chan.filter</a> <a href="#chan.from_pts">chan.from_pts</a> <a href="#chan.from_table">chan.from_table</a> <a href="#chan.from_tex">chan.from_tex</a> <a href="#chan.http_in">chan.http_in</a> <a href="#chan.integrator">chan.integrator</a> <a href="#chan.keyboard_in">chan.keyboard_in</a> <a href="#chan.lfo">chan.lfo</a> <a href="#chan.math">chan.math</a> <a href="#chan.merge">chan.merge</a> <a href="#chan.midi_in">chan.midi_in</a> <a href="#chan.mouse_in">chan.mouse_in</a> <a href="#chan.noise">chan.noise</a> <a href="#chan.null">chan.null</a> <a href="#chan.osc_in">chan.osc_in</a> <a href="#chan.prolink_in">chan.prolink_in</a> <a href="#chan.rename">chan.rename</a> <a href="#chan.select">chan.select</a> <a href="#chan.sequence">chan.sequence</a> <a href="#chan.slider">chan.slider</a> <a href="#chan.spacemouse_in">chan.spacemouse_in</a> <a href="#chan.trail">chan.trail</a></p>
+<p class="kinds"><a href="#chan.analyze">chan.analyze</a> <a href="#chan.audio_envelope">chan.audio_envelope</a> <a href="#chan.audio_pitch">chan.audio_pitch</a> <a href="#chan.audio_spectrum">chan.audio_spectrum</a> <a href="#chan.beat_analysis">chan.beat_analysis</a> <a href="#chan.beat_grid">chan.beat_grid</a> <a href="#chan.button">chan.button</a> <a href="#chan.clock">chan.clock</a> <a href="#chan.constant">chan.constant</a> <a href="#chan.count">chan.count</a> <a href="#chan.data_in">chan.data_in</a> <a href="#chan.delay">chan.delay</a> <a href="#chan.derivative">chan.derivative</a> <a href="#chan.dmx_in">chan.dmx_in</a> <a href="#chan.dropdown">chan.dropdown</a> <a href="#chan.envelope">chan.envelope</a> <a href="#chan.feedback">chan.feedback</a> <a href="#chan.filter">chan.filter</a> <a href="#chan.from_pts">chan.from_pts</a> <a href="#chan.from_table">chan.from_table</a> <a href="#chan.from_tex">chan.from_tex</a> <a href="#chan.http_in">chan.http_in</a> <a href="#chan.integrator">chan.integrator</a> <a href="#chan.keyboard_in">chan.keyboard_in</a> <a href="#chan.lfo">chan.lfo</a> <a href="#chan.math">chan.math</a> <a href="#chan.merge">chan.merge</a> <a href="#chan.midi_in">chan.midi_in</a> <a href="#chan.mouse_in">chan.mouse_in</a> <a href="#chan.noise">chan.noise</a> <a href="#chan.null">chan.null</a> <a href="#chan.osc_in">chan.osc_in</a> <a href="#chan.prolink_in">chan.prolink_in</a> <a href="#chan.range">chan.range</a> <a href="#chan.rename">chan.rename</a> <a href="#chan.select">chan.select</a> <a href="#chan.sequence">chan.sequence</a> <a href="#chan.slider">chan.slider</a> <a href="#chan.spacemouse_in">chan.spacemouse_in</a> <a href="#chan.switch">chan.switch</a> <a href="#chan.trail">chan.trail</a></p>
+<details class="entry node" id="chan.analyze"><summary><code class="name">chan.analyze</code><span class="sum">Reduces many channel values to one: their sum, mean, smallest or largest value, their length as a vector, or which of them is the largest.</span></summary>
+<div class="body">
+<p>Reduces many channel values to one: their sum, mean, smallest or largest value, their length as a vector, or which of them is the largest.</p>
+<h4>Inputs</h4>
+<ul>
+<li><code>in</code> <span class="kind">chan</span>: The values to measure. Put channels from several nodes together with a chan.merge</li>
+</ul>
+<h4>Outputs</h4>
+<ul>
+<li><code>out</code> <span class="kind">chan</span>: The measure. An input without channels gives 0 over <code>channels</code></li>
+</ul>
+<h4>Params</h4>
+<table class="params">
+<thead><tr><th>param</th><th>type</th><th>default</th><th>range</th><th>meaning</th></tr></thead>
+<tbody>
+<tr><td><code>measure</code></td><td>mean | sum | min | max | length | max_index</td><td><code>&quot;mean&quot;</code></td><td></td><td>What the output says about the values<ul><li><code>mean</code>: the average value</li><li><code>sum</code>: all values added up</li><li><code>min</code>: the smallest value</li><li><code>max</code>: the largest value</li><li><code>length</code>: the square root of the sum of the squares. Of a speed in x and y: how fast it goes, whatever the direction</li><li><code>max_index</code>: which value is the largest, counted from 0; of several equal ones the first. Bind it to <code>index</code> of a switch to show the picture whose channel is the largest</li></ul></td></tr>
+<tr><td><code>over</code></td><td>channels | samples</td><td><code>&quot;channels&quot;</code></td><td></td><td>Which values are measured together<ul><li><code>channels</code>: all channels at the same moment: one channel <code>value</code> comes out</li><li><code>samples</code>: the samples of each channel, such as the last seconds in a chan.trail or the bands of a spectrum: every channel keeps its name and has one value</li></ul></td></tr>
+</tbody>
+</table>
+</div></details>
 <details class="entry node" id="chan.audio_envelope"><summary><code class="name">chan.audio_envelope</code><span class="sum">Tracks the level of each audio channel over time. Use <code>attack</code> to set how fast the level rises and <code>release</code> to set how fast it falls.</span></summary>
 <div class="body">
 <p>Tracks the level of each audio channel over time. Use <code>attack</code> to set how fast the level rises and <code>release</code> to set how fast it falls.</p>
@@ -6083,6 +6104,31 @@ claude mcp add penumbra -- C:\penumbra\penumbra-cli.exe --port 9881 mcp
 </table>
 <p class="mentions">Mentioned in: <a href="#concepts-keys">Concepts › Keys</a>, <a href="#concepts-a-clock-per-piece">Concepts › A clock per piece</a></p>
 </div></details>
+<details class="entry node" id="chan.count"><summary><code class="name">chan.count</code><span class="sum">Counts how often each channel rises past <code>threshold</code>: key presses, beats, people crossing a line. Bind the count to <code>index</code> of a switch to go one further with each press.</span></summary>
+<div class="body">
+<p>Counts how often each channel rises past <code>threshold</code>: key presses, beats, people crossing a line. Bind the count to <code>index</code> of a switch to go one further with each press.</p>
+<p class="note">Follows the show clock: cooks again whenever time moves. Keeps state from frame to frame. <a class="ref" href="#node.reset"><code>node.reset</code></a>, the reset button or R starts the node over. Cooks in every frame, whether anything shows it or not, so it sees every change of its params.</p>
+<h4>Inputs</h4>
+<ul>
+<li><code>in</code> <span class="kind">chan</span>: The channels to watch, one count for each</li>
+</ul>
+<h4>Outputs</h4>
+<ul>
+<li><code>out</code> <span class="kind">chan</span>: The counts now, with the input's names. It cooks in every frame, shown or not, and so does what it is wired to: a press counts while its scene is not shown. A seek back starts over</li>
+</ul>
+<h4>Params</h4>
+<table class="params">
+<thead><tr><th>param</th><th>type</th><th>default</th><th>range</th><th>meaning</th></tr></thead>
+<tbody>
+<tr><td><code>threshold</code></td><td>float</td><td><code>0.5</code></td><td>0 to 1 (soft)</td><td>A channel counts when it rises above this value, and again only after it has fallen back. A press held down counts once</td></tr>
+<tr><td><code>hysteresis</code></td><td>float</td><td><code>0</code></td><td>0 to 1 (soft, held within 0 to 1000000000)</td><td>How far below <code>threshold</code> the input must fall before the next rise counts. With <code>threshold</code> 0.5 and 0.2 here it has to go down to 0.3. Keeps a level that trembles about the threshold from counting again and again</td></tr>
+<tr><td><code>limit</code></td><td>none | loop | clamp</td><td><code>&quot;none&quot;</code></td><td></td><td>What happens at <code>max</code><ul><li><code>none</code>: the count goes on without end</li><li><code>loop</code>: after <code>max</code> it starts again from 0: with <code>max</code> 3 it goes 0 1 2 3 0 1</li><li><code>clamp</code>: the count stops at <code>max</code></li></ul></td></tr>
+<tr><td><code>max</code></td><td>int</td><td><code>3</code></td><td>1 to 16 (soft, held within 0 to 1000000000)</td><td>The highest count. To step through the inputs of a switch: the number of its last input</td></tr>
+<tr><td><code>reset</code></td><td>bool</td><td><code>false</code></td><td></td><td>Holds the count at 0 while on</td></tr>
+</tbody>
+</table>
+<p class="mentions">Mentioned in: <a href="#concepts-inputs-and-nodes-that-cook-differently">Concepts › Inputs and nodes that cook differently</a>, <a href="#concepts-keys">Concepts › Keys</a></p>
+</div></details>
 <details class="entry node" id="chan.data_in"><summary><code class="name">chan.data_in</code><span class="sum">Reads numbers and text over a serial port, UDP or TCP. Get the latest numbers as channels and recent messages as a table. Use it with a sensor or an Arduino.</span></summary>
 <div class="body">
 <p>Reads numbers and text over a serial port, UDP or TCP. Get the latest numbers as channels and recent messages as a table. Use it with a sensor or an Arduino.</p>
@@ -6114,6 +6160,26 @@ claude mcp add penumbra -- C:\penumbra\penumbra-cli.exe --port 9881 mcp
 </tbody>
 </table>
 <p class="mentions">Mentioned in: <a href="#serial-udp-tcp">Serial, UDP and TCP</a>, <a href="#serial-udp-tcp-reading">Serial, UDP and TCP › Reading</a>, <a href="#serial-udp-tcp-one-device-both-ways">Serial, UDP and TCP › One device both ways</a>, <a href="#serial-udp-tcp-trying-it-without-a-device">Serial, UDP and TCP › Trying it without a device</a></p>
+</div></details>
+<details class="entry node" id="chan.delay"><summary><code class="name">chan.delay</code><span class="sum">Gives the channels back some seconds later. Let a second light follow the first, or line up a fast sensor with a slow picture.</span></summary>
+<div class="body">
+<p>Gives the channels back some seconds later. Let a second light follow the first, or line up a fast sensor with a slow picture.</p>
+<p class="note">Follows the show clock: cooks again whenever time moves. Keeps state from frame to frame. <a class="ref" href="#node.reset"><code>node.reset</code></a>, the reset button or R starts the node over.</p>
+<h4>Inputs</h4>
+<ul>
+<li><code>in</code> <span class="kind">chan</span></li>
+</ul>
+<h4>Outputs</h4>
+<ul>
+<li><code>out</code> <span class="kind">chan</span>: The input as it was, with all its channels and samples. Until <code>delay</code> has passed for the first time (also after a reset or a seek back) it holds the first value the node got</li>
+</ul>
+<h4>Params</h4>
+<table class="params">
+<thead><tr><th>param</th><th>type</th><th>default</th><th>range</th><th>meaning</th></tr></thead>
+<tbody>
+<tr><td><code>delay</code></td><td>float</td><td><code>1</code></td><td>0 to 10 s (soft, held within 0 to 3600 s)</td><td>How much later the input comes out, to the nearest frame. It may change while the node runs: a time that gets shorter plays faster, one that gets longer plays slower, and a jump of the time makes the output jump. The node keeps up to 64 MB. That is over an hour of one channel or 10 minutes of 16; a warning says when <code>delay</code> is cut short</td></tr>
+</tbody>
+</table>
 </div></details>
 <details class="entry node" id="chan.derivative"><summary><code class="name">chan.derivative</code><span class="sum">Measures how fast each channel changes. Feed in a position to get velocity, or a brightness level to detect a sudden flash.</span></summary>
 <div class="body">
@@ -6240,6 +6306,7 @@ claude mcp add penumbra -- C:\penumbra\penumbra-cli.exe --port 9881 mcp
 <h5 id="chan.feedback-what-it-is-for">What it is for</h5>
 <p>Use <a class="ref" href="#chan.feedback"><code>chan.feedback</code></a> when a measurement should affect the process you're measuring. For example, suppose a simulation should restart when no cells remain alive. You can count the live cells with <a class="ref" href="#chan.from_tex"><code>chan.from_tex</code></a> and test for zero with <a class="ref" href="#chan.math"><code>chan.math</code></a>.</p>
 <p>Binding the result directly to the simulation's <code>reset</code> parameter would create a loop. To know whether to reset, penumbra would need the result of the very frame it's about to compute. <a class="ref" href="#chan.feedback"><code>chan.feedback</code></a> breaks this dependency by supplying the previous frame's result. The simulation restarts one frame after the count reaches zero.</p>
+<p>To play channels back a chosen number of seconds later, use <a class="ref" href="#chan.delay"><code>chan.delay</code></a>. It can't close a loop.</p>
 <h5 id="chan.feedback-wiring-it">Wiring it</h5>
 <ol>
 <li>Connect the result of the test to the <code>previous</code> input of <a class="ref" href="#chan.feedback"><code>chan.feedback</code></a>.
@@ -6660,7 +6727,7 @@ claude mcp add penumbra -- C:\penumbra\penumbra-cli.exe --port 9881 mcp
 <tr><td>find the direction of a movement (from a speed in x and y)</td><td><code>atan2</code></td><td>the x channel, with y in <code>a</code></td></tr>
 </tbody>
 </table>
-<p>To map 0 to 1 onto 20 to 80, chain two nodes. Multiply by 60, then add 20.</p>
+<p>To map 0 to 1 onto 20 to 80, use <a class="ref" href="#chan.range"><code>chan.range</code></a>. To add up the channels of one input or find the largest of them, use <a class="ref" href="#chan.analyze"><code>chan.analyze</code></a>.</p>
 <p><code>sin</code>, <code>cos</code>, <code>tan</code> and <code>abs</code> ignore <code>b</code> even when connected. Angles are in radians. To convert degrees to radians before <code>sin</code>, multiply by 0.0174533 (pi / 180). The result of <code>atan2</code> ranges from -pi to pi. Multiply by 57.2958 to convert it to degrees.</p>
 <h5 id="chan.math-example">Example</h5>
 <p>To rotate an image by up to 90 degrees as the music gets louder, connect <a class="ref" href="#chan.beat_analysis"><code>chan.beat_analysis</code></a> to <a class="ref" href="#chan.math"><code>chan.math</code></a>. Set <code>op</code> to <code>multiply</code> and <code>b</code> to 90. Bind <code>rotate</code> on <a class="ref" href="#tex.transform"><code>tex.transform</code></a> to the resulting <code>level</code> channel.</p>
@@ -6805,6 +6872,28 @@ claude mcp add penumbra -- C:\penumbra\penumbra-cli.exe --port 9881 mcp
 </table>
 <p class="mentions">Mentioned in: <a href="#dj-link">DJ gear</a>, <a href="#dj-link-connecting">DJ gear › Connecting</a></p>
 </div></details>
+<details class="entry node" id="chan.range"><summary><code class="name">chan.range</code><span class="sum">Converts channel values from one range to another: a level from 0 to 1 becomes an angle from 20 to 80. Use <code>curve</code> for a soft start or a soft end.</span></summary>
+<div class="body">
+<p>Converts channel values from one range to another: a level from 0 to 1 becomes an angle from 20 to 80. Use <code>curve</code> for a soft start or a soft end.</p>
+<h4>Inputs</h4>
+<ul>
+<li><code>in</code> <span class="kind">chan</span>: The channels to convert, all by the same range</li>
+</ul>
+<h4>Outputs</h4>
+<ul>
+<li><code>out</code> <span class="kind">chan</span>: The input's channels by name, sample by sample</li>
+</ul>
+<h4>Params</h4>
+<table class="params">
+<thead><tr><th>param</th><th>type</th><th>default</th><th>range</th><th>meaning</th></tr></thead>
+<tbody>
+<tr><td><code>from</code></td><td>vec2</td><td><code>[0, 1]</code></td><td>-1 to 1 (soft)</td><td>The range the input runs through: its low end, then its high end. With both ends equal the output jumps there, from the low to the high end of <code>to</code></td></tr>
+<tr><td><code>to</code></td><td>vec2</td><td><code>[0, 1]</code></td><td>-1 to 1 (soft)</td><td>The range that comes out. With 1, 0 the direction turns round: the lowest input gives the highest output</td></tr>
+<tr><td><code>clamp</code></td><td>bool</td><td><code>false</code></td><td></td><td>Keeps the output within <code>to</code>. Off: an input past the end of <code>from</code> gives an output past the end of <code>to</code></td></tr>
+<tr><td><code>curve</code></td><td>linear | ease_in | ease_out | ease_in_out</td><td><code>&quot;linear&quot;</code></td><td></td><td>How the output runs from the low to the high end. Past an end it goes straight on<ul><li><code>linear</code>: evenly</li><li><code>ease_in</code>: slow at the low end, fast at the high end</li><li><code>ease_out</code>: fast at the low end, slow at the high end</li><li><code>ease_in_out</code>: slow at both ends, fast in the middle</li></ul></td></tr>
+</tbody>
+</table>
+</div></details>
 <details class="entry node" id="chan.rename"><summary><code class="name">chan.rename</code><span class="sum">Renames channels using <code>from=to</code> pairs. Enter <code>tx=x ty=y</code> to rename two channels, or use <code>pos*=p*</code> to rename every channel that starts with <code>pos</code>.</span></summary>
 <div class="body">
 <p>Renames channels using <code>from=to</code> pairs. Enter <code>tx=x ty=y</code> to rename two channels, or use <code>pos*=p*</code> to rename every channel that starts with <code>pos</code>.</p>
@@ -6906,6 +6995,27 @@ claude mcp add penumbra -- C:\penumbra\penumbra-cli.exe --port 9881 mcp
 <li><code>out</code> <span class="kind">chan</span>: -1 to 1 each: <code>right</code> (slide the cap right), <code>up</code> (lift it), <code>forward</code> (push it away), <code>pitch</code> (tilt it, nose up), <code>yaw</code> (twist it clockwise), <code>roll</code> (tilt it sideways, to the right); <code>button_left</code>, <code>button_right</code>: 1 while held; <code>connected</code>: 1 while the device is there</li>
 </ul>
 <p class="mentions">Mentioned in: <a href="#concepts-mouse-and-3d-mouse">Concepts › Mouse and 3D mouse</a>, <a href="#navigation-3d-mouse">Looking around in 3D › 3D mouse</a></p>
+</div></details>
+<details class="entry node" id="chan.switch"><summary><code class="name">chan.switch</code><span class="sum">Switches or crossfades between sets of channels. Set <code>index</code> to select an input. Turn on <code>blend</code> to mix adjacent inputs with a fractional index.</span></summary>
+<div class="body">
+<p>Switches or crossfades between sets of channels. Set <code>index</code> to select an input. Turn on <code>blend</code> to mix adjacent inputs with a fractional index.</p>
+<h4>Inputs</h4>
+<ul>
+<li><code>in0 .. in63</code> <span class="kind">chan</span>: The channels to choose from. All inputs keep running Any number, up to 64: each one wired adds a free slot below it.</li>
+</ul>
+<h4>Outputs</h4>
+<ul>
+<li><code>out</code> <span class="kind">chan</span>: The chosen input as it is. In a crossfade channels of the same name mix; when the two inputs share no name, the first mixes with the first, the second with the second. A channel without a partner keeps its value. Names, rate and number of samples are those of the lower input</li>
+</ul>
+<h4>Params</h4>
+<table class="params">
+<thead><tr><th>param</th><th>type</th><th>default</th><th>range</th><th>meaning</th></tr></thead>
+<tbody>
+<tr><td><code>index</code></td><td>float</td><td><code>0</code></td><td>0 to 7 (soft)</td><td>Which input goes out: the wired inputs counted from 0, gaps skipped. Past the last: the last</td></tr>
+<tr><td><code>blend</code></td><td>bool</td><td><code>false</code></td><td></td><td>Crossfade: a fractional index mixes the inputs either side (1.25: a quarter of the next). Off: it rounds down</td></tr>
+</tbody>
+</table>
+<p class="mentions">Mentioned in: <a href="#concepts-nodes-families-and-data-kinds">Concepts › Nodes, families and data kinds</a></p>
 </div></details>
 <details class="entry node" id="chan.trail"><summary><code class="name">chan.trail</code><span class="sum">Records recent channel values. View them as a graph or use the samples in another node. The newest sample comes last.</span></summary>
 <div class="body">
