@@ -1708,11 +1708,13 @@ fn instance_places_a_copy_per_row() {
     assert!(warning.is_some_and(|w| w.contains("row 2")));
     let near = |a: f64, b: f64| (a - b).abs() < 1e-9;
     // Turned 90° about z: x becomes y; scaled 3 in z; at y 2 (tx empty: 0).
-    let [r0, r1, r2, _] = places[0];
+    let ([r0, r1, r2, _], looks) = (places[0].0, places.iter().map(|p| p.1));
     assert!(near(r0[0], 0.0) && near(r1[0], 1.0) && near(r2[2], 3.0), "{:?}", places[0]);
     assert!(near(r0[3], 0.0) && near(r1[3], 2.0) && near(r2[3], 0.0));
     // A short row: the rest of its columns as if empty.
-    assert!(near(places[1][1][3], -1.0) && near(places[1][0][0], 1.0));
+    assert!(near(places[1].0[1][3], -1.0) && near(places[1].0[0][0], 1.0));
+    let tiles: Vec<_> = looks.map(|l| (l.tile, l.opacity, l.glow)).collect();
+    assert_eq!(tiles, [(0, 1.0, 1.0), (1, 1.0, 1.0)], "without a column each copy takes the next tile");
     let (none, warning) =
         crate::geo::placements(&Table::new(vec![vec!["1".to_string(), "2".to_string()]]).unwrap());
     assert!(none.is_empty() && warning.is_some_and(|w| w.contains("first row")));

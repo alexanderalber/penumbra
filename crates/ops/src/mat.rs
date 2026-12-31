@@ -21,7 +21,7 @@ use std::time::{Duration, Instant};
 use half::f16;
 use penumbra_core::{Curve, Error, ParamSpec, Unit};
 use penumbra_gpu::environment::EnvironmentMaps;
-use penumbra_gpu::geo::{Faces, MAX_NORMAL_STRENGTH, Material, Model, Shading, Wire};
+use penumbra_gpu::geo::{Faces, MAX_NORMAL_STRENGTH, MAX_TILES, Material, Model, Shading, Wire};
 use penumbra_gpu::image::Decoded;
 use penumbra_gpu::render::{Environment, Light, LightKind, MAX_HEIGHT, Renderer};
 use penumbra_gpu::{Geo, Gpu, Mat, Tex};
@@ -42,6 +42,8 @@ pub fn register(types: &mut NodeTypes) -> Result<(), Error> {
         .param(blend())
         .param(height())
         .param(height_base())
+        .param(sheet_side("sheet_columns", COLUMNS_DOC))
+        .param(sheet_side("sheet_rows", ROWS_DOC))
         .input("texture", DataKind::Tex)
         .input("height_map", DataKind::Tex)
         .describe_input("height_map", "A picture that moves the surface, still or moving: white stands out by `height`, black stays. This material has no light and shade, so the relief shows in its outline and where it hides what is behind it. The model needs texture coordinates, but not many triangles")
@@ -71,6 +73,8 @@ pub fn register(types: &mut NodeTypes) -> Result<(), Error> {
         .param(normal_strength())
         .param(normal_y())
         .param(emit())
+        .param(sheet_side("sheet_columns", COLUMNS_DOC))
+        .param(sheet_side("sheet_rows", ROWS_DOC))
         .input("texture", DataKind::Tex)
         .input("height_map", DataKind::Tex)
         .describe_input("height_map", HEIGHT_MAP_DOC)
@@ -108,6 +112,8 @@ pub fn register(types: &mut NodeTypes) -> Result<(), Error> {
             .param(normal_strength())
             .param(normal_y())
             .param(emit())
+            .param(sheet_side("sheet_columns", COLUMNS_DOC))
+            .param(sheet_side("sheet_rows", ROWS_DOC))
             .input("texture", DataKind::Tex)
             .input("height_map", DataKind::Tex)
             .describe_input("height_map", HEIGHT_MAP_DOC)
@@ -276,7 +282,20 @@ fn normal_y() -> ParamSpec {
 fn emit() -> ParamSpec {
     ParamSpec::color("emit", [0.0, 0.0, 0.0, 1.0])
         .more()
-        .doc("Light the surface gives off by itself; alpha is unused. Does nothing while `emit_map` is wired")
+        .doc("Light the surface gives off by itself; alpha is unused. The `glow` of a point or a copy multiplies it. Does nothing while `emit_map` is wired")
+}
+
+const COLUMNS_DOC: &str = "Above 1 the picture is a sheet of this many tiles side by side, and each copy of the model shows one tile: the point's `tile` in geo.from_pts, else one after the other from the top left. The sheet may be a video. Every map on this material is cut the same way";
+const ROWS_DOC: &str = "How many rows of tiles the sheet has";
+
+/// The params that say a material's pictures are a sheet, which [`sheet`] reads.
+fn sheet_side(name: &str, doc: &str) -> ParamSpec {
+    ParamSpec::int(name, 1).clamp(1.0, f64::from(MAX_TILES)).range(1.0, 16.0).more().doc(doc)
+}
+
+fn sheet(cx: &CookContext<'_>) -> Result<[u32; 2], CookError> {
+    let side = |name: &str| Ok::<_, CookError>(cx.int(name)?.clamp(1, i64::from(MAX_TILES)) as u32);
+    Ok([side("sheet_columns")?, side("sheet_rows")?])
 }
 
 fn color() -> ParamSpec {
@@ -423,6 +442,7 @@ impl Operator for MatNode {
         }
         texture(cx, &mut material)?;
         if !self.wire && self.shading != Shading::Occluder {
+            material.sheet = sheet(cx)?;
             // Shading alone does nothing on a constant material.
             material.moved = self.shading == Shading::Constant
                 || match cx.text("relief")? {

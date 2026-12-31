@@ -11,6 +11,17 @@ of copies each frame. Copy `i` uses texel `(i % width, i / width)` from each tex
 | `aim` | turns its +y towards that direction, keeping +z up |
 | `color` | multiplies its colour |
 
+Three more pictures count by their red alone.
+
+| input | what its red says |
+|---|---|
+| `tile` | which tile of the material's sheet the copy shows, counted from 0 |
+| `opacity` | how far the copy shows: 0 invisible, 1 as the material is |
+| `glow` | what the material's `emit` is multiplied by |
+
+For a sheet, set `sheet_columns` and `sheet_rows` on the material. Without `tile`, copy `i` shows
+tile `i`, and after the last tile it starts over. See-through copies are not sorted by distance.
+
 The node treats the RGB components as numeric data and preserves values above 1.
 Generate the textures with `tex.shader` or convert channels with `tex.from_chan`,
 which writes one row per channel and one pixel per sample.

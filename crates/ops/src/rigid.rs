@@ -1604,7 +1604,7 @@ mod tests {
         }
         let mut rig = in_space(&[&text]);
         let (out, _) = rig.run(20);
-        let (places, _) = placements(&out);
+        let places: Vec<_> = placements(&out).0.into_iter().map(|(m, _)| m).collect();
         assert_eq!(places.len(), turns.len());
         for (k, degrees) in turns.iter().enumerate() {
             let want = trs([k as f64 * 5.0, 0.0, 0.0], *degrees, [1.0; 3]);
@@ -1619,7 +1619,7 @@ mod tests {
         // about x for a third of a second.
         let mut rig = in_space(&["wx\n90"]);
         let (out, _) = rig.run(21);
-        let (places, _) = placements(&out);
+        let places: Vec<_> = placements(&out).0.into_iter().map(|(m, _)| m).collect();
         let want = trs([0.0; 3], [30.0, 0.0, 0.0], [1.0; 3]);
         for r in 0..3 {
             for c in 0..3 {

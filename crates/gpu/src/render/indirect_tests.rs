@@ -30,6 +30,7 @@ fn squares(gpu: &Gpu, count: u32, live: u32) -> [bool; 4] {
         part_offset: 0,
         material: None,
         instances: Some(Arc::new(instances)),
+        copy: crate::geo::CopyLook::default(),
     };
     let geo = Geo { items: vec![item], preview: None };
     // Seen along +y: x stays x, z is up, y is the depth.

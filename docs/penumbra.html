@@ -457,6 +457,8 @@ mark { background: var(--mark); color: inherit; }
 </li>
 <li><strong>Glow.</strong> <code>blend</code> on <code>add</code> makes a surface pure light: its colour is added to what lies behind it. Use it for holograms and light beams. Surfaces in front still hide it. It casts no shadow and is missing from the <code>data</code> output. A closed model such as a sphere also shows its far side. <a class="ref" href="#mat.constant"><code>mat.constant</code></a>, <a class="ref" href="#mat.phong"><code>mat.phong</code></a>, <a class="ref" href="#mat.pbr"><code>mat.pbr</code></a> and <a class="ref" href="#mat.wireframe"><code>mat.wireframe</code></a> have it. For points, use <code>blend</code> on <a class="ref" href="#geo.from_pts"><code>geo.from_pts</code></a>.
 </li>
+<li><strong>A picture for each copy.</strong> Set <code>sheet_columns</code> and <code>sheet_rows</code> on <a class="ref" href="#mat.constant"><code>mat.constant</code></a>, <a class="ref" href="#mat.phong"><code>mat.phong</code></a>, <a class="ref" href="#mat.pbr"><code>mat.pbr</code></a> or <a class="ref" href="#mat.shader"><code>mat.shader</code></a>, and the picture counts as a sheet of that many tiles. Each copy shows one of them, and a single model shows the first. A video works as well. All maps of the material are cut the same way: a sheet of normal maps needs its tiles in the same places. Texture coordinates outside 0 to 1 repeat the tile. Tiles whose sides are powers of two, such as 256 x 256, stay cleanest at their edges when they are small on screen. Three nodes make copies, and each can say what a copy shows: which <code>tile</code>, its <code>opacity</code> and its <code>glow</code>, the factor for the material's <code>emit</code>. <a class="ref" href="#geo.from_pts"><code>geo.from_pts</code></a> reads them as <a href="#points-a-picture-for-each-point">attributes of the points</a>, <a class="ref" href="#geo.instance"><code>geo.instance</code></a> as columns of its table, <a class="ref" href="#geo.tex_instance"><code>geo.tex_instance</code></a> from the red of three pictures. Without a <code>tile</code> the copies take one after the other. See-through copies of <a class="ref" href="#geo.instance"><code>geo.instance</code></a> are drawn from far to near. Those of the other two nodes are not sorted, so a far one can cover a near one. <code>blend</code> on <code>add</code> avoids that. <a class="ref" href="#out.mesh"><code>out.mesh</code></a> writes neither tiles nor opacity.
+</li>
 <li><strong>More triangles.</strong> <code>pn_vertex</code> in a <a class="ref" href="#mat.shader"><code>mat.shader</code></a> can only move the vertices a model has, and a box has 24. A height map does not need this node. <a class="ref" href="#geo.subdivide"><code>geo.subdivide</code></a> splits the triangles and keeps the shape. <code>levels</code> halves every edge that many times. <code>max_edge</code> leaves edges alone that are short enough already, measured with the size the model has at this node. Set <code>normals</code> to <code>smooth</code> to keep hard edges closed when the surface moves. The split runs on the CPU, once for each change of the model. A model that is animated from a file is split again for every pose and shows a little late when that takes longer than a frame. All models at one node may have 4 Mi triangles together after the split.
 </li>
 <li><strong>Export.</strong> <a class="ref" href="#out.mesh"><code>out.mesh</code></a> writes OBJ, STL or GLB with each model in its scene position. OBJ stores parts as objects and glTF stores them as nodes. Only GLB retains material colours. No format exports textures. File naming, <code>overwrite</code> and the <code>changes</code> and <code>manual</code> modes work as for <a class="ref" href="#out.table"><code>out.table</code></a>. Use <a class="ref" href="#mesh_out.write"><code>mesh_out.write</code></a> for manual export.
@@ -2446,7 +2448,8 @@ socket.socket(socket.AF_INET, socket.SOCK_DGRAM).sendto(b&quot;x=0.5 y=0.25\n&qu
 <tr><td><code>force</code></td><td><code>PartForce</code></td><td></td><td><code>width</code></td><td><code>LineWidth</code></td></tr>
 </tbody>
 </table>
-<p>A missing attribute reads as its default: position 0, colour white, scale 1, weight 1.</p>
+<p>Three more say what a point shows of its material: <code>tile</code>, <code>opacity</code> and <code>glow</code>. See <a href="#points-a-picture-for-each-point">a picture for each point</a>.</p>
+<p>A missing attribute reads as its default: position 0, colour white, scale 1, weight 1, opacity 1, glow 1.</p>
 <p>Names starting with <code>pts_</code> belong to penumbra's working attributes, such as the pull of wind that <a class="ref" href="#pts.particles"><code>pts.particles</code></a> reads. Most nodes drop them. A file, a table, channels or a program that names one gets an error: choose another name.</p>
 <p><strong>A count that may live on the GPU.</strong> Nodes that make or drop points on the GPU (<a class="ref" href="#pts.particles"><code>pts.particles</code></a>, <a class="ref" href="#pts.delete"><code>pts.delete</code></a>, <a class="ref" href="#pts.proximity"><code>pts.proximity</code></a>) keep the number of points there. The CPU then knows only how many there may be. Every node downstream handles that by itself. The viewer shows the count a frame late, as &quot;15024 of at most 15130 points&quot;.</p>
 <p><strong>Lines.</strong> Points can be joined into lines: a trail behind each particle, a generated line or circle, the rows and columns of a grid, pairs of points from <a class="ref" href="#pts.proximity"><code>pts.proximity</code></a>, or the lines <a class="ref" href="#pts.resample"><code>pts.resample</code></a> gives. <a class="ref" href="#geo.from_pts"><code>geo.from_pts</code></a> in <code>lines</code> mode draws them.</p>
@@ -2474,6 +2477,27 @@ socket.socket(socket.AF_INET, socket.SOCK_DGRAM).sendto(b&quot;x=0.5 y=0.25\n&qu
 </li>
 </ul>
 <p><code>blend</code> <code>add</code> adds the sprites' or lines' colour to what lies behind, so dense places glow. Added sprites cover nothing: the render stays see-through where only they are. Put the render over a background with <a class="ref" href="#tex.composite"><code>tex.composite</code></a>.</p>
+<h4 id="points-a-picture-for-each-point">A picture for each point</h4>
+<p>Each sprite or copy can show its own picture. All pictures come in one: a sheet, cut into equal tiles. The sheet can be an image, a video or any other picture.</p>
+<ol>
+<li>Wire the sheet into <code>texture</code> of a material, <a class="ref" href="#mat.constant"><code>mat.constant</code></a> for example. Set <code>sheet_columns</code> and <code>sheet_rows</code> to the number of tiles across and down.
+</li>
+<li>Put the material on <a class="ref" href="#geo.from_pts"><code>geo.from_pts</code></a> with <a class="ref" href="#geo.assign_material"><code>geo.assign_material</code></a>. For sprites, set <code>sprite</code> to <code>square</code>. A disc cuts off the corners.
+</li>
+<li>The first point now shows the tile at the top left, the next point the one beside it. After the last tile it starts over.
+</li>
+</ol>
+<p>These attributes change what a point shows. Set them with <a class="ref" href="#pts.random"><code>pts.random</code></a> or <a class="ref" href="#pts.math"><code>pts.math</code></a>, or name a column of a table after them for <a class="ref" href="#pts.from_table"><code>pts.from_table</code></a>.</p>
+<ul>
+<li><strong><code>tile</code></strong> picks the tile, counted from 0 along the rows. Only the whole part counts: 2.7 shows tile 2. For a random tile out of 16, use <a class="ref" href="#pts.random"><code>pts.random</code></a> with <code>attribute</code> <code>tile</code>, the first number of <code>min</code> 0 and that of <code>max</code> 16. To play the tiles of 16 as a short film over a particle's life, use <a class="ref" href="#pts.math"><code>pts.math</code></a> with <code>result</code> <code>tile</code> and <code>expression</code> <code>16.0 * age / life</code>.
+</li>
+<li><strong><code>opacity</code></strong> fades the point: 0 is invisible, 1 is as the material is. <code>1.0 - age / life</code> lets particles fade away. Their shadows fade too. The alpha of <code>color</code> does nothing here.
+</li>
+<li><strong><code>glow</code></strong> multiplies <code>emit</code> or the <code>emit_map</code> of <a class="ref" href="#mat.pbr"><code>mat.pbr</code></a> and <a class="ref" href="#mat.phong"><code>mat.phong</code></a>. <a class="ref" href="#mat.constant"><code>mat.constant</code></a> has no <code>emit</code>, so <code>glow</code> does nothing there. Use a <code>color</code> above 1 instead.
+</li>
+</ul>
+<p>Particles without a <code>tile</code> all show the first one. A particle moves up in the list as older ones die, and its picture would jump.</p>
+<p>See-through points of one <a class="ref" href="#geo.from_pts"><code>geo.from_pts</code></a> are drawn in the order of the list, whatever their distance. A far one can cover a near one. With <code>blend</code> on <code>add</code> the order does not matter. See-through points are also drawn two or three times.</p>
 <h3 id="points-if-you-know-touchdesigner">If you know TouchDesigner</h3>
 <table>
 <thead><tr><th>TouchDesigner</th><th>penumbra</th><th></th></tr></thead>
@@ -3195,6 +3219,7 @@ struct PnSurfaceIn {
     view: vec3f,                 // unit, from the surface to the viewer
     texture: vec4f,              // the texture input there, white without one
     part: u32,
+    glow: f32,                   // the copy's factor for emit, already in pn_material(s)
 }
 struct PnSurface {
     color: vec4f,      // linear, premultiplied; alpha below 1 is see-through, 0 cuts the surface out
@@ -3205,7 +3230,7 @@ struct PnSurface {
 </code></pre>
 <p><code>pn_material(s)</code> returns the surface the node's own params make: <code>color</code> times the texture, <code>lighting</code>, <code>specular</code> and the rest. Start from it and change what you need.</p>
 <p><strong>What else the file can use.</strong> <code>params.&lt;name&gt;</code> for every <code>// @param</code> line, <code>pn_time.seconds</code> and <code>pn_time.frame</code>, <code>pn_noise</code> and <code>pn_hash</code> as in the prelude above. Pictures wired to the inputs <code>pic0</code> to <code>pic3</code>: <code>textureSample(pic0, pn_repeat, s.uv)</code> in <code>pn_surface</code>, <code>textureSampleLevel(pic0, pn_clamp, v.uv, 0.0)</code> in <code>pn_vertex</code>. An unwired picture reads as white. A file that reads <code>pn_time</code> cooks every frame.</p>
-<p><strong>What follows by itself.</strong> Shadows fall from the moved shape and leave out what alpha cuts away. Copies from <a class="ref" href="#geo.instance"><code>geo.instance</code></a> or <a class="ref" href="#geo.tex_instance"><code>geo.tex_instance</code></a> each run the hooks; <code>v.instance</code> is the copy's number. The render's <code>data</code> output shows the moved shape and its distances.</p>
+<p><strong>What follows by itself.</strong> Shadows fall from the moved shape and leave out what alpha cuts away. Copies from <a class="ref" href="#geo.instance"><code>geo.instance</code></a> or <a class="ref" href="#geo.tex_instance"><code>geo.tex_instance</code></a> each run the hooks; <code>v.instance</code> is the copy's number. The copy's opacity fades whatever <code>pn_surface</code> returns. With <code>sheet_columns</code> and <code>sheet_rows</code>, <code>s.texture</code> is the copy's own tile, while <code>s.uv</code> still runs from 0 to 1. The pictures <code>pic0</code> to <code>pic3</code> are not cut into tiles. The render's <code>data</code> output shows the moved shape and its distances.</p>
 <p><strong>Limits.</strong></p>
 <ul>
 <li>Lines drawn as ribbons (<a class="ref" href="#geo.from_pts"><code>geo.from_pts</code></a>) skip <code>pn_vertex</code>.
@@ -7428,7 +7453,7 @@ claude mcp add penumbra -- C:\penumbra\penumbra-cli.exe --port 9881 mcp
 <ul>
 <li><code>out</code> <span class="kind">pts</span></li>
 </ul>
-<p class="mentions">Mentioned in: <a href="#points-if-you-know-touchdesigner">Points › If you know TouchDesigner</a>, <a href="#points-values-out-and-in">Points › Values out and in</a></p>
+<p class="mentions">Mentioned in: <a href="#points-a-picture-for-each-point">Points › A picture for each point</a>, <a href="#points-if-you-know-touchdesigner">Points › If you know TouchDesigner</a>, <a href="#points-values-out-and-in">Points › Values out and in</a></p>
 </div></details>
 <details class="entry node" id="pts.from_tex"><summary><code class="name">pts.from_tex</code><span class="sum">Converts a picture into a grid of points. Sample every pixel or use a coarser grid. Read colours, turn brightness into height, or build a point cloud from positions or depth.</span></summary>
 <div class="body">
@@ -7547,7 +7572,7 @@ claude mcp add penumbra -- C:\penumbra\penumbra-cli.exe --port 9881 mcp
 <tr><td><code>d</code></td><td>float</td><td><code>0</code></td><td>-1 to 1 (soft)</td><td>A number the expression reads as d</td></tr>
 </tbody>
 </table>
-<p class="mentions">Mentioned in: <a href="#concepts-nodes-families-and-data-kinds">Concepts › Nodes, families and data kinds</a>, <a href="#points-if-you-know-touchdesigner">Points › If you know TouchDesigner</a>, <a href="#points-a-force-in-the-loop">Points › A force in the loop</a>, <a href="#points-colour-over-life">Points › Colour over life</a>, <a href="#points-trails">Points › Trails</a>, <a href="#points-lines-between-near-points-plexus">Points › Lines between near points (plexus)</a>, <a href="#points-a-flock-boids">Points › A flock (boids)</a>, <a href="#points-values-out-and-in">Points › Values out and in</a>, <a href="#shaders-a-program-over-points-ptsshader">Shaders › A program over points (pts.shader)</a></p>
+<p class="mentions">Mentioned in: <a href="#concepts-nodes-families-and-data-kinds">Concepts › Nodes, families and data kinds</a>, <a href="#points-a-picture-for-each-point">Points › A picture for each point</a>, <a href="#points-if-you-know-touchdesigner">Points › If you know TouchDesigner</a>, <a href="#points-a-force-in-the-loop">Points › A force in the loop</a>, <a href="#points-colour-over-life">Points › Colour over life</a>, <a href="#points-trails">Points › Trails</a>, <a href="#points-lines-between-near-points-plexus">Points › Lines between near points (plexus)</a>, <a href="#points-a-flock-boids">Points › A flock (boids)</a>, <a href="#points-values-out-and-in">Points › Values out and in</a>, <a href="#shaders-a-program-over-points-ptsshader">Shaders › A program over points (pts.shader)</a></p>
 </div></details>
 <details class="entry node" id="pts.merge"><summary><code class="name">pts.merge</code><span class="sum">Combines sets of points in input order. The result includes every attribute. Points missing an attribute get its default value.</span></summary>
 <div class="body">
@@ -7733,7 +7758,7 @@ claude mcp add penumbra -- C:\penumbra\penumbra-cli.exe --port 9881 mcp
 <tr><td><code>type</code></td><td>auto | float | vec2 | vec3 | vec4 | int | uint</td><td><code>&quot;auto&quot;</code></td><td></td><td>The type of the attribute when it is new: one the input has keeps its type, and so does one penumbra knows (position, color, scale, ...)<ul><li><code>auto</code>: a number (float) for a name penumbra does not know</li><li><code>float</code>: one number</li><li><code>vec2</code>: two numbers</li><li><code>vec3</code>: three numbers, such as a position or a direction</li><li><code>vec4</code>: four numbers, such as a colour</li><li><code>int</code>: a whole number</li><li><code>uint</code>: a whole number from 0</li></ul></td></tr>
 </tbody>
 </table>
-<p class="mentions">Mentioned in: <a href="#points-if-you-know-touchdesigner">Points › If you know TouchDesigner</a>, <a href="#points-colour-over-life">Points › Colour over life</a></p>
+<p class="mentions">Mentioned in: <a href="#points-a-picture-for-each-point">Points › A picture for each point</a>, <a href="#points-if-you-know-touchdesigner">Points › If you know TouchDesigner</a>, <a href="#points-colour-over-life">Points › Colour over life</a></p>
 </div></details>
 <details class="entry node" id="pts.resample"><summary><code class="name">pts.resample</code><span class="sum">Spaces points evenly along each line. Set a point count or a distance between points. Each new point gets a blend of its neighbours' attribute values.</span></summary>
 <div class="body">
@@ -7897,7 +7922,7 @@ claude mcp add penumbra -- C:\penumbra\penumbra-cli.exe --port 9881 mcp
 <ul>
 <li><code>out</code> <span class="kind">geo</span></li>
 </ul>
-<p class="mentions">Mentioned in: <a href="#concepts-nodes-families-and-data-kinds">Concepts › Nodes, families and data kinds</a>, <a href="#points-points-on-screen">Points › Points on screen</a>, <a href="#shaders-material-shaders">Shaders › Material shaders</a>, <a href="#scripts-pictures-and-meshes">Scripts › Pictures and meshes</a></p>
+<p class="mentions">Mentioned in: <a href="#concepts-nodes-families-and-data-kinds">Concepts › Nodes, families and data kinds</a>, <a href="#points-points-on-screen">Points › Points on screen</a>, <a href="#points-a-picture-for-each-point">Points › A picture for each point</a>, <a href="#shaders-material-shaders">Shaders › Material shaders</a>, <a href="#scripts-pictures-and-meshes">Scripts › Pictures and meshes</a></p>
 </div></details>
 <details class="entry node" id="geo.file"><summary><code class="name">geo.file</code><span class="sum">Loads a 3D model and its parts from a file. Supports OBJ, STL, glTF, GLB and FBX. Changes to the file reload the model. Animated FBX files can move parts and bend meshes with bones.</span></summary>
 <div class="body">
@@ -7934,7 +7959,7 @@ claude mcp add penumbra -- C:\penumbra\penumbra-cli.exe --port 9881 mcp
 <p>Turns points into sprites, model copies or ribbons. Use <code>sprites</code> for discs or squares facing the camera, <code>copies</code> for a model at each point or <code>lines</code> for trails. Connect the result to tex.render.</p>
 <h4>Inputs</h4>
 <ul>
-<li><code>in</code> <span class="kind">pts</span>: The points. <code>position</code> places each sprite, copy or line point, <code>scale</code> sizes a sprite or copy, <code>width</code> a line, <code>color</code> multiplies the colour. Without <code>scale</code> or <code>width</code> every point counts as 1, without <code>color</code> as white</li>
+<li><code>in</code> <span class="kind">pts</span>: The points. <code>position</code> places each sprite, copy or line point, <code>scale</code> sizes a sprite or copy, <code>width</code> a line, <code>color</code> multiplies the colour. Without <code>scale</code> or <code>width</code> every point counts as 1, without <code>color</code> as white. <code>opacity</code> fades a point, 0 to 1. <code>glow</code> multiplies the <code>emit</code> of its material. <code>tile</code> picks its picture from the material's sheet (<code>sheet_columns</code>). Without <code>tile</code> the points take one after the other, and particles all show the first</li>
 <li><code>model</code> <span class="kind">geo</span>: copies: the geometry put at every point, as it stands around its origin</li>
 </ul>
 <h4>Outputs</h4>
@@ -7949,13 +7974,13 @@ claude mcp add penumbra -- C:\penumbra\penumbra-cli.exe --port 9881 mcp
 <tr><td><code>size</code></td><td>float</td><td><code>0.02</code></td><td>0.001 to 1 (soft, held within 0 to 10000)</td><td>sprites: the width of each sprite in metres, times the point's <code>scale</code></td></tr>
 <tr><td><code>sprite</code></td><td>disc | square</td><td><code>&quot;disc&quot;</code></td><td></td><td>sprites: the sprite's outline<ul><li><code>disc</code>: a round disc, as wide as <code>size</code></li><li><code>square</code>: a square of side <code>size</code></li></ul></td></tr>
 <tr><td><code>softness</code></td><td>float</td><td><code>0</code></td><td>0 to 1 (soft)</td><td>sprites: how far in from the outline each sprite fades out. 0 is a hard edge. 1 fades all the way from the centre: a soft glowing dot, as a point sprite with a falloff texture in TouchDesigner. With <code>blend</code> over a soft edge is see-through: the sprites are drawn two or three times. With <code>blend</code> add they are drawn once</td></tr>
-<tr><td><code>blend</code></td><td>over | add</td><td><code>&quot;over&quot;</code></td><td></td><td>How the copies meet what lies behind them<ul><li><code>over</code>: they cover it, as any surface: opaque where the colour is, see-through where its alpha or a soft edge says</li><li><code>add</code>: their colour is added to it, so overlapping sprites or lines grow brighter: glow, sparks, light trails. Drawn after everything else, hidden by what stands in front, casting no shadow. They cover nothing: the render stays see-through there, and tex.composite over a picture adds their light to it</li></ul></td></tr>
+<tr><td><code>blend</code></td><td>over | add</td><td><code>&quot;over&quot;</code></td><td></td><td>How the copies meet what lies behind them<ul><li><code>over</code>: they cover it, as any surface: opaque where the colour is, see-through where its alpha, a point's <code>opacity</code> or a soft edge says. See-through points are not sorted by distance: a far one can cover a near one. <code>add</code> avoids that</li><li><code>add</code>: their colour is added to it, so overlapping sprites or lines grow brighter: glow, sparks, light trails. Drawn after everything else, hidden by what stands in front, casting no shadow. They cover nothing: the render stays see-through there, and tex.composite over a picture adds their light to it</li></ul></td></tr>
 <tr><td><code>scale</code></td><td>float</td><td><code>1</code></td><td>0.01 to 10 (soft, held within 0 to 1000000)</td><td>copies: multiplies the model's size at every point, times the point's <code>scale</code></td></tr>
 <tr><td><code>width</code></td><td>float</td><td><code>0.01</code></td><td>0.0005 to 0.5 (soft, held within 0 to 10000)</td><td>lines: the width of the ribbons in metres, times the points' <code>width</code> (LineWidth in TouchDesigner), blended between the two ends of each segment</td></tr>
 <tr><td><code>orient</code></td><td>none | normal</td><td><code>&quot;none&quot;</code></td><td></td><td>copies: how each copy is turned<ul><li><code>none</code>: every copy keeps the model's own turn</li><li><code>normal</code>: each copy turns its +y to the point's <code>normal</code>, keeping +z up as far as it can</li></ul></td></tr>
 </tbody>
 </table>
-<p class="mentions">Mentioned in: <a href="#concepts-nodes-families-and-data-kinds">Concepts › Nodes, families and data kinds</a>, <a href="#points-what-a-pts-value-is">Points › What a pts value is</a>, <a href="#points-points-on-screen">Points › Points on screen</a>, <a href="#points-if-you-know-touchdesigner">Points › If you know TouchDesigner</a>, <a href="#points-particles">Points › Particles</a>, <a href="#points-soft-glowing-particles">Points › Soft, glowing particles</a>, <a href="#points-trails">Points › Trails</a>, <a href="#points-even-and-smooth-lines">Points › Even and smooth lines</a>, <a href="#points-lines-between-near-points-plexus">Points › Lines between near points (plexus)</a>, <a href="#points-a-picture-as-points">Points › A picture as points</a>, <a href="#shaders-material-shaders">Shaders › Material shaders</a></p>
+<p class="mentions">Mentioned in: <a href="#concepts-nodes-families-and-data-kinds">Concepts › Nodes, families and data kinds</a>, <a href="#points-what-a-pts-value-is">Points › What a pts value is</a>, <a href="#points-points-on-screen">Points › Points on screen</a>, <a href="#points-a-picture-for-each-point">Points › A picture for each point</a>, <a href="#points-if-you-know-touchdesigner">Points › If you know TouchDesigner</a>, <a href="#points-particles">Points › Particles</a>, <a href="#points-soft-glowing-particles">Points › Soft, glowing particles</a>, <a href="#points-trails">Points › Trails</a>, <a href="#points-even-and-smooth-lines">Points › Even and smooth lines</a>, <a href="#points-lines-between-near-points-plexus">Points › Lines between near points (plexus)</a>, <a href="#points-a-picture-as-points">Points › A picture as points</a>, <a href="#shaders-material-shaders">Shaders › Material shaders</a></p>
 </div></details>
 <details class="entry node" id="geo.instance"><summary><code class="name">geo.instance</code><span class="sum">Places a copy of a model for each row in a table. Use the rows to arrange objects in a grid, a ring or a crowd.</span></summary>
 <div class="body">
@@ -7963,7 +7988,7 @@ claude mcp add penumbra -- C:\penumbra\penumbra-cli.exe --port 9881 mcp
 <h4>Inputs</h4>
 <ul>
 <li><code>in</code> <span class="kind">geo</span></li>
-<li><code>table</code> <span class="kind">table</span>: One row per copy. The first row names the columns: tx ty tz to move, rx ry rz to turn (degrees), sx sy sz to scale</li>
+<li><code>table</code> <span class="kind">table</span>: One row per copy. The first row names the columns: tx ty tz to move, rx ry rz to turn (degrees), sx sy sz to scale. <code>opacity</code> fades a copy, 0 to 1. <code>glow</code> multiplies the <code>emit</code> of its material. <code>tile</code> picks its picture from the material's sheet (<code>sheet_columns</code>); without it each row shows the next one</li>
 </ul>
 <h4>Outputs</h4>
 <ul>
@@ -8053,6 +8078,9 @@ claude mcp add penumbra -- C:\penumbra\penumbra-cli.exe --port 9881 mcp
 <li><code>aim</code> <span class="kind">tex</span>: Its rgb turns the copy's +y towards that direction, keeping +z up</li>
 <li><code>scale</code> <span class="kind">tex</span>: Its rgb scales the copy per axis</li>
 <li><code>color</code> <span class="kind">tex</span>: Its rgb multiplies the copy's colour</li>
+<li><code>tile</code> <span class="kind">tex</span>: Its red picks the copy's picture from the material's sheet (<code>sheet_columns</code>), counted from 0. Unwired, each copy shows the next one</li>
+<li><code>opacity</code> <span class="kind">tex</span>: Its red fades the copy: 0 invisible, 1 as the material is. See-through copies are not sorted by distance: a far one can cover a near one. <code>blend</code> add on the material avoids that</li>
+<li><code>glow</code> <span class="kind">tex</span>: Its red multiplies the <code>emit</code> of the copy's material</li>
 </ul>
 <h4>Outputs</h4>
 <ul>
@@ -8078,6 +8106,16 @@ claude mcp add penumbra -- C:\penumbra\penumbra-cli.exe --port 9881 mcp
 <tr><td><code>color</code></td><td>multiplies its colour</td></tr>
 </tbody>
 </table>
+<p>Three more pictures count by their red alone.</p>
+<table>
+<thead><tr><th>input</th><th>what its red says</th></tr></thead>
+<tbody>
+<tr><td><code>tile</code></td><td>which tile of the material's sheet the copy shows, counted from 0</td></tr>
+<tr><td><code>opacity</code></td><td>how far the copy shows: 0 invisible, 1 as the material is</td></tr>
+<tr><td><code>glow</code></td><td>what the material's <code>emit</code> is multiplied by</td></tr>
+</tbody>
+</table>
+<p>For a sheet, set <code>sheet_columns</code> and <code>sheet_rows</code> on the material. Without <code>tile</code>, copy <code>i</code> shows tile <code>i</code>, and after the last tile it starts over. See-through copies are not sorted by distance.</p>
 <p>The node treats the RGB components as numeric data and preserves values above 1. Generate the textures with <a class="ref" href="#tex.shader"><code>tex.shader</code></a> or convert channels with <a class="ref" href="#tex.from_chan"><code>tex.from_chan</code></a>, which writes one row per channel and one pixel per sample.</p>
 <h5 id="geo.tex_instance-the-extent-box">The extent box</h5>
 <p>The positions stay on the GPU. To frame the view and calculate shadow maps, penumbra uses a cube centred at the origin as an estimate of the space the copies occupy. Set <code>extent</code> to half the side length of a cube large enough to contain all the copies. Copies outside the cube may lose their shadows or fall outside the framed view.</p>
@@ -8193,9 +8231,11 @@ claude mcp add penumbra -- C:\penumbra\penumbra-cli.exe --port 9881 mcp
 <tr><td><code>height</code></td><td>float</td><td><code>0.1</code></td><td>-1 to 1 m (soft, held within -1000 to 1000 m)</td><td>How far white in the height map stands out, measured at the model's own size: scaling the model scales it too. Below 0 white goes in; 0 is flat</td></tr>
 <tr class="section"><th colspan="5">more</th></tr>
 <tr><td><code>height_base</code></td><td>float</td><td><code>0</code></td><td>0 to 1</td><td>The brightness that stays on the surface: darker goes in, brighter stands out. 0.5 moves it as far in as out</td></tr>
+<tr><td><code>sheet_columns</code></td><td>int</td><td><code>1</code></td><td>1 to 16 (soft, held within 1 to 256)</td><td>Above 1 the picture is a sheet of this many tiles side by side, and each copy of the model shows one tile: the point's <code>tile</code> in geo.from_pts, else one after the other from the top left. The sheet may be a video. Every map on this material is cut the same way</td></tr>
+<tr><td><code>sheet_rows</code></td><td>int</td><td><code>1</code></td><td>1 to 16 (soft, held within 1 to 256)</td><td>How many rows of tiles the sheet has</td></tr>
 </tbody>
 </table>
-<p class="mentions">Mentioned in: <a href="#concepts-nodes-families-and-data-kinds">Concepts › Nodes, families and data kinds</a></p>
+<p class="mentions">Mentioned in: <a href="#concepts-nodes-families-and-data-kinds">Concepts › Nodes, families and data kinds</a>, <a href="#points-a-picture-for-each-point">Points › A picture for each point</a></p>
 </div></details>
 <details class="entry node" id="mat.null"><summary><code class="name">mat.null</code><span class="sum">Passes a material through unchanged. Connect other nodes here so you can replace the material with one wire.</span></summary>
 <div class="body">
@@ -8264,10 +8304,12 @@ claude mcp add penumbra -- C:\penumbra\penumbra-cli.exe --port 9881 mcp
 <tr><td><code>relief</code></td><td>moved | shading</td><td><code>&quot;moved&quot;</code></td><td></td><td>What the height map changes<ul><li><code>moved</code>: the surface itself. A model whose vertices are new in every frame, as an animated file's are, is only shaded</li><li><code>shading</code>: only light and shade: outlines and shadows stay the model's. For projection onto a real object, where a moved surface would shift the picture on it</li></ul></td></tr>
 <tr><td><code>normal_strength</code></td><td>float</td><td><code>1</code></td><td>0 to 2 (soft, held within -10 to 10)</td><td>How steep the normal map's bumps look: 1 as in the picture, 0 flat, 2 twice as steep. Below 0 bumps become dents</td></tr>
 <tr><td><code>normal_y</code></td><td>up | down</td><td><code>&quot;up&quot;</code></td><td></td><td>Which way green points in the normal map. Switch it where bumps look lit from below<ul><li><code>up</code>: as in glTF, OpenGL and Blender</li><li><code>down</code>: as in maps made for DirectX or Unreal</li></ul></td></tr>
-<tr><td><code>emit</code></td><td>colour</td><td><code>[0, 0, 0, 1]</code></td><td></td><td>Light the surface gives off by itself; alpha is unused. Does nothing while <code>emit_map</code> is wired</td></tr>
+<tr><td><code>emit</code></td><td>colour</td><td><code>[0, 0, 0, 1]</code></td><td></td><td>Light the surface gives off by itself; alpha is unused. The <code>glow</code> of a point or a copy multiplies it. Does nothing while <code>emit_map</code> is wired</td></tr>
+<tr><td><code>sheet_columns</code></td><td>int</td><td><code>1</code></td><td>1 to 16 (soft, held within 1 to 256)</td><td>Above 1 the picture is a sheet of this many tiles side by side, and each copy of the model shows one tile: the point's <code>tile</code> in geo.from_pts, else one after the other from the top left. The sheet may be a video. Every map on this material is cut the same way</td></tr>
+<tr><td><code>sheet_rows</code></td><td>int</td><td><code>1</code></td><td>1 to 16 (soft, held within 1 to 256)</td><td>How many rows of tiles the sheet has</td></tr>
 </tbody>
 </table>
-<p class="mentions">Mentioned in: <a href="#concepts-nodes-families-and-data-kinds">Concepts › Nodes, families and data kinds</a></p>
+<p class="mentions">Mentioned in: <a href="#concepts-nodes-families-and-data-kinds">Concepts › Nodes, families and data kinds</a>, <a href="#points-a-picture-for-each-point">Points › A picture for each point</a></p>
 </div></details>
 <details class="entry node" id="mat.phong"><summary><code class="name">mat.phong</code><span class="sum">Adds a shiny highlight to a lit surface. Without lights it looks black.</span></summary>
 <div class="body">
@@ -8298,10 +8340,12 @@ claude mcp add penumbra -- C:\penumbra\penumbra-cli.exe --port 9881 mcp
 <tr><td><code>relief</code></td><td>moved | shading</td><td><code>&quot;moved&quot;</code></td><td></td><td>What the height map changes<ul><li><code>moved</code>: the surface itself. A model whose vertices are new in every frame, as an animated file's are, is only shaded</li><li><code>shading</code>: only light and shade: outlines and shadows stay the model's. For projection onto a real object, where a moved surface would shift the picture on it</li></ul></td></tr>
 <tr><td><code>normal_strength</code></td><td>float</td><td><code>1</code></td><td>0 to 2 (soft, held within -10 to 10)</td><td>How steep the normal map's bumps look: 1 as in the picture, 0 flat, 2 twice as steep. Below 0 bumps become dents</td></tr>
 <tr><td><code>normal_y</code></td><td>up | down</td><td><code>&quot;up&quot;</code></td><td></td><td>Which way green points in the normal map. Switch it where bumps look lit from below<ul><li><code>up</code>: as in glTF, OpenGL and Blender</li><li><code>down</code>: as in maps made for DirectX or Unreal</li></ul></td></tr>
-<tr><td><code>emit</code></td><td>colour</td><td><code>[0, 0, 0, 1]</code></td><td></td><td>Light the surface gives off by itself; alpha is unused. Does nothing while <code>emit_map</code> is wired</td></tr>
+<tr><td><code>emit</code></td><td>colour</td><td><code>[0, 0, 0, 1]</code></td><td></td><td>Light the surface gives off by itself; alpha is unused. The <code>glow</code> of a point or a copy multiplies it. Does nothing while <code>emit_map</code> is wired</td></tr>
+<tr><td><code>sheet_columns</code></td><td>int</td><td><code>1</code></td><td>1 to 16 (soft, held within 1 to 256)</td><td>Above 1 the picture is a sheet of this many tiles side by side, and each copy of the model shows one tile: the point's <code>tile</code> in geo.from_pts, else one after the other from the top left. The sheet may be a video. Every map on this material is cut the same way</td></tr>
+<tr><td><code>sheet_rows</code></td><td>int</td><td><code>1</code></td><td>1 to 16 (soft, held within 1 to 256)</td><td>How many rows of tiles the sheet has</td></tr>
 </tbody>
 </table>
-<p class="mentions">Mentioned in: <a href="#concepts-nodes-families-and-data-kinds">Concepts › Nodes, families and data kinds</a></p>
+<p class="mentions">Mentioned in: <a href="#concepts-nodes-families-and-data-kinds">Concepts › Nodes, families and data kinds</a>, <a href="#points-a-picture-for-each-point">Points › A picture for each point</a></p>
 </div></details>
 <details class="entry node" id="mat.shader"><summary><code class="name">mat.shader</code><span class="sum">Runs a custom WGSL material shader. Use <code>pn_vertex</code> to move vertices and <code>pn_surface</code> to colour the surface. Changes also apply to copies, shadows and the data output. Save to reload the file. Lines starting with <code>// @param</code> add controls.</span></summary>
 <div class="body">
@@ -8328,7 +8372,9 @@ claude mcp add penumbra -- C:\penumbra\penumbra-cli.exe --port 9881 mcp
 <tr><td><code>shininess</code></td><td>float</td><td><code>32</code></td><td>1 to 512 (soft, held within 1 to 4096)</td><td>With lighting phong: higher gives a smaller, sharper highlight</td></tr>
 <tr><td><code>metallic</code></td><td>float</td><td><code>0</code></td><td>0 to 1</td><td>With lighting pbr: 0 plastic, paint, glass; 1 metal, whose colour tints its reflections</td></tr>
 <tr><td><code>roughness</code></td><td>float</td><td><code>0.5</code></td><td>0 to 1</td><td>With lighting pbr: 0 a mirror, 1 matte</td></tr>
-<tr><td><code>emit</code></td><td>colour</td><td><code>[0, 0, 0, 1]</code></td><td></td><td>Light the surface gives off by itself; alpha is unused. Does nothing while <code>emit_map</code> is wired</td></tr>
+<tr><td><code>emit</code></td><td>colour</td><td><code>[0, 0, 0, 1]</code></td><td></td><td>Light the surface gives off by itself; alpha is unused. The <code>glow</code> of a point or a copy multiplies it. Does nothing while <code>emit_map</code> is wired</td></tr>
+<tr><td><code>sheet_columns</code></td><td>int</td><td><code>1</code></td><td>1 to 16 (soft, held within 1 to 256)</td><td>Above 1 the picture is a sheet of this many tiles side by side, and each copy of the model shows one tile: the point's <code>tile</code> in geo.from_pts, else one after the other from the top left. The sheet may be a video. Every map on this material is cut the same way</td></tr>
+<tr><td><code>sheet_rows</code></td><td>int</td><td><code>1</code></td><td>1 to 16 (soft, held within 1 to 256)</td><td>How many rows of tiles the sheet has</td></tr>
 </tbody>
 </table>
 <p class="mentions">Mentioned in: <a href="#concepts-nodes-families-and-data-kinds">Concepts › Nodes, families and data kinds</a>, <a href="#shaders-on-windows-direct3d-12">Shaders › On Windows (Direct3D 12)</a>, <a href="#shaders-material-shaders">Shaders › Material shaders</a></p>

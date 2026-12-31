@@ -25,7 +25,11 @@ TouchDesigner name. Both names refer to the same attribute.
 | `velocity` | `PartVel` | | `weight` | `Weight` |
 | `force` | `PartForce` | | `width` | `LineWidth` |
 
-A missing attribute reads as its default: position 0, colour white, scale 1, weight 1.
+Three more say what a point shows of its material: `tile`, `opacity` and `glow`. See
+[a picture for each point](#a-picture-for-each-point).
+
+A missing attribute reads as its default: position 0, colour white, scale 1, weight 1, opacity 1,
+glow 1.
 
 Names starting with `pts_` belong to penumbra's working attributes, such as the pull of wind
 that `pts.particles` reads. Most nodes drop them. A file, a table, channels or a program that
@@ -69,6 +73,37 @@ beside other geometry. Its `mode` chooses what stands at each point:
 `blend` `add` adds the sprites' or lines' colour to what lies behind, so dense places glow. Added
 sprites cover nothing: the render stays see-through where only they are. Put the render over a
 background with `tex.composite`.
+
+### A picture for each point
+
+Each sprite or copy can show its own picture. All pictures come in one: a sheet, cut into equal
+tiles. The sheet can be an image, a video or any other picture.
+
+1. Wire the sheet into `texture` of a material, `mat.constant` for example. Set `sheet_columns`
+   and `sheet_rows` to the number of tiles across and down.
+2. Put the material on `geo.from_pts` with `geo.assign_material`. For sprites, set `sprite` to
+   `square`. A disc cuts off the corners.
+3. The first point now shows the tile at the top left, the next point the one beside it. After
+   the last tile it starts over.
+
+These attributes change what a point shows. Set them with `pts.random` or `pts.math`, or name a
+column of a table after them for `pts.from_table`.
+
+- **`tile`** picks the tile, counted from 0 along the rows. Only the whole part counts: 2.7 shows tile 2.
+  For a random tile out of 16, use `pts.random` with `attribute` `tile`, the first number of `min`
+  0 and that of `max` 16. To play the tiles of 16 as a short film over a particle's life, use
+  `pts.math` with `result` `tile` and `expression` `16.0 * age / life`.
+- **`opacity`** fades the point: 0 is invisible, 1 is as the material is. `1.0 - age / life` lets
+  particles fade away. Their shadows fade too. The alpha of `color` does nothing here.
+- **`glow`** multiplies `emit` or the `emit_map` of `mat.pbr` and `mat.phong`. `mat.constant` has no
+  `emit`, so `glow` does nothing there. Use a `color` above 1 instead.
+
+Particles without a `tile` all show the first one. A particle moves up in the list as older ones
+die, and its picture would jump.
+
+See-through points of one `geo.from_pts` are drawn in the order of the list, whatever their
+distance. A far one can cover a near one. With `blend` on `add` the order does not matter.
+See-through points are also drawn two or three times.
 
 ## If you know TouchDesigner
 

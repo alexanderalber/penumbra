@@ -10,7 +10,7 @@ use std::sync::Arc;
 
 use penumbra_calib::{Camera, Intrinsics, Pose};
 use penumbra_core::{Curve, Error, ParamSpec, Table, Unit};
-use penumbra_gpu::geo::{Instances, Item, Mat4, Model, mul};
+use penumbra_gpu::geo::{CopyLook, Instances, Item, Mat4, Model, mul};
 use penumbra_gpu::render::{Light, Look, MAX_DRAWS, Renderer, Surface, View};
 use penumbra_gpu::{Geo, Gpu, Mat, Tex};
 use penumbra_graph::{
@@ -251,7 +251,7 @@ pub fn register(types: &mut NodeTypes) -> Result<(), Error> {
         )
         .input("in", DataKind::Geo)
         .input("table", DataKind::Table)
-        .describe_input("table", "One row per copy. The first row names the columns: tx ty tz to move, rx ry rz to turn (degrees), sx sy sz to scale")
+        .describe_input("table", "One row per copy. The first row names the columns: tx ty tz to move, rx ry rz to turn (degrees), sx sy sz to scale. `opacity` fades a copy, 0 to 1. `glow` multiplies the `emit` of its material. `tile` picks its picture from the material's sheet (`sheet_columns`); without it each row shows the next one")
         .output("out", DataKind::Geo)
         .describe_output("out", "The copies; part ids continue from copy to copy"),
         || Box::new(Instance) as Box<dyn Operator>,
@@ -274,10 +274,16 @@ pub fn register(types: &mut NodeTypes) -> Result<(), Error> {
         .input("aim", DataKind::Tex)
         .input("scale", DataKind::Tex)
         .input("color", DataKind::Tex)
+        .input("tile", DataKind::Tex)
+        .input("opacity", DataKind::Tex)
+        .input("glow", DataKind::Tex)
         .describe_input("position", "One texel per copy: copy i reads texel (i % width, i / width). Its rgb moves the copy (x, y, z in metres)")
         .describe_input("aim", "Its rgb turns the copy's +y towards that direction, keeping +z up")
         .describe_input("scale", "Its rgb scales the copy per axis")
         .describe_input("color", "Its rgb multiplies the copy's colour")
+        .describe_input("tile", "Its red picks the copy's picture from the material's sheet (`sheet_columns`), counted from 0. Unwired, each copy shows the next one")
+        .describe_input("opacity", "Its red fades the copy: 0 invisible, 1 as the material is. See-through copies are not sorted by distance: a far one can cover a near one. `blend` add on the material avoids that")
+        .describe_input("glow", "Its red multiplies the `emit` of the copy's material")
         .output("out", DataKind::Geo),
         || Box::new(TexInstance) as Box<dyn Operator>,
     ))?;
@@ -783,13 +789,16 @@ impl Operator for Merge {
 pub const MAX_INSTANCES: usize = 10_000;
 
 /// The columns `geo.instance` reads, by header name: translate, rotate (degrees, about x, then
-/// y, then z) and scale, as `geo.transform` applies them.
-pub const INSTANCE_COLUMNS: [&str; 9] = ["tx", "ty", "tz", "rx", "ry", "rz", "sx", "sy", "sz"];
+/// y, then z) and scale, as `geo.transform` applies them, then what the copy shows of its material
+/// ([`CopyLook`]).
+pub const INSTANCE_COLUMNS: [&str; 12] =
+    ["tx", "ty", "tz", "rx", "ry", "rz", "sx", "sy", "sz", "tile", "opacity", "glow"];
 
 /// Placements from `table`: its first row names the columns (any of [`INSTANCE_COLUMNS`], in
 /// any order, others ignored), every further row is one copy. A missing column or an empty
-/// cell is 0 (1 for scale). Returns the matrices and a warning, if any.
-pub fn placements(table: &Table) -> (Vec<Mat4>, Option<String>) {
+/// cell is 0 (1 for scale, opacity and glow; the copy's number for the tile). Returns each copy's
+/// matrix and look, and a warning, if any.
+pub fn placements(table: &Table) -> (Vec<(Mat4, CopyLook)>, Option<String>) {
     let Some(header) = table.rows().first() else { return (Vec::new(), None) };
     let index: Vec<Option<usize>> =
         INSTANCE_COLUMNS.iter().map(|name| header.iter().position(|h| h.trim() == *name)).collect();
@@ -806,7 +815,7 @@ pub fn placements(table: &Table) -> (Vec<Mat4>, Option<String>) {
             warning = Some(format!("more than {MAX_INSTANCES} rows: the rest are left out"));
             break;
         }
-        let mut v = [0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 1.0, 1.0, 1.0];
+        let mut v = [0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 1.0, 1.0, 1.0, out.len() as f64, 1.0, 1.0];
         let mut bad = false;
         for (slot, col) in v.iter_mut().zip(&index) {
             let Some(cell) = col.and_then(|c| row.get(c)).map(|c| c.trim()).filter(|c| !c.is_empty()) else {
@@ -821,7 +830,8 @@ pub fn placements(table: &Table) -> (Vec<Mat4>, Option<String>) {
             warning.get_or_insert_with(|| format!("row {r} holds a cell that is not a number: left out"));
             continue;
         }
-        out.push(trs([v[0], v[1], v[2]], [v[3], v[4], v[5]], [v[6], v[7], v[8]]));
+        let look = CopyLook { tile: v[9].max(0.0) as u32, opacity: v[10] as f32, glow: v[11] as f32 };
+        out.push((trs([v[0], v[1], v[2]], [v[3], v[4], v[5]], [v[6], v[7], v[8]]), look));
     }
     (out, warning)
 }
@@ -865,11 +875,16 @@ impl Operator for Instance {
         }
         let parts = input.part_count();
         let mut items = Vec::with_capacity(places.len() * input.items.len());
-        for (k, m) in places.iter().enumerate() {
+        for (k, (m, look)) in places.iter().enumerate() {
             let offset = u32::try_from(k).unwrap_or(u32::MAX).saturating_mul(parts);
             items.extend(input.items.iter().map(|i| Item {
                 world: mul(m, &i.world),
                 part_offset: i.part_offset.saturating_add(offset),
+                copy: CopyLook {
+                    tile: i.copy.tile.saturating_add(look.tile),
+                    opacity: i.copy.opacity * look.opacity.clamp(0.0, 1.0),
+                    glow: i.copy.glow * look.glow.max(0.0),
+                },
                 ..i.clone()
             }));
         }
@@ -904,6 +919,9 @@ impl Operator for TexInstance {
             aim: optional(2)?,
             scale: optional(3)?,
             color: optional(4)?,
+            tile: optional(5)?,
+            opacity: optional(6)?,
+            glow: optional(7)?,
             extent: cx.float("extent")? as f32,
             ..Instances::of(position.clone())
         });

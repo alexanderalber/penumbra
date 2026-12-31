@@ -65,7 +65,7 @@ use penumbra_mesh::Bounds;
 
 use crate::environment::EnvironmentMaps;
 use crate::finer::{self, Finer, Found, MOVED_BYTES};
-use crate::geo::{Faces, Geo, Instances, Mat4, Material, Model, Shading, VERTEX_BYTES, WIRE_BYTES};
+use crate::geo::{CopyLook, Faces, Geo, Instances, Mat4, Material, Model, Shading, VERTEX_BYTES, WIRE_BYTES};
 use crate::projection::Overlay;
 use crate::tex::Writing;
 use crate::{FORMAT, Gpu, Tex};
@@ -78,6 +78,8 @@ const SOURCE: &str =
 mod add_tests;
 #[cfg(test)]
 mod chains_tests;
+#[cfg(test)]
+mod copies_tests;
 #[cfg(test)]
 mod indirect_tests;
 #[cfg(test)]
@@ -556,7 +558,7 @@ impl Layouts {
 /// The texture group: the surface's texture, the copies' textures, a material program's pictures
 /// (a built-in material's maps) and samplers, which both stages may read, and the two maps a
 /// built-in material may have beyond a program's pictures.
-fn texture_entries() -> [wgpu::BindGroupLayoutEntry; 13] {
+fn texture_entries() -> [wgpu::BindGroupLayoutEntry; 16] {
     let both = |binding: u32| wgpu::BindGroupLayoutEntry {
         visibility: wgpu::ShaderStages::VERTEX_FRAGMENT,
         ..picture_entry(binding)
@@ -579,6 +581,9 @@ fn texture_entries() -> [wgpu::BindGroupLayoutEntry; 13] {
         sampler_both(10),
         picture_entry(11),
         picture_entry(12),
+        instance_entry(13),
+        instance_entry(14),
+        instance_entry(15),
     ]
 }
 
@@ -1829,6 +1834,7 @@ fn draw_slot(
     instances: Option<&Instances>,
     moved: Option<(&Material, &Finer)>,
     adds: bool,
+    copy: CopyLook,
 ) -> Vec<u8> {
     let mut b = Vec::with_capacity(DRAW_BYTES as usize);
     let mut f = |v: f32| b.extend_from_slice(&(if v.is_finite() { v } else { 0.0 }).to_le_bytes());
@@ -1899,6 +1905,10 @@ fn draw_slot(
             | u32::from(i.color.is_some()) << 2
             | u32::from(i.face_camera) << 3
             | u32::from(i.lines.is_some()) << 4
+            | u32::from(i.tile.is_some()) << 5
+            | u32::from(i.opacity.is_some()) << 6
+            | u32::from(i.glow.is_some()) << 7
+            | u32::from(!i.unsteady) << 8
     });
     let size = instances.map_or(1.0f32, |i| if i.size.is_finite() { i.size } else { 1.0 });
     let most = instances.map_or(0, Instances::count);
@@ -1917,12 +1927,14 @@ fn draw_slot(
     for v in words {
         b.extend_from_slice(&v.to_le_bytes());
     }
-    // Sprites: a disc cut out of the square, the soft edge; then whether the draw adds its colour.
+    // Sprites: a disc cut out of the square, the soft edge; then whether the draw adds its colour, and
+    // its opacity.
     let flag = |on: bool| if on { 1.0f32 } else { 0.0 };
     let (round, soft) = instances.map_or((0.0, 0.0), |i| {
         (flag(i.round), if i.softness.is_finite() { i.softness.clamp(0.0, 1.0) } else { 0.0 })
     });
-    for v in [round, soft, flag(adds), 0.0] {
+    let opacity = if copy.opacity.is_nan() { 1.0 } else { copy.opacity.clamp(0.0, 1.0) };
+    for v in [round, soft, flag(adds), opacity] {
         b.extend_from_slice(&v.to_le_bytes());
     }
     // The material's maps, and the height map's reach. It moves the surface also where the render
@@ -1941,12 +1953,13 @@ fn draw_slot(
         maps |= if map.is_some() { bit } else { 0 };
     }
     maps |= if m.normal_down && m.maps()[0].is_some() { NORMAL_DOWN } else { 0 };
-    for v in [maps, 0, 0, 0] {
+    for v in [maps, source.tiles(), copy.tile, 0] {
         b.extend_from_slice(&v.to_le_bytes());
     }
     let height = relief.map_or(0.0, |_| source.height.clamp(-MAX_HEIGHT, MAX_HEIGHT));
     let base = moved.map_or(0.0, |(by, _)| by.base());
-    for v in [height, base, m.strength(), 0.0] {
+    let glow = if copy.glow.is_nan() { 1.0 } else { copy.glow.clamp(0.0, 1e4) };
+    for v in [height, base, m.strength(), glow] {
         b.extend_from_slice(&v.to_le_bytes());
     }
     b.resize(DRAW_BYTES as usize, 0);

@@ -4,7 +4,8 @@
 //! segment. A sprite is a square of two triangles; a disc and a soft edge are cut out of it by
 //! the renderer's fragment stage ([`Instances::round`], [`Instances::softness`]), so a million
 //! discs cost what a million squares cost. With `blend` add the copies add their colour to what
-//! lies behind them ([`Instances::add`]). The attributes the drawing reads (`position`, `scale` or `width`, `color`, `normal`)
+//! lies behind them ([`Instances::add`]). The attributes the drawing reads (`position`, `scale` or `width`, `color`,
+//! `normal`, `tile`, `opacity`, `glow`)
 //! are copied on the GPU into pictures of 32-bit floats, one texel per point, for the renderer's
 //! instances. The pictures are as large as the points' capacity, so they keep their size while
 //! the count moves. Where the count is on the GPU, the renderer reads it there and draws exactly
@@ -17,7 +18,7 @@
 use std::sync::Arc;
 
 use penumbra_core::{Curve, Error, ParamSpec};
-use penumbra_gpu::geo::{IDENTITY, Instances, Item, Lines, Mat4, Model};
+use penumbra_gpu::geo::{CopyLook, IDENTITY, Instances, Item, Lines, Mat4, Model};
 use penumbra_gpu::points::reach::{LateBounds, LateMost};
 use penumbra_gpu::points::{Count, LINE, Strips};
 use penumbra_gpu::{BufferRing, Chain, Geo, Gpu, Points, TexRing};
@@ -83,7 +84,7 @@ pub fn register(types: &mut NodeTypes) -> Result<(), Error> {
         .param(
             ParamSpec::choice("blend", &BLENDS)
                 .doc("How the copies meet what lies behind them")
-                .choice_doc("over", "they cover it, as any surface: opaque where the colour is, see-through where its alpha or a soft edge says")
+                .choice_doc("over", "they cover it, as any surface: opaque where the colour is, see-through where its alpha, a point's `opacity` or a soft edge says. See-through points are not sorted by distance: a far one can cover a near one. `add` avoids that")
                 .choice_doc("add", "their colour is added to it, so overlapping sprites or lines grow brighter: glow, sparks, light trails. Drawn after everything else, hidden by what stands in front, casting no shadow. They cover nothing: the render stays see-through there, and tex.composite over a picture adds their light to it"),
         )
         .param(
@@ -111,7 +112,7 @@ pub fn register(types: &mut NodeTypes) -> Result<(), Error> {
         )
         .input("in", DataKind::Pts)
         .input("model", DataKind::Geo)
-        .describe_input("in", "The points. `position` places each sprite, copy or line point, `scale` sizes a sprite or copy, `width` a line, `color` multiplies the colour. Without `scale` or `width` every point counts as 1, without `color` as white")
+        .describe_input("in", "The points. `position` places each sprite, copy or line point, `scale` sizes a sprite or copy, `width` a line, `color` multiplies the colour. Without `scale` or `width` every point counts as 1, without `color` as white. `opacity` fades a point, 0 to 1. `glow` multiplies the `emit` of its material. `tile` picks its picture from the material's sheet (`sheet_columns`). Without `tile` the points take one after the other, and particles all show the first")
         .describe_input("model", "copies: the geometry put at every point, as it stands around its origin")
         .output("out", DataKind::Geo),
         || Box::new(FromPts::default()) as Box<dyn Operator>,
@@ -128,8 +129,8 @@ struct Baked {
 #[derive(Default)]
 struct FromPts {
     /// Pictures of `position`, `scale`, `color` and `normal` (for lines of any length the place
-    /// along each line instead).
-    textures: [TexRing; 4],
+    /// along each line instead), then of `tile`, `opacity` and `glow`.
+    textures: [TexRing; 7],
     scratch: BufferRing,
     /// The square every sprite is drawn from, disc or not.
     sprite: Option<Arc<Model>>,
@@ -316,7 +317,7 @@ impl Operator for FromPts {
         // The pictures, the reductions and their readbacks all go into one command encoder: one
         // each would cost the CPU more than their GPU work.
         let mut chain = Chain::new(KIND);
-        let [position, scale, color, normal] = &mut self.textures;
+        let [position, scale, color, normal, tile, opacity, glow] = &mut self.textures;
         let Some(position) =
             points.attr_texture_in(&mut chain, gpu, "position", position, &mut self.scratch)?
         else {
@@ -327,6 +328,9 @@ impl Operator for FromPts {
         let sized_by = if lines { "width" } else { "scale" };
         let scale = points.attr_texture_in(&mut chain, gpu, sized_by, scale, &mut self.scratch)?;
         let color = points.attr_texture_in(&mut chain, gpu, "color", color, &mut self.scratch)?;
+        let tile = points.attr_texture_in(&mut chain, gpu, "tile", tile, &mut self.scratch)?;
+        let opacity = points.attr_texture_in(&mut chain, gpu, "opacity", opacity, &mut self.scratch)?;
+        let glow = points.attr_texture_in(&mut chain, gpu, "glow", glow, &mut self.scratch)?;
         // Lines of any length take the place along each line where copies take their aim.
         let runs = lines && matches!(points.strips(), Strips::Runs { .. });
         let aim = if copies && cx.text("orient")? == "normal" {
@@ -367,6 +371,11 @@ impl Operator for FromPts {
             scale,
             scale_most: scale_most.unwrap_or(1.0),
             color,
+            tile,
+            opacity,
+            glow,
+            // Points that carry a name move in the list as others go.
+            unsteady: points.attr("id").is_some(),
             extent,
             late: late.is_some(),
             guess: points.bounds().is_none() && late.is_none(),
@@ -392,6 +401,7 @@ impl Operator for FromPts {
                         world: IDENTITY,
                         part_offset: 0,
                         material: None,
+                        copy: CopyLook::default(),
                         instances: Some(Arc::new(Instances {
                             lines: Some(l),
                             count: Some(copies),
@@ -413,6 +423,7 @@ impl Operator for FromPts {
                     world: IDENTITY,
                     part_offset: 0,
                     material: None,
+                    copy: CopyLook::default(),
                     instances: Some(instances),
                 }]
             }

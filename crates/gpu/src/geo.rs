@@ -464,6 +464,28 @@ pub struct Item {
     pub material: Option<Arc<Material>>,
     /// Drawn once per instance, each placed by texels; `None`: once.
     pub instances: Option<Arc<Instances>>,
+    /// What it shows of its material.
+    pub copy: CopyLook,
+}
+
+/// What one copy shows of a material it shares with others. The values of [`Instances`] come on
+/// top: tiles add up, opacity and glow multiply.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct CopyLook {
+    /// Which tile of the material's sheet ([`Material::sheet`]), counted along the rows from the top
+    /// left; past the last one it starts over.
+    pub tile: u32,
+    /// 0 to 1, times the material's own. Of its whole look: highlights, reflections and a wireframe's
+    /// faces fade too.
+    pub opacity: f32,
+    /// Multiplies the light the surface gives off ([`Material::emit`], [`Material::emit_map`]).
+    pub glow: f32,
+}
+
+impl Default for CopyLook {
+    fn default() -> Self {
+        Self { tile: 0, opacity: 1.0, glow: 1.0 }
+    }
 }
 
 impl Item {
@@ -563,6 +585,18 @@ pub struct Instances {
     pub scale_most: f32,
     /// rgb: multiplies the surface's colour; none or a texel past the end: white.
     pub color: Option<Tex>,
+    /// Red: which tile of the material's sheet ([`Material::sheet`]) a copy shows, the whole part;
+    /// past the last tile, and below 0, it starts over. None: copy `i` shows tile `i`, or every copy
+    /// the first one where [`Instances::unsteady`].
+    pub tile: Option<Tex>,
+    /// Red: each copy's opacity, 0 to 1 ([`CopyLook::opacity`]); none or a texel past the end: 1.
+    /// The copies of one draw are not sorted among each other.
+    pub opacity: Option<Tex>,
+    /// Red: each copy's glow ([`CopyLook::glow`]); none or a texel past the end: 1.
+    pub glow: Option<Tex>,
+    /// A copy's place in the list may change from frame to frame (particles), so it says nothing
+    /// about which tile it shows.
+    pub unsteady: bool,
     /// Half the side of a box around the item's origin that holds every copy, since the
     /// positions stay on the GPU: framing, shadow maps.
     pub extent: f32,
@@ -648,6 +682,10 @@ impl Instances {
             scale: None,
             scale_most: 1.0,
             color: None,
+            tile: None,
+            opacity: None,
+            glow: None,
+            unsteady: false,
             extent: 0.0,
             late: false,
             guess: false,
@@ -667,6 +705,9 @@ impl Instances {
 
 /// Strongest [`Material::normal_strength`], either way.
 pub const MAX_NORMAL_STRENGTH: f32 = 10.0;
+
+/// Most columns and most rows of [`Material::sheet`].
+pub const MAX_TILES: u32 = 256;
 
 /// How a material answers light.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -728,6 +769,9 @@ pub struct Material {
     pub roughness: f32,
     /// Replaces the file's textures where given.
     pub texture: Option<Tex>,
+    /// Columns and rows of the sheet that its pictures, maps included, are: each copy shows one tile
+    /// ([`CopyLook::tile`], [`Instances::tile`]) in place of the whole picture. 1 by 1: no sheet.
+    pub sheet: [u32; 2],
     /// A picture whose brightness, 0 to 1, says how far the surface stands out: the lights see
     /// its slopes (phong, pbr). Without texture coordinates it does nothing.
     pub height_map: Option<Tex>,
@@ -789,6 +833,7 @@ impl Material {
             metallic: 0.0,
             roughness: 0.5,
             texture: None,
+            sheet: [1; 2],
             height_map: None,
             height: 0.0,
             height_base: 0.0,
@@ -858,6 +903,13 @@ impl Material {
         self.maps()[0].map_or(0.0, |_| strength.clamp(-MAX_NORMAL_STRENGTH, MAX_NORMAL_STRENGTH))
     }
 
+    /// [`Material::sheet`] as the renderer takes it: the columns and, 16 bits higher, the rows; 0
+    /// without a sheet.
+    pub(crate) fn tiles(&self) -> u32 {
+        let [columns, rows] = self.sheet.map(|n| n.clamp(1, MAX_TILES));
+        if columns * rows > 1 { columns | rows << 16 } else { 0 }
+    }
+
     /// [`Material::height_base`] as the renderer takes it.
     pub(crate) fn base(&self) -> f32 {
         if self.height_base.is_finite() { self.height_base.clamp(0.0, 1.0) } else { 0.0 }
@@ -883,7 +935,14 @@ pub struct Geo {
 impl Geo {
     pub fn single(model: Arc<Model>) -> Self {
         Self {
-            items: vec![Item { model, world: IDENTITY, part_offset: 0, material: None, instances: None }],
+            items: vec![Item {
+                model,
+                world: IDENTITY,
+                part_offset: 0,
+                material: None,
+                instances: None,
+                copy: CopyLook::default(),
+            }],
             preview: None,
         }
     }
@@ -1034,6 +1093,7 @@ mod tests {
             part_offset: 0,
             material: None,
             instances: Some(Arc::new(sprites.clone())),
+            copy: CopyLook::default(),
         };
         let reach = |item: &Item| {
             let geo = Geo { items: vec![item.clone()], preview: None };

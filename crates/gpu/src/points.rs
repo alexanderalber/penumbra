@@ -103,6 +103,11 @@ pub const STANDARD: &[Standard] = &[
     Standard { name: "weight", ty: AttrType::F32, default: [1.0, 0.0, 0.0, 0.0] },
     // Multiplies the width of a line drawn through the point.
     Standard { name: "width", ty: AttrType::F32, default: [1.0, 0.0, 0.0, 0.0] },
+    // What a copy or sprite shows of its material: the tile of a picture that is a sheet, its
+    // opacity, and what the material's own light is multiplied by.
+    Standard { name: "tile", ty: AttrType::F32, default: [0.0; 4] },
+    Standard { name: "opacity", ty: AttrType::F32, default: [1.0, 0.0, 0.0, 0.0] },
+    Standard { name: "glow", ty: AttrType::F32, default: [1.0, 0.0, 0.0, 0.0] },
     // Along a trail, 0 at its head (the point now) to 1 at its tail (the oldest place).
     Standard { name: "trail", ty: AttrType::F32, default: [0.0; 4] },
 ];

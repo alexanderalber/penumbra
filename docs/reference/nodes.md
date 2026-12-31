@@ -2913,7 +2913,7 @@ Turns points into sprites, model copies or ribbons. Use `sprites` for discs or s
 
 Inputs:
 
-- `in` (pts): The points. `position` places each sprite, copy or line point, `scale` sizes a sprite or copy, `width` a line, `color` multiplies the colour. Without `scale` or `width` every point counts as 1, without `color` as white
+- `in` (pts): The points. `position` places each sprite, copy or line point, `scale` sizes a sprite or copy, `width` a line, `color` multiplies the colour. Without `scale` or `width` every point counts as 1, without `color` as white. `opacity` fades a point, 0 to 1. `glow` multiplies the `emit` of its material. `tile` picks its picture from the material's sheet (`sheet_columns`). Without `tile` the points take one after the other, and particles all show the first
 - `model` (geo): copies: the geometry put at every point, as it stands around its origin
 
 Outputs: `out` (geo).
@@ -2924,7 +2924,7 @@ Outputs: `out` (geo).
 | `size` | float | `0.02` | 0.001 to 1 (soft, held within 0 to 10000) | sprites: the width of each sprite in metres, times the point's `scale`. Does something only with mode sprites. |
 | `sprite` | disc \| square | `"disc"` |  | sprites: the sprite's outline; disc: a round disc, as wide as `size`; square: a square of side `size`. Does something only with mode sprites. |
 | `softness` | float | `0` | 0 to 1 (soft) | sprites: how far in from the outline each sprite fades out. 0 is a hard edge. 1 fades all the way from the centre: a soft glowing dot, as a point sprite with a falloff texture in TouchDesigner. With `blend` over a soft edge is see-through: the sprites are drawn two or three times. With `blend` add they are drawn once. Does something only with mode sprites. |
-| `blend` | over \| add | `"over"` |  | How the copies meet what lies behind them; over: they cover it, as any surface: opaque where the colour is, see-through where its alpha or a soft edge says; add: their colour is added to it, so overlapping sprites or lines grow brighter: glow, sparks, light trails. Drawn after everything else, hidden by what stands in front, casting no shadow. They cover nothing: the render stays see-through there, and tex.composite over a picture adds their light to it |
+| `blend` | over \| add | `"over"` |  | How the copies meet what lies behind them; over: they cover it, as any surface: opaque where the colour is, see-through where its alpha, a point's `opacity` or a soft edge says. See-through points are not sorted by distance: a far one can cover a near one. `add` avoids that; add: their colour is added to it, so overlapping sprites or lines grow brighter: glow, sparks, light trails. Drawn after everything else, hidden by what stands in front, casting no shadow. They cover nothing: the render stays see-through there, and tex.composite over a picture adds their light to it |
 | `scale` | float | `1` | 0.01 to 10 (soft, held within 0 to 1000000) | copies: multiplies the model's size at every point, times the point's `scale`. Does something only with mode copies. |
 | `width` | float | `0.01` | 0.0005 to 0.5 (soft, held within 0 to 10000) | lines: the width of the ribbons in metres, times the points' `width` (LineWidth in TouchDesigner), blended between the two ends of each segment. Does something only with mode lines. |
 | `orient` | none \| normal | `"none"` |  | copies: how each copy is turned; none: every copy keeps the model's own turn; normal: each copy turns its +y to the point's `normal`, keeping +z up as far as it can. Does something only with mode copies. |
@@ -2936,7 +2936,7 @@ Places a copy of a model for each row in a table. Use the rows to arrange object
 Inputs:
 
 - `in` (geo)
-- `table` (table): One row per copy. The first row names the columns: tx ty tz to move, rx ry rz to turn (degrees), sx sy sz to scale
+- `table` (table): One row per copy. The first row names the columns: tx ty tz to move, rx ry rz to turn (degrees), sx sy sz to scale. `opacity` fades a copy, 0 to 1. `glow` multiplies the `emit` of its material. `tile` picks its picture from the material's sheet (`sheet_columns`); without it each row shows the next one
 
 Outputs:
 
@@ -3010,6 +3010,9 @@ Inputs:
 - `aim` (tex): Its rgb turns the copy's +y towards that direction, keeping +z up
 - `scale` (tex): Its rgb scales the copy per axis
 - `color` (tex): Its rgb multiplies the copy's colour
+- `tile` (tex): Its red picks the copy's picture from the material's sheet (`sheet_columns`), counted from 0. Unwired, each copy shows the next one
+- `opacity` (tex): Its red fades the copy: 0 invisible, 1 as the material is. See-through copies are not sorted by distance: a far one can cover a near one. `blend` add on the material avoids that
+- `glow` (tex): Its red multiplies the `emit` of the copy's material
 
 Outputs: `out` (geo).
 
@@ -3098,6 +3101,8 @@ Outputs: `out` (mat).
 | `blend` | over \| add | `"over"` |  | How the surface meets what lies behind it; over: it covers it: opaque where the colour is, see-through where its alpha says; add: its colour is added to it, so the picture grows brighter where surfaces overlap: holograms, light beams, glowing glass. A closed model shows its far side too. Drawn after everything else, hidden by what stands in front, casting no shadow and left out of the `data` output. It covers nothing: the render stays see-through there, and tex.composite over a picture adds its light to it |
 | `height` | float | `0.1` | -1 to 1 m (soft, held within -1000 to 1000 m) | How far white in the height map stands out, measured at the model's own size: scaling the model scales it too. Below 0 white goes in; 0 is flat. Does something only while height_map is wired. |
 | `height_base` *(more)* | float | `0` | 0 to 1 | The brightness that stays on the surface: darker goes in, brighter stands out. 0.5 moves it as far in as out. Does something only while height_map is wired. |
+| `sheet_columns` *(more)* | int | `1` | 1 to 16 (soft, held within 1 to 256) | Above 1 the picture is a sheet of this many tiles side by side, and each copy of the model shows one tile: the point's `tile` in geo.from_pts, else one after the other from the top left. The sheet may be a video. Every map on this material is cut the same way |
+| `sheet_rows` *(more)* | int | `1` | 1 to 16 (soft, held within 1 to 256) | How many rows of tiles the sheet has |
 
 ### mat.null
 
@@ -3149,7 +3154,9 @@ Outputs: `out` (mat).
 | `relief` *(more)* | moved \| shading | `"moved"` |  | What the height map changes; moved: the surface itself. A model whose vertices are new in every frame, as an animated file's are, is only shaded; shading: only light and shade: outlines and shadows stay the model's. For projection onto a real object, where a moved surface would shift the picture on it. Does something only while height_map is wired. |
 | `normal_strength` *(more)* | float | `1` | 0 to 2 (soft, held within -10 to 10) | How steep the normal map's bumps look: 1 as in the picture, 0 flat, 2 twice as steep. Below 0 bumps become dents. Does something only while normal_map is wired. |
 | `normal_y` *(more)* | up \| down | `"up"` |  | Which way green points in the normal map. Switch it where bumps look lit from below; up: as in glTF, OpenGL and Blender; down: as in maps made for DirectX or Unreal. Does something only while normal_map is wired. |
-| `emit` *(more)* | colour | `[0, 0, 0, 1]` |  | Light the surface gives off by itself; alpha is unused. Does nothing while `emit_map` is wired |
+| `emit` *(more)* | colour | `[0, 0, 0, 1]` |  | Light the surface gives off by itself; alpha is unused. The `glow` of a point or a copy multiplies it. Does nothing while `emit_map` is wired |
+| `sheet_columns` *(more)* | int | `1` | 1 to 16 (soft, held within 1 to 256) | Above 1 the picture is a sheet of this many tiles side by side, and each copy of the model shows one tile: the point's `tile` in geo.from_pts, else one after the other from the top left. The sheet may be a video. Every map on this material is cut the same way |
+| `sheet_rows` *(more)* | int | `1` | 1 to 16 (soft, held within 1 to 256) | How many rows of tiles the sheet has |
 
 ### mat.phong
 
@@ -3176,7 +3183,9 @@ Outputs: `out` (mat).
 | `relief` *(more)* | moved \| shading | `"moved"` |  | What the height map changes; moved: the surface itself. A model whose vertices are new in every frame, as an animated file's are, is only shaded; shading: only light and shade: outlines and shadows stay the model's. For projection onto a real object, where a moved surface would shift the picture on it. Does something only while height_map is wired. |
 | `normal_strength` *(more)* | float | `1` | 0 to 2 (soft, held within -10 to 10) | How steep the normal map's bumps look: 1 as in the picture, 0 flat, 2 twice as steep. Below 0 bumps become dents. Does something only while normal_map is wired. |
 | `normal_y` *(more)* | up \| down | `"up"` |  | Which way green points in the normal map. Switch it where bumps look lit from below; up: as in glTF, OpenGL and Blender; down: as in maps made for DirectX or Unreal. Does something only while normal_map is wired. |
-| `emit` *(more)* | colour | `[0, 0, 0, 1]` |  | Light the surface gives off by itself; alpha is unused. Does nothing while `emit_map` is wired |
+| `emit` *(more)* | colour | `[0, 0, 0, 1]` |  | Light the surface gives off by itself; alpha is unused. The `glow` of a point or a copy multiplies it. Does nothing while `emit_map` is wired |
+| `sheet_columns` *(more)* | int | `1` | 1 to 16 (soft, held within 1 to 256) | Above 1 the picture is a sheet of this many tiles side by side, and each copy of the model shows one tile: the point's `tile` in geo.from_pts, else one after the other from the top left. The sheet may be a video. Every map on this material is cut the same way |
+| `sheet_rows` *(more)* | int | `1` | 1 to 16 (soft, held within 1 to 256) | How many rows of tiles the sheet has |
 
 ### mat.shader
 
@@ -3200,7 +3209,9 @@ Outputs: `out` (mat).
 | `shininess` *(more)* | float | `32` | 1 to 512 (soft, held within 1 to 4096) | With lighting phong: higher gives a smaller, sharper highlight |
 | `metallic` *(more)* | float | `0` | 0 to 1 | With lighting pbr: 0 plastic, paint, glass; 1 metal, whose colour tints its reflections |
 | `roughness` *(more)* | float | `0.5` | 0 to 1 | With lighting pbr: 0 a mirror, 1 matte |
-| `emit` *(more)* | colour | `[0, 0, 0, 1]` |  | Light the surface gives off by itself; alpha is unused. Does nothing while `emit_map` is wired |
+| `emit` *(more)* | colour | `[0, 0, 0, 1]` |  | Light the surface gives off by itself; alpha is unused. The `glow` of a point or a copy multiplies it. Does nothing while `emit_map` is wired |
+| `sheet_columns` *(more)* | int | `1` | 1 to 16 (soft, held within 1 to 256) | Above 1 the picture is a sheet of this many tiles side by side, and each copy of the model shows one tile: the point's `tile` in geo.from_pts, else one after the other from the top left. The sheet may be a video. Every map on this material is cut the same way |
+| `sheet_rows` *(more)* | int | `1` | 1 to 16 (soft, held within 1 to 256) | How many rows of tiles the sheet has |
 
 ### mat.wireframe
 

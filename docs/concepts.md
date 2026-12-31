@@ -253,6 +253,19 @@ project an image through a virtual camera onto a model of the room.
   and is missing from the `data` output. A closed model such as a sphere also shows its far side.
   `mat.constant`, `mat.phong`, `mat.pbr` and `mat.wireframe` have it. For points, use `blend` on
   `geo.from_pts`.
+- **A picture for each copy.** Set `sheet_columns` and `sheet_rows` on `mat.constant`, `mat.phong`,
+  `mat.pbr` or `mat.shader`, and the picture counts as a sheet of that many tiles. Each copy shows
+  one of them, and a single model shows the first. A video works as well. All maps of the material
+  are cut the same way: a sheet of normal maps needs its tiles in the same places. Texture
+  coordinates outside 0 to 1 repeat the tile. Tiles whose sides are powers of two, such as 256 x 256,
+  stay cleanest at their edges when they are small on screen.
+  Three nodes make copies, and each can say what a copy shows: which `tile`, its `opacity` and its
+  `glow`, the factor for the material's `emit`. `geo.from_pts` reads them as
+  [attributes of the points](points.md#a-picture-for-each-point), `geo.instance` as columns of its
+  table, `geo.tex_instance` from the red of three pictures. Without a `tile` the copies take one
+  after the other. See-through copies of `geo.instance` are drawn from far to near. Those of the
+  other two nodes are not sorted, so a far one can cover a near one. `blend` on `add` avoids that.
+  `out.mesh` writes neither tiles nor opacity.
 - **More triangles.** `pn_vertex` in a `mat.shader` can only move the vertices a model has, and a
   box has 24. A height map does not need this node.
   `geo.subdivide` splits the triangles and keeps the shape. `levels` halves every edge that

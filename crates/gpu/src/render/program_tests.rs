@@ -16,6 +16,7 @@ fn item(model: &Arc<Model>, world: Mat4, part: u32, material: Material) -> Item 
         part_offset: part,
         material: Some(Arc::new(material)),
         instances: None,
+        copy: crate::geo::CopyLook::default(),
     }
 }
 

@@ -21,7 +21,14 @@ fn moved(map: &Tex, height: f32) -> Material {
 }
 
 fn item(model: &Arc<Model>, world: Mat4, material: Material) -> Item {
-    Item { model: model.clone(), world, part_offset: 0, material: Some(Arc::new(material)), instances: None }
+    Item {
+        model: model.clone(),
+        world,
+        part_offset: 0,
+        material: Some(Arc::new(material)),
+        instances: None,
+        copy: crate::geo::CopyLook::default(),
+    }
 }
 
 fn model(gpu: &Gpu, mesh: Mesh) -> Arc<Model> {
