@@ -1383,11 +1383,12 @@ impl Renderer {
             return Err(Error::new("the data texture must have the colour texture's size"));
         }
         let lights = lights.get(..MAX_LIGHTS).unwrap_or(lights);
+        // Before the bounds are asked for: a new copy may reach farther.
+        let finer = self.finer(gpu, geo);
         let placed = place_lights(lights, geo.bounds().as_ref(), look.shadow_size > 0);
         let layers = placed.iter().filter(|p| p.layer.is_some()).count() as u32;
         let ao = ambient_occlusion(look, lights, &placed);
         let align = u64::from(gpu.device().limits().min_uniform_buffer_offset_alignment).max(DRAW_BYTES);
-        let finer = self.finer(gpu, geo);
         let calls = Calls::new(geo, &finer, view, look, texture, align.div_ceil(256).max(1) * 256)?;
         let tinted = layers > 0 && !calls.tinting.is_empty();
         let wanted = Wanted {

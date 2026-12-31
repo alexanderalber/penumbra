@@ -13,7 +13,8 @@ use crate::{Error, Limits, Mesh, Range, Vertex, cross, sub};
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub struct ReliefVertex {
     pub vertex: Vertex,
-    /// Which way the height moves it, unit; zero where the mesh gives no direction.
+    /// Which way the height moves it; zero where the mesh gives no direction. Unit, but longer at
+    /// hard edges ([`reaches`]).
     pub along: [f32; 3],
     /// Where in the picture its height is read.
     pub at: [f32; 2],
@@ -34,6 +35,9 @@ pub struct Relief {
     /// repeat, never on its border.
     pub one_repeat: [bool; 2],
 }
+
+/// Longest [`ReliefVertex::along`]: at a sharp tip the faces would meet far out.
+const MOST: f32 = 2.0;
 
 /// Positions closer than this part of the mesh's size count as one: the two sides of a sphere's
 /// seam differ by the rounding of a sine.
@@ -148,9 +152,25 @@ fn split_to(mesh: &Mesh, longest: f64, edge: f64, limits: &Limits) -> Result<Opt
     Ok(out)
 }
 
+/// Per position, how long its direction is: at a hard edge as long as it takes to reach the place
+/// where the faces meet once each has moved by one, so a box stays a box; 1 on a smooth surface,
+/// and where faces turn away from the direction. At most [`MOST`].
+fn reaches(mesh: &Mesh, joined: &Joined) -> Vec<f32> {
+    let mut least = vec![1.0f32; joined.places()];
+    for (v, place) in mesh.vertices.iter().zip(&joined.place) {
+        let Some(along) = joined.normal(*place) else { continue };
+        let length = v.normal.iter().map(|x| x * x).sum::<f32>().sqrt();
+        if let Some(l) = least.get_mut(*place as usize).filter(|_| length > 0.0) {
+            *l = l.min(along.iter().zip(v.normal).map(|(a, n)| a * n).sum::<f32>() / length);
+        }
+    }
+    least.into_iter().map(|l| if l > 0.0 { (1.0 / l).min(MOST) } else { 1.0 }).collect()
+}
+
 /// What moves each vertex, alike for all at one position.
 fn dress(mesh: &Mesh) -> Relief {
     let joined = Joined::of(mesh);
+    let reaches = reaches(mesh, &joined);
     // Each vertex's own neighbours in the picture.
     let mut steps = vec![[0.0f32; 2]; mesh.vertices.len()];
     for t in mesh.indices.as_chunks::<3>().0 {
@@ -182,7 +202,8 @@ fn dress(mesh: &Mesh) -> Relief {
                 };
                 let at = [inside(v.uv[0], repeat[0]), inside(v.uv[1], repeat[1])];
                 // The two sides of a sheet cancel out: it moves as its first side says.
-                let along = joined.normal(*place).unwrap_or(v.normal);
+                let reach = reaches.get(*place as usize).copied().unwrap_or(1.0);
+                let along = joined.normal(*place).map_or(v.normal, |n| n.map(|x| x * reach));
                 ReliefVertex { vertex: *v, along, at, step: *step }
             };
             let first = match places.get_mut(*place as usize) {
@@ -269,7 +290,10 @@ mod tests {
             }
             for v in &r.vertices {
                 let length = v.along.iter().map(|x| x * x).sum::<f32>().sqrt();
-                assert!((length - 1.0).abs() < 1e-4, "{name}: {v:?}");
+                assert!((1.0 - 1e-4..=MOST + 1e-4).contains(&length), "{name}: {v:?}");
+                if matches!(name, "plane" | "disc" | "sphere" | "torus") {
+                    assert!(length < 1.01, "{name}: {v:?}");
+                }
             }
         }
     }
@@ -327,12 +351,22 @@ mod tests {
         let normals: Vec<[f32; 3]> = on_edge
             .map(|v| {
                 let d = v.along;
-                assert!((d[0] - 0.5f32.sqrt()).abs() < 1e-4 && (d[1] + 0.5f32.sqrt()).abs() < 1e-4, "{d:?}");
+                assert!((d[0] - 1.0).abs() < 1e-4 && (d[1] + 1.0).abs() < 1e-4, "{d:?}");
                 v.vertex.normal
             })
             .collect();
         assert!(normals.contains(&[1.0, 0.0, 0.0]) && normals.contains(&[0.0, -1.0, 0.0]));
         assert_eq!(r.one_repeat, [true, true]);
+    }
+
+    #[test]
+    fn a_box_moved_evenly_is_a_larger_box() {
+        let r = relief(&prim::cuboid([1.0; 3]).unwrap(), 4096).unwrap();
+        for v in &r.vertices {
+            let p = [0, 1, 2].map(|k| v.vertex.position[k] + 0.2 * v.along[k]);
+            let far = p.iter().fold(0.0f32, |m, x| m.max(x.abs()));
+            assert!((far - 0.7).abs() < 1e-4, "{v:?}");
+        }
     }
 
     #[test]

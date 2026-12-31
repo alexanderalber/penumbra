@@ -40,6 +40,9 @@ pub(crate) struct Finer {
     pub(crate) ranges: Vec<Range>,
     /// See [`relief::Relief::one_repeat`].
     pub(crate) one_repeat: [bool; 2],
+    /// How far along an axis a vertex moves at most where the height map says one: more than 1 at
+    /// hard edges.
+    reach: f32,
 }
 
 /// Called when a copy is there, or never will be.
@@ -95,6 +98,12 @@ impl Finers {
         let states = lock(&self.states);
         states.iter().any(|s| matches!(s, State::Failed))
             && !states.iter().any(|s| matches!(s, State::Ready(_) | State::Waiting(_)))
+    }
+
+    /// The most [`Finer::reach`] of the copies made so far; 1 while there are none.
+    pub(crate) fn reach(&self) -> f32 {
+        let states = lock(&self.states);
+        states.iter().fold(1.0, |m, s| if let State::Ready(f) = s { m.max(f.reach) } else { m })
     }
 
     pub(crate) fn bytes(&self) -> u64 {
@@ -272,11 +281,13 @@ fn refine(gpu: &Gpu, model: &Model, budget: usize) -> Result<Finer, Error> {
         });
         error.map_or(Ok(b), |e| Err(Error::new(format!("cannot upload the finer copy: {e}"))))
     };
+    let reach = r.vertices.iter().flat_map(|v| v.along).fold(1.0f32, |m, x| m.max(x.abs()));
     Ok(Finer {
         vertices: buffer(&v, wgpu::BufferUsages::VERTEX)?,
         indices: buffer(bytemuck::cast_slice(&r.indices), wgpu::BufferUsages::INDEX)?,
         ranges: r.ranges,
         one_repeat: r.one_repeat,
+        reach,
     })
 }
 
