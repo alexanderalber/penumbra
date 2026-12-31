@@ -607,7 +607,7 @@ pub const TAGS: &[(&str, &[&str])] = &[
     ("out.audio_file", &["audio file out"]),
     ("out.data", &["data out", "serial", "udp out", "tcp", "arduino", "com port", "socket", "json", "uart"]),
     ("out.dmx", &["dmx out chop"]),
-    ("out.midi", &["midi out chop"]),
+    ("out.midi", &["midi out chop", "midi clock", "sync", "drum machine", "start stop"]),
     ("out.ndi", &["ndi out"]),
     ("out.osc", &["osc out chop"]),
     ("out.projector", &["window", "projection mapping", "display"]),

@@ -3950,13 +3950,13 @@ Outputs: none.
 
 ### out.midi
 
-Sends channels to a MIDI device: pad lights, motor faders, another program
+Sends channels to a MIDI device: pad lights, motor faders, another program. With `clock` the other device also follows the tempo.
 
 Follows the show clock: cooks again whenever time moves.
 
 Inputs:
 
-- `chans` (chan): Channels named as chan.midi_in makes them: cc_1_7 (0 to 1), note_1_36 (above 0 is on, its value the velocity, or note_1_36_vel's when that channel is there too), bend_1 (-1 to 1), pressure_1, program_1; cc_7, note_36 and so on use `channel`. A chan.midi_in wired straight in sends its controls back
+- `chans` (chan): Channels named as chan.midi_in makes them: cc_1_7 (0 to 1), note_1_36 (above 0 is on, its value the velocity, or note_1_36_vel's when that channel is there too), bend_1 (-1 to 1), pressure_1, program_1; cc_7, note_36 and so on use `channel`. A chan.midi_in wired straight in sends its controls back. For `clock` the channels bpm, beat, bar and bar_beat, which every tempo node makes; use chan.merge to send controls too
 
 Outputs: none.
 
@@ -3965,6 +3965,7 @@ Outputs: none.
 | `device` | text |  |  | Part of the output's name, any case, e.g. `easy control` (the … menu lists them) |
 | `channel` | int | `1` | 1 to 16 | MIDI channel for channels named without one: cc_7, note_36 |
 | `rate` *(more)* | float | `60` | 1 to 120 Hz (soft, held within 1 to 1000 Hz) | Sends per second at most |
+| `clock` | bool | `false` |  | Sends MIDI clock, so that a drum machine, a synth or another program plays in time with the show. Wire in the tempo: chan.tap_tempo, chan.beat_grid, chan.beat_analysis, chan.prolink_in or chan.midi_in. Start goes out on the first beat of a bar. Stop goes out when `playing` of the source falls to 0, when its beat stands still and when the show is paused |
 
 ### out.ndi
 

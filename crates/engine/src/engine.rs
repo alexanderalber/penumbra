@@ -541,7 +541,9 @@ impl CookState {
         let t_cooked = Instant::now();
         // The blocks the `out.audio` nodes played in this pass go to their devices. Offline
         // renders (every frame, slower than real time) do not play.
-        self.hubs.audio_out.after_pass(self.clock.is_playing(), self.clock.policy() == LatePolicy::Realtime);
+        let realtime = self.clock.policy() == LatePolicy::Realtime;
+        self.hubs.audio_out.after_pass(self.clock.is_playing(), realtime);
+        self.hubs.midi.show_runs(self.clock.is_playing() && realtime && !self.stepping);
         let t_audio = Instant::now();
         let output = OutputFrame {
             pass: self.pass_base + begun.pass(),
@@ -1983,6 +1985,10 @@ impl Engine {
     pub fn set_stepping(&self, on: bool) -> Result<(), Error> {
         self.on_cook(move |st| {
             st.stepping = on;
+            if on {
+                // No pass comes by itself any more, so nothing else would say so.
+                st.hubs.midi.show_runs(false);
+            }
             // Counting starts afresh, so the timer does not catch up on the stepped time.
             st.pacer = Pacer::new(st.clock.now().rate, Instant::now());
         })

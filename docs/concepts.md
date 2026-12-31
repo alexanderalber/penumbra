@@ -582,6 +582,17 @@ both have let go. Faders and the other controls stay where they were. If sending
 the device again within a second. Every note that was on goes off then, and the notes that
 should be on are sent again.
 
+**Sending the tempo.** Tick `clock` on an `out.midi`, and a drum machine, a synth or another program
+plays in time with the show. Wire in the node that makes the tempo: `chan.tap_tempo`,
+`chan.beat_grid`, `chan.beat_analysis`, `chan.prolink_in` or `chan.midi_in`. To send controls through
+the same node, put a `chan.merge` in between. MIDI clock goes out 24 times per beat, and start on the
+first beat of a bar. Until then the other device waits, up to a bar. Set it to follow an external
+clock. When the source corrects its beat, the clock runs up to 10 % faster or slower until it is right
+again. When the source moves the first beat of its bar, stop and start go out on the next one. Stop
+goes out when the source stops or the show is paused, when the node or its wire goes, and when penumbra
+closes. After a pause the start waits for the first beat of a bar again. One device takes the clock of
+one `out.midi`.
+
 From the control channel: `midi.status` (the devices, what is open, recent messages, the
 clock's tempo), `midi.inject {device, bytes}` (bytes as if a device had sent them, to try a
 project without the controller), `midi.send {device, bytes}` and `midi.config {enabled}`.

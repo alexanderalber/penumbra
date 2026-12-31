@@ -24,10 +24,12 @@
 //!   [`OutputStatus::generation`], so the sender sends again what was lost. The hub releases every
 //!   note that output had held first: the lost message may be a release that no sender knows of
 //!   any more, and a note cut short is better than one that sounds on.
+//! - **MIDI clock out:** [`Hub::clock_to`] gives an output a clock with a thread of its own
+//!   ([`crate::clock_out`]), which sends between the messages of the queue.
 
 use std::collections::{BTreeMap, BTreeSet, VecDeque};
 use std::net::{Ipv4Addr, SocketAddr};
-use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU32, AtomicU64, Ordering};
 use std::sync::mpsc::{Receiver, RecvTimeoutError, SyncSender, TrySendError, sync_channel};
 use std::sync::{Arc, Mutex, Weak};
 use std::thread::JoinHandle;
@@ -41,6 +43,7 @@ use penumbra_osc::hub::{BUSY, Hub as OscHub, Via};
 use serde::Serialize;
 
 use crate::clock::{Clock, ClockState};
+use crate::clock_out::{self, ClockOut, Clocked, SentClock};
 use crate::message::{Event, Reader};
 use crate::store::{Control, Pairs, Store, control_of};
 
@@ -147,6 +150,8 @@ pub struct OutputStatus {
     /// Changes every time the output is opened, also after a send that failed, so a sender can
     /// send everything again.
     pub generation: u64,
+    /// The MIDI clock an `out.midi` sends there.
+    pub clock: Option<SentClock>,
 }
 
 #[derive(Clone, Debug, Serialize)]
@@ -212,9 +217,12 @@ struct Input {
 /// Bytes for the output of that name.
 type Outgoing = (String, Vec<u8>);
 
+/// A clock and its thread, which the shutdown takes out to wait for it.
+type ClockThread = (Arc<Clocked>, Option<JoinHandle<()>>);
+
 type WatchEntry = (u64, Arc<AtomicBool>, Arc<dyn Fn() + Send + Sync>);
 
-struct Inner {
+pub(crate) struct Inner {
     osc: OscHub,
     config: Mutex<Config>,
     wanted: Mutex<(Vec<Want>, Vec<String>)>,
@@ -224,6 +232,12 @@ struct Inner {
     outputs: Mutex<BTreeMap<String, OutputStatus>>,
     /// Outputs that are no device: what is sent to them is kept ([`Hub::capture`]).
     captured: Mutex<BTreeMap<String, VecDeque<Vec<u8>>>>,
+    /// The outputs as they are open now, for the threads of the clocks.
+    sinks: Mutex<BTreeMap<String, Arc<Output>>>,
+    /// The clocks sent, per output, until their thread has ended.
+    clocks: Mutex<BTreeMap<String, ClockThread>>,
+    /// The show clock moves in real time ([`Hub::show_runs`]).
+    runs: AtomicBool,
     ports: Mutex<Ports>,
     watches: Mutex<Vec<WatchEntry>>,
     recent: Mutex<VecDeque<Recent>>,
@@ -321,6 +335,25 @@ fn wake(inner: &Inner) {
     }
 }
 
+impl Inner {
+    /// The output `name` as it is open now, unless sending to it failed.
+    pub(crate) fn sink(&self, name: &str) -> Option<Arc<Output>> {
+        lock(&self.sinks).get(name).filter(|o| lock(&o.failed).is_none()).cloned()
+    }
+
+    pub(crate) fn runs(&self) -> bool {
+        self.runs.load(Ordering::Acquire)
+    }
+
+    /// Notes `sent` messages of the clock on the output `name`, and how the clock stands.
+    pub(crate) fn clock_status(&self, name: &str, sent: u64, clock: SentClock) {
+        if let Some(s) = lock(&self.outputs).get_mut(name) {
+            s.sent += sent;
+            s.clock = Some(clock);
+        }
+    }
+}
+
 impl Hub {
     /// A hub whose controls are offered to `osc`'s learn.
     pub fn new(osc: OscHub) -> Self {
@@ -333,6 +366,9 @@ impl Hub {
                 inputs: Mutex::new(BTreeMap::new()),
                 outputs: Mutex::new(BTreeMap::new()),
                 captured: Mutex::new(BTreeMap::new()),
+                sinks: Mutex::new(BTreeMap::new()),
+                clocks: Mutex::new(BTreeMap::new()),
+                runs: AtomicBool::new(true),
                 ports: Mutex::new(Ports::default()),
                 watches: Mutex::new(Vec::new()),
                 recent: Mutex::new(VecDeque::new()),
@@ -470,13 +506,56 @@ impl Hub {
         Holder { id: self.inner.next_id.fetch_add(1, Ordering::Relaxed), hub: Arc::downgrade(&self.inner) }
     }
 
+    /// A MIDI clock for the output `name`, on a thread of its own. `Ok(None)` while the clock
+    /// before it still ends.
+    ///
+    /// # Errors
+    /// Another [`ClockOut`] sends the clock there, or the thread does not start.
+    pub fn clock_to(&self, name: &str) -> Result<Option<ClockOut>, String> {
+        let mut clocks = lock(&self.inner.clocks);
+        if let Some((there, _)) = clocks.get(name) {
+            return if there.quitting() {
+                Ok(None)
+            } else {
+                Err(format!("another out.midi sends the clock to {name}: only one can"))
+            };
+        }
+        let shared = Arc::new(Clocked::new(name));
+        let (weak, theirs, output) = (Arc::downgrade(&self.inner), shared.clone(), name.to_string());
+        // The lock is held until the clock is entered, so the thread cannot take itself out before.
+        let thread = std::thread::Builder::new()
+            .name("midi clock".into())
+            .spawn(move || {
+                let run = std::panic::AssertUnwindSafe(|| clock_out::run(&weak, &theirs));
+                if std::panic::catch_unwind(run).is_err() {
+                    log::error!("the MIDI clock for {output} panicked; it starts again");
+                }
+                if let Some(inner) = weak.upgrade() {
+                    if let Some(s) = lock(&inner.outputs).get_mut(&output) {
+                        s.clock = None;
+                    }
+                    theirs.quit();
+                    lock(&inner.clocks).remove(&output);
+                }
+            })
+            .map_err(|e| format!("cannot start the thread of the MIDI clock: {e}"))?;
+        clocks.insert(name.to_string(), (shared.clone(), Some(thread)));
+        Ok(Some(ClockOut { shared, hub: Arc::downgrade(&self.inner) }))
+    }
+
+    /// After every cook pass: whether the show clock moves in real time. While it does not (the
+    /// show is paused, or renders offline), every MIDI clock stands still.
+    pub fn show_runs(&self, runs: bool) {
+        self.inner.runs.store(runs, Ordering::Release);
+        for (clock, _) in lock(&self.inner.clocks).values() {
+            clock.pass(runs);
+        }
+    }
+
     /// Queues `bytes` for the output `name`; `false` when the queue is full or nothing runs.
     pub fn send(&self, name: &str, bytes: Vec<u8>) -> bool {
         if let Some(kept) = lock(&self.inner.captured).get_mut(name) {
-            if kept.len() >= MAX_QUEUED {
-                kept.pop_front();
-            }
-            kept.push_back(bytes);
+            keep(kept, bytes);
             if let Some(s) = lock(&self.inner.outputs).get_mut(name) {
                 s.sent += 1;
             }
@@ -499,6 +578,8 @@ impl Hub {
     /// [`MAX_QUEUED`] messages), for tests and for trying without a device.
     pub fn capture(&self, name: &str) {
         lock(&self.inner.captured).entry(name.to_string()).or_default();
+        let sink = Output::new(Box::new(Kept { hub: Arc::downgrade(&self.inner), name: name.to_string() }));
+        lock(&self.inner.sinks).entry(name.to_string()).or_insert_with(|| Arc::new(sink));
         let mut outputs = lock(&self.inner.outputs);
         let s = outputs
             .entry(name.to_string())
@@ -579,8 +660,21 @@ impl Hub {
     }
 
     /// Stops the thread, which closes every device. A thread that a driver does not let go of is
-    /// left behind after [`DRIVER_WAIT`].
+    /// left behind after [`DRIVER_WAIT`]. The MIDI clocks end first, so that their stop goes out.
     pub fn shutdown(&self) {
+        let clocks: Vec<_> = lock(&self.inner.clocks)
+            .values_mut()
+            .filter_map(|(clock, thread)| {
+                clock.quit();
+                thread.take()
+            })
+            .collect();
+        let deadline = Instant::now() + DRIVER_WAIT;
+        for t in clocks {
+            if !join_by(t, deadline) {
+                log::warn!("a MIDI clock is still in a driver; it is left behind");
+            }
+        }
         self.inner.stop.store(true, Ordering::Release);
         *lock(&self.inner.queue) = None;
         if let Some(t) = lock(&self.inner.thread).take()
@@ -764,9 +858,68 @@ pub fn list() -> Ports {
 }
 
 /// Where an output's bytes go: the driver, or a stand-in in the tests.
-trait Sink {
+pub(crate) trait Sink: Send {
     /// May block while the driver does.
     fn send(&mut self, bytes: &[u8]) -> Result<(), String>;
+}
+
+/// An open output. The hub's thread sends to it, and the thread of its MIDI clock, one message at a
+/// time. Nothing else may wait for `sink`: the driver may hold on to it.
+pub(crate) struct Output {
+    sink: Mutex<Box<dyn Sink>>,
+    /// Clocks waiting for `sink`. They go before the next message of the hub's queue.
+    first: AtomicU32,
+    /// Why the clock could not send. The next poll opens the output anew.
+    failed: Mutex<Option<String>>,
+}
+
+impl Output {
+    fn new(sink: Box<dyn Sink>) -> Self {
+        Self { sink: Mutex::new(sink), first: AtomicU32::new(0), failed: Mutex::new(None) }
+    }
+
+    fn send(&self, bytes: &[u8]) -> Result<(), String> {
+        while self.first.load(Ordering::Acquire) > 0 {
+            std::thread::yield_now();
+        }
+        lock(&self.sink).send(bytes)
+    }
+
+    /// Sends before what else waits: a real-time message.
+    pub(crate) fn send_first(&self, bytes: &[u8]) -> Result<(), String> {
+        self.first.fetch_add(1, Ordering::AcqRel);
+        let mut sink = lock(&self.sink);
+        self.first.fetch_sub(1, Ordering::AcqRel);
+        sink.send(bytes)
+    }
+
+    pub(crate) fn fail(&self, why: String) {
+        *lock(&self.failed) = Some(why);
+    }
+}
+
+/// The output of [`Hub::capture`].
+struct Kept {
+    hub: Weak<Inner>,
+    name: String,
+}
+
+impl Sink for Kept {
+    fn send(&mut self, bytes: &[u8]) -> Result<(), String> {
+        if let Some(kept) = self.hub.upgrade()
+            && let Some(kept) = lock(&kept.captured).get_mut(&self.name)
+        {
+            keep(kept, bytes.to_vec());
+        }
+        Ok(())
+    }
+}
+
+fn keep(kept: &mut VecDeque<Vec<u8>>, bytes: Vec<u8>) {
+    if kept.len() >= MAX_QUEUED {
+        kept.pop_front();
+    }
+    kept.push_back(bytes);
 }
 
 impl Sink for MidiOutputConnection {
@@ -779,7 +932,7 @@ impl Sink for MidiOutputConnection {
 #[derive(Default)]
 struct Open {
     inputs: BTreeMap<String, MidiInputConnection<()>>,
-    outputs: BTreeMap<String, Box<dyn Sink>>,
+    outputs: BTreeMap<String, Arc<Output>>,
     /// When an output last failed to send. One that fails for days is opened again every second,
     /// which the log says once.
     failed: BTreeMap<String, Instant>,
@@ -866,33 +1019,39 @@ fn run(weak: &Weak<Inner>, rx: &Receiver<Outgoing>) {
 fn send_one(inner: &Inner, open: &mut Open, (name, bytes): Outgoing) {
     // No lock while the driver has the bytes: it may take its time, and the cook reads the
     // status of the outputs.
-    let result = open.outputs.get_mut(&name).map(|c| c.send(&bytes));
+    let result = open.outputs.get(&name).map(|c| c.send(&bytes));
     if let Some(r) = &result {
         open.track(&name, &bytes, r.is_ok());
     }
-    if let Some(Err(_)) = &result {
-        // What was lost may be a note's release, and the sender thinks it sent. Closed here, the
-        // output is opened again by the next poll, and the sender then sends everything.
-        open.outputs.remove(&name);
-    }
-    let mut outputs = lock(&inner.outputs);
-    let Some(status) = outputs.get_mut(&name) else {
-        inner.queued_dropped.fetch_add(1, Ordering::Relaxed);
-        return;
+    let status = |f: &dyn Fn(&mut OutputStatus)| match lock(&inner.outputs).get_mut(&name) {
+        Some(s) => f(s),
+        None => {
+            inner.queued_dropped.fetch_add(1, Ordering::Relaxed);
+        }
     };
     match result {
-        Some(Ok(())) => status.sent += 1,
-        Some(Err(e)) => {
-            if !open.failed_lately(&name) {
-                log::warn!("MIDI output {name}: {e}; it is opened again");
-            }
-            open.failed.insert(name, Instant::now());
-            status.dropped += 1;
-            status.connected = false;
-            status.error = Some(format!("sending failed ({e}); opening it again"));
-            status.last_error = Some(e);
-        }
-        None => status.dropped += 1,
+        Some(Ok(())) => status(&|s| s.sent += 1),
+        // What was lost may be a note's release, and the sender thinks it sent. Closed here, the
+        // output is opened again by the next poll, and the sender then sends everything.
+        Some(Err(e)) => failed(inner, open, &name, e),
+        None => status(&|s| s.dropped += 1),
+    }
+}
+
+/// Closes the output `name` after it failed to send because of `e`. The next poll opens it again.
+fn failed(inner: &Inner, open: &mut Open, name: &str, e: String) {
+    // The last one to go closes the device, which must not happen under the lock.
+    lock(&inner.sinks).remove(name);
+    open.outputs.remove(name);
+    if !open.failed_lately(name) {
+        log::warn!("MIDI output {name}: {e}; it is opened again");
+    }
+    open.failed.insert(name.to_string(), Instant::now());
+    if let Some(status) = lock(&inner.outputs).get_mut(name) {
+        status.dropped += 1;
+        status.connected = false;
+        status.error = Some(format!("sending failed ({e}); opening it again"));
+        status.last_error = Some(e);
     }
 }
 
@@ -981,8 +1140,18 @@ fn open_outputs(
         }
         kept
     });
+    // Where a clock could not send.
+    let broken: Vec<(String, String)> =
+        open.outputs.iter().filter_map(|(n, o)| Some((n.clone(), lock(&o.failed).clone()?))).collect();
+    for (name, e) in broken {
+        failed(inner, open, &name, e);
+        changed = true;
+    }
     let gone: Vec<String> = open.outputs.keys().filter(|n| !wanted.contains(*n)).cloned().collect();
     for name in gone {
+        // The last one to go closes the device, which must not happen under the lock. The thread
+        // of a clock may hold it a little longer, to send the stop.
+        lock(&inner.sinks).remove(&name);
         open.outputs.remove(&name);
         if let Some(s) = lock(&inner.outputs).get_mut(&name) {
             s.connected = false;
@@ -1007,7 +1176,9 @@ fn open_outputs(
             .or_insert_with(|| OutputStatus { name: name.clone(), ..Default::default() });
         match result {
             Ok((sink, released)) => {
-                open.outputs.insert(name.clone(), sink);
+                let sink = Arc::new(Output::new(sink));
+                open.outputs.insert(name.clone(), sink.clone());
+                lock(&inner.sinks).insert(name.clone(), sink);
                 status.connected = true;
                 status.sent += released;
                 status.error = None;
@@ -1161,7 +1332,7 @@ mod tests {
     /// An output for the tests: hands every message to `f`.
     struct Fake<F>(F);
 
-    impl<F: FnMut(&[u8]) -> Result<(), String>> Sink for Fake<F> {
+    impl<F: FnMut(&[u8]) -> Result<(), String> + Send> Sink for Fake<F> {
         fn send(&mut self, bytes: &[u8]) -> Result<(), String> {
             (self.0)(bytes)
         }
@@ -1203,6 +1374,109 @@ mod tests {
         reader.join().unwrap();
         assert!(read.expect("the status waits for the driver").is_some_and(|s| s.connected));
         assert_eq!(hub.output("Slow").map(|s| s.sent), Some(1));
+    }
+
+    /// Plays 240 beats per minute to `clock` until `done`.
+    fn play(clock: &ClockOut, what: &str, mut done: impl FnMut() -> bool) {
+        let start = Instant::now();
+        while !done() {
+            let t = start.elapsed().as_secs_f64();
+            assert!(t < 10.0, "waited for {what}");
+            clock.follow(crate::Beat { bpm: 240.0, at: Some((t * 4.0 + 1e-4) % 4.0), per_bar: 4 });
+            std::thread::sleep(Duration::from_millis(5));
+        }
+    }
+
+    #[test]
+    fn a_clock_goes_on_after_its_output_failed_and_after_it_was_unplugged() {
+        let hub = Hub::new(OscHub::new());
+        let mut open = Open::default();
+        let wanted = BTreeSet::from(["Drums".to_string()]);
+        let got = Arc::new(Mutex::new(Vec::new()));
+        let bad = Arc::new(AtomicBool::new(false));
+        let connect = |_: &str| -> Result<Box<dyn Sink>, String> {
+            let (got, bad) = (got.clone(), bad.clone());
+            Ok(Box::new(Fake(move |b: &[u8]| {
+                if bad.load(Ordering::Relaxed) {
+                    return Err("busy".to_string());
+                }
+                lock(&got).extend_from_slice(b);
+                Ok(())
+            })))
+        };
+        let took = |b: u8| lock(&got).contains(&b);
+        open_outputs(&hub.inner, &mut open, &wanted, connect);
+        let clock = hub.clock_to("Drums").unwrap().unwrap();
+        play(&clock, "the start", || took(0xFA));
+        // The clock finds the output broken and leaves it to the poll, which opens it anew.
+        bad.store(true, Ordering::Relaxed);
+        play(&clock, "the failure", || hub.inner.sink("Drums").is_none());
+        assert!(open_outputs(&hub.inner, &mut open, &BTreeSet::new(), connect));
+        let st = hub.output("Drums").unwrap();
+        assert!(!st.connected && st.dropped == 1 && st.last_error.as_deref() == Some("busy"), "{st:?}");
+        bad.store(false, Ordering::Relaxed);
+        lock(&got).clear();
+        open_outputs(&hub.inner, &mut open, &wanted, connect);
+        assert_eq!(hub.output("Drums").map(|s| s.generation), Some(2));
+        play(&clock, "another start", || took(0xFA));
+        // Closed while it plays: the stop still goes out.
+        open_outputs(&hub.inner, &mut open, &BTreeSet::new(), connect);
+        play(&clock, "the stop", || took(0xFC));
+        lock(&got).clear();
+        play(&clock, "nothing", || hub.output("Drums").is_some_and(|s| s.clock.is_some_and(|c| !c.playing)));
+        assert!(lock(&got).is_empty());
+        open_outputs(&hub.inner, &mut open, &wanted, connect);
+        play(&clock, "the start once it is back", || took(0xFA));
+        hub.shutdown();
+        assert_eq!(lock(&got).last(), Some(&0xFC));
+    }
+
+    #[test]
+    fn a_clock_in_a_driver_that_blocks_holds_up_nobody_and_makes_no_burst() {
+        let hub = Hub::new(OscHub::new());
+        let mut open = Open::default();
+        let (release, released) = std::sync::mpsc::channel::<()>();
+        let (entered_tx, entered) = std::sync::mpsc::channel();
+        let times = Arc::new(Mutex::new(Vec::new()));
+        let sink = {
+            let times = times.clone();
+            let mut slot = Some((entered_tx, released));
+            Fake(move |_: &[u8]| {
+                if lock(&times).len() == 5
+                    && let Some((entered, released)) = slot.take()
+                {
+                    entered.send(()).ok();
+                    released.recv().ok();
+                }
+                lock(&times).push(Instant::now());
+                Ok(())
+            })
+        };
+        let sink = std::cell::RefCell::new(Some(Box::new(sink) as Box<dyn Sink>));
+        open_outputs(&hub.inner, &mut open, &BTreeSet::from(["Slow".to_string()]), |_| {
+            sink.take().ok_or_else(|| "opened twice".to_string())
+        });
+        let clock = hub.clock_to("Slow").unwrap().unwrap();
+        play(&clock, "the driver", || entered.try_recv().is_ok());
+        // The cook's calls come back while the driver has the clock.
+        let start = Instant::now();
+        let mut calls = 0;
+        play(&clock, "the calls", || {
+            hub.show_runs(true);
+            hub.output("Slow");
+            hub.status();
+            calls += 1;
+            calls == 60
+        });
+        assert!(start.elapsed() < Duration::from_secs(5));
+        release.send(()).unwrap();
+        play(&clock, "clocks after it", || lock(&times).len() >= 40);
+        hub.shutdown();
+        // At 240 beats per minute a clock lasts 10.4 ms. The one held back is the sixth message.
+        let times = lock(&times).clone();
+        let after: Vec<Duration> = times.windows(2).skip(5).map(|w| w[1] - w[0]).collect();
+        let close = after.iter().filter(|g| **g < Duration::from_millis(5)).count();
+        assert!(close <= 2, "a burst: {after:?}");
     }
 
     #[test]

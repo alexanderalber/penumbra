@@ -25,7 +25,7 @@ mod lfo;
 mod range;
 mod stagger;
 mod switch;
-mod tap_tempo;
+pub(crate) mod tap_tempo;
 
 /// Registers the `chan` node types.
 pub fn register(types: &mut NodeTypes) -> Result<(), Error> {

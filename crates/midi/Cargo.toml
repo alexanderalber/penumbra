@@ -10,6 +10,7 @@ publish.workspace = true
 [dependencies]
 penumbra-core.workspace = true
 penumbra-osc.workspace = true
+penumbra-system.workspace = true
 log.workspace = true
 serde.workspace = true
 midir.workspace = true
