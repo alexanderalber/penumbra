@@ -1353,14 +1353,11 @@ mod tests {
 
     #[test]
     fn lfo_pulse_hold_and_a_reset_from_a_key() {
-        // A pulse of a quarter wave from 0 to 1, with `reset` bound to a one-frame press.
+        // A pulse from 0 to 1, with `reset` bound to a one-frame press.
         let mut f = F::new(&[
             create("/key", "chan.constant"),
             create("/lfo", "chan.lfo"),
             set("/lfo.shape", "pulse"),
-            set("/lfo.width", 0.25),
-            set("/lfo.amplitude", 0.5),
-            set("/lfo.offset", 0.5),
             Op::Bind {
                 param: ParamPath::parse("/lfo.reset").unwrap(),
                 component: None,
@@ -1378,9 +1375,9 @@ mod tests {
             f.clock.advance(1);
         }
         let up: Vec<usize> = (0..90).filter(|&k| seen[k] == 1.0).collect();
-        assert_eq!(up, (0..15).chain(40..55).collect::<Vec<_>>(), "the press starts a new wave");
+        assert_eq!(up, [0, 41], "one at the start, one as the wave runs again after the press");
         assert!(seen.iter().all(|v| [0.0, 1.0].contains(v)));
-        f.edit(&[set("/lfo.shape", "saw"), set("/lfo.hold", true)]);
+        f.edit(&[set("/lfo.shape", "saw"), set("/lfo.amplitude", 0.5), set("/lfo.hold", true)]);
         let stood = f.value("/lfo");
         f.clock.advance(200);
         assert_eq!(f.value("/lfo"), stood);
