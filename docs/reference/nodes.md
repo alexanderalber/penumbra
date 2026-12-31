@@ -1656,6 +1656,8 @@ Outputs:
 | `release` | float | `0.5` | 0 to 5 s (soft, held within 0 to 3600 s) | Time from the level at release down to 0 |
 | `hold` | float | `0` | 0 to 5 s (soft, held within 0 to 3600 s) | Trigger mode: how long the level stays at `sustain` before the release |
 | `threshold` | float | `0.5` | 0 to 1 (soft) | The input counts as on above this value |
+| `hysteresis` | float | `0` | 0 to 1 (soft, held within 0 to 1000000000) | How far below `threshold` the input must fall to count as off again. With `threshold` 0.5 and 0.2 here it goes on above 0.5 and off at 0.3. Keeps a level that trembles about the threshold from triggering again and again |
+| `pause` | float | `0` | 0 to 5 s (soft, held within 0 to 3600 s) | Shortest time from one start to the next. A trigger that comes sooner is passed over; a gate that opens sooner starts when the time is up, if it is still open |
 
 ### chan.feedback
 

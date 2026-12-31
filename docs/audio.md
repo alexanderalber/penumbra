@@ -630,6 +630,8 @@ Edit the table by hand to change a row: the picture follows at once. Running `be
   by its largest value of the last seconds (`type` `max`).
 - `chan.envelope` in `trigger` mode turns `onset`, `kick` or a beat's `tick` into a flash:
   attack, decay, `hold`, release, each in seconds.
+  When one hit triggers it twice, raise `pause`, the shortest time between two starts, or
+  `hysteresis`, how far the level must fall before the next hit counts.
 - `chan.trail` after the analysis keeps its last seconds as samples; the viewer and the
   trail's own body plot them with a lane per channel, so `bpm` does not flatten the levels.
 - The level meters in Helpers should stay out of the red. A microphone close to the speakers

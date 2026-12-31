@@ -1885,7 +1885,7 @@ water      15
 </li>
 <li><a class="ref" href="#chan.filter"><code>chan.filter</code></a> smooths a channel; <a class="ref" href="#chan.math"><code>chan.math</code></a> scales it. To <a href="nodes/chan.filter.md">even out loud and quiet music</a>, divide a level by its largest value of the last seconds (<code>type</code> <code>max</code>).
 </li>
-<li><a class="ref" href="#chan.envelope"><code>chan.envelope</code></a> in <code>trigger</code> mode turns <code>onset</code>, <code>kick</code> or a beat's <code>tick</code> into a flash: attack, decay, <code>hold</code>, release, each in seconds.
+<li><a class="ref" href="#chan.envelope"><code>chan.envelope</code></a> in <code>trigger</code> mode turns <code>onset</code>, <code>kick</code> or a beat's <code>tick</code> into a flash: attack, decay, <code>hold</code>, release, each in seconds. When one hit triggers it twice, raise <code>pause</code>, the shortest time between two starts, or <code>hysteresis</code>, how far the level must fall before the next hit counts.
 </li>
 <li><a class="ref" href="#chan.trail"><code>chan.trail</code></a> after the analysis keeps its last seconds as samples; the viewer and the trail's own body plot them with a lane per channel, so <code>bpm</code> does not flatten the levels.
 </li>
@@ -6217,6 +6217,8 @@ claude mcp add penumbra -- C:\penumbra\penumbra-cli.exe --port 9881 mcp
 <tr><td><code>release</code></td><td>float</td><td><code>0.5</code></td><td>0 to 5 s (soft, held within 0 to 3600 s)</td><td>Time from the level at release down to 0</td></tr>
 <tr><td><code>hold</code></td><td>float</td><td><code>0</code></td><td>0 to 5 s (soft, held within 0 to 3600 s)</td><td>Trigger mode: how long the level stays at <code>sustain</code> before the release</td></tr>
 <tr><td><code>threshold</code></td><td>float</td><td><code>0.5</code></td><td>0 to 1 (soft)</td><td>The input counts as on above this value</td></tr>
+<tr><td><code>hysteresis</code></td><td>float</td><td><code>0</code></td><td>0 to 1 (soft, held within 0 to 1000000000)</td><td>How far below <code>threshold</code> the input must fall to count as off again. With <code>threshold</code> 0.5 and 0.2 here it goes on above 0.5 and off at 0.3. Keeps a level that trembles about the threshold from triggering again and again</td></tr>
+<tr><td><code>pause</code></td><td>float</td><td><code>0</code></td><td>0 to 5 s (soft, held within 0 to 3600 s)</td><td>Shortest time from one start to the next. A trigger that comes sooner is passed over; a gate that opens sooner starts when the time is up, if it is still open</td></tr>
 </tbody>
 </table>
 <p class="mentions">Mentioned in: <a href="#audio-pitch">Audio › Pitch</a>, <a href="#audio-tips">Audio › Tips</a></p>

@@ -64,6 +64,22 @@ pub(super) fn register(types: &mut NodeTypes) -> Result<(), Error> {
                     .range(0.0, 1.0)
                     .doc("The input counts as on above this value"),
             )
+            .param(
+                ParamSpec::float("hysteresis", 0.0)
+                    .clamp(0.0, 1e9)
+                    .range(0.0, 1.0)
+                    .doc(
+                        "How far below `threshold` the input must fall to count as off again. With \
+                         `threshold` 0.5 and 0.2 here it goes on above 0.5 and off at 0.3. Keeps a level that \
+                         trembles about the threshold from triggering again and again",
+                    ),
+            )
+            .param(time(
+                "pause",
+                0.0,
+                "Shortest time from one start to the next. A trigger that comes sooner is passed over; a \
+                 gate that opens sooner starts when the time is up, if it is still open",
+            ))
             .input("in", DataKind::Chan)
             .output("out", DataKind::Chan)
             .describe_input("in", "Gates or triggers, one envelope per channel")
@@ -94,7 +110,13 @@ struct Shape {
     hold: f64,
     trigger: bool,
     threshold: f64,
+    hysteresis: f64,
+    pause: f64,
 }
+
+/// How much sooner than `pause` a start may come: beats that are exactly `pause` apart must all
+/// count, whatever the sum of the frames between them rounds to.
+const PAUSE_SLACK: f64 = 1e-9;
 
 #[derive(Clone, Copy, Debug, PartialEq)]
 enum Stage {
@@ -114,13 +136,32 @@ struct Voice {
     level: f64,
     stage: Stage,
     gate: bool,
+    /// Seconds since the last start.
+    since: f64,
+    /// Gate mode: the input is on, and the envelope starts once `pause` is over.
+    waiting: bool,
 }
 
 impl Voice {
-    const IDLE: Voice = Voice { level: 0.0, stage: Stage::Idle, gate: false };
+    const IDLE: Voice =
+        Voice { level: 0.0, stage: Stage::Idle, gate: false, since: f64::INFINITY, waiting: false };
 
-    /// Runs the envelope on for `dt` seconds.
+    /// Runs the envelope on for `dt` seconds. A gate that waits for the end of `pause` starts it
+    /// at that moment, also within the step.
     fn advance(&mut self, mut dt: f64, s: &Shape) {
+        let left = (s.pause - self.since).max(0.0);
+        if self.waiting && left <= dt {
+            self.run(left, s);
+            self.start(s);
+            dt -= left;
+        }
+        self.run(dt, s);
+        if dt > 0.0 {
+            self.since += dt;
+        }
+    }
+
+    fn run(&mut self, mut dt: f64, s: &Shape) {
         // Each pass ends a stage or uses up the time; six stages at most per call.
         for _ in 0..8 {
             if dt.is_nan() || dt <= 0.0 {
@@ -194,25 +235,44 @@ impl Voice {
         };
     }
 
-    /// Takes the gate's new value `x`: a rise starts the attack from the level now (no jump), a
-    /// fall in gate mode the release.
+    /// Starts the attack from the level now (no jump).
+    fn start(&mut self, s: &Shape) {
+        self.gate = true;
+        self.waiting = false;
+        self.since = 0.0;
+        self.stage = Stage::Attack;
+        if s.attack <= 0.0 {
+            self.level = 1.0;
+            self.stage = Stage::Decay;
+        }
+    }
+
+    /// Takes the gate's new value `x`: a rise starts the attack, a fall in gate mode the release.
     fn gate(&mut self, x: f64, s: &Shape) {
-        let on = x > s.threshold;
+        let was_on = self.gate || self.waiting;
+        let on = x > if was_on { s.threshold - s.hysteresis } else { s.threshold };
         if on && !self.gate {
-            self.stage = Stage::Attack;
-            if s.attack <= 0.0 {
-                self.level = 1.0;
-                self.stage = Stage::Decay;
+            if self.since + PAUSE_SLACK >= s.pause {
+                self.start(s);
+            } else if !s.trigger {
+                self.waiting = true;
+                return;
             }
         } else if !on && self.gate && !s.trigger && !matches!(self.stage, Stage::Release(_) | Stage::Idle) {
             self.release(s);
         }
         self.gate = on;
+        self.waiting = false;
     }
 
     /// A trigger that switches to gate mode holds at sustain; one that switches to trigger mode
     /// mid-sustain holds for `hold` and releases.
     fn adapt(&mut self, s: &Shape) {
+        if s.trigger && self.waiting {
+            // The rise came too soon for a trigger.
+            self.waiting = false;
+            self.gate = true;
+        }
         match self.stage {
             Stage::Sustain if s.trigger => self.stage = Stage::Hold(s.hold),
             Stage::Hold(_) if !s.trigger => {
@@ -263,6 +323,8 @@ impl Operator for EnvelopeNode {
             hold: finite(cx.float("hold")?, 0.0).max(0.0),
             trigger: cx.text("mode")? == "trigger",
             threshold: finite(cx.float("threshold")?, 0.5),
+            hysteresis: finite(cx.float("hysteresis")?, 0.0).max(0.0),
+            pause: finite(cx.float("pause")?, 0.0).max(0.0),
         };
         let step = if input.len() > 1 { 1.0 / input.rate() } else { dt };
         let mut voices = BTreeMap::new();
@@ -297,7 +359,17 @@ mod tests {
     use super::*;
 
     fn shape(trigger: bool) -> Shape {
-        Shape { attack: 0.1, decay: 0.2, sustain: 0.5, release: 0.4, hold: 0.3, trigger, threshold: 0.5 }
+        Shape {
+            attack: 0.1,
+            decay: 0.2,
+            sustain: 0.5,
+            release: 0.4,
+            hold: 0.3,
+            trigger,
+            threshold: 0.5,
+            hysteresis: 0.0,
+            pause: 0.0,
+        }
     }
 
     /// The level after the gate `x` at each of `times` (seconds), stepped from one to the next.
@@ -404,6 +476,89 @@ mod tests {
         }
     }
 
+    /// How often the envelope started, for one input value per `step` seconds.
+    fn starts(s: &Shape, step: f64, input: &[f64]) -> Vec<usize> {
+        let mut v = Voice::IDLE;
+        let mut out = Vec::new();
+        for (i, &x) in input.iter().enumerate() {
+            v.advance(step, s);
+            v.gate(x, s);
+            if v.gate && v.since == 0.0 {
+                out.push(i);
+            }
+        }
+        out
+    }
+
+    #[test]
+    fn hysteresis_ignores_a_tremble_at_the_threshold() {
+        let input = [0.0, 0.6, 0.45, 0.55, 0.35, 0.6, 0.3, 0.45, 0.6];
+        for trigger in [false, true] {
+            assert_eq!(starts(&shape(trigger), 0.1, &input), [1, 3, 5, 8]);
+            // Off only at 0.3 (0.35 is still on).
+            let s = Shape { hysteresis: 0.2, ..shape(trigger) };
+            assert_eq!(starts(&s, 0.1, &input), [1, 8]);
+        }
+    }
+
+    #[test]
+    fn a_pause_passes_over_triggers_that_come_too_soon() {
+        // A press every 0.1 s, one step long.
+        let input: Vec<f64> = (0..40).map(|i| f64::from(i % 2)).collect();
+        let s = Shape { pause: 0.3, ..shape(true) };
+        // Presses are at 1, 3, 5, ...; six steps of 0.05 s are exactly the pause.
+        assert_eq!(starts(&s, 0.05, &input), [1, 7, 13, 19, 25, 31, 37]);
+        // One held on does not start late.
+        let mut held = vec![0.0, 1.0, 0.0, 1.0];
+        held.resize(30, 1.0);
+        assert_eq!(starts(&s, 0.05, &held), [1]);
+    }
+
+    #[test]
+    fn a_gate_that_opens_in_the_pause_starts_when_it_is_over() {
+        let s = Shape { pause: 1.0, release: 0.1, ..shape(false) };
+        let mut ends = Vec::new();
+        for step in [1.0 / 60.0, 0.1, 0.5] {
+            // Open at 0, shut at 0.5, open for good at 0.5 + one step: at 1.05 half way up.
+            let mut v = Voice::IDLE;
+            v.gate(1.0, &s);
+            v.advance(0.4, &s);
+            v.gate(0.0, &s);
+            v.advance(0.1, &s);
+            v.gate(1.0, &s);
+            assert!(v.waiting && !v.gate);
+            let mut t = 0.5;
+            while t + step < 1.05 {
+                v.advance(step, &s);
+                v.gate(1.0, &s);
+                t += step;
+            }
+            v.advance(1.05 - t, &s);
+            ends.push(v.level);
+        }
+        assert!(ends.iter().all(|l| (l - 0.5).abs() < 1e-9), "{ends:?}");
+        // Shut again before the pause is over: nothing starts.
+        let mut v = Voice::IDLE;
+        v.gate(1.0, &s);
+        v.advance(0.2, &s);
+        v.gate(0.0, &s);
+        v.advance(0.2, &s);
+        v.gate(1.0, &s);
+        v.advance(0.2, &s);
+        v.gate(0.0, &s);
+        v.advance(5.0, &s);
+        assert_eq!((v.level, v.stage), (0.0, Stage::Idle));
+        // A switch to trigger mode while it waits: the rise is passed over.
+        v.gate(1.0, &s);
+        v.gate(0.0, &s);
+        v.gate(1.0, &s);
+        assert!(v.waiting);
+        let t = Shape { trigger: true, ..s };
+        v.adapt(&t);
+        v.advance(5.0, &t);
+        assert!(v.gate && !v.waiting && v.since > 1.0);
+    }
+
     #[test]
     fn zero_times_jump_and_odd_numbers_do_not_break_it() {
         let s = Shape {
@@ -414,6 +569,8 @@ mod tests {
             hold: 0.0,
             trigger: false,
             threshold: 0.5,
+            hysteresis: 0.0,
+            pause: 0.0,
         };
         let mut v = Voice::IDLE;
         v.gate(1.0, &s);
