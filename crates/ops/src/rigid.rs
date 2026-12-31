@@ -995,7 +995,7 @@ fn obstacle_parts(geo: Option<&Geo>) -> (Vec<Form>, Vec<Place>, Option<String>) 
 /// The obstacles of `geo`, built from `forms` and standing at `places` ([`obstacle_parts`]).
 fn obstacles_of(geo: Option<&Geo>, forms: &[Form], places: &[Place]) -> Vec<Obstacle> {
     let parts = solid(geo).zip(forms).zip(places);
-    parts.map(|((item, (_, form)), place)| shaped(&item.model.mesh, form, *place)).collect()
+    parts.map(|((item, (_, form)), place)| shaped(item.model.mesh(), form, *place)).collect()
 }
 
 /// `mesh` standing where `world` puts it, as an obstacle.

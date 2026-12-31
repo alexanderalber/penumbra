@@ -2343,7 +2343,7 @@ fn subdivide_splits_each_model_once_and_keeps_the_items() {
         rig.cooker.output(Port { node: rig.id("/copies"), output: 0 }).unwrap().get::<Geo>().unwrap().clone();
     assert_eq!(g.items.len(), 3);
     for (a, b) in g.items.iter().zip(&source.items) {
-        assert_eq!(a.model.mesh.triangle_count(), 12 * 16);
+        assert_eq!(a.model.mesh().triangle_count(), 12 * 16);
         assert!(std::sync::Arc::ptr_eq(&a.model, &g.items[0].model), "split once");
         assert_eq!((a.world, a.part_offset), (b.world, b.part_offset));
         assert!(std::sync::Arc::ptr_eq(a.material.as_ref().unwrap(), b.material.as_ref().unwrap()));
@@ -2357,7 +2357,7 @@ fn subdivide_splits_each_model_once_and_keeps_the_items() {
     let v = rig.version("/fine");
     rig.edit(&[set("/fine.max_edge", Value::Float(5.5))]);
     let g = settled(&mut rig, "/fine", v);
-    assert!(g.items[0].model.mesh.triangle_count() > 12);
+    assert!(g.items[0].model.mesh().triangle_count() > 12);
     // No levels: the input as it is.
     let v = rig.version("/fine");
     rig.edit(&[set("/fine.levels", Value::Int(0))]);
@@ -2404,7 +2404,7 @@ fn subdivide_leaves_sprites_alone_and_refuses_too_much() {
     ];
     let mut rig = Rig::new(gpu, None, &ops);
     let g = settled(&mut rig, "/fine", 0);
-    assert_eq!(g.items[0].model.mesh.triangle_count(), 2);
+    assert_eq!(g.items[0].model.mesh().triangle_count(), 2);
     let s = rig.cooker.status(rig.id("/fine")).unwrap();
     assert!(s.warning.as_deref().is_some_and(|w| w.contains("sprites")), "{s:?}");
     let deadline = Instant::now() + Duration::from_secs(30);

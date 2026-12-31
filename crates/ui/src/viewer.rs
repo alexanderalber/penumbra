@@ -264,7 +264,7 @@ impl Viewer {
                     Lens::Ortho { .. } => "orthographic camera".to_string(),
                 }),
                 Some(d) if d.kind() == DataKind::Geo => d.get::<penumbra_gpu::Geo>().map(|g| {
-                    let parts = g.part_count();
+                    let parts = g.shown_parts();
                     let line = format!(
                         "{parts} part{}, {} triangles",
                         if parts == 1 { "" } else { "s" },

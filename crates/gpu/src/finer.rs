@@ -85,7 +85,7 @@ pub(crate) enum Found {
 /// Which copy `model` is drawn with where a render draws `copies` moved surfaces in all; `None`
 /// where even the coarsest would be too much.
 pub(crate) fn rung(model: &Model, copies: usize, software: bool) -> Option<usize> {
-    let own = model.mesh.triangle_count();
+    let own = model.triangle_count();
     let (all, one) = if software { (PER_RENDER_SOFTWARE, SOFTWARE) } else { (PER_RENDER, usize::MAX) };
     let most = (all / copies.max(1)).min(one).min(model.finer.limit);
     // A model with more triangles than a budget is not split, whatever else would fit.
@@ -93,6 +93,11 @@ pub(crate) fn rung(model: &Model, copies: usize, software: bool) -> Option<usize
 }
 
 impl Finers {
+    /// No copies yet, of at most `limit` triangles.
+    pub(crate) fn up_to(limit: usize) -> Self {
+        Self { limit, ..Self::default() }
+    }
+
     /// Whether a copy was refused by the GPU, and none was made since.
     pub(crate) fn failed(&self) -> bool {
         let states = lock(&self.states);
@@ -249,14 +254,14 @@ pub(crate) fn make(gpu: &Gpu, model: &Model, rung: usize) {
     let made = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| refine(gpu, model, budget)))
         .unwrap_or_else(|_| Err(Error::new("splitting the model panicked")));
     if let Err(e) = &made {
-        let triangles = model.mesh.triangle_count();
+        let triangles = model.triangle_count();
         log::warn!("a height map only shades a model of {triangles} triangles and does not move it: {e}");
     }
     model.finer.set(rung, made.ok());
 }
 
 fn refine(gpu: &Gpu, model: &Model, budget: usize) -> Result<Finer, Error> {
-    let r = relief::relief(&model.mesh, budget)?;
+    let r = relief::relief(model.mesh(), budget)?;
     let bytes = r.vertices.len() as u64 * MOVED_BYTES;
     if bytes > gpu.device().limits().max_buffer_size {
         return Err(Error::new(format!("{} vertices exceed the GPU's largest buffer", r.vertices.len())));

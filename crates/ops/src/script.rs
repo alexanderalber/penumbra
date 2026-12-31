@@ -1463,7 +1463,7 @@ def cook(cx):
             assert!(Instant::now() < deadline, "the new input did not arrive");
             std::thread::sleep(Duration::from_millis(5));
         }
-        let mesh = &geo.items[0].model.mesh;
+        let mesh = geo.items[0].model.mesh();
         assert_eq!(mesh.triangle_count(), 1);
         assert_eq!(mesh.vertices[0].normal, [0.0, 0.0, 1.0], "a triangle's own normal");
 

@@ -1002,3 +1002,24 @@ fn skinned_fbx_files_bend_with_their_bones() {
         assert!((v.normal.iter().map(|c| c * c).sum::<f32>() - 1.0).abs() < 1e-4);
     }
 }
+
+#[test]
+fn some_ranges_make_a_mesh_of_their_own() {
+    let mut mesh = prim::cuboid([1.0; 3]).unwrap();
+    let second = prim::moved(prim::cuboid([0.5, 2.0, 0.3]).unwrap(), [3.0, 0.0, 0.0]);
+    mesh.append(&second);
+    mesh.append(&prim::moved(prim::cuboid([1.0; 3]).unwrap(), [0.0, 0.0, 5.0]));
+    let only = mesh.only(&mesh.ranges[1..2]);
+    only.check().unwrap();
+    assert_eq!((only.parts.len(), only.materials.len()), (3, 3), "ids stay");
+    assert_eq!((only.ranges.len(), only.ranges[0].first, only.ranges[0].part), (1, 0, 1));
+    assert_eq!(
+        (&only.vertices, only.bounds()),
+        (&second.vertices, second.bounds()),
+        "no vertex of the others"
+    );
+    assert_eq!(only.indices, second.indices);
+    // All of them: the mesh as it is, and none: nothing.
+    assert_eq!(mesh.only(&mesh.ranges), mesh);
+    assert!(mesh.only(&[]).vertices.is_empty());
+}

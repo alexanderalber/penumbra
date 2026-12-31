@@ -3346,6 +3346,7 @@ mod liquid;
 mod mat_shader;
 mod mesh_out;
 mod palettes;
+mod parts;
 mod pts;
 mod pts_bridges;
 mod pts_count;

@@ -178,7 +178,7 @@ impl FromPts {
             .map(|b| b.made.clone());
         let made = match found {
             Some(m) => m,
-            None => Arc::new(Model::upload(gpu, item.model.mesh.transformed(&item.world), "copied model")?.0),
+            None => Arc::new(item.model.with_mesh(gpu, item.model.mesh().transformed(&item.world))?),
         };
         if !kept.iter().any(|b| Arc::ptr_eq(&b.made, &made)) {
             kept.push(Baked { source: item.model.clone(), world: item.world, made: made.clone() });

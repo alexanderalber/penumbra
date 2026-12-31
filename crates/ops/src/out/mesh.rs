@@ -346,7 +346,7 @@ fn lines(item: &penumbra_gpu::geo::Item) -> bool {
 fn sizes(geo: &Geo, expand: bool) -> Sizes {
     let mut s = Sizes::default();
     for item in geo.items.iter().filter(|i| !lines(i)) {
-        let mesh = &item.model.mesh;
+        let mesh = item.model.mesh();
         let n = item.copies();
         let written = if expand { n } else { 1 };
         let parts: HashSet<u32> = mesh.ranges.iter().map(|r| r.part).collect();
@@ -461,7 +461,7 @@ fn assemble(pieces: &[Piece], textures: &[Texels]) -> Result<(Mesh, Counts), Str
     let mut counts = Counts::default();
     let disc = crate::pts::to_geo::disc().map_err(|e| e.to_string())?;
     for piece in pieces {
-        let mesh = if piece.disc { &disc } else { &piece.model.mesh };
+        let mesh = if piece.disc { &disc } else { piece.model.mesh() };
         let t = template(mesh, piece.color);
         let Some(inst) = piece.instances else {
             out.append(&t.transformed(&piece.world));

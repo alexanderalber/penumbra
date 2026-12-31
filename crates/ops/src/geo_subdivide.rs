@@ -178,7 +178,7 @@ fn make(gpu: &Gpu, request: &Request, items: Vec<Item>, before: Option<&Made>) -
         let made = match known {
             Some(m) => m,
             None => {
-                let mesh = &source.model.mesh;
+                let mesh = source.model.mesh();
                 // Squashed to nothing, no edge is longer than any length.
                 let longest = how.max_edge.map(|e| e / f64::from(source.scale));
                 let mut finer = subdivide(mesh, how.levels, longest, &limits)?;
@@ -193,7 +193,7 @@ fn make(gpu: &Gpu, request: &Request, items: Vec<Item>, before: Option<&Made>) -
         };
         // What stays as it was takes nothing.
         if !Arc::ptr_eq(&made, &source.model) {
-            let mesh = &made.mesh;
+            let mesh = made.mesh();
             limits.max_triangles = limits.max_triangles.saturating_sub(mesh.triangle_count());
             limits.max_vertices = limits.max_vertices.saturating_sub(mesh.vertices.len());
         }

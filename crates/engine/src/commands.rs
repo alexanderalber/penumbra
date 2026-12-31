@@ -1572,7 +1572,7 @@ fn geo_info(e: &Engine, p: &Json) -> Result<Json> {
     let geo = data.get::<Geo>().ok_or_else(|| format!("{} output is not geometry", a.path))?;
     let mut parts: BTreeMap<u32, (String, usize)> = BTreeMap::new();
     for item in &geo.items {
-        for p in item.model.mesh.part_info() {
+        for p in item.model.mesh().part_info() {
             let entry = parts.entry(item.part_offset + p.id).or_insert_with(|| (p.name.clone(), 0));
             entry.1 += p.triangles;
         }
@@ -1588,10 +1588,10 @@ fn geo_info(e: &Engine, p: &Json) -> Result<Json> {
         "triangles": geo.triangle_count(),
         "vertices": geo.vertex_count(),
         "models": geo.items.len(),
-        "gpu_bytes": geo.items.iter().map(|i| i.model.bytes()).sum::<u64>(),
+        "gpu_bytes": geo.gpu_bytes(),
         "bounds": bounds,
         "warning": status.and_then(|s| s.warning),
-        "note": "world units (metres where the file says so), z up; part ids as the render node's data pass writes them (minus 1)",
+        "note": "world units (metres where the file says so), z up; part ids as the render node's data pass writes them (minus 1); a part with 0 triangles was removed on the way or is empty in the file",
     }))
 }
 

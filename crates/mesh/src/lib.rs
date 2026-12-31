@@ -409,6 +409,41 @@ impl Mesh {
         self.images.extend_from_slice(&other.images);
     }
 
+    /// A mesh of its own with only the triangles of `ranges`, runs within this mesh's, and the
+    /// vertices they use. Parts, materials and images stay, so their ids do too.
+    pub fn only(&self, ranges: &[Range]) -> Mesh {
+        let run = |r: &Range| r.first as usize..(r.first as usize).saturating_add(r.count as usize);
+        // Each vertex's new place: first a mark on those in use, then their count.
+        const UNUSED: u32 = u32::MAX;
+        let mut places = vec![UNUSED; self.vertices.len()];
+        for i in ranges.iter().filter_map(|r| self.indices.get(run(r))).flatten() {
+            if let Some(p) = places.get_mut(*i as usize) {
+                *p = 0;
+            }
+        }
+        let mut out = Mesh {
+            vertices: Vec::new(),
+            indices: Vec::with_capacity(ranges.iter().map(|r| r.count as usize).sum()),
+            ranges: Vec::with_capacity(ranges.len()),
+            parts: self.parts.clone(),
+            materials: self.materials.clone(),
+            images: self.images.clone(),
+            inner_edges: Vec::new(),
+        };
+        for (p, v) in places.iter_mut().zip(&self.vertices).filter(|(p, _)| **p != UNUSED) {
+            *p = out.vertices.len() as u32;
+            out.vertices.push(*v);
+        }
+        for r in ranges {
+            let Some(indices) = self.indices.get(run(r)) else { continue };
+            out.ranges.push(Range { first: out.indices.len() as u32, ..*r });
+            out.indices.extend(indices.iter().filter_map(|i| places.get(*i as usize)));
+            let triangles = run(r).start / 3..run(r).end / 3;
+            out.inner_edges.extend(self.inner_edges.get(triangles).unwrap_or(&[]));
+        }
+        out
+    }
+
     /// Triangles and bounds per part.
     pub fn part_info(&self) -> Vec<PartInfo> {
         let mut info: Vec<PartInfo> = self

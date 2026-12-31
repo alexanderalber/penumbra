@@ -57,7 +57,7 @@ fn the_solver_draws_each_group_as_its_own_model() {
     let stand_in = &drawn.items[2];
     assert_ne!(stand_in.model.id, cube);
     assert!(stand_in.material.is_none());
-    assert!(stand_in.model.mesh.vertices.iter().all(|v| v.position.iter().all(|c| c.abs() == 0.5)));
+    assert!(stand_in.model.mesh().vertices.iter().all(|v| v.position.iter().all(|c| c.abs() == 0.5)));
     assert_eq!(stand_in.world[0][0], 2.0);
     // Every body has part ids of its own, as copies of geo.instance have.
     let offsets: Vec<u32> = drawn.items.iter().map(|i| i.part_offset).collect();
