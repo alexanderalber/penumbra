@@ -1833,6 +1833,9 @@ mod http_tests;
 #[path = "keyboard_tests.rs"]
 mod keyboard_tests;
 
+#[path = "tempo_tests.rs"]
+mod tempo_tests;
+
 #[path = "buttons_tests.rs"]
 mod buttons_tests;
 

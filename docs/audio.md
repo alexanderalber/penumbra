@@ -12,6 +12,7 @@ brighter as the music gets louder.
   levels and hits.
 - `chan.beat_grid` analyses the [beats, bars, levels and hits of a file](#beats-of-a-sound-file)
   in advance. Connect it to `audio.file`.
+- `chan.tap_tempo` gives beats and bars at a [tempo you tap](#tempo-by-hand), without any sound.
 
 To track the energy in a single frequency band, set `audio.filter` to `bandpass` and
 connect its output to `chan.audio_envelope`.
@@ -513,6 +514,34 @@ something on `tick` and raise `offset` until the flash meets the kick.
 The first beat of a bar is a guess: it is the beat where the sound changes most (bass lines
 and chords tend to change there). With the same pattern on every beat the guess may land on
 another beat; `bar_beat` and `bar` are then counted from there.
+
+## Tempo by hand
+
+Use `chan.tap_tempo` when there is no sound to analyse, or when the room is too loud for the
+microphone. Its channels are named as on `chan.beat_analysis`: `bpm`, `beat`, `tick`, `bar`,
+`bar_beat`, `beats_per_bar` and `locked`, which is always 1. To swap the two nodes, bind to the
+other one. Levels, `onset` and `kick` need sound. `downbeat` is 1 in the frame a bar begins, and
+`beats` counts on from the start.
+
+**Tapping with the keyboard.** Add a `chan.keyboard_in` with `keys` at `space enter`. Bind `tap`
+to its `key_space` and `downbeat` to its `key_enter`. Tap the space bar on every beat, then press
+Enter on the first beat of a bar. Keys count while a penumbra window has the focus. A MIDI pad, an
+OSC button or a `chan.button` works the same way.
+
+**How many taps.** The fourth tap sets the tempo and the beat. Each further tap makes both more
+exact, up to 16: after 8 taps the tempo is usually within 2 percent, after 16 within 1 percent. A
+tempo 1 percent off slips by a whole beat in 100 beats. Tap again now and then, or type the tempo
+if you know it. A single tap off the beat is left out. After a pause of 2 seconds a new count
+starts. Fewer than four taps change nothing, so a key hit by accident does no harm.
+
+**Tapping and typing.** You can also type the tempo into `bpm`. The later of the two counts. Tapping
+does not change the param `bpm` and makes no undo step; the channel `bpm` shows the tempo in use.
+The project saves the param only. To keep a tapped tempo, type it in. In show mode a tapped tempo
+survives a crash restart. `node.reset` goes back to the param.
+
+**Corrections.** The beat never runs backwards. If it is late, it jumps to the right place. If it is
+early, it slows down for one beat. `tick` comes once for every beat either way. `offset` moves beat
+and bar ahead by milliseconds, for a projector that shows its picture late.
 
 ## Beats of a sound file
 

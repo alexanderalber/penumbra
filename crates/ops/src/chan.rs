@@ -23,6 +23,7 @@ mod filter;
 mod lfo;
 mod range;
 mod switch;
+mod tap_tempo;
 
 /// Registers the `chan` node types.
 pub fn register(types: &mut NodeTypes) -> Result<(), Error> {
@@ -157,6 +158,7 @@ pub fn register(types: &mut NodeTypes) -> Result<(), Error> {
     switch::register(types)?;
     analyze::register(types)?;
     delay::register(types)?;
+    tap_tempo::register(types)?;
     types.register(FnNodeType::new(
         NodeDesc::new(
             "chan.integrator",
@@ -1243,6 +1245,8 @@ impl Operator for Merge {
 
 #[cfg(test)]
 mod helpers_tests;
+#[cfg(test)]
+mod tempo_tests;
 
 #[cfg(test)]
 mod tests {

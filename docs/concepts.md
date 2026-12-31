@@ -65,9 +65,9 @@ calculation only when the bound value changes.
 - **Input selection.** penumbra evaluates the `sequence` input of `tex.sequence` and
   the `show` input of `geo.merge` and `tex.composite` first. Their values determine
   which other inputs the node needs.
-- **Every frame (eager).** `chan.clock`, `chan.sequence` and `chan.count` run on every pass.
-  A clock can therefore detect changes to `run` even while its scene is hidden, and a
-  count misses no press. The nodes they're wired to run as well.
+- **Every frame (eager).** `chan.clock`, `chan.sequence`, `chan.count` and `chan.tap_tempo` run
+  on every pass. A clock can therefore detect changes to `run` even while its scene is hidden,
+  and a count or a tempo misses no press. The nodes they're wired to run as well.
   The reference marks these nodes "Cooks in every frame".
 - **On demand (lazy).** Some nodes produce extra outputs only when you connect them,
   view them or refer to them from another node. Examples include `meters` on
