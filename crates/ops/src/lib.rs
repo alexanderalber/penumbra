@@ -317,6 +317,10 @@ pub const TAGS: &[(&str, &[&str])] = &[
     ),
     ("chan.spacemouse_in", &["joystick"]),
     ("chan.switch", &["cross", "blend", "crossfade", "select", "choose", "mix"]),
+    (
+        "chan.tap_tempo",
+        &["beat", "bpm", "metronome", "tap", "manual tempo", "beat grid", "downbeat", "resync"],
+    ),
     ("audio.file", &["audio file in"]),
     ("table.file", &["file in"]),
     (

@@ -1359,7 +1359,7 @@ Outputs:
 
 ## chan
 
-[chan.analyze](#chananalyze), [chan.audio_envelope](#chanaudio_envelope), [chan.audio_pitch](#chanaudio_pitch), [chan.audio_spectrum](#chanaudio_spectrum), [chan.beat_analysis](#chanbeat_analysis), [chan.beat_grid](#chanbeat_grid), [chan.button](#chanbutton), [chan.clock](#chanclock), [chan.constant](#chanconstant), [chan.count](#chancount), [chan.delay](#chandelay), [chan.derivative](#chanderivative), [chan.dropdown](#chandropdown), [chan.envelope](#chanenvelope), [chan.feedback](#chanfeedback), [chan.filter](#chanfilter), [chan.from_pts](#chanfrom_pts), [chan.from_table](#chanfrom_table), [chan.from_tex](#chanfrom_tex), [chan.integrator](#chanintegrator), [chan.lfo](#chanlfo), [chan.math](#chanmath), [chan.merge](#chanmerge), [chan.noise](#channoise), [chan.null](#channull), [chan.range](#chanrange), [chan.rename](#chanrename), [chan.select](#chanselect), [chan.sequence](#chansequence), [chan.slider](#chanslider), [chan.switch](#chanswitch), [chan.trail](#chantrail)
+[chan.analyze](#chananalyze), [chan.audio_envelope](#chanaudio_envelope), [chan.audio_pitch](#chanaudio_pitch), [chan.audio_spectrum](#chanaudio_spectrum), [chan.beat_analysis](#chanbeat_analysis), [chan.beat_grid](#chanbeat_grid), [chan.button](#chanbutton), [chan.clock](#chanclock), [chan.constant](#chanconstant), [chan.count](#chancount), [chan.delay](#chandelay), [chan.derivative](#chanderivative), [chan.dropdown](#chandropdown), [chan.envelope](#chanenvelope), [chan.feedback](#chanfeedback), [chan.filter](#chanfilter), [chan.from_pts](#chanfrom_pts), [chan.from_table](#chanfrom_table), [chan.from_tex](#chanfrom_tex), [chan.integrator](#chanintegrator), [chan.lfo](#chanlfo), [chan.math](#chanmath), [chan.merge](#chanmerge), [chan.noise](#channoise), [chan.null](#channull), [chan.range](#chanrange), [chan.rename](#chanrename), [chan.select](#chanselect), [chan.sequence](#chansequence), [chan.slider](#chanslider), [chan.switch](#chanswitch), [chan.tap_tempo](#chantap_tempo), [chan.trail](#chantrail)
 
 *inputs:* [chan.data_in](#chandata_in), [chan.dmx_in](#chandmx_in), [chan.http_in](#chanhttp_in), [chan.keyboard_in](#chankeyboard_in), [chan.midi_in](#chanmidi_in), [chan.mouse_in](#chanmouse_in), [chan.osc_in](#chanosc_in), [chan.prolink_in](#chanprolink_in), [chan.spacemouse_in](#chanspacemouse_in)
 
@@ -2138,6 +2138,26 @@ Outputs:
 |---|---|---|---|---|
 | `index` | float | `0` | 0 to 7 (soft) | Which input goes out: the wired inputs counted from 0, gaps skipped. Past the last: the last |
 | `blend` | bool | `false` |  | Crossfade: a fractional index mixes the inputs either side (1.25: a quarter of the next). Off: it rounds down |
+
+### chan.tap_tempo
+
+Sets the tempo by hand. Tap along with the music on a key, a pad or a chan.button, or type the tempo. The beat channels are named as on chan.beat_analysis, so one can replace the other.
+
+Follows the show clock: cooks again whenever time moves. Keeps state from frame to frame. `node.reset`, the reset button or R starts the node over. Cooks in every frame, whether anything shows it or not, so it sees every change of its params.
+
+Inputs: none.
+
+Outputs:
+
+- `out` (chan): Channels to bind: beat and bar rise from 0 to 1, tick and downbeat are 1 in the frame a beat or bar begins, bar_beat counts the beats in the bar from 0, bpm is the tempo in use, beats counts since the start. locked is always 1. It cooks in every frame, shown or not, and so does what it is wired to. A seek back starts over
+
+| param | type | default | range | meaning |
+|---|---|---|---|---|
+| `bpm` | float | `120` | 60 to 200 (soft, held within 20 to 400) | The tempo in beats per minute until you tap. Tapping does not change this param: the channel `bpm` shows the tempo in use. A new value here replaces the tapped tempo, also when it comes from a binding. The project saves this param and not the tapped tempo, and `node.reset` goes back to it |
+| `tap` | float | `0` | 0 to 1 (soft) | Each rise past 0.5 is a tap. Bind it to a key's gate, a MIDI pad or a chan.button and tap on every beat. The fourth tap sets tempo and beat, each one after it makes them more exact, up to 16. A tap off the beat is left out. After 2 seconds without a tap a new count starts, and fewer than four taps change nothing |
+| `downbeat` | float | `0` | 0 to 1 (soft) | Each rise past 0.5 says: this is the first beat of the bar. The beat moves there too. While you are tapping it counts as one of the taps |
+| `beats_per_bar` | int | `4` | 2 to 8 (soft, held within 1 to 64) | Beats in one bar (4 for 4/4, 3 for a waltz): how often bar and bar_beat come round |
+| `offset` | float | `0` | -200 to 200 (soft, held within -5000 to 5000) | Milliseconds to move beat and bar ahead by, to make up for the projector's delay |
 
 ### chan.trail
 
