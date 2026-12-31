@@ -17,8 +17,8 @@
 //!
 //! `PnModelVertex { position: vec3f, normal: vec3f, uv: vec2f, instance: u32 }`;
 //! `PnSurfaceIn { uv: vec2f, position: vec3f, normal: vec3f, view: vec3f, texture: vec4f,
-//! part: u32 }` (world position, unit normal turned to the viewer, unit direction to the viewer,
-//! the material's texture there); `PnSurface { color: vec4f, lighting: u32, normal: vec3f, emit:
+//! part: u32, glow: f32 }` (world position, unit normal turned to the viewer, unit direction to the
+//! viewer, the material's texture there, the copy's factor for the light given off); `PnSurface { color: vec4f, lighting: u32, normal: vec3f, emit:
 //! vec3f, specular: vec3f, shininess: f32, metallic: f32, roughness: f32 }` with `lighting` one
 //! of `PN_UNLIT`, `PN_PHONG`, `PN_PBR`. `pn_material(s)` is the surface the draw's [`Material`]
 //! makes, the usual start of a `pn_surface`. A program without either hook draws exactly as its
@@ -58,8 +58,9 @@ pub(super) const TIME_BYTES: u64 = 16;
 const BODY: &str = concat!(include_str!("../common.wgsl"), include_str!("../render.wgsl"));
 const VERTEX_STUB: &str = "fn pn_vertex(v: PnModelVertex) -> PnModelVertex { return v; }\n";
 /// A program has its own pictures in the slots of the built-in materials' maps.
-const MAP_STUBS: &str = "fn pn_height_change(uv: vec2f, dx: vec2f, dy: vec2f) -> vec2f { return vec2f(0.0); }
-fn pn_map(which: u32, uv: vec2f, dx: vec2f, dy: vec2f) -> vec4f { return vec4f(0.0); }
+const MAP_STUBS: &str =
+    "fn pn_height_change(tile: u32, uv: vec2f, dx: vec2f, dy: vec2f) -> vec2f { return vec2f(0.0); }
+fn pn_map(which: u32, tile: u32, uv: vec2f, dx: vec2f, dy: vec2f) -> vec4f { return vec4f(0.0); }
 ";
 const SURFACE_STUB: &str = "fn pn_surface(s: PnSurfaceIn) -> PnSurface { return pn_material(s); }\n";
 

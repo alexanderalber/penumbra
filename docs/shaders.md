@@ -544,6 +544,7 @@ struct PnSurfaceIn {
     view: vec3f,                 // unit, from the surface to the viewer
     texture: vec4f,              // the texture input there, white without one
     part: u32,
+    glow: f32,                   // the copy's factor for emit, already in pn_material(s)
 }
 struct PnSurface {
     color: vec4f,      // linear, premultiplied; alpha below 1 is see-through, 0 cuts the surface out
@@ -564,7 +565,9 @@ white. A file that reads `pn_time` cooks every frame.
 
 **What follows by itself.** Shadows fall from the moved shape and leave out what alpha cuts
 away. Copies from `geo.instance` or `geo.tex_instance` each run the hooks; `v.instance` is the
-copy's number. The render's `data` output shows the moved shape and its distances.
+copy's number. The copy's opacity fades whatever `pn_surface` returns. With `sheet_columns` and
+`sheet_rows`, `s.texture` is the copy's own tile, while `s.uv` still runs from 0 to 1. The pictures
+`pic0` to `pic3` are not cut into tiles. The render's `data` output shows the moved shape and its distances.
 
 **Limits.**
 

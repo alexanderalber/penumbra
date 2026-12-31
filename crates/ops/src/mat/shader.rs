@@ -23,7 +23,7 @@ use penumbra_graph::{
     NodeTypes, Operator,
 };
 
-use super::{MatNode, color, emit, rgba, texture};
+use super::{COLUMNS_DOC, MatNode, ROWS_DOC, color, emit, rgba, sheet, sheet_side, texture};
 
 pub const KIND: &str = "mat.shader";
 
@@ -88,6 +88,8 @@ pub fn register(types: &mut NodeTypes) -> Result<(), Error> {
                 .doc("With lighting pbr: 0 a mirror, 1 matte"),
         )
         .param(emit())
+        .param(sheet_side("sheet_columns", COLUMNS_DOC))
+        .param(sheet_side("sheet_rows", ROWS_DOC))
         .input("texture", DataKind::Tex)
         .describe_input("texture", "A picture the colour is multiplied by; pn_surface reads it as s.texture")
         .input_run_of(
@@ -220,6 +222,7 @@ impl Operator for MatShader {
         let [r, g, b, _] = rgba(cx, "emit")?;
         material.emit = [r, g, b];
         texture(cx, &mut material)?;
+        material.sheet = sheet(cx)?;
         // The picture of the material on its sphere lights a pbr surface as mat.pbr does.
         self.look.shading = shading;
 

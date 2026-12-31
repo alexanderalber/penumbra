@@ -121,10 +121,13 @@ fn draw_layout_matches_the_shader() {
         metallic: 0.125,
         roughness: 0.75,
         wire: Some(Wire { width: 3.0, polygons: true, faces: Faces::Filled, fill: [0.625, 0.0, 0.0, 0.0] }),
+        sheet: [5, 3],
         ..Material::constant()
     };
+    let copy = CopyLook { tile: 9, opacity: 0.375, glow: 6.0 };
     let normals = [[2.0, 0.0, 0.0], [0.0, 1.0, 0.0], [0.0, 0.0, 1.0]];
-    let b = draw_slot(&mat(4.0), &normals, [0.875, 0.0, 0.0, 1.0], &material, false, 17, None, None, false);
+    let b =
+        draw_slot(&mat(4.0), &normals, [0.875, 0.0, 0.0, 1.0], &material, false, 17, None, None, false, copy);
     assert_eq!(b.len() as u64, DRAW_BYTES);
     let at = |name: &str, plus: u32| f32_at(&b, member(&m, name).offset + plus);
     assert_eq!(at("world", 0), 4.0);
@@ -143,8 +146,9 @@ fn draw_layout_matches_the_shader() {
     assert_eq!(at("fill", 0), 0.625);
     assert_eq!(u32_at(&b, member(&m, "inst").offset), 0);
     assert_eq!(u32_at(&b, member(&m, "lines").offset), 0);
-    assert_eq!(u32_at(&b, member(&m, "maps").offset), 0);
-    assert_eq!(at("relief", 0), 0.0);
+    let maps = [0, 4, 8].map(|k| u32_at(&b, member(&m, "maps").offset + k));
+    assert_eq!(maps, [0, 5 | 3 << 16, 9], "no map, the sheet, the tile");
+    assert_eq!((at("relief", 0), at("relief", 12), at("sprite", 12)), (0.0, 6.0, 0.375));
 }
 
 /// The bits a `const NAME: u32` of the shader has.
@@ -160,7 +164,18 @@ fn the_height_map_reaches_the_shader() {
     let (_, m) = wgsl_struct(RENDER, "Draw");
     let slot = |material: &Material| {
         let normals = [[1.0, 0.0, 0.0], [0.0, 1.0, 0.0], [0.0, 0.0, 1.0]];
-        let b = draw_slot(&mat(1.0), &normals, [1.0; 4], material, false, 0, None, None, false);
+        let b = draw_slot(
+            &mat(1.0),
+            &normals,
+            [1.0; 4],
+            material,
+            false,
+            0,
+            None,
+            None,
+            false,
+            CopyLook::default(),
+        );
         (u32_at(&b, member(&m, "maps").offset), f32_at(&b, member(&m, "relief").offset))
     };
     let picture = crate::Tex::new(&gpu, 2, 2, "height").unwrap();
@@ -188,7 +203,18 @@ fn the_other_maps_reach_the_shader() {
     let (_, m) = wgsl_struct(RENDER, "Draw");
     let slot = |material: &Material| {
         let normals = [[1.0, 0.0, 0.0], [0.0, 1.0, 0.0], [0.0, 0.0, 1.0]];
-        let b = draw_slot(&mat(1.0), &normals, [1.0; 4], material, false, 0, None, None, false);
+        let b = draw_slot(
+            &mat(1.0),
+            &normals,
+            [1.0; 4],
+            material,
+            false,
+            0,
+            None,
+            None,
+            false,
+            CopyLook::default(),
+        );
         u32_at(&b, member(&m, "maps").offset)
     };
     let names = ["PN_NORMAL_MAP", "PN_OCCLUSION_MAP", "PN_EMIT_MAP", "PN_ROUGHNESS_MAP", "PN_METALLIC_MAP"];
@@ -229,7 +255,7 @@ fn the_colour_pass_samples_at_most_16_textures() {
     };
     let (vertex, fragment) = (count(wgpu::ShaderStages::VERTEX), count(wgpu::ShaderStages::FRAGMENT));
     // The fragment stage is full: another picture has to share one of these.
-    assert_eq!((vertex, fragment), (8, 16), "in the vertex stage, in the fragment stage");
+    assert_eq!((vertex, fragment), (11, 16), "in the vertex stage, in the fragment stage");
 }
 
 #[test]
@@ -248,18 +274,60 @@ fn lines_through_instances_reach_the_shader() {
     };
     let inst = crate::geo::Instances { size: 0.5, lines: Some(lines), ..crate::geo::Instances::of(position) };
     let normals = [[1.0, 0.0, 0.0], [0.0, 1.0, 0.0], [0.0, 0.0, 1.0]];
-    let b =
-        draw_slot(&mat(1.0), &normals, [1.0; 4], &Material::constant(), false, 0, Some(&inst), None, false);
+    let b = draw_slot(
+        &mat(1.0),
+        &normals,
+        [1.0; 4],
+        &Material::constant(),
+        false,
+        0,
+        Some(&inst),
+        None,
+        false,
+        CopyLook::default(),
+    );
     let u = |name: &str, plus: u32| u32_at(&b, member(&m, name).offset + plus);
-    assert_eq!((u("inst", 0), u("inst", 4)), (1, 1 << 4));
+    assert_eq!((u("inst", 0), u("inst", 4)), (1, 1 << 4 | 1 << 8));
     assert_eq!(f32::from_bits(u("inst", 8)), 0.5);
     assert_eq!(u("inst", 12), 1, "the most copies: one per texel of a 1 x 1 position");
     assert_eq!([u("lines", 0), u("lines", 4), u("lines", 8), u("lines", 12)], [7, 3, 3, 21]);
     let runs = crate::geo::Lines { runs: true, closed: false, live: false, ..lines };
     let inst = crate::geo::Instances { lines: Some(runs), ..inst };
-    let b =
-        draw_slot(&mat(1.0), &normals, [1.0; 4], &Material::constant(), false, 0, Some(&inst), None, false);
+    let b = draw_slot(
+        &mat(1.0),
+        &normals,
+        [1.0; 4],
+        &Material::constant(),
+        false,
+        0,
+        Some(&inst),
+        None,
+        false,
+        CopyLook::default(),
+    );
     assert_eq!(u32_at(&b, member(&m, "lines").offset + 8), 8, "lines of any length are bit 3");
+}
+
+#[test]
+fn what_copies_show_reaches_the_shader() {
+    let Some(gpu) = crate::testing::gpu() else { return };
+    let (_, m) = wgsl_struct(RENDER, "Draw");
+    let number = || crate::Tex::new_float(&gpu, 1, 1, "number").unwrap();
+    let plain = || crate::geo::Instances::of(number());
+    let has = |inst: crate::geo::Instances| {
+        let normals = [[1.0, 0.0, 0.0], [0.0, 1.0, 0.0], [0.0, 0.0, 1.0]];
+        let (material, copy) = (Material::constant(), CopyLook::default());
+        let b = draw_slot(&mat(1.0), &normals, [1.0; 4], &material, false, 0, Some(&inst), None, false, copy);
+        u32_at(&b, member(&m, "inst").offset + 4)
+    };
+    let by_index = bits("PN_TILE_BY_INDEX");
+    assert_eq!(has(plain()), by_index);
+    let unsteady = || crate::geo::Instances { unsteady: true, ..plain() };
+    assert_eq!(has(unsteady()), 0);
+    let some = || Some(number());
+    assert_eq!(has(crate::geo::Instances { tile: some(), ..unsteady() }), bits("PN_COPY_TILE"));
+    assert_eq!(has(crate::geo::Instances { opacity: some(), ..unsteady() }), bits("PN_COPY_OPACITY"));
+    assert_eq!(has(crate::geo::Instances { glow: some(), ..unsteady() }), bits("PN_COPY_GLOW"));
 }
 
 #[test]

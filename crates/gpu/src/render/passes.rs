@@ -221,6 +221,9 @@ impl Calls {
                 let hides = m.wire.is_some_and(|w| w.faces == Faces::Hidden);
                 let inst = item.instances.as_deref();
                 let adds = !occluder && !hides && (m.add || inst.is_some_and(|i| i.add));
+                // A copy may be see-through where its material is not.
+                let fades = shows_material
+                    && (item.copy.opacity < OPAQUE || inst.is_some_and(|i| i.opacity.is_some()));
                 // A soft sprite's edge is see-through.
                 let soft = inst.is_some_and(|i| i.face_camera && i.lines.is_none() && i.softness > 0.0);
                 // Filled faces are see-through where their colour is.
@@ -245,6 +248,7 @@ impl Calls {
                     && !hides
                     && (fill_clear
                         || soft
+                        || fades
                         || surface_hook
                         || match look.surface {
                             Surface::Material => color[3] < OPAQUE || tex.is_some(),
@@ -267,6 +271,7 @@ impl Calls {
                     item.instances.as_deref(),
                     moved,
                     adds,
+                    item.copy,
                 ));
                 calls.push(DrawCall {
                     model: index,
@@ -741,6 +746,9 @@ pub(super) fn texture_groups(
                 sampler(10, &shared.clamp),
                 view_entry(11, picture(4)),
                 view_entry(12, picture(5)),
+                view_entry(13, or(inst.and_then(|i| i.tile.as_ref()), white)),
+                view_entry(14, or(inst.and_then(|i| i.opacity.as_ref()), white)),
+                view_entry(15, or(inst.and_then(|i| i.glow.as_ref()), white)),
             ],
         });
         made.push((key, g.clone()));

@@ -94,8 +94,9 @@ struct Draw {
     fill: vec4f,
     // x: 1 where drawn once per instance (geo::Instances); y: which instance textures are
     // there, bit 0 aim, 1 scale, 2 colour, bit 3 where each copy faces the camera, bit 4 where
-    // the copies are the segments of lines through the instances; z: the bits of the f32 every
-    // copy's scale (a line's width) is multiplied by; w: the most copies drawn, so a number kept
+    // the copies are the segments of lines through the instances, bits 5 to 7 tile, opacity and
+    // glow, bit 8 where copies without a tile of their own take the sheet's one by one; z: the bits
+    // of the f32 every copy's scale (a line's width) is multiplied by; w: the most copies drawn, so a number kept
     // on the GPU that says more draws no more.
     inst: vec4u,
     // Lines through the instances (geo::Lines): x points per line (0: one line through all),
@@ -105,18 +106,20 @@ struct Draw {
     // the most points.
     lines: vec4u,
     // Sprites (inst.y bit 3): x 1 where a disc is cut out of the square, y how far in from the
-    // outline it fades (0 a hard edge, 1 from the centre). z, of any draw: 1 where it adds its
-    // colour to what lies behind it (fs_add).
+    // outline it fades (0 a hard edge, 1 from the centre). z and w, of any draw: z 1 where it adds
+    // its colour to what lies behind it (fs_add), w its opacity (geo::CopyLook).
     sprite: vec4f,
     // x: the maps the material has, one bit each: bit 0 the height map. The same bit 8 higher:
     // that map's picture was decoded from sRGB. Bit 16: the height map moves the vertices
     // (vs_moved); bits 17 and 18: the texture coordinates lie in one repeat of it, across and
     // down. Bits 1 to 5: the normal, occlusion, emission, roughness and metallic maps, each in
-    // place of its number; bit 19: the normal map's green points down the picture. yzw: free.
+    // place of its number; bit 19: the normal map's green points down the picture. y: the
+    // columns and, 16 bits higher, the rows of the sheet the pictures are, 0 where each is one
+    // picture; z: the draw's tile (geo::CopyLook). w: free.
     maps: vec4u,
     // The height map: x how far white stands out along the normal, in the model's units; y the
     // brightness that stays on the surface where the vertices move. z: what the normal map's slopes
-    // are multiplied by. w: free.
+    // are multiplied by. w: what the light the surface gives off is multiplied by (geo::CopyLook).
     relief: vec4f,
 };
 
@@ -132,6 +135,12 @@ const PN_ONE_REPEAT_X: u32 = 131072u;
 const PN_ONE_REPEAT_Y: u32 = 262144u;
 const PN_NORMAL_DOWN: u32 = 524288u;
 
+// Bits of Draw::inst.y.
+const PN_COPY_TILE: u32 = 32u;
+const PN_COPY_OPACITY: u32 = 64u;
+const PN_COPY_GLOW: u32 = 128u;
+const PN_TILE_BY_INDEX: u32 = 256u;
+
 @group(0) @binding(0) var<uniform> frame: Frame;
 @group(0) @binding(1) var samp: sampler;
 @group(1) @binding(0) var<uniform> draw: Draw;
@@ -141,6 +150,9 @@ const PN_NORMAL_DOWN: u32 = 524288u;
 @group(2) @binding(2) var inst_aim: texture_2d<f32>;
 @group(2) @binding(3) var inst_scale: texture_2d<f32>;
 @group(2) @binding(4) var inst_color: texture_2d<f32>;
+@group(2) @binding(13) var inst_tile: texture_2d<f32>;
+@group(2) @binding(14) var inst_opacity: texture_2d<f32>;
+@group(2) @binding(15) var inst_glow: texture_2d<f32>;
 // The colour pass only.
 @group(3) @binding(0) var shadow_maps: texture_depth_2d_array;
 @group(3) @binding(1) var shadow_samp: sampler_comparison;
@@ -171,14 +183,19 @@ struct VOut {
     // in xyz the surface its relief lies on, which is where the point was in the world before it
     // moved, except at hard edges; w is above 0 there (vs_moved).
     @location(3) edge: vec4f,
-    // An instance's colour, multiplying the surface's; white without instances.
-    @location(4) tint: vec3f,
+    // An instance's colour, multiplying the surface's, and its opacity in w; white and 1 without
+    // instances.
+    @location(4) tint: vec4f,
     // Where the surface goes in the world when it rises by one unit of the model along its
     // normal. Not the normal: that one leans the other way under an uneven scale.
     @location(5) rise: vec3f,
     // Where the point is in the model's own space, for a normal map: its slopes are the model's.
     // Of a surface moved by its height map, where it was before, as in `edge`.
     @location(6) own: vec3f,
+    // What an instance multiplies the surface's own light by.
+    @location(7) glow: f32,
+    // The tile of a sheet the surface's pictures show.
+    @location(8) @interpolate(flat) tile: u32,
 };
 
 @vertex
@@ -199,6 +216,41 @@ fn instance_texel(t: texture_2d<f32>, i: u32, fallback: vec4f) -> vec4f {
         return fallback;
     }
     return textureLoad(t, at, 0);
+}
+
+// The tile of the material's sheet that instance i shows; 0 without a sheet.
+fn pn_copy_tile(i: u32) -> u32 {
+    if draw.maps.y == 0u {
+        return 0u;
+    }
+    let tiles = (draw.maps.y & 0xffffu) * (draw.maps.y >> 16u);
+    var tile = draw.maps.z;
+    if (draw.inst.y & PN_COPY_TILE) != 0u {
+        // The whole part counts, with a little slack for numbers a hair below a whole one. Past the
+        // last tile it starts over, below 0 too.
+        let n = f32(tiles);
+        let t = floor(instance_texel(inst_tile, i, vec4f(0.0)).x + 1e-3);
+        tile += u32(clamp(t - n * floor(t / n), 0.0, n - 1.0));
+    } else if (draw.inst.y & PN_TILE_BY_INDEX) != 0u {
+        tile += i % tiles;
+    }
+    return tile % tiles;
+}
+
+// Instance i's opacity.
+fn pn_copy_opacity(i: u32) -> f32 {
+    if (draw.inst.y & PN_COPY_OPACITY) == 0u {
+        return 1.0;
+    }
+    return clamp(instance_texel(inst_opacity, i, vec4f(1.0)).x, 0.0, 1.0);
+}
+
+// What instance i multiplies the light the surface gives off by.
+fn pn_copy_glow(i: u32) -> f32 {
+    if (draw.inst.y & PN_COPY_GLOW) == 0u {
+        return 1.0;
+    }
+    return clamp(instance_texel(inst_glow, i, vec4f(1.0)).x, 0.0, 1e4);
 }
 
 // The turn that stands a sprite square to the view: columns right, forward (away from the
@@ -363,7 +415,9 @@ fn line_vertex(p: vec3f, i: u32) -> VOut {
     var o: VOut;
     o.edge = vec4f(1.0, 1.0, 1.0, 0.0);
     o.uv = vec2f(p.x, p.z + 0.5);
-    o.tint = vec3f(1.0);
+    o.tint = vec4f(1.0);
+    o.glow = 1.0;
+    o.tile = pn_copy_tile(i);
     o.world = vec3f(0.0);
     o.normal = vec3f(0.0, 0.0, 1.0);
     // Outside the picture: nothing is drawn of a segment that is none.
@@ -424,8 +478,10 @@ fn line_vertex(p: vec3f, i: u32) -> VOut {
         w *= abs(instance_texel(inst_scale, here, vec4f(1.0)).x);
     }
     if (has & 4u) != 0u {
-        o.tint = max(instance_texel(inst_color, here, vec4f(1.0)).rgb, vec3f(0.0));
+        o.tint = vec4f(max(instance_texel(inst_color, here, vec4f(1.0)).rgb, vec3f(0.0)), 1.0);
     }
+    o.tint.w = pn_copy_opacity(here);
+    o.glow = pn_copy_glow(here);
     var world = at + side * (2.0 * p.z * w);
     // From a light the ribbon stands back along the light by its half width, so the ribbon the
     // camera sees is not in its own shadow.
@@ -461,7 +517,9 @@ fn place(p_model: vec3f, n_model: vec3f, uv_model: vec2f, i: u32) -> VOut {
     var normal = n;
     let n_length = length(n);
     var rise = select(vec3f(0.0), n / n_length, n_length > 1e-12);
-    var tint = vec3f(1.0);
+    var tint = vec4f(1.0);
+    var glow = 1.0;
+    let tile = pn_copy_tile(i);
     if draw.inst.x == 1u {
         let has = draw.inst.y;
         if (has & 16u) != 0u {
@@ -476,8 +534,10 @@ fn place(p_model: vec3f, n_model: vec3f, uv_model: vec2f, i: u32) -> VOut {
             scale = instance_texel(inst_scale, i, vec4f(1.0)).xyz;
         }
         if (has & 4u) != 0u {
-            tint = max(instance_texel(inst_color, i, vec4f(1.0)).rgb, vec3f(0.0));
+            tint = vec4f(max(instance_texel(inst_color, i, vec4f(1.0)).rgb, vec3f(0.0)), 1.0);
         }
+        tint.w = pn_copy_opacity(i);
+        glow = pn_copy_glow(i);
         scale *= bitcast<f32>(draw.inst.z);
         let at = instance_texel(inst_position, i, vec4f(0.0)).xyz;
         if (has & 8u) != 0u {
@@ -503,6 +563,8 @@ fn place(p_model: vec3f, n_model: vec3f, uv_model: vec2f, i: u32) -> VOut {
             o.edge = vec4f(1.0, 1.0, 1.0, 0.0);
             o.own = p;
             o.tint = tint;
+            o.glow = glow;
+            o.tile = tile;
             return o;
         }
         model = turn * (p * scale) + at;
@@ -521,6 +583,8 @@ fn place(p_model: vec3f, n_model: vec3f, uv_model: vec2f, i: u32) -> VOut {
     o.edge = vec4f(1.0, 1.0, 1.0, 0.0);
     o.own = p;
     o.tint = tint;
+    o.glow = glow;
+    o.tile = tile;
     return o;
 }
 
@@ -659,9 +723,106 @@ fn vs_wire(
     return o;
 }
 
-// The surface's texture at the fragment, times its instance's colour.
+// The surface's texture at the fragment, times its instance's colour. Uses derivatives: call in
+// uniform control flow.
 fn texel(v: VOut) -> vec4f {
-    return textureSample(tex, samp, v.uv) * vec4f(v.tint, 1.0);
+    // A sheet is the material's picture; the render's input texture is none.
+    if draw.maps.y != 0u && frame.mode == 0u {
+        let s = pn_in_tile(v.tile, v.uv, dpdx(v.uv), dpdy(v.uv), vec2f(textureDimensions(tex)));
+        return textureSampleGrad(tex, samp, s.uv, s.dx, s.dy) * vec4f(v.tint.rgb, 1.0);
+    }
+    return textureSample(tex, samp, v.uv) * vec4f(v.tint.rgb, 1.0);
+}
+
+// The columns and rows of the material's sheet; 1 by 1 without one.
+fn pn_grid() -> vec2f {
+    return vec2f(max(vec2u(draw.maps.y & 0xffffu, draw.maps.y >> 16u), vec2u(1u)));
+}
+
+// The coarsest mip level that still tells a sheet's tiles apart; `tile`: a tile's size in texels.
+fn pn_last_level(tile: vec2f) -> f32 {
+    return max(floor(log2(max(min(tile.x, tile.y), 1.0))) - 1.0, 0.0);
+}
+
+// Where place `own` (0 to 1) of tile `tile` lies in a sheet of `size` texels, kept so far from the
+// tile's border that no texel of `level` that holds something of a neighbour is touched. `margin`:
+// how much farther, in tiles.
+fn pn_tile_uv(tile: u32, own: vec2f, size: vec2f, level: f32, margin: vec2f) -> vec2f {
+    let grid = pn_grid();
+    let columns = u32(grid.x);
+    let cell = vec2f(vec2u(tile % columns, tile / columns));
+    let texels = max(floor(size / exp2(level)), vec2f(1.0));
+    let low = cell / grid * texels;
+    let high = (cell + 1.0) / grid * texels;
+    // A border inside a texel mixes both tiles in it.
+    let first = ceil(low - 1e-3) + 0.5 + margin * (high - low);
+    let last = floor(high + 1e-3) - 0.5 - margin * (high - low);
+    let at = select(clamp(mix(low, high, own), first, last), 0.5 * (low + high), last < first);
+    return at / texels;
+}
+
+// Where and how far apart a picture is sampled.
+struct PnSpot {
+    uv: vec2f,
+    dx: vec2f,
+    dy: vec2f,
+};
+
+// The spot of texture coordinates `uv` (`dx` and `dy` their change per pixel) in tile `tile` of a
+// picture of `size` texels; without a sheet as they are. Every tile repeats on its own, and nothing
+// of its neighbours shows at its border, however small or slanted it is.
+fn pn_in_tile(tile: u32, uv: vec2f, dx: vec2f, dy: vec2f, size: vec2f) -> PnSpot {
+    if draw.maps.y == 0u {
+        return PnSpot(uv, dx, dy);
+    }
+    let grid = pn_grid();
+    // A smoothed edge takes its colour up to a pixel outside the surface: that belongs to the border
+    // it lies at, not to the opposite one.
+    let pixel = abs(dx) + abs(dy);
+    let corner = select(floor(uv), vec2f(0.0), (uv > -pixel) & (uv < 1.0 + pixel));
+    // A pixel takes at most a quarter of the tile each way: smaller on screen than four pixels, a
+    // tile has no more to show.
+    let x = dx * min(0.25 / max(max(abs(dx.x), abs(dx.y)), 1e-9), 1.0);
+    let y = dy * min(0.25 / max(max(abs(dy.x), abs(dy.y)), 1e-9), 1.0);
+    // The sampler takes its level from the short side of a pixel's footprint and several texels along
+    // the long one, at most 16 times as long. How far those reach out differs between graphics
+    // cards, and some take up to a level more on a slant: a whole footprint and twice the short side
+    // are enough for all.
+    let a = length(x * size / grid);
+    let b = length(y * size / grid);
+    let long = max(max(a, b), 1e-9);
+    let short = min(2.0 * max(min(a, b), long / 16.0), long);
+    let coarsest = pn_last_level(size / grid);
+    let shrink = min(exp2(coarsest) / short, 1.0);
+    let level = ceil(clamp(log2(short), 0.0, coarsest));
+    let margin = max(abs(x), abs(y)) * shrink * (1.0 - max(min(a, b), long / 16.0) / long);
+    let at = pn_tile_uv(tile, uv - corner, size, level, margin);
+    return PnSpot(at, x / grid * shrink, y / grid * shrink);
+}
+
+// The opacity of the copy a fragment belongs to. Of the material's surface only: parts, texture
+// coordinates and normals show whole.
+fn pn_opacity(v: VOut) -> f32 {
+    if frame.mode > 1u {
+        return 1.0;
+    }
+    if (draw.inst.y & PN_COPY_OPACITY) == 0u {
+        return draw.sprite.w;
+    }
+    return draw.sprite.w * clamp(v.tint.w, 0.0, 1.0);
+}
+
+// What the copy a fragment belongs to multiplies the light the surface gives off by.
+fn pn_glow(v: VOut) -> f32 {
+    if (draw.inst.y & PN_COPY_GLOW) == 0u {
+        return draw.relief.w;
+    }
+    return draw.relief.w * max(v.glow, 0.0);
+}
+
+// The light `emit` times `glow`, within what a half float holds.
+fn pn_glowing(emit: vec3f, glow: f32) -> vec3f {
+    return select(min(emit * glow, vec3f(1e4)), emit, glow == 1.0);
 }
 
 // How much of the pixel a wireframe's lines cover, as opacity (a thin line's fade included),
@@ -1145,6 +1306,12 @@ fn dressed(base: vec4f, line: f32) -> vec4f {
     return c + f * (1.0 - c.a);
 }
 
+// What a fragment shows before any light, whole: premultiplied, its copy's opacity in it. For the
+// passes that light nothing. Uses derivatives: call in uniform control flow.
+fn pn_shown(v: VOut) -> vec4f {
+    return dressed(base_cover(v, texel(v)), lines(v)) * pn_opacity(v);
+}
+
 // What the surface shows before any light: premultiplied, as the colour pass starts from.
 fn cover(t: vec4f) -> vec4f {
     switch frame.mode {
@@ -1427,14 +1594,14 @@ fn shade(v: VOut, open: f32, line: f32) -> vec4f {
     var change = vec2f(0.0);
     if (draw.maps.x & PN_HEIGHT_MAP) != 0u {
         // White stands out on the side the model's normal points to; from behind it goes in.
-        change = pn_height_change(v.uv, uv_dx, uv_dy) * draw.relief.x;
+        change = pn_height_change(v.tile, v.uv, uv_dx, uv_dy) * draw.relief.x;
         let raised = pn_relief(n, v.rise, change);
         facing = select(-raised, raised, front);
     }
     if (draw.maps.x & PN_NORMAL_MAP) != 0u {
         let qx = dpdx(v.own);
         let qy = dpdy(v.own);
-        let t = pn_direction(pn_map(PN_NORMAL_MAP, v.uv, uv_dx, uv_dy).rgb);
+        let t = pn_direction(pn_map(PN_NORMAL_MAP, v.tile, v.uv, uv_dx, uv_dy).rgb);
         if any(t.xy != vec2f(0.0)) {
             let bent = pn_bent(n, v.rise, change, t, uv_dx, uv_dy, qx, qy);
             facing = select(-bent, bent, front);
@@ -1442,22 +1609,23 @@ fn shade(v: VOut, open: f32, line: f32) -> vec4f {
     }
     var arrives = open;
     if (draw.maps.x & PN_OCCLUSION_MAP) != 0u {
-        let o = pn_finite(pn_map(PN_OCCLUSION_MAP, v.uv, uv_dx, uv_dy).rgb, 1.0);
+        let o = pn_finite(pn_map(PN_OCCLUSION_MAP, v.tile, v.uv, uv_dx, uv_dy).rgb, 1.0);
         arrives *= clamp(o.r, 0.0, 1.0);
     }
     var emit = draw.emit.rgb;
     if (draw.maps.x & PN_EMIT_MAP) != 0u {
         // Within what a half float holds, with room for the light on top.
-        emit = clamp(pn_finite(pn_map(PN_EMIT_MAP, v.uv, uv_dx, uv_dy).rgb, 0.0), vec3f(0.0), vec3f(1e4));
+        emit = clamp(pn_finite(pn_map(PN_EMIT_MAP, v.tile, v.uv, uv_dx, uv_dy).rgb, 0.0), vec3f(0.0), vec3f(1e4));
     }
+    emit = pn_glowing(emit, pn_glow(v));
     if draw.shading == 2u && frame.mode <= 1u && frame.shade_all == 0u {
         var roughness = draw.roughness;
         if (draw.maps.x & PN_ROUGHNESS_MAP) != 0u {
-            roughness = clamp(pn_finite(pn_map(PN_ROUGHNESS_MAP, v.uv, uv_dx, uv_dy).rgb, 0.0).g, 0.0, 1.0);
+            roughness = clamp(pn_finite(pn_map(PN_ROUGHNESS_MAP, v.tile, v.uv, uv_dx, uv_dy).rgb, 0.0).g, 0.0, 1.0);
         }
         var metallic = draw.metallic;
         if (draw.maps.x & PN_METALLIC_MAP) != 0u {
-            metallic = clamp(pn_finite(pn_map(PN_METALLIC_MAP, v.uv, uv_dx, uv_dy).rgb, 0.0).b, 0.0, 1.0);
+            metallic = clamp(pn_finite(pn_map(PN_METALLIC_MAP, v.tile, v.uv, uv_dx, uv_dy).rgb, 0.0).b, 0.0, 1.0);
         }
         let albedo = clamp(base.rgb / max(base.a, 1e-6), vec3f(0.0), vec3f(1e4));
         let rgb = pbr(v.world, facing, albedo, base.a, arrives, roughness, metallic) + emit * base.a;
@@ -1474,7 +1642,8 @@ fn shade(v: VOut, open: f32, line: f32) -> vec4f {
         let straight = clamp(base.rgb / max(base.a, 1e-6), vec3f(0.0), vec3f(1.0));
         base = vec4f(pn_overlay_tint(r, straight) * base.a, base.a);
     }
-    return base;
+    // Last, so that highlights and reflections fade with the copy too.
+    return base * pn_opacity(v);
 }
 
 // Wireframes with hidden faces: their depth, no colour (the pipeline writes none).
@@ -1500,7 +1669,7 @@ struct Prepass {
 @fragment
 fn fs_prepass(v: VOut) -> Prepass {
     measure(v);
-    if dressed(base_cover(v, texel(v)), lines(v)).a < OPAQUE || adds() {
+    if pn_shown(v).a < OPAQUE || adds() {
         discard;
     }
     var n = v.normal;
@@ -1521,7 +1690,7 @@ fn fs_prepass(v: VOut) -> Prepass {
 // shadow; the tint pass takes the rest.
 @fragment
 fn fs_shadow(v: VOut) {
-    if dressed(base_cover(v, texel(v)), lines(v)).a < OPAQUE {
+    if pn_shown(v).a < OPAQUE {
         discard;
     }
 }
@@ -1535,7 +1704,7 @@ fn fs_shadow(v: VOut) {
 // texels, and without them a seam of untinted light would show where opaque meets see-through.
 @fragment
 fn fs_tint(v: VOut) -> @location(0) vec4f {
-    let c = dressed(base_cover(v, texel(v)), lines(v));
+    let c = pn_shown(v);
     if c.a < 0.002 {
         discard;
     }
@@ -1586,7 +1755,7 @@ fn fs_data(v: VOut) -> @location(0) vec4f {
     // line's fade, not by how much of the pixel they cover.
     let fade = select(1.0, line_fade(), draw.wire.x > 0.0) * cut;
     let seen = select(dressed(base, line * fade).a, dressed(base, 1.0).a * fade, open);
-    if seen < FAINT {
+    if seen * pn_opacity(v) < FAINT {
         discard;
     }
     return vec4f(v.uv, f32(draw.part + 1u), dot(frame.view_z, vec4f(v.world, 1.0)));
@@ -1619,6 +1788,8 @@ struct PnSurfaceIn {
     texture: vec4f,
     // The part id.
     part: u32,
+    // What the copy multiplies the light the surface gives off by. pn_material does it.
+    glow: f32,
 };
 
 // How a surface looks: what pn_surface returns.
@@ -1652,7 +1823,7 @@ fn pn_material(s: PnSurfaceIn) -> PnSurface {
     o.lighting = select(PN_UNLIT, draw.shading, draw.shading <= 2u);
     o.normal = s.normal;
     // Constant materials give off nothing beyond their colour.
-    o.emit = select(vec3f(0.0), draw.emit.rgb, draw.shading == 1u || draw.shading == 2u);
+    o.emit = select(vec3f(0.0), pn_glowing(draw.emit.rgb, s.glow), draw.shading == 1u || draw.shading == 2u);
     o.specular = draw.specular.rgb;
     o.shininess = draw.specular.w;
     o.metallic = draw.metallic;
@@ -1675,7 +1846,7 @@ fn surface_in(v: VOut, t: vec4f, facing: vec3f) -> PnSurfaceIn {
     let view = to_viewer(v.world);
     let len = length(view);
     let unit = select(facing, view / max(len, 1e-30), len > 1e-12 && len < 1e30);
-    return PnSurfaceIn(v.uv, v.world, facing, unit, t, draw.part);
+    return PnSurfaceIn(v.uv, v.world, facing, unit, t, draw.part, pn_glow(v));
 }
 
 // What the surface shows before any light, premultiplied: the material's colour times `t`, or a
@@ -1723,5 +1894,6 @@ fn shade_program(v: VOut, t: vec4f, facing: vec3f, open: f32, line: f32, r: f32)
         let straight = clamp(base.rgb / max(base.a, 1e-6), vec3f(0.0), vec3f(1.0));
         base = vec4f(pn_overlay_tint(r, straight) * base.a, base.a);
     }
-    return base;
+    // Last, so that highlights and reflections fade with the copy too.
+    return base * pn_opacity(v);
 }

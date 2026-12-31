@@ -9,7 +9,7 @@
 //!
 //! Copies from `geo.tex_instance` live in textures on the GPU. With `instances` on `expand` the
 //! node reads those textures back and writes one copy per texel, placed as the renderer places
-//! it, its parts named `<part>_<i>` for copy `i`. The copies' colours are not written. With
+//! it, its parts named `<part>_<i>` for copy `i`. The copies' colours and opacity are not written. With
 //! `skip` every item is written once at its own matrix.
 //!
 //! Modes, numbered files and the job that writes work as in `out.table`

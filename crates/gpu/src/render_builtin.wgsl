@@ -19,22 +19,38 @@ fn pn_surface(s: PnSurfaceIn) -> PnSurface { return pn_material(s); }
 @group(2) @binding(11) var roughness_map: texture_2d<f32>;
 @group(2) @binding(12) var metallic_map: texture_2d<f32>;
 
-// The texel of map `which` (one of the PN_..._MAP bits) at `uv`; `dx` and `dy` (uv's change per
-// pixel) choose the mip.
-fn pn_map(which: u32, uv: vec2f, dx: vec2f, dy: vec2f) -> vec4f {
+// The texel of map `which` (one of the PN_..._MAP bits) at `uv`, in tile `tile` where the pictures
+// are sheets; `dx` and `dy` (uv's change per pixel) choose the mip.
+fn pn_map(which: u32, tile: u32, uv: vec2f, dx: vec2f, dy: vec2f) -> vec4f {
     switch which {
-        case PN_NORMAL_MAP: { return textureSampleGrad(normal_map, samp, uv, dx, dy); }
-        case PN_OCCLUSION_MAP: { return textureSampleGrad(occlusion_map, samp, uv, dx, dy); }
-        case PN_EMIT_MAP: { return textureSampleGrad(emit_map, samp, uv, dx, dy); }
-        case PN_ROUGHNESS_MAP: { return textureSampleGrad(roughness_map, samp, uv, dx, dy); }
-        case PN_METALLIC_MAP: { return textureSampleGrad(metallic_map, samp, uv, dx, dy); }
+        case PN_NORMAL_MAP: {
+            let s = pn_in_tile(tile, uv, dx, dy, vec2f(textureDimensions(normal_map)));
+            return textureSampleGrad(normal_map, samp, s.uv, s.dx, s.dy);
+        }
+        case PN_OCCLUSION_MAP: {
+            let s = pn_in_tile(tile, uv, dx, dy, vec2f(textureDimensions(occlusion_map)));
+            return textureSampleGrad(occlusion_map, samp, s.uv, s.dx, s.dy);
+        }
+        case PN_EMIT_MAP: {
+            let s = pn_in_tile(tile, uv, dx, dy, vec2f(textureDimensions(emit_map)));
+            return textureSampleGrad(emit_map, samp, s.uv, s.dx, s.dy);
+        }
+        case PN_ROUGHNESS_MAP: {
+            let s = pn_in_tile(tile, uv, dx, dy, vec2f(textureDimensions(roughness_map)));
+            return textureSampleGrad(roughness_map, samp, s.uv, s.dx, s.dy);
+        }
+        case PN_METALLIC_MAP: {
+            let s = pn_in_tile(tile, uv, dx, dy, vec2f(textureDimensions(metallic_map)));
+            return textureSampleGrad(metallic_map, samp, s.uv, s.dx, s.dy);
+        }
         default: { return vec4f(0.0); }
     }
 }
 
-// The height at `uv`, 0 to 1; `dx` and `dy` (uv's change per pixel) choose the mip.
-fn height_at(uv: vec2f, dx: vec2f, dy: vec2f) -> f32 {
-    return height_of(textureSampleGrad(height_map, samp, uv, dx, dy));
+// The height at `uv` (in tile `tile` of a sheet), 0 to 1; `dx` and `dy` (uv's change per pixel) choose the mip.
+fn height_at(tile: u32, uv: vec2f, dx: vec2f, dy: vec2f) -> f32 {
+    let s = pn_in_tile(tile, uv, dx, dy, vec2f(textureDimensions(height_map)));
+    return height_of(textureSampleGrad(height_map, samp, s.uv, s.dx, s.dy));
 }
 
 // The height a texel stands for, 0 to 1: its brightness, its own grey value where the picture was
@@ -54,8 +70,8 @@ fn height_of(t: vec4f) -> f32 {
 // The height's change to the next pixel across and down. The slope is measured in the picture, at
 // every pixel anew, over one texel or one pixel, whichever is wider. Over less than a texel the
 // filtered picture is made of flat facets, which the light would show.
-fn pn_height_change(uv: vec2f, dx: vec2f, dy: vec2f) -> vec2f {
-    let texel = 1.0 / vec2f(textureDimensions(height_map));
+fn pn_height_change(tile: u32, uv: vec2f, dx: vec2f, dy: vec2f) -> vec2f {
+    let texel = pn_grid() / vec2f(textureDimensions(height_map));
     let step = clamp(max(abs(dx), abs(dy)), min(texel, vec2f(0.5)), vec2f(0.5));
     // The picture repeats, and its opposite edges need not fit: the samples keep to the repeat the
     // pixel lies in, or a line of light would run along the border.
@@ -64,16 +80,20 @@ fn pn_height_change(uv: vec2f, dx: vec2f, dy: vec2f) -> vec2f {
     let u = vec2f(0.5 * step.x, 0.0);
     let v = vec2f(0.0, 0.5 * step.y);
     let slope = vec2f(
-        height_at(at + u, dx, dy) - height_at(at - u, dx, dy),
-        height_at(at + v, dx, dy) - height_at(at - v, dx, dy),
+        height_at(tile, at + u, dx, dy) - height_at(tile, at - u, dx, dy),
+        height_at(tile, at + v, dx, dy) - height_at(tile, at - v, dx, dy),
     ) / step;
     return vec2f(dot(slope, dx), dot(slope, dy));
 }
 
 // How far a vertex moves along its direction, in the model's units. `at`: where in the picture its
 // height is read; `step`: how far its neighbours lie from there. Of a picture finer than that only
-// the mean between the vertices is taken: single texels would jump in and out as they move.
-fn moved_height(at: vec2f, step: vec2f) -> f32 {
+// the mean between the vertices is taken: single texels would jump in and out as they move. In
+// tile `tile` where the picture is a sheet.
+fn moved_height(tile: u32, at: vec2f, step: vec2f) -> f32 {
+    if draw.maps.y != 0u {
+        return moved_height_in_tile(tile, at, step);
+    }
     let size = vec2f(textureDimensions(height_map));
     let texels = step * size;
     let mip = clamp(log2(max(max(texels.x, texels.y), 1.0)), 0.0, 16.0);
@@ -84,6 +104,15 @@ fn moved_height(at: vec2f, step: vec2f) -> f32 {
     let inside = corner + clamp(at - corner, half, 1.0 - half);
     let one = (vec2u(draw.maps.x) & vec2u(PN_ONE_REPEAT_X, PN_ONE_REPEAT_Y)) != vec2u(0u);
     let t = textureSampleLevel(height_map, height_samp, select(at, inside, one), mip);
+    return draw.relief.x * (height_of(t) - draw.relief.y);
+}
+
+fn moved_height_in_tile(tile: u32, at: vec2f, step: vec2f) -> f32 {
+    let size = vec2f(textureDimensions(height_map));
+    let texels = step * size / pn_grid();
+    let mip = clamp(log2(max(max(texels.x, texels.y), 1.0)), 0.0, pn_last_level(size / pn_grid()));
+    let uv = pn_tile_uv(tile, at - floor(at), size, ceil(mip), vec2f(0.0));
+    let t = textureSampleLevel(height_map, height_samp, uv, mip);
     return draw.relief.x * (height_of(t) - draw.relief.y);
 }
 
@@ -99,7 +128,7 @@ fn vs_moved(
     @location(5) step: vec2f,
     @builtin(instance_index) i: u32,
 ) -> VOut {
-    let h = moved_height(at, step);
+    let h = moved_height(pn_copy_tile(i), at, step);
     var o = place(p + along * h, n, uv, i);
     // The relief is what the height does along the vertex's own normal. At a hard edge the vertices
     // move another way, along the mean of the faces' normals: what that adds belongs to the surface
