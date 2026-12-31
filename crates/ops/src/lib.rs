@@ -260,7 +260,8 @@ pub const TAGS: &[(&str, &[&str])] = &[
         ],
     ),
     ("chan.http_in", &["web server", "websocket"]),
-    ("chan.integrator", &["speed"]),
+    ("chan.integrator", &["speed", "ping-pong", "random walk"]),
+    ("chan.noise", &["random", "white noise"]),
     ("chan.math", &["function", "limit", "quantize", "round", "ceil", "floor"]),
     (
         "chan.prolink_in",

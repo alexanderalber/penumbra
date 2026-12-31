@@ -89,14 +89,25 @@ pub fn register(types: &mut NodeTypes) -> Result<(), Error> {
         types,
         NodeDesc::new(
             "chan.noise",
-            "Generates a smoothly changing random value. Use it to vary a light's brightness or make an object drift.",
+            "Generates a smoothly changing random value, or a new one every frame. Use it to vary a light's brightness or make an object drift.",
+        )
+        .param(
+            ParamSpec::choice("basis", &["gradient", "random"])
+                .doc("The kind of noise")
+                .choice_doc("gradient", "wanders smoothly from value to value")
+                .choice_doc(
+                    "random",
+                    "a new value every frame that owes nothing to the one before, every value of the swing \
+                     as likely as any other. A frame gives the same value each time it plays",
+                ),
         )
         .param(
             ParamSpec::float("frequency", 1.0)
                 .range(0.01, 50.0)
                 .curve(Curve::Log)
                 .unit(Unit::Hertz)
-                .doc("How fast the noise wanders: about this many rises and falls per second"),
+                .doc("How fast the noise wanders: about this many rises and falls per second")
+                .applies_when("basis", &["gradient"]),
         )
         .param(
             ParamSpec::float("amplitude", 1.0)
@@ -117,19 +128,25 @@ pub fn register(types: &mut NodeTypes) -> Result<(), Error> {
             ParamSpec::int("octaves", 2)
                 .clamp(1.0, 8.0)
                 .more()
-                .doc("How much fine wiggle rides on the motion: 1 is smoothest. Each octave adds a layer at twice the frequency of the one before"),
+                .doc("How much fine wiggle rides on the motion: 1 is smoothest. Each octave adds a layer at twice the frequency of the one before")
+                .applies_when("basis", &["gradient"]),
         )
         .param(
             ParamSpec::float("roughness", 0.5)
                 .range(0.0, 1.0)
                 .more()
-                .doc("Strength of each octave relative to the one before; higher is more jittery"),
+                .doc("Strength of each octave relative to the one before; higher is more jittery")
+                .applies_when("basis", &["gradient"]),
         )
         .time_dependent(),
         "frequency",
         |cx, t| {
-            let octaves = u32::try_from(cx.int("octaves")?.clamp(1, 8)).unwrap_or(1);
-            let n = fbm(t, cx.int("seed")?, octaves, cx.float("roughness")?);
+            let n = if cx.text("basis")? == "random" {
+                unit(cx.time().frame, cx.int("seed")?)
+            } else {
+                let octaves = u32::try_from(cx.int("octaves")?.clamp(1, 8)).unwrap_or(1);
+                fbm(t, cx.int("seed")?, octaves, cx.float("roughness")?)
+            };
             Ok(cx.float("offset")? + cx.float("amplitude")? * n)
         },
     )?;
@@ -186,26 +203,36 @@ pub fn register(types: &mut NodeTypes) -> Result<(), Error> {
         )
         .stateful()
         .param(
-            ParamSpec::choice("limit", &["none", "loop", "clamp"])
+            ParamSpec::choice("limit", &["none", "loop", "clamp", "pingpong"])
                 .doc("Whether the sum is kept within min and max")
                 .choice_doc("none", "the sum grows without end")
                 .choice_doc(
                     "loop",
                     "past max it starts again from min (and the other way round): an angle, a scroll",
                 )
-                .choice_doc("clamp", "the sum stops at min and max"),
+                .choice_doc("clamp", "the sum stops at min and max")
+                .choice_doc(
+                    "pingpong",
+                    "the sum turns back at max and at min: a steady input runs to and fro between them",
+                ),
         )
         .param(
             ParamSpec::float("min", 0.0)
                 .range(-10.0, 10.0)
-                .doc("Lower end of the range the sum stays in (limit loop or clamp)"),
+                .doc("Lower end of the range the sum stays in")
+                .applies_when("limit", &["loop", "clamp", "pingpong"]),
         )
         .param(
             ParamSpec::float("max", 1.0)
                 .range(-10.0, 10.0)
-                .doc("Upper end of the range the sum stays in (limit loop or clamp)"),
+                .doc("Upper end of the range the sum stays in")
+                .applies_when("limit", &["loop", "clamp", "pingpong"]),
         )
-        .param(ParamSpec::bool("reset", false).doc("Hold the sum at 0 (or min) while on"))
+        .param(ParamSpec::float("start", 0.0).range(-10.0, 10.0).doc(
+            "What the sum starts from, and where `reset` puts it; brought into the range that `limit` \
+             sets. A change shows at the next reset, a sum that runs goes on",
+        ))
+        .param(ParamSpec::bool("reset", false).doc("Hold the sum at `start` while on"))
         .input("in", DataKind::Chan)
         .output("out", DataKind::Chan)
         .time_dependent(),
@@ -757,16 +784,16 @@ pub(crate) fn noise(t: f64, seed: i64) -> f64 {
     let f = t - i;
     // Saturating `as`; time stays far below where this matters.
     let i = i as i64;
-    let grad = |k: i64| {
-        let h = hash(k, seed);
-        // -1..1 from the top 24 bits.
-        f64::from(h >> 8) / f64::from(1u32 << 23) - 1.0
-    };
-    let a = grad(i) * f;
-    let b = grad(i.wrapping_add(1)) * (f - 1.0);
+    let a = unit(i, seed) * f;
+    let b = unit(i.wrapping_add(1), seed) * (f - 1.0);
     let s = f * f * f * (f * (f * 6.0 - 15.0) + 10.0);
     // A 1D gradient noise peaks at 0.5; scaled to reach about 1.
     2.0 * (a + (b - a) * s)
+}
+
+/// A random number from -1 to 1 for a lattice point and a seed: the top 24 bits of its hash.
+fn unit(i: i64, seed: i64) -> f64 {
+    f64::from(hash(i, seed) >> 8) / f64::from(1u32 << 23) - 1.0
 }
 
 /// Fractal sum of `octaves` noises, normalised to about -1..1.
@@ -889,15 +916,41 @@ fn sample(c: &Channel, i: usize) -> f64 {
 /// `chan.filter`), channels with many samples by their sample period.
 #[derive(Default)]
 struct Integrator {
-    state: BTreeMap<Name, f64>,
+    state: BTreeMap<Name, Sum>,
     last: Option<Tick>,
+}
+
+/// A channel's sum. `back` says that a sum between two ends that turn it back is on its way
+/// from max to min: a positive input lowers it then.
+#[derive(Clone, Copy)]
+struct Sum {
+    value: f64,
+    back: bool,
+}
+
+impl Sum {
+    /// The sum after `add`, kept within `lo..hi` by `limit`.
+    fn plus(self, add: f64, limit: &str, lo: f64, hi: f64) -> Sum {
+        let next = if limit == "pingpong" && hi > lo {
+            // The way there and back as one round, twice as long as the range.
+            let range = hi - lo;
+            let at = if self.back { 2.0 * range - (self.value - lo) } else { self.value - lo };
+            let at = (at + add).rem_euclid(2.0 * range);
+            let back = at > range;
+            Sum { value: lo + if back { 2.0 * range - at } else { at }, back }
+        } else {
+            Sum { value: limited(self.value + add, limit, lo, hi), back: false }
+        };
+        // Past the end of the number range there is no way back: stay.
+        if next.value.is_finite() { next } else { self }
+    }
 }
 
 /// `v` kept within `lo..hi` by `limit`.
 fn limited(v: f64, limit: &str, lo: f64, hi: f64) -> f64 {
     match limit {
         "loop" if hi > lo => lo + (v - lo).rem_euclid(hi - lo),
-        "loop" | "clamp" => v.clamp(lo.min(hi), hi.max(lo)),
+        "loop" | "clamp" | "pingpong" => v.clamp(lo.min(hi), hi.max(lo)),
         _ => v,
     }
 }
@@ -912,7 +965,7 @@ impl Operator for Integrator {
         };
         let limit = cx.text("limit")?;
         let (lo, hi) = (cx.float("min")?, cx.float("max")?);
-        let start = limited(0.0, limit, lo, hi);
+        let start = Sum { value: cx.float("start")?, back: false }.plus(0.0, limit, lo, hi);
         // Going back in time (a seek) or a reset starts over.
         let dt = match self.last {
             Some(last) if now.0 >= last.0 => Tick(now.0 - last.0).seconds(),
@@ -935,9 +988,9 @@ impl Operator for Integrator {
             for &x in &ch.samples {
                 let step = if per_sample { 1.0 / input.rate() } else { dt };
                 if !reset {
-                    sum = limited(sum + x * step, limit, lo, hi);
+                    sum = sum.plus(x * step, limit, lo, hi);
                 }
-                samples.push(sum);
+                samples.push(sum.value);
             }
             state.insert(ch.name.clone(), sum);
             channels.push(Channel { name: ch.name.clone(), samples });
@@ -1859,6 +1912,116 @@ mod tests {
         );
         f.clock.advance(600);
         assert_eq!(f.value("/s"), 3.0);
+    }
+
+    #[test]
+    fn integrator_starts_where_it_is_told() {
+        let mut f = F::new(&[
+            create("/c", "chan.constant"),
+            set("/c.value0", 1.0),
+            create("/s", "chan.integrator"),
+            set("/s.start", 5.0),
+            connect("/c", "/s", 0),
+        ]);
+        assert_eq!(f.value("/s"), 5.0);
+        f.clock.advance(60);
+        assert!((f.value("/s") - 6.0).abs() < 1e-9);
+        // A new start does not move a sum that runs; a reset goes there and holds.
+        f.edit(&[set("/s.start", -2.0)]);
+        f.clock.advance(60);
+        assert!((f.value("/s") - 7.0).abs() < 1e-9);
+        f.edit(&[set("/s.reset", true)]);
+        f.clock.advance(1);
+        assert_eq!(f.value("/s"), -2.0);
+        f.clock.advance(30);
+        assert_eq!(f.value("/s"), -2.0);
+        f.edit(&[set("/s.reset", false)]);
+        f.clock.advance(60);
+        assert!((f.value("/s") + 1.0).abs() < 1e-9);
+        // The range of a limit holds for the start too.
+        for (limit, want) in [("loop", 1.5), ("clamp", 3.0), ("pingpong", 2.5)] {
+            f.edit(&[set("/s.start", 3.5), set("/s.limit", limit), set("/s.min", 1.0), set("/s.max", 3.0)]);
+            f.edit(&[set("/s.reset", true)]);
+            f.clock.advance(1);
+            assert!((f.value("/s") - want).abs() < 1e-9, "{limit}: {}", f.value("/s"));
+        }
+    }
+
+    #[test]
+    fn integrator_turns_back_at_both_ends() {
+        let run = |speed: f64, jump: u64, frames: u64| {
+            let mut f = F::new(&[
+                create("/c", "chan.constant"),
+                set("/c.value0", speed),
+                create("/s", "chan.integrator"),
+                set("/s.limit", "pingpong"),
+                set("/s.min", 1.0),
+                set("/s.max", 3.0),
+                connect("/c", "/s", 0),
+            ]);
+            f.value("/s");
+            for _ in 0..frames / jump {
+                f.clock.advance(jump);
+                f.value("/s");
+            }
+            f.value("/s")
+        };
+        // From 0 into the range 1 to 3: folded to 2, on the way down. The place after `path`:
+        let at = |path: f64| {
+            let p = (-1.0 + path).rem_euclid(4.0);
+            1.0 + if p > 2.0 { 4.0 - p } else { p }
+        };
+        for speed in [0.7, -0.7, 13.0, -250.0] {
+            for jump in [1, 5, 60, 600] {
+                let v = run(speed, jump, 600);
+                let want = at(speed * 10.0);
+                assert!((v - want).abs() < 1e-6, "{speed} in steps of {jump}: {v}, want {want}");
+            }
+        }
+        // A range without a width, and numbers beyond any range.
+        use super::Sum;
+        let s = Sum { value: 0.5, back: false };
+        assert_eq!(s.plus(1.0, "pingpong", 2.0, 2.0).value, 2.0);
+        assert_eq!(s.plus(1.0, "pingpong", 2.0, 1.0).value, 1.5);
+        assert!(s.plus(f64::INFINITY, "pingpong", 0.0, 1.0).value.is_finite());
+        assert!(s.plus(f64::INFINITY, "loop", 0.0, 1.0).value.is_finite());
+        assert!(s.plus(f64::MAX, "pingpong", -f64::MAX, f64::MAX).value.is_finite());
+    }
+
+    #[test]
+    fn noise_can_draw_a_new_value_every_frame() {
+        let values = |ops: &[Op], jump: u64| {
+            let mut base = vec![create("/n", "chan.noise"), set("/n.basis", "random")];
+            base.extend_from_slice(ops);
+            let mut f = F::new(&base);
+            let mut out = vec![f.value("/n")];
+            for _ in 0..600 / jump {
+                f.clock.advance(jump);
+                out.push(f.value("/n"));
+                assert_eq!(f.value("/n"), out[out.len() - 1], "a second look in the frame");
+            }
+            out
+        };
+        let all = values(&[], 1);
+        assert_eq!(all, values(&[], 1));
+        // The value belongs to the frame, whichever were looked at before.
+        assert_eq!(
+            all.iter().step_by(7).take(80).collect::<Vec<_>>(),
+            values(&[], 7).iter().take(80).collect::<Vec<_>>()
+        );
+        assert_ne!(all, values(&[set("/n.seed", 1_i64)], 1));
+        let n = all.len() as f64;
+        let mean = all.iter().sum::<f64>() / n;
+        let spread = all.iter().map(|v| v * v).sum::<f64>() / n;
+        let next = all.windows(2).map(|w| w[0] * w[1]).sum::<f64>() / n;
+        assert!(all.iter().all(|v| (-1.0..=1.0).contains(v)));
+        assert!(
+            mean.abs() < 0.1 && (spread - 1.0 / 3.0).abs() < 0.05 && next.abs() < 0.05,
+            "{mean} {spread} {next}"
+        );
+        // Amplitude and offset as for the smooth noise; the frequency does nothing.
+        let half = values(&[set("/n.amplitude", 0.5), set("/n.offset", 2.0), set("/n.frequency", 9.0)], 1);
+        assert!(all.iter().zip(&half).all(|(a, b)| (2.0 + 0.5 * a - b).abs() < 1e-12));
     }
 
     #[test]
