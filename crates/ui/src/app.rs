@@ -2079,6 +2079,7 @@ impl eframe::App for PenumbraApp {
     }
 
     fn ui(&mut self, ui: &mut Ui, frame: &mut eframe::Frame) {
+        let begun = Instant::now();
         // Before any panel consumes a key it uses itself. Not in `logic`: while the window is
         // hidden that sees the last shown frame's events again and again.
         crate::keyboard::feed(ui.ctx(), self.engine.keyboard(), penumbra_ops::keyboard::Source::Editor);
@@ -2095,8 +2096,10 @@ impl eframe::App for PenumbraApp {
                 log::debug!("the title bar colour cannot be set on this system");
             }
         }
-        // Thumbnails and the viewer change with the show clock; nothing needs 240 Hz.
-        ui.ctx().request_repaint_after(Duration::from_millis(16));
+        // Thumbnails and the viewer change with the show clock; nothing needs 240 Hz. Counted from the
+        // frame's beginning: from its end every frame took its own work longer than the show's, and
+        // the editor drew 45 to 55 frames a second.
+        ui.ctx().request_repaint_after(Duration::from_millis(16).saturating_sub(begun.elapsed()));
     }
 
     fn clear_color(&self, _visuals: &egui::Visuals) -> [f32; 4] {
