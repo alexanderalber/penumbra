@@ -477,3 +477,10 @@ fn fs(v: V) -> @location(0) vec4f {
     }
     return vec4f(rgb, 1.0);
 }
+
+// The map of surface positions: the point of the surface this pixel shows, and blue 1 because it
+// shows one. Held to 0 to 1: rounding just past the edge would read as outside the surface.
+@fragment
+fn fs_map(v: V) -> @location(0) vec4f {
+    return vec4f(clamp(v.uv, vec2f(0.0), vec2f(1.0)), 1.0, 1.0);
+}

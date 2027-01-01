@@ -3349,6 +3349,7 @@ mod formats;
 mod geo;
 mod layers;
 mod liquid;
+mod mapper_map;
 mod mat_shader;
 mod math;
 mod mesh_out;

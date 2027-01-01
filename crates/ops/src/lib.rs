@@ -214,6 +214,8 @@ pub const TAGS: &[(&str, &[&str])] = &[
             "soft edge",
             "projection mapping",
             "mapping",
+            "uv map",
+            "st map",
         ],
     ),
     (

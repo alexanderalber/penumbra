@@ -3,6 +3,7 @@
 //! and the alignment grid done per pixel in `projection.wgsl`, and a projector's colour
 //! correction ([`Correction`]) last. Used by the output windows (into
 //! their surfaces) and by the engine (into a [`Tex`], for the viewer and `node.snapshot`).
+//! [`Projection::render_map`] draws the surface position per pixel instead of the surface.
 
 use std::collections::HashMap;
 use std::sync::Arc;
@@ -10,6 +11,12 @@ use std::sync::Arc;
 use penumbra_core::Error;
 
 use crate::{FORMAT, Gpu, Tex};
+
+/// The fragment entry points of projection.wgsl: the picture, and the map of surface positions.
+const PICTURE: &str = "fs";
+const MAP: &str = "fs_map";
+/// What [`Projection::render_map`] leaves where the mesh does not reach.
+const NO_POSITION: wgpu::Color = wgpu::Color { r: -1.0, g: -1.0, b: 0.0, a: 1.0 };
 
 /// The shader, after the helpers the built-in shaders share.
 const SOURCE: &str = concat!(include_str!("common.wgsl"), include_str!("projection.wgsl"));
@@ -180,9 +187,9 @@ struct Geometry {
     count: u32,
 }
 
-/// Pipelines per target format and the uploaded meshes. One per thread that draws.
+/// Pipelines per entry point and target format, and the uploaded meshes. One per thread that draws.
 pub struct Projection {
-    pipelines: Vec<(wgpu::TextureFormat, wgpu::RenderPipeline)>,
+    pipelines: Vec<(&'static str, wgpu::TextureFormat, wgpu::RenderPipeline)>,
     sampler: wgpu::Sampler,
     geometry: HashMap<u64, Geometry>,
     uniforms: Vec<wgpu::Buffer>,
@@ -218,8 +225,13 @@ impl Projection {
         }
     }
 
-    fn pipeline(&mut self, gpu: &Gpu, format: wgpu::TextureFormat) -> Result<wgpu::RenderPipeline, Error> {
-        if let Some((_, p)) = self.pipelines.iter().find(|(f, _)| *f == format) {
+    fn pipeline(
+        &mut self,
+        gpu: &Gpu,
+        entry: &'static str,
+        format: wgpu::TextureFormat,
+    ) -> Result<wgpu::RenderPipeline, Error> {
+        if let Some((_, _, p)) = self.pipelines.iter().find(|(e, f, _)| *e == entry && *f == format) {
             return Ok(p.clone());
         }
         let device = gpu.device();
@@ -258,7 +270,7 @@ impl Projection {
                 multisample: wgpu::MultisampleState::default(),
                 fragment: Some(wgpu::FragmentState {
                     module: &module,
-                    entry_point: Some("fs"),
+                    entry_point: Some(entry),
                     compilation_options: Default::default(),
                     targets: &[Some(format.into())],
                 }),
@@ -269,7 +281,7 @@ impl Projection {
         if let Some(e) = error {
             return Err(Error::new(format!("cannot build the projection pipeline: {e}")));
         }
-        self.pipelines.push((format, pipeline.clone()));
+        self.pipelines.push((entry, format, pipeline.clone()));
         Ok(pipeline)
     }
 
@@ -294,20 +306,20 @@ impl Projection {
 
     /// `None` when there is nothing to draw, or when the buffers were refused (near the video
     /// memory limit): a refused buffer is invalid and is not kept, so the next draw tries again.
-    fn upload(&mut self, gpu: &Gpu, item: &Item<'_>) -> Option<()> {
-        if self.geometry.contains_key(&item.key) {
+    fn upload(&mut self, gpu: &Gpu, key: u64, vertices: &[MeshVertex], indices: &[u32]) -> Option<()> {
+        if self.geometry.contains_key(&key) {
             return Some(());
         }
-        if item.vertices.is_empty() || item.indices.is_empty() {
+        if vertices.is_empty() || indices.is_empty() {
             return None;
         }
-        let mut vbytes = Vec::with_capacity(item.vertices.len() * 24);
-        for v in item.vertices {
+        let mut vbytes = Vec::with_capacity(vertices.len() * 24);
+        for v in vertices {
             for f in v.pos.iter().chain(&v.uv) {
                 vbytes.extend_from_slice(&f.to_le_bytes());
             }
         }
-        let ibytes: Vec<u8> = item.indices.iter().flat_map(|i| i.to_le_bytes()).collect();
+        let ibytes: Vec<u8> = indices.iter().flat_map(|i| i.to_le_bytes()).collect();
         let buffer = |bytes: &[u8], usage: wgpu::BufferUsages| {
             let b = gpu.device().create_buffer(&wgpu::BufferDescriptor {
                 label: Some("projection mesh"),
@@ -318,7 +330,7 @@ impl Projection {
             gpu.queue().write_buffer(&b, 0, bytes);
             b
         };
-        let count = u32::try_from(item.indices.len()).ok()?;
+        let count = u32::try_from(indices.len()).ok()?;
         let (geometry, error) = gpu.scoped(|| Geometry {
             vertices: buffer(&vbytes, wgpu::BufferUsages::VERTEX),
             indices: buffer(&ibytes, wgpu::BufferUsages::INDEX),
@@ -328,7 +340,7 @@ impl Projection {
             self.refused = Some(e);
             return None;
         }
-        self.geometry.insert(item.key, geometry);
+        self.geometry.insert(key, geometry);
         Some(())
     }
 
@@ -346,7 +358,7 @@ impl Projection {
         linear: bool,
         items: &[Item<'_>],
     ) -> Result<(), Error> {
-        let pipeline = self.pipeline(gpu, format)?;
+        let pipeline = self.pipeline(gpu, PICTURE, format)?;
         let layout = pipeline.get_bind_group_layout(0);
         let encode = !format.is_srgb() && !linear;
         self.refused = None;
@@ -357,7 +369,9 @@ impl Projection {
             let y0 = y.max(0.0).floor();
             let x1 = (x + w).min(size.0 as f32).ceil();
             let y1 = (y + h).min(size.1 as f32).ceil();
-            if !(x1 - x0 >= 1.0 && y1 - y0 >= 1.0) || self.upload(gpu, item).is_none() {
+            if !(x1 - x0 >= 1.0 && y1 - y0 >= 1.0)
+                || self.upload(gpu, item.key, item.vertices, item.indices).is_none()
+            {
                 continue;
             }
             let Some(buffer) = self.uniform(gpu, i) else { continue };
@@ -446,6 +460,56 @@ impl Projection {
             Some(e) => Err(Error::new(format!("cannot create the projection's buffers: {e}"))),
             None => Ok(()),
         }
+    }
+
+    /// Draws into all of `target`, per pixel, which point of the surface the mesh shows there: red
+    /// and green 0 to 1 from the top left, blue 1, alpha 1. Where the mesh does not reach, red and
+    /// green are -1 and blue 0, as in the maps of a scan. `target` must hold negative numbers.
+    /// `key` names the mesh as [`Item::key`] does, so a mesh that [`Projection::render`] drew is
+    /// not uploaded again.
+    pub fn render_map(
+        &mut self,
+        gpu: &Gpu,
+        target: &Tex,
+        key: u64,
+        vertices: &[MeshVertex],
+        indices: &[u32],
+    ) -> Result<(), Error> {
+        let pipeline = self.pipeline(gpu, MAP, target.format())?;
+        self.refused = None;
+        if self.upload(gpu, key, vertices, indices).is_none()
+            && let Some(e) = &self.refused
+        {
+            return Err(Error::new(format!("cannot create the projection's buffers: {e}")));
+        }
+        let out = target.writing();
+        let mut encoder = gpu.encoder("projection map");
+        {
+            let mut rp = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
+                label: Some("projection map"),
+                color_attachments: &[Some(wgpu::RenderPassColorAttachment {
+                    view: out.view(),
+                    depth_slice: None,
+                    resolve_target: None,
+                    ops: wgpu::Operations {
+                        load: wgpu::LoadOp::Clear(NO_POSITION),
+                        store: wgpu::StoreOp::Store,
+                    },
+                })],
+                depth_stencil_attachment: None,
+                timestamp_writes: None,
+                occlusion_query_set: None,
+                multiview_mask: None,
+            });
+            if let Some(g) = self.geometry.get(&key) {
+                rp.set_pipeline(&pipeline);
+                rp.set_vertex_buffer(0, g.vertices.slice(..));
+                rp.set_index_buffer(g.indices.slice(..), wgpu::IndexFormat::Uint32);
+                rp.draw_indexed(0..g.count, 0, 0..1);
+            }
+        }
+        gpu.submit([encoder.finish()]);
+        Ok(())
     }
 }
 
@@ -910,7 +974,7 @@ mod tests {
         let mut lit = |keys: &[u64], refuse: bool| {
             let items: Vec<_> = keys.iter().map(|k| item(*k)).collect();
             // The pipeline first: a pipeline that does not build is an error of its own.
-            drawer.pipeline(&gpu, FORMAT).unwrap();
+            drawer.pipeline(&gpu, PICTURE, FORMAT).unwrap();
             crate::testing::REFUSES.with(|r| r.set(refuse));
             let drawn = drawer.draw(&gpu, target.view(), FORMAT, target.size(), true, &items);
             crate::testing::REFUSES.with(|r| r.set(false));
