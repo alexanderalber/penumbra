@@ -94,7 +94,9 @@ fn an_even_map_gives_the_blur_without_one() {
     let size = [("size", Value::Float(200.0))];
     let sharp = blurred(&gpu, "blur_even", picture, Some(("vec4f(0.0, 0.0, 0.0, 1.0)", [97, 61])), &size);
     let input = blurred(&gpu, "blur_even", picture, None, &[("size", Value::Float(0.0))]);
-    assert!(apart(&sharp, &input) < 1e-6);
+    // `input` came through a sampler, which on some GPUs is off the pixel's centre by a hair.
+    let worst = apart(&sharp, &input);
+    assert!(worst < 1e-3, "off by {worst}");
 }
 
 #[test]

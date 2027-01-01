@@ -100,11 +100,18 @@ fn a_soft_limit_approaches_max_without_a_kink() {
             assert!(p[..3].iter().all(|c| *c >= lo - 1e-3 && *c <= hi + 1e-3), "{lo} to {hi}: {p:?}");
         }
     }
-    // Infinity ends at max, and alpha stops without a bend: an opaque picture stays opaque.
-    let hot = "vec4f(bitcast<f32>(0x7f800000u + u32(x * 0.0)), 1.0, 0.0, 1.0)";
-    let px = through(&gpu, "soft_inf", hot, [1, 1], "tex.limit", &soft(&[("alpha", Value::Bool(true))]));
-    let p = px.get(0, 0).unwrap();
+    // The brightest value of a half float ends at max, and alpha stops without a bend: an opaque
+    // picture stays opaque.
+    let alpha = soft(&[("alpha", Value::Bool(true))]);
+    let hot = "vec4f(65504.0, 1.0, 0.0, 1.0)";
+    let p = through(&gpu, "soft_hot", hot, [1, 1], "tex.limit", &alpha).get(0, 0).unwrap();
     assert!(near(p, [1.0, 0.816, 0.0, 1.0], 1e-3), "{p:?}");
+    // Infinity stays in the range and leaves the other channels alone. Which end it takes is up to
+    // the GPU: a sampler may make no number of it, as the software GPU on Linux does.
+    let hot = "vec4f(bitcast<f32>(0x7f800000u + u32(x * 0.0)), 1.0, 0.0, 1.0)";
+    let p = through(&gpu, "soft_inf", hot, [1, 1], "tex.limit", &alpha).get(0, 0).unwrap();
+    assert!((0.0..=1.0).contains(&p[0]), "{p:?}");
+    assert!(near([0.0, p[1], p[2], p[3]], [0.0, 0.816, 0.0, 1.0], 1e-3), "{p:?}");
 }
 
 #[test]
