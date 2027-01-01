@@ -1,13 +1,15 @@
 //! Editing a `tex.shapes` in the viewer: the node's picture with every shape outlined in its tag's
 //! colour, at the canvas zoom and pan the mapping editor has (wheel, right or middle button).
 //!
-//! Tools in the header: **select** (click a shape to select it, drag it to move it, drag a
-//! handle on its corners or edges, or a polygon's points, to reshape it; the diamond on the
-//! last copy of a repeat sets the spacing), **rect** and **ellipse** (drag a box), **poly**
+//! Tools in the strip at the left: **select** (click a shape to select it, drag it to move it,
+//! drag a handle on its corners or edges, or a polygon's points, to reshape it; the diamond on
+//! the last copy of a repeat sets the spacing), **rect** and **ellipse** (drag a box), **poly**
 //! (click the points; a double click, Enter or a click on the first point closes it, Escape
-//! cancels). Shift while dragging moves a tenth as far. With a shape selected: its tag, its
-//! repeat (columns x rows), explode (every copy a shape of its own), delete; the arrow keys move
-//! it by one surface pixel (Shift: ten), Delete removes it, while the pointer is over the picture.
+//! cancels). Shift while dragging moves a tenth as far. The block under the picture holds the
+//! selected shape: a dropdown of all of them, its tag, repeat (columns x rows), size and spacing,
+//! explode (every copy a shape of its own) and delete; a right click on a shape offers the last
+//! two in a menu. While the pointer is over the picture, the arrow keys move the selected shape
+//! by one surface pixel (Shift: ten) and Delete removes it.
 //!
 //! Every change rewrites only the shape's own line of the `shapes` text, so comments and the
 //! order of the other lines stay.
@@ -18,7 +20,8 @@ use penumbra_graph::{Network, NodeTypes, Op};
 use penumbra_ops::shapes::{self, Geom, Shape};
 use penumbra_ops::tex::shapes::SHAPES;
 
-use crate::mapping::View;
+use crate::frame::{self, Act, Block, Line, Number, Places, View};
+use crate::icons::Icon;
 
 /// Screen to surface and surface to screen.
 type Convert<'a> = (&'a dyn Fn(Pos2) -> [f64; 2], &'a dyn Fn([f64; 2]) -> Pos2);
@@ -39,15 +42,14 @@ pub enum Tool {
 
 impl Tool {
     const ALL: [Tool; 4] = [Tool::Select, Tool::Rect, Tool::Ellipse, Tool::Poly];
+}
 
-    fn name(self) -> &'static str {
-        match self {
-            Tool::Select => "select",
-            Tool::Rect => "rect",
-            Tool::Ellipse => "ellipse",
-            Tool::Poly => "poly",
-        }
-    }
+/// What the strip, the block and the menu offer besides their fields.
+#[derive(Clone, Copy)]
+enum Do {
+    Tool(Tool),
+    Explode,
+    Delete,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -82,6 +84,8 @@ pub struct ShapeEditor {
     selected: Option<usize>,
     drag: Option<Drag>,
     nudge_group: Option<GroupId>,
+    /// The history group of a number being dragged.
+    field_group: Option<GroupId>,
     view: View,
     /// The points of a polygon being drawn.
     drawing: Vec<[f64; 2]>,
@@ -97,6 +101,7 @@ impl Default for ShapeEditor {
             selected: None,
             drag: None,
             nudge_group: None,
+            field_group: None,
             view: View::default(),
             drawing: Vec::new(),
             tag: "shape".into(),
@@ -113,7 +118,36 @@ pub struct ShapeInputs<'a> {
     pub new_group: &'a dyn Fn() -> GroupId,
 }
 
+/// A whole number of the block; `None` leaves its field empty and disabled.
+fn whole<'a>(id: &'a str, value: Option<f64>, range: (f64, f64), tip: &'a str) -> Number<'a> {
+    Number { id, value, suffix: "", decimals: 0, speed: 0.5, range, tip }
+}
+
+/// `shape` with its bounds `size` large, its top left corner where it is; a polygon's points move
+/// in proportion.
+fn resized(shape: &Shape, size: [f64; 2]) -> Shape {
+    let [x, y, w, h] = shape.geom.bounds();
+    let mut out = shape.clone();
+    match &mut out.geom {
+        Geom::Rect(r) | Geom::Ellipse(r) => *r = [x, y, size[0], size[1]],
+        Geom::Poly(points) => {
+            let scale = |new: f64, old: f64| if old > 1e-9 { new / old } else { 1.0 };
+            let (sx, sy) = (scale(size[0], w), scale(size[1], h));
+            for p in points.iter_mut() {
+                *p = [x + (p[0] - x) * sx, y + (p[1] - y) * sy];
+            }
+        }
+    }
+    // Keeps the coordinates in their limits.
+    out.move_by([0.0, 0.0]);
+    out
+}
+
 impl ShapeInputs<'_> {
+    fn editable(&self) -> bool {
+        self.can_edit && !self.fed_by_table()
+    }
+
     fn text(&self) -> &str {
         let stored = || {
             let node = self.net.node(self.node)?;
@@ -156,94 +190,250 @@ impl ShapeEditor {
         }
     }
 
-    /// The header: tools, then what can be done with the selected shape, then the view.
-    pub fn header(
+    /// A node other than the last one starts fresh.
+    fn follow(&mut self, input: &ShapeInputs<'_>) {
+        if self.node != Some(input.node) {
+            *self = ShapeEditor { node: Some(input.node), tag: self.tag.clone(), ..ShapeEditor::default() };
+        }
+    }
+
+    /// What can be done with the selected shape.
+    fn shape_acts(&self, input: &ShapeInputs<'_>, list: &[Shape]) -> [Act<'static, Do>; 2] {
+        let shape = self.selected.and_then(|i| list.get(i)).filter(|_| input.editable());
+        let explode = "Splits the copies into shapes of their own";
+        [
+            Act::new(Do::Explode, "explode", Icon::Explode, "Explode", explode)
+                .enabled(shape.is_some_and(|s| s.repeat.is_some())),
+            Act::new(Do::Delete, "delete", Icon::Remove, "Delete", "Deletes the shape")
+                .key("Del")
+                .enabled(shape.is_some()),
+        ]
+    }
+
+    fn run(&mut self, what: Do, input: &ShapeInputs<'_>, list: &[Shape], actions: &mut Vec<Action>) {
+        match what {
+            Do::Tool(tool) => {
+                self.tool = tool;
+                self.drawing.clear();
+            }
+            Do::Explode => {
+                if let Some((i, shape)) = self.selected.and_then(|i| Some((i, list.get(i)?))) {
+                    Self::edit(actions, input.replace(i, &shape.explode()), "explode", None);
+                }
+            }
+            Do::Delete => {
+                if let Some(i) = self.selected.take() {
+                    Self::edit(actions, input.replace(i, &[]), "delete shape", None);
+                }
+            }
+        }
+    }
+
+    /// Everything around the picture. After [`ShapeEditor::canvas`], so it speaks of what was
+    /// selected there in this frame.
+    pub fn controls(
         &mut self,
         ui: &mut Ui,
+        places: &Places,
+        raster: (u32, u32),
         input: &ShapeInputs<'_>,
         auto: &mut automation::Registry,
         actions: &mut Vec<Action>,
     ) {
-        let list = shapes::parse(input.text()).unwrap_or_default();
-        let editable = input.can_edit && !input.fed_by_table();
-        // Two rows, so a narrow column does not wrap them in odd places: tools and view, then
-        // the tag and what can be done with the selected shape.
-        ui.horizontal(|ui| {
-            ui.add_enabled_ui(editable, |ui| {
-                for tool in Tool::ALL {
-                    let r = ui.selectable_label(self.tool == tool, tool.name());
-                    auto.add(format!("viewer.tool.{}", tool.name()), r.rect, tool.name());
-                    if r.clicked() {
-                        self.tool = tool;
-                        self.drawing.clear();
-                    }
-                }
-            });
-            ui.add_space(6.0);
-            self.view.controls(ui, auto);
+        self.follow(input);
+        let parsed = shapes::parse(input.text());
+        let editable = input.editable();
+        let tools = Tool::ALL.map(|tool| {
+            let (id, icon, word, tip) = match tool {
+                Tool::Select => ("tool.select", Icon::Select, "Select", "Select, move and reshape"),
+                Tool::Rect => ("tool.rect", Icon::Rect, "Rectangle", "Rectangle: drag a box"),
+                Tool::Ellipse => ("tool.ellipse", Icon::Ellipse, "Ellipse", "Ellipse: drag a box"),
+                Tool::Poly => (
+                    "tool.poly",
+                    Icon::Poly,
+                    "Polygon",
+                    "Polygon: click the points. A double click, Enter or a click on the first point \
+                     closes it, Backspace takes the last one back, Escape drops it",
+                ),
+            };
+            Act::new(Do::Tool(tool), id, icon, word, tip).on(self.tool == tool).enabled(editable)
         });
-        ui.horizontal(|ui| {
-            ui.add_enabled_ui(editable, |ui| self.shape_row(ui, input, &list, auto, actions));
+        let mut chosen = frame::strip(ui, places.strip, &[&tools], auto);
+
+        let raster = [f64::from(raster.0.max(1)), f64::from(raster.1.max(1))];
+        let line = self.line(&parsed, input, raster);
+        self.view.row(ui, places.row, Some(&line), auto);
+
+        let list = parsed.unwrap_or_default();
+        let block = Block::new(ui, places.block, "Shape");
+        let acts = self.shape_acts(input, &list);
+        chosen = block.actions(ui, &acts, auto).or(chosen);
+        let names: Vec<String> =
+            list.iter().enumerate().map(|(i, s)| format!("{} {} {}", i + 1, s.tag, s.geom.kind())).collect();
+        let picked = block.head(ui, |ui| {
+            let tip = "The selected shape; also finds one that another covers";
+            let width = ui.available_width();
+            frame::pick(ui, "pick", width, self.selected, "none", &names, tip, auto)
         });
+        if let Some(i) = picked {
+            self.selected = Some(i);
+            self.tool = Tool::Select;
+            self.drawing.clear();
+            if let Some(s) = list.get(i) {
+                self.tag = s.tag.clone();
+            }
+        }
+        ui.scope(|ui| {
+            if !editable {
+                ui.disable();
+            }
+            self.fields(ui, &block, raster, input, &list, auto, actions);
+        });
+        if let Some(what) = chosen {
+            self.run(what, input, &list, actions);
+        }
     }
 
-    /// The tag (of the selected shape, or for new ones), the selected shape's repeat, explode
-    /// and delete.
-    fn shape_row(
+    /// The row under the picture: what is wrong, where the selected shape is, or what to do.
+    fn line(&self, parsed: &Result<Vec<Shape>, String>, input: &ShapeInputs<'_>, raster: [f64; 2]) -> Line {
+        let list = match parsed {
+            Ok(list) => list,
+            Err(e) => return Line::Error(e.clone()),
+        };
+        if input.fed_by_table() {
+            return Line::Hint("Shapes come from the table input; edit them there".into());
+        }
+        if self.tool == Tool::Poly {
+            return Line::Hint("Click the points; Enter closes, Escape drops".into());
+        }
+        if let Some(s) = self.selected.and_then(|i| list.get(i)) {
+            let [x, y, _, _] = s.geom.bounds();
+            return Line::Coords(format!(
+                "{} {}  x {:.0}  y {:.0} px",
+                s.tag,
+                s.geom.kind(),
+                x * raster[0],
+                y * raster[1]
+            ));
+        }
+        Line::Hint(match self.tool {
+            Tool::Rect | Tool::Ellipse => "Drag a box".into(),
+            _ => "Click a shape, or draw one with a tool".into(),
+        })
+    }
+
+    /// The tag (of the selected shape, or for new ones), and the selected shape's repeat, size
+    /// and spacing.
+    #[allow(clippy::too_many_arguments)]
+    fn fields(
         &mut self,
         ui: &mut Ui,
+        block: &Block,
+        raster: [f64; 2],
         input: &ShapeInputs<'_>,
         list: &[Shape],
         auto: &mut automation::Registry,
         actions: &mut Vec<Action>,
     ) {
         let selected = self.selected.and_then(|i| Some((i, list.get(i)?.clone())));
-        let mut tag = selected.as_ref().map_or(self.tag.clone(), |(_, s)| s.tag.clone());
-        let r = ui.add(egui::TextEdit::singleline(&mut tag).desired_width(80.0).hint_text("tag"));
-        auto.add("viewer.tag", r.rect, "tag");
-        let valid = Name::new(tag.trim()).is_ok();
-        if r.changed() && valid {
-            let tag = tag.trim().to_string();
-            self.tag = tag.clone();
-            if let Some((i, mut shape)) = selected.clone() {
-                shape.tag = tag;
-                Self::edit(actions, input.replace(i, &[shape]), "tag", None);
+        block.field(ui, (0, 0), "tag", |ui| {
+            let mut tag = selected.as_ref().map_or(self.tag.clone(), |(_, s)| s.tag.clone());
+            let width = ui.available_width();
+            let r = ui.add(egui::TextEdit::singleline(&mut tag).desired_width(width).hint_text("tag"));
+            auto.add("viewer.tag", r.rect, "tag");
+            let valid = Name::new(tag.trim()).is_ok();
+            if r.changed() && valid {
+                let tag = tag.trim().to_string();
+                self.tag = tag.clone();
+                if let Some((i, mut shape)) = selected.clone() {
+                    shape.tag = tag;
+                    Self::edit(actions, input.replace(i, &[shape]), "tag", None);
+                }
             }
-        }
-        if !valid && !tag.is_empty() {
-            r.on_hover_text("Letters, digits and _, not starting with a digit");
-        }
+            r.on_hover_text(if valid || tag.is_empty() {
+                "Names a group of shapes, for the node's own `tag` and for nodes that read the shapes"
+            } else {
+                "Letters, digits and _, not starting with a digit"
+            });
+        });
         let Some((i, shape)) = selected else {
-            ui.label(egui::RichText::new("tag of new shapes").color(theme::TEXT_WEAK));
+            block.hint(ui, (0, 1), "for new shapes");
+            block.hint(ui, (1, 0), "Select a shape to see its size and repeat.");
             return;
         };
-        let r0 = shape.repeat.map_or((1, 1), |r| (r.cols, r.rows));
-        let (mut cols, mut rows) = r0;
-        let spacing = ui.spacing().item_spacing.x;
-        ui.spacing_mut().item_spacing.x = 3.0;
-        let rc = ui.add(egui::DragValue::new(&mut cols).range(1..=shapes::MAX_REPEAT).speed(0.05));
-        auto.add("viewer.repeat.cols", rc.on_hover_text("Columns of copies").rect, "columns");
-        ui.label("x");
-        let rr = ui.add(egui::DragValue::new(&mut rows).range(1..=shapes::MAX_REPEAT).speed(0.05));
-        auto.add("viewer.repeat.rows", rr.on_hover_text("Rows of copies").rect, "rows");
-        ui.spacing_mut().item_spacing.x = spacing;
-        if (cols, rows) != r0 {
+        let now = shape.repeat.map_or([1, 1], |r| [r.cols, r.rows]);
+        let max = f64::from(shapes::MAX_REPEAT);
+        let counts = block.field(ui, (0, 1), "repeat", |ui| {
+            let numbers = [
+                Number {
+                    speed: 0.05,
+                    ..whole("repeat.cols", Some(f64::from(now[0])), (1.0, max), "Columns of copies")
+                },
+                Number {
+                    speed: 0.05,
+                    ..whole("repeat.rows", Some(f64::from(now[1])), (1.0, max), "Rows of copies")
+                },
+            ];
+            frame::pair(ui, numbers, &mut self.field_group, input.new_group, auto)
+        });
+        if let Some(([cols, rows], group)) = counts {
             let mut s = shape.clone();
-            s.set_repeat(cols, rows);
-            Self::edit(actions, input.replace(i, &[s]), "repeat", None);
-        }
-        if shape.repeat.is_some() {
-            let r = ui.button("explode").on_hover_text("Splits the copies into shapes of their own");
-            auto.add("viewer.explode", r.rect, "explode");
-            if r.clicked() {
-                Self::edit(actions, input.replace(i, &shape.explode()), "explode", None);
+            s.set_repeat(cols.round() as u32, rows.round() as u32);
+            if s != shape {
+                Self::edit(actions, input.replace(i, &[s]), "repeat", group);
             }
         }
-        let r = ui.button("delete");
-        auto.add("viewer.delete", r.rect, "delete");
-        if r.clicked() {
-            self.selected = None;
-            Self::edit(actions, input.replace(i, &[]), "delete shape", None);
+        let [_, _, w, h] = shape.geom.bounds();
+        let sizes = block.field(ui, (1, 0), "size", |ui| {
+            let numbers = [
+                whole(
+                    "size.w",
+                    Some(w * raster[0]),
+                    (1.0, 4.0 * raster[0]),
+                    "Width in pixels of the picture",
+                ),
+                whole(
+                    "size.h",
+                    Some(h * raster[1]),
+                    (1.0, 4.0 * raster[1]),
+                    "Height in pixels of the picture",
+                ),
+            ];
+            frame::pair(ui, numbers, &mut self.field_group, input.new_group, auto)
+        });
+        if let Some(([w, h], group)) = sizes {
+            let s = resized(&shape, [w / raster[0], h / raster[1]]);
+            Self::edit(actions, input.replace(i, &[s]), "reshape", group);
+        }
+        // Only along a side that repeats: the other distance says nothing.
+        let repeat = shape.repeat;
+        let [x, y] = repeat.map_or([0.0, 0.0], |r| r.step);
+        let (along_x, along_y) = (repeat.is_some_and(|r| r.cols > 1), repeat.is_some_and(|r| r.rows > 1));
+        let range = |size: f64| (-4.0 * size, 4.0 * size);
+        let steps = block.field(ui, (1, 1), "every", |ui| {
+            let numbers = [
+                whole(
+                    "every.x",
+                    along_x.then_some(x * raster[0]),
+                    range(raster[0]),
+                    "From column to column, in pixels",
+                ),
+                whole(
+                    "every.y",
+                    along_y.then_some(y * raster[1]),
+                    range(raster[1]),
+                    "From row to row, in pixels",
+                ),
+            ];
+            frame::pair(ui, numbers, &mut self.field_group, input.new_group, auto)
+        });
+        if let Some(([to_x, to_y], group)) = steps
+            && let Some(r) = repeat
+        {
+            let step =
+                [if along_x { to_x / raster[0] } else { x }, if along_y { to_y / raster[1] } else { y }];
+            let s = Shape { repeat: Some(shapes::Repeat { step, ..r }), ..shape.clone() };
+            Self::edit(actions, input.replace(i, &[s]), "spacing", group);
         }
     }
 
@@ -260,19 +450,12 @@ impl ShapeEditor {
         auto: &mut automation::Registry,
         actions: &mut Vec<Action>,
     ) {
-        if self.node != Some(input.node) {
-            *self = ShapeEditor { node: Some(input.node), tag: self.tag.clone(), ..ShapeEditor::default() };
-        }
+        self.follow(input);
         let picture = self.view.picture(area, aspect);
         let painter = ui.painter_at(area);
         theme::checker(&painter, picture.intersect(area), 1.5);
         painter.image(texture, picture, Rect::from_min_max(pos2(0.0, 0.0), pos2(1.0, 1.0)), Color32::WHITE);
-        painter.rect_stroke(
-            picture,
-            egui::CornerRadius::ZERO,
-            Stroke::new(1.0, Color32::from_white_alpha(60)),
-            egui::StrokeKind::Outside,
-        );
+        frame::picture_edge(&painter, picture);
         let to_screen = |p: [f64; 2]| {
             pos2(
                 picture.min.x + p[0] as f32 * picture.width(),
@@ -291,10 +474,10 @@ impl ShapeEditor {
             self.selected = None;
         }
         let tags = shapes::tags(&list);
-        let editable = input.can_edit && !input.fed_by_table() && parsed.is_ok();
+        let editable = input.editable() && parsed.is_ok();
 
         let response = ui.interact(area, ui.scope_id().with("shape_editor"), Sense::click_and_drag());
-        self.view.steer(ui, &response, area);
+        let menu_at = self.view.steer(ui, &response, area);
         let pointer = response.interact_pointer_pos().or_else(|| response.hover_pos());
         // Hit testing: handles of the selected shape first, then shapes, last drawn on top.
         let handles: Vec<(Grab, Pos2)> = self
@@ -331,6 +514,21 @@ impl ShapeEditor {
         };
         let hit_shape =
             |at: Pos2| instances.iter().rev().find(|i| i.geom.contains(to_surface(at))).map(|i| i.shape);
+
+        if let Some(at) = menu_at
+            && editable
+            && self.drawing.is_empty()
+            && let Some(i) = hit_shape(at)
+        {
+            self.selected = Some(i);
+            if let Some(s) = list.get(i) {
+                self.tag = s.tag.clone();
+            }
+        }
+        let acts = self.shape_acts(input, &list);
+        if let Some(what) = self.view.menu(&response, &acts, auto) {
+            self.run(what, input, &list, actions);
+        }
 
         if editable {
             self.interact(
@@ -396,48 +594,6 @@ impl ShapeEditor {
             if let Some(first) = self.drawing.first() {
                 painter.circle_stroke(to_screen(*first), GRAB, Stroke::new(1.0, theme::ACCENT));
             }
-        }
-
-        let status = match (&parsed, self.selected.and_then(|i| list.get(i))) {
-            (Err(e), _) => Some((e.clone(), theme::ERROR)),
-            (Ok(_), _) if input.fed_by_table() => {
-                Some(("shapes come from the table input; edit them at their source".into(), theme::TEXT_WEAK))
-            }
-            (Ok(_), Some(s)) => {
-                let [x, y, w, h] = s.geom.bounds();
-                let (rw, rh) = (f64::from(raster.0), f64::from(raster.1));
-                let mut text = format!(
-                    "{} {}  x {:.0}  y {:.0}  w {:.0}  h {:.0} px",
-                    s.tag,
-                    s.geom.kind(),
-                    x * rw,
-                    y * rh,
-                    w * rw,
-                    h * rh
-                );
-                if let Some(r) = s.repeat {
-                    text.push_str(&format!(
-                        "  {}x{} every {:.0}, {:.0} px",
-                        r.cols,
-                        r.rows,
-                        r.step[0] * rw,
-                        r.step[1] * rh
-                    ));
-                }
-                Some((text, theme::TEXT_WEAK))
-            }
-            (Ok(_), None) if self.tool == Tool::Poly => Some((
-                "click the points; double click, Enter or the first point closes".into(),
-                theme::TEXT_WEAK,
-            )),
-            _ => None,
-        };
-        if let Some((text, c)) = status {
-            let galley = painter.layout_no_wrap(text, egui::FontId::monospace(12.0), c);
-            let at = area.left_bottom() + vec2(6.0, -6.0 - galley.size().y);
-            let back = Rect::from_min_size(at, galley.size()).expand(3.0);
-            painter.rect_filled(back, egui::CornerRadius::same(3), Color32::from_black_alpha(170));
-            painter.galley(at, galley, c);
         }
     }
 

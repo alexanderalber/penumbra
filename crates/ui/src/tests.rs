@@ -1493,3 +1493,226 @@ fn agent_edits_show_their_drawn_icons_in_changes_and_top_bar() {
     assert_eq!(rows.len(), 6, "all 6 change rows rendered: {rows:?}");
     engine.shutdown();
 }
+
+/// A mapper (480 x 270) and a shapes node, for the viewer's frame.
+fn framed_engine(name: &str) -> (ScratchDir, Arc<Engine>) {
+    let dir = ScratchDir::unborn(name);
+    let types = Arc::new(penumbra_ops::builtin_types().unwrap());
+    let content = penumbra_project::parse(
+        r#"(
+            version: 1,
+            nodes: {
+                "/noise1": (kind: "tex.noise", params: {"width": 160, "height": 90}),
+                "/m": (kind: "tex.mapper", params: {"fit": "stretch", "width": 480, "height": 270}, inputs: {"in": "/noise1"}),
+                "/s": (kind: "tex.shapes", params: {"width": 320, "height": 180, "shapes": "window rect 0.1,0.1 0.2,0.2 repeat 2x1 0.3,0.3
+door poly 0.5,0.5 0.7,0.5 0.7,0.9
+"}),
+            },
+        )"#,
+        &types,
+    )
+    .unwrap();
+    let session = Arc::new(Session::open(dir.path(), types, &content).unwrap());
+    (dir, Engine::start(session).unwrap())
+}
+
+/// Runs `script` with the right column 420 points wide.
+fn run_framed(engine: &Arc<Engine>, script: &[Json]) -> Vec<(String, Json)> {
+    let script: Vec<String> = script.iter().map(Json::to_string).collect();
+    let options = headless::Options { size: [1400.0, 900.0], pixels_per_point: 1.0, software: true };
+    let replies = headless::run(engine.clone(), &script.join("\n"), &options).unwrap();
+    for (m, r) in &replies {
+        eprintln!("{m}: {}", r.to_string().chars().take(300).collect::<String>());
+    }
+    replies
+}
+
+/// The element `id` in the `nth` `ui.elements` reply.
+fn element(replies: &[(String, Json)], nth: usize, id: &str) -> Option<Json> {
+    let all = reply(replies, "ui.elements", nth)["elements"].as_array().unwrap();
+    all.iter().find(|e| e["id"] == id).cloned()
+}
+
+fn rect_of(replies: &[(String, Json)], nth: usize, id: &str) -> egui::Rect {
+    let e = element(replies, nth, id).unwrap_or_else(|| panic!("no {id} in reply {nth}"));
+    let [x, y, w, h] = [0, 1, 2, 3].map(|i| e["rect"][i].as_f64().unwrap() as f32);
+    egui::Rect::from_min_size(egui::pos2(x, y), egui::vec2(w, h))
+}
+
+/// In a column of 420 points the title row stays one row, whatever is selected or said leaves
+/// the picture where it is, and the outputs are a dropdown.
+#[test]
+fn the_viewers_frame_keeps_its_places() {
+    let (_dir, engine) = framed_engine("ui-frame");
+    let elements = json!({"method": "ui.elements", "params": {"prefix": ""}});
+    let replies = run_framed(
+        &engine,
+        &[
+            json!({"method": "ui.select", "params": {"paths": ["/s"]}}),
+            json!({"wait_for": "viewer.shape.0"}),
+            elements.clone(),
+            json!({"method": "ui.click", "params": {"id": "viewer.shape.0"}}),
+            json!({"wait": 0.3}),
+            elements.clone(),
+            json!({"method": "ui.click", "params": {"id": "viewer.tool.poly"}}),
+            json!({"wait": 0.3}),
+            elements.clone(),
+            json!({"method": "ui.click", "params": {"id": "viewer.output"}}),
+            json!({"wait_for": "viewer.output.1"}),
+            json!({"method": "ui.click", "params": {"id": "viewer.output.1"}}),
+            json!({"wait": 0.3}),
+            elements.clone(),
+            // The table output has no picture to edit: it shows without the editor's parts.
+            json!({"method": "ui.view", "params": {"path": "/s", "output": "table"}}),
+            json!({"wait": 0.3}),
+            elements,
+        ],
+    );
+    for nth in 0..4 {
+        let title = rect_of(&replies, nth, "section.viewer");
+        for id in ["viewer.output", "viewer.pin", "viewer.window"] {
+            let r = rect_of(&replies, nth, id);
+            assert!((r.center().y - title.center().y).abs() < 4.0, "{id} {r} is in the title's row {title}");
+            assert!(r.left() > title.right() && r.right() <= 1400.0, "{id} {r}");
+        }
+        assert_eq!(rect_of(&replies, nth, "viewer"), rect_of(&replies, 0, "viewer"), "reply {nth}");
+        for id in ["viewer.tool.poly", "viewer.zoom", "viewer.pick", "viewer.delete"] {
+            let r = rect_of(&replies, nth, id);
+            assert!(!r.intersects(rect_of(&replies, nth, "viewer")), "{id} {r} is beside the picture");
+        }
+    }
+    let label = |nth: usize, id: &str| element(&replies, nth, id).unwrap()["label"].clone();
+    assert!(element(&replies, 0, "viewer.output.1").is_none(), "the outputs show once the list is open");
+    assert_eq!(label(0, "viewer.output"), "mask");
+    assert_eq!(label(3, "viewer.output"), "sdf");
+    assert_eq!(label(1, "viewer.pick"), "1 window rect");
+    assert!(
+        element(&replies, 0, "viewer.size.w").is_none() && element(&replies, 1, "viewer.size.w").is_some()
+    );
+    assert!(element(&replies, 4, "viewer.tool.poly").is_none(), "no tools beside a table");
+    assert!(rect_of(&replies, 4, "viewer").width() > rect_of(&replies, 0, "viewer").width());
+    engine.shutdown();
+}
+
+/// The right button opens the menu when it is released within 4 points of where it went down,
+/// and pans the picture beyond that.
+#[test]
+fn a_right_click_opens_the_menu_and_a_right_drag_pans() {
+    let (_dir, engine) = framed_engine("ui-frame-menu-first");
+    let elements = json!({"method": "ui.elements", "params": {"prefix": "viewer"}});
+    let first = run_framed(
+        &engine,
+        &[
+            json!({"method": "ui.select", "params": {"paths": ["/m"]}}),
+            json!({"wait_for": "viewer.corner.1"}),
+            elements.clone(),
+        ],
+    );
+    engine.shutdown();
+    let corner = rect_of(&first, 0, "viewer.corner.1").center();
+    let (_dir, engine) = framed_engine("ui-frame-menu");
+    let drag = |by: f32| {
+        json!({"method": "ui.drag", "params": {"from": {"x": corner.x, "y": corner.y},
+            "to": {"x": corner.x - by, "y": corner.y}, "steps": 4, "button": "right"}})
+    };
+    let replies = run_framed(
+        &engine,
+        &[
+            json!({"method": "ui.select", "params": {"paths": ["/m"]}}),
+            json!({"wait_for": "viewer.corner.1"}),
+            drag(3.0),
+            json!({"wait": 0.3}),
+            elements.clone(),
+            json!({"method": "ui.click", "params": {"id": "viewer.menu.grid"}}),
+            json!({"wait": 0.3}),
+            elements.clone(),
+            json!({"method": "node.info", "params": {"path": "/m"}}),
+            drag(30.0),
+            json!({"wait": 0.3}),
+            elements.clone(),
+        ],
+    );
+    assert!(element(&replies, 0, "viewer.menu.reset").is_some(), "3 points are a click");
+    assert_eq!(rect_of(&replies, 0, "viewer.corner.1").center(), corner, "and no pan");
+    assert_eq!(element(&replies, 0, "viewer.pick").unwrap()["label"], "top right", "selected by it");
+    assert!(element(&replies, 1, "viewer.menu.reset").is_none(), "closed by choosing");
+    let info = reply(&replies, "node.info", 0);
+    let pattern = info["params"].as_array().unwrap().iter().find(|p| p["name"] == "pattern").unwrap();
+    assert_eq!(pattern["value"], true, "the menu's grid switches the param");
+    assert!(element(&replies, 2, "viewer.menu.reset").is_none(), "30 points are a pan");
+    let panned = rect_of(&replies, 2, "viewer.corner.1").center();
+    assert!((panned.x - corner.x + 30.0).abs() < 0.5, "{corner} -> {panned}");
+    engine.shutdown();
+}
+
+/// The numbers of the selected handle and of the selected shape write what a drag in the picture
+/// writes, and dragging a number is one undo step.
+#[test]
+fn the_numbers_under_the_picture_edit_what_is_selected() {
+    let (_dir, engine) = framed_engine("ui-frame-numbers");
+    let typed = |id: &str, text: &str| {
+        [
+            json!({"method": "ui.click", "params": {"id": id}}),
+            json!({"method": "ui.key", "params": {"key": "A", "ctrl": true}}),
+            json!({"method": "ui.type", "params": {"text": text}}),
+            json!({"method": "ui.key", "params": {"key": "Enter"}}),
+            json!({"wait": 0.3}),
+        ]
+    };
+    let elements = json!({"method": "ui.elements", "params": {"prefix": "viewer"}});
+    let info = |path: &str| json!({"method": "node.info", "params": {"path": path}});
+    let mut script = vec![
+        json!({"method": "ui.select", "params": {"paths": ["/m"]}}),
+        json!({"wait_for": "viewer.corner.0"}),
+        json!({"method": "ui.click", "params": {"id": "viewer.corner.0"}}),
+        json!({"wait": 0.2}),
+    ];
+    script.extend(typed("viewer.x", "48"));
+    script.extend(typed("viewer.y", "27"));
+    script.extend([info("/m"), elements.clone()]);
+    script.extend([
+        json!({"method": "ui.drag", "params": {"from": {"id": "viewer.x"}, "to": {"id": "viewer.y"}, "steps": 5}}),
+        json!({"wait": 0.3}),
+        info("/m"),
+        json!({"method": "ui.click", "params": {"id": "button.undo"}}),
+        json!({"wait": 0.3}),
+        info("/m"),
+        json!({"method": "ui.select", "params": {"paths": ["/s"]}}),
+        json!({"wait_for": "viewer.shape.1"}),
+        json!({"method": "ui.click", "params": {"id": "viewer.shape.0"}}),
+        json!({"wait": 0.2}),
+    ]);
+    script.extend(typed("viewer.size.w", "96"));
+    script.extend(typed("viewer.every.x", "128"));
+    // The polygon through the dropdown.
+    script.extend([
+        json!({"method": "ui.click", "params": {"id": "viewer.pick"}}),
+        json!({"wait_for": "viewer.pick.1"}),
+        json!({"method": "ui.click", "params": {"id": "viewer.pick.1"}}),
+        json!({"wait": 0.3}),
+    ]);
+    script.extend(typed("viewer.size.h", "36"));
+    script.extend([info("/s"), elements]);
+    let replies = run_framed(&engine, &script);
+    let param = |nth: usize, name: &str| {
+        let info = reply(&replies, "node.info", nth);
+        info["params"].as_array().unwrap().iter().find(|p| p["name"] == name).unwrap()["value"].clone()
+    };
+    assert_eq!(param(0, "corner_tl"), json!([0.1, 0.1]), "48 of 480 and 27 of 270 pixels");
+    let (viewer, corner) = (rect_of(&replies, 0, "viewer"), rect_of(&replies, 0, "viewer.corner.0").center());
+    let picture = viewer.shrink(crate::viewer::INSET);
+    assert!(
+        (corner.x - picture.left() - 0.1 * picture.width()).abs() < 1.0,
+        "the handle went there: {corner}"
+    );
+    let dragged = param(1, "corner_tl");
+    assert!(dragged[0].as_f64().unwrap() > 0.15 && dragged[1] == json!(0.1), "{dragged}");
+    assert_eq!(param(2, "corner_tl"), json!([0.1, 0.1]), "the whole drag is one step");
+    let text = param(3, "shapes").as_str().unwrap().to_string();
+    let shapes = penumbra_ops::shapes::parse(&text).unwrap();
+    let near = |a: [f64; 4], b: [f64; 4]| a.iter().zip(b).all(|(x, y)| (x - y).abs() < 1e-4);
+    assert!(near(shapes[0].geom.bounds(), [0.1, 0.1, 0.3, 0.2]), "{text}");
+    assert!((shapes[0].repeat.unwrap().step[0] - 0.4).abs() < 1e-4, "{text}");
+    assert!(near(shapes[1].geom.bounds(), [0.5, 0.5, 0.2, 0.2]), "a polygon scales with its box: {text}");
+    engine.shutdown();
+}

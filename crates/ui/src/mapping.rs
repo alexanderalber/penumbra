@@ -24,8 +24,6 @@ use crate::{Action, automation, theme};
 const GRAB: f32 = 10.0;
 /// Mesh sizes offered (points per side); 0 is no mesh.
 pub const MESH_SIZES: [usize; 5] = [0, 3, 5, 9, 17];
-/// Zoom range of the canvas, relative to the picture fitting it.
-const ZOOM: (f32, f32) = (0.1, 8.0);
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum Handle {
@@ -60,6 +58,9 @@ enum Do {
     Grid,
     Reset,
 }
+
+/// Zoom range of the canvas, relative to the picture fitting it.
+const ZOOM: (f32, f32) = (0.1, 8.0);
 
 /// Canvas zoom (1: the picture fits) and pan in points. Shared with the shape editor.
 #[derive(Clone, Copy, Debug)]
@@ -344,7 +345,7 @@ impl MapEditor {
             tip: "How far the selected handle is from its fitted place. Drag (Shift: a tenth), or click \
                   to type; in the picture the arrow keys move it by a pixel, with Shift by ten",
         };
-        let Some((px, group)) = number.show(ui, 84.0, &mut self.field_group, input.new_group, auto) else {
+        let Some((px, group)) = number.show(ui, &mut self.field_group, input.new_group, auto) else {
             return;
         };
         if let (Some(handle), Some(offset)) = (self.selected, &mut offset)
@@ -374,13 +375,7 @@ impl MapEditor {
         let picture = self.view.picture(area, aspect);
         let painter = ui.painter_at(area);
         painter.image(texture, picture, Rect::from_min_max(pos2(0.0, 0.0), pos2(1.0, 1.0)), Color32::WHITE);
-        // The picture's edge, so corners dragged outside it show where it is cut off.
-        painter.rect_stroke(
-            picture,
-            egui::CornerRadius::ZERO,
-            Stroke::new(1.0, Color32::from_white_alpha(60)),
-            egui::StrokeKind::Outside,
-        );
+        frame::picture_edge(&painter, picture);
         self.overlay(ui, area, picture, input, auto, actions);
     }
 
@@ -399,7 +394,7 @@ impl MapEditor {
         let to_screen =
             |p: [f64; 2]| pos2(fit.min.x + p[0] as f32 * fit.width(), fit.min.y + p[1] as f32 * fit.height());
         let painter = ui.painter_at(area);
-        let line = Stroke::new(1.0, Color32::from_rgba_unmultiplied(255, 200, 80, 140));
+        let line = Stroke::new(1.0, theme::handle(140));
 
         // The mapped region's outline and the mesh lines, through the whole mapping.
         let mesh = m.mesh.as_ref();
@@ -423,7 +418,7 @@ impl MapEditor {
         }
         let mut handles: Vec<(Handle, Pos2)> = Vec::new();
         if let Some(mesh) = mesh {
-            let thin = Stroke::new(1.0, Color32::from_rgba_unmultiplied(255, 200, 80, 60));
+            let thin = Stroke::new(1.0, theme::handle(60));
             for r in 1..mesh.rows().saturating_sub(1) {
                 let v = mesh.grid_uv(0, r)[1];
                 painter.add(egui::Shape::line(curve([0.0, v], [1.0, v]), thin));
@@ -545,7 +540,7 @@ impl MapEditor {
             } else if hovered == Some(*handle) {
                 Color32::WHITE
             } else {
-                Color32::from_rgba_unmultiplied(255, 200, 80, 200)
+                theme::handle(200)
             };
             painter.circle(*p, radius, fill, Stroke::new(1.5, Color32::BLACK));
             let id = match handle {

@@ -142,7 +142,6 @@ impl Viewer {
         auto: &mut automation::Registry,
         actions: &mut Vec<Action>,
     ) {
-        const SPACE: f32 = 2.0;
         self.audio = target.and_then(|id| AudioNode::of(net, id));
         self.grid = target.and_then(|id| GridNode::of(net, id));
         let data = outputs.and_then(|o| o.get(self.output as usize));
@@ -154,7 +153,8 @@ impl Viewer {
         let right = (all.max.x.min(ui.clip_rect().max.x) - self.margin).max(all.min.x);
         let row = Rect::from_min_size(all.min, vec2(right - all.min.x, frame::TITLE_BUTTON.y));
         ui.allocate_rect(row, Sense::hover());
-        let icons = (acts.len() as f32 * (frame::TITLE_BUTTON.x + SPACE) - SPACE).max(0.0);
+        let icons =
+            (acts.len() as f32 * (frame::TITLE_BUTTON.x + frame::BUTTON_GAP) - frame::BUTTON_GAP).max(0.0);
         let split = (row.max.x - icons).max(row.min.x);
         let part = |ui: &mut Ui, salt: &str, rect: Rect| {
             let layout = egui::Layout::left_to_right(egui::Align::Center);
@@ -163,7 +163,7 @@ impl Viewer {
             ui
         };
         let mut right = part(ui, "title_icons", row.with_min_x(split));
-        right.spacing_mut().item_spacing.x = SPACE;
+        right.spacing_mut().item_spacing.x = frame::BUTTON_GAP;
         for act in &acts {
             if !frame::icon_button(&mut right, frame::TITLE_BUTTON, act, auto) {
                 continue;
@@ -296,12 +296,10 @@ impl Viewer {
         actions: &mut Vec<Action>,
     ) {
         let shown = outputs.and_then(|o| o.get(self.output as usize).or_else(|| o.first()));
+        let raster = shown.and_then(|d| d.get::<penumbra_gpu::Tex>()).map_or((1920, 1080), |t| t.size());
         // An editor works on a picture: a table output shows alone, as from any other node.
         let pictured = shown.is_none_or(|d| d.kind() == DataKind::Tex);
-        let map = map.filter(|_| pictured);
-        if let Some(input) = shapes {
-            self.shapes.header(ui, input, auto, actions);
-        }
+        let (map, shapes) = (map.filter(|_| pictured), shapes.filter(|_| pictured));
         match regions {
             Some(input) => self.regions.header(ui, input, auto),
             None => self.regions.close(),
@@ -313,7 +311,7 @@ impl Viewer {
         let visible = (ui.clip_rect().max.x - ui.cursor().min.x).max(0.0);
         let size = vec2(ui.available_width().min(visible), ui.available_height());
         let (area, _) = ui.allocate_exact_size(size, Sense::hover());
-        let parts = if map.is_some() {
+        let parts = if map.is_some() || shapes.is_some() {
             Parts { strip: true, row: true, block: true }
         } else {
             Parts { strip: render.is_some(), ..Parts::default() }
@@ -334,6 +332,8 @@ impl Viewer {
         // After the picture, so they speak of what was selected there in this frame.
         if let Some(map) = map {
             self.map.controls(ui, &places, map, auto, actions);
+        } else if let Some(input) = shapes {
+            self.shapes.controls(ui, &places, raster, input, auto, actions);
         }
     }
 

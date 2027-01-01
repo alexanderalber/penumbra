@@ -228,6 +228,16 @@ pub fn family_color(family: &str) -> Color32 {
     c.gamma_multiply(0.38)
 }
 
+/// The plate behind the viewer's block of fields: a little lighter than the panel it lies on.
+pub const VIEWER_BLOCK: Color32 = Color32::from_rgba_premultiplied(9, 9, 9, 9);
+/// The line around a picture being edited, so what is dragged outside shows where it is cut off.
+pub const PICTURE_EDGE: Color32 = Color32::from_rgba_premultiplied(60, 60, 60, 60);
+
+/// Handles and lines of a mapping over the picture.
+pub fn handle(alpha: u8) -> Color32 {
+    Color32::from_rgba_unmultiplied(255, 200, 80, alpha)
+}
+
 /// A note's box on the canvas: slightly transparent, so the grid and wires show through.
 pub const NOTE_FILL: Color32 = Color32::from_rgba_premultiplied(33, 36, 40, 225);
 /// A name in backticks in a note's text.
