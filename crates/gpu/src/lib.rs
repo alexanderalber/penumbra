@@ -40,6 +40,7 @@ pub mod render;
 pub mod scatter;
 pub mod shapes;
 pub mod stack;
+pub mod surfaces;
 pub mod tex;
 pub mod timing;
 pub mod vblank;
@@ -195,6 +196,7 @@ struct Inner {
     render: Mutex<Option<Arc<render::Pipelines>>>,
     environment: Mutex<Option<Arc<environment::Pipelines>>>,
     stack: Mutex<Option<Arc<stack::Pipelines>>>,
+    surfaces: Mutex<Option<Arc<surfaces::Kit>>>,
     /// Test aid: frame stacks fail as if out of memory past this many bytes (see
     /// [`Gpu::set_stack_limit`]).
     stack_limit: Mutex<Option<u64>>,
@@ -432,6 +434,7 @@ impl Gpu {
                 render: Mutex::new(None),
                 environment: Mutex::new(None),
                 stack: Mutex::new(None),
+                surfaces: Mutex::new(None),
                 stack_limit: Mutex::new(None),
                 stack_attempts: AtomicU64::new(0),
                 lost,
