@@ -3366,6 +3366,7 @@ mod pts_pictures;
 mod pts_programs;
 mod pts_sprites;
 mod pts_trails;
+mod ramp;
 mod reduce;
 mod relief;
 mod resample;
