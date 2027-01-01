@@ -2180,4 +2180,21 @@ mod tests {
         assert_eq!(choice("fbx").as_deref(), Some("geo.file"), "a tag last");
         assert_eq!(choice("zzz"), None);
     }
+
+    /// What someone who comes for projection mapping types, and the node Enter creates then in
+    /// the `mapping` tab.
+    #[test]
+    fn the_words_for_mapping_create_the_node_that_does_it() {
+        let types = penumbra_ops::builtin_types().unwrap();
+        let tabs = tabs(&types, &[]);
+        let u = Usable { types: &types, in_component: false, library: &[], family: None };
+        let kinds = tab_kinds(&types, &tabs[tab_for(&tabs, "mapping")], &[]);
+        let choice = |f: &str| enter_choice(kinds.iter().map(String::as_str), u, f);
+        for text in ["kantan", "kantan mapper", "kantanmapper", "surface mapper"] {
+            assert_eq!(choice(text).as_deref(), Some("tex.surface_mapper"), "{text}");
+        }
+        for text in ["corner pin", "stoner", "projection mapping", "keystone"] {
+            assert_eq!(choice(text).as_deref(), Some("tex.mapper"), "{text}");
+        }
+    }
 }

@@ -206,7 +206,6 @@ pub const TAGS: &[(&str, &[&str])] = &[
     (
         "tex.mapper",
         &[
-            "kantan mapper",
             "stoner",
             "corner pin",
             "keystone",

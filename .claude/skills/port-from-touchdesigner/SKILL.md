@@ -126,7 +126,8 @@ counterpart" below.
 | GLSL TOP | `tex.shader` | step 5 below |
 | Render TOP, Render Select TOP | `tex.render` | geometry, lights and camera are wires into `geo`, `lights`, `camera`; several: `geo.merge`, `light.merge`. Render Select of a Render TOP's first colour buffer is `out`; of a GLSL TOP's buffer N, the pass for buffer N (step 5) |
 | Null, Select, In, Out TOP | `tex.null`, `tex.select` (`node`), `tex.in`, `tex.out` | usually just a wire |
-| Kantan Mapper, Stoner | `tex.mapper` into `out.projector` | the corners are set again on the real wall |
+| Kantan Mapper | `tex.surface_mapper` into `out.projector` | one line of `surfaces` per quad or path; the points are set again on the real wall |
+| Stoner | `tex.mapper` into `out.projector` | the corners are set again on the real wall |
 | Window COMP | `out.projector` (`display`, or `window` for a preview) | |
 | Movie File Out TOP | `out.video` (`record`, `file`) | |
 | Constant CHOP | `chan.constant` | `name0`, `value0` as in TouchDesigner; `rows` for more |
