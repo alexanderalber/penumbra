@@ -198,6 +198,7 @@ pub const TAGS: &[(&str, &[&str])] = &[
         "tex.liquid_emitter",
         &["simulation", "water", "pour", "tap", "nozzle", "source", "flex", "sand", "snow"],
     ),
+    ("tex.lookup", &["lut", "cube", "opencolorio", "colour grading", "color grading"]),
     (
         "tex.mapper",
         &[

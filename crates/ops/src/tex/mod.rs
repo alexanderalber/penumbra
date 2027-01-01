@@ -12,6 +12,7 @@ mod blur;
 mod cache;
 mod contour;
 mod convert;
+mod cube;
 mod denoise;
 mod erode_dilate;
 pub mod face_content;
@@ -23,6 +24,7 @@ mod image_file;
 mod layer;
 pub(crate) mod liquid;
 pub(crate) mod liquid_emitter;
+mod lookup;
 pub mod mapper;
 pub(crate) mod meters_picture;
 pub mod ndi_in;
@@ -558,21 +560,10 @@ pub fn register(types: &mut NodeTypes) -> Result<(), Error> {
         // The pass is compiled from `b.desc`, without `format`: the format is the pipeline's.
         let doc = format_doc(&desc.kind);
         let desc = desc.param(format::param(&doc));
-        let ty = FnNodeType::new(desc, move || {
-            Box::new(BuiltinOp {
-                palettes: Default::default(),
-                node: b.clone(),
-                pass: format::FormatPass::default(),
-                half: PassCell::default(),
-                ring: TexRing::new(),
-                middle: TexRing::new(),
-                animated: false,
-                sizes: None,
-            }) as Box<dyn Operator>
-        })
-        .warm_up(on_gpu(move |gpu| {
-            gpu.cached_pass(&warm.desc.kind, warm.source, &warm.desc.params).map(|_| ())
-        }));
+        let ty = FnNodeType::new(desc, move || Box::new(BuiltinOp::new(b.clone())) as Box<dyn Operator>)
+            .warm_up(on_gpu(move |gpu| {
+                gpu.cached_pass(&warm.desc.kind, warm.source, &warm.desc.params).map(|_| ())
+            }));
         // A fold's layers are what `show` picks from.
         types.register(if fold { ty.choose_inputs(crate::show::choose) } else { ty })?;
     }
@@ -592,6 +583,7 @@ pub fn register(types: &mut NodeTypes) -> Result<(), Error> {
     render_volume::register(types)?;
     image_file::register(types)?;
     layer::register(types)?;
+    lookup::register(types)?;
     mapper::register(types)?;
     ndi_in::register(types)?;
     optical_flow::register(types)?;
@@ -661,6 +653,21 @@ struct BuiltinOp {
     middle: TexRing,
     animated: bool,
     sizes: Option<Sizes>,
+}
+
+impl BuiltinOp {
+    fn new(node: Arc<Builtin>) -> Self {
+        Self {
+            palettes: Default::default(),
+            pass: format::FormatPass::default(),
+            half: PassCell::default(),
+            node,
+            ring: TexRing::new(),
+            middle: TexRing::new(),
+            animated: false,
+            sizes: None,
+        }
+    }
 }
 
 impl Operator for BuiltinOp {

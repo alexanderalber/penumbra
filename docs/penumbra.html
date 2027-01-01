@@ -482,6 +482,7 @@ mark { background: var(--mark); color: inherit; }
 <p><strong>Older projects.</strong> If the project contains a parameter the node no longer supports, the project still loads. The node displays a warning and a button to remove the obsolete value.</p>
 <h3 id="concepts-palettes">Palettes</h3>
 <p>A palette lets you change several colours at once by choosing a name. Use <a class="ref" href="#tex.ramp"><code>tex.ramp</code></a> to make a gradient or <a class="ref" href="#tex.lookup"><code>tex.lookup</code></a> to recolour an image. The library components <code>breathe</code> and <code>pulse</code> also accept palettes. In a <a href="#shaders-params">shader</a>, declare a palette with <code>// @param look palette = blood</code>.</p>
+<p>For a colour look made in a grading program, set <code>file</code> of <a class="ref" href="#tex.lookup"><code>tex.lookup</code></a> to its <code>.cube</code> file. It changes every colour of a picture, and takes the place of the palette.</p>
 <ul>
 <li><p><strong>Palettes</strong> are a handful of colours meant one by one (a colour per face): <code>sea</code>, <code>blood</code>, <code>candy</code>, <code>pumpkin</code>, <code>ember</code>, <code>neon</code>, <code>pastel</code>, <code>forest</code>, <code>primaries</code>, <code>mono</code>. <strong>Colormaps</strong> are ramps meant to be blended along: <code>grey</code>, <code>fire</code>, <code>ice</code>, <code>viridis</code>, <code>magma</code>, <code>inferno</code>, <code>plasma</code>, <code>cividis</code> and <code>twilight</code> (the last five from matplotlib). Either works anywhere; a node decides whether it takes the colours one by one or blends.</p>
 </li>
@@ -4911,9 +4912,9 @@ claude mcp add penumbra -- C:\penumbra\penumbra-cli.exe --port 9881 mcp
 <p>A row with a cell that is not a finite number, or an unknown material, is left out. A <a class="ref" href="#table.text"><code>table.text</code></a> with commas between its cells needs <code>format</code> set to <code>csv</code>.</p>
 </div>
 </div></details>
-<details class="entry node" id="tex.lookup"><summary><code class="name">tex.lookup</code><span class="sum">Recolours a picture using a gradient or palette. Use brightness to pick a colour or apply a separate curve to each channel.</span></summary>
+<details class="entry node" id="tex.lookup"><summary><code class="name">tex.lookup</code><span class="sum">Recolours a picture using a gradient, a palette or a colour look from a <code>.cube</code> file. Use brightness to pick a colour or apply a separate curve to each channel.</span></summary>
 <div class="body">
-<p>Recolours a picture using a gradient or palette. Use brightness to pick a colour or apply a separate curve to each channel.</p>
+<p>Recolours a picture using a gradient, a palette or a colour look from a <code>.cube</code> file. Use brightness to pick a colour or apply a separate curve to each channel.</p>
 <h4>Inputs</h4>
 <ul>
 <li><code>in</code> <span class="kind">tex</span></li>
@@ -4931,6 +4932,8 @@ claude mcp add penumbra -- C:\penumbra\penumbra-cli.exe --port 9881 mcp
 <tr><td><code>row</code></td><td>float</td><td><code>0.5</code></td><td>0 to 1 (soft)</td><td>Height in the lookup texture that is read; 0 is the top</td></tr>
 <tr><td><code>palette</code></td><td>palette</td><td></td><td></td><td>A palette or colormap to read instead of the lut (a name, hex colours, or a number from a channel); empty reads the lut</td></tr>
 <tr><td><code>steps</code></td><td>bool</td><td><code>false</code></td><td></td><td>With a palette: equal bands, one per colour, instead of blending between them</td></tr>
+<tr><td><code>file</code></td><td>file (cube)</td><td></td><td></td><td>A <code>.cube</code> file with a colour look, as DaVinci Resolve, Photoshop and others write them, 1D or 3D. Relative to the project directory; saving it again reloads the node. While a file is set, it replaces <code>lut</code> and <code>palette</code>. Values outside the file's range, mostly 0 to 1, count as its nearest end: highlights above 1 are clipped. A tex.limit with mode <code>soft</code> in front keeps their shading. For a weaker look, mix with the original in tex.cross</td></tr>
+<tr><td><code>space</code></td><td>srgb | linear</td><td><code>&quot;srgb&quot;</code></td><td></td><td>The values the <code>.cube</code> file was made for. The wrong choice shifts the colours, most of all in the dark parts<ul><li><code>srgb</code>: values as a screen or a video file has them, which nearly every file expects. Also right for a file that turns a camera's log recording into a normal picture, directly after the tex.video_file</li><li><code>linear</code>: linear light, as pictures are between nodes: for files made for that, such as ones for 3D renders</li></ul></td></tr>
 <tr class="section"><th colspan="5">more</th></tr>
 <tr><td><code>format</code></td><td>8 | 16f | 32f</td><td><code>&quot;16f&quot;</code></td><td></td><td>Number format of the output, TouchDesigner's Pixel Format. 16f suits most pictures. 8 takes half the memory and clips values to 0 to 1. 32f takes twice the memory<ul><li><code>8</code>: 8 bits per channel, sRGB-encoded so dark tones keep fine steps. Values below 0 and above 1 are clipped: brighter than white, negative values and data such as positions or displacement maps get lost</li><li><code>16f</code>: half floats, about 3 decimal digits, like every other picture</li><li><code>32f</code>: 32-bit floats, about 7 decimal digits. A GPU that cannot filter 32-bit floats gets 16f and a warning</li></ul></td></tr>
 </tbody>
