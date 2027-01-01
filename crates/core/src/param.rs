@@ -178,6 +178,8 @@ pub enum Condition {
     /// The param `param` is not bound to a channel (a bound one takes over, such as a clip's
     /// `position` over its `speed`).
     Unbound { param: String },
+    /// The number param `param` is above 0 (an outline's colour counts once it has a width).
+    Positive { param: String },
 }
 
 impl Condition {
@@ -188,6 +190,7 @@ impl Condition {
             Condition::Choice { param, values } => format!("only with {param} {}", or_list(values)),
             Condition::Wired { input } => format!("only while {input} is wired"),
             Condition::Unbound { param } => format!("only while {param} is not bound"),
+            Condition::Positive { param } => format!("only with {param} above 0"),
         }
     }
 }
@@ -460,6 +463,12 @@ impl ParamSpec {
         self
     }
 
+    /// Does something only while the number param `param` is above 0 ([`Condition`]).
+    pub fn applies_above_zero(mut self, param: &str) -> Self {
+        self.applies.push(Condition::Positive { param: param.to_string() });
+        self
+    }
+
     /// Does something only while the input `input` is wired ([`Condition`]).
     pub fn applies_when_wired(mut self, input: &str) -> Self {
         self.applies.push(Condition::Wired { input: input.to_string() });
@@ -502,6 +511,10 @@ impl ParamSpec {
                     Some(format!("Does nothing while {param} is bound"))
                 }
                 Condition::Unbound { .. } => None,
+                Condition::Positive { param } => {
+                    let above = value(param).and_then(|v| v.as_f64()).is_some_and(|v| v > 0.0);
+                    if above { None } else { Some(format!("Does something only with {param} above 0")) }
+                }
             })
             .collect();
         if why.is_empty() { None } else { Some(why.join(". ")) }

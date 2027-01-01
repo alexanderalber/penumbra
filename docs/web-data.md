@@ -47,6 +47,9 @@ error names the keys that are there.
 
       penumbra-cli ctl node.bind '{"param": "/text1.text", "from": "/web1", "cell": {"row": 1, "col": 0}}'
 
+  For texts of unknown length, set `fit` to `wrap_size`: each one gets the largest size at which
+  it fits `box`.
+
 - **Numbers.** Connect the table to `chan.from_table`. Each column of numbers becomes a channel
   that can drive any parameter.
 - **Everything else.** Connect the table to a `script.python` to sort, filter or join it.
