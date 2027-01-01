@@ -209,6 +209,22 @@ fn what_is_no_number_does_not_get_into_a_picture() {
 }
 
 #[test]
+fn exact_frames_wait_for_the_expression() {
+    let Some(gpu) = gpu() else { return };
+    let mut rig = Rig::new(gpu, None, &[math("/m", "0.25 + a * 0.123", [2, 2])]);
+    rig.cooker.set_exact_frames(true);
+    for (e, want) in [("", 0.25), ("0.5 + a * 0.321", 0.5)] {
+        if !e.is_empty() {
+            rig.edit(&[set("/m.expression", e.into())]);
+        }
+        // One cook has it, whatever the compiler takes.
+        rig.cook("/m");
+        let px = rig.gpu.read(&rig.tex("/m").expect("a picture at once")).unwrap();
+        assert!(near(px.get(0, 0).unwrap(), [want, want, want, 1.0]), "{e}: {:?}", px.get(0, 0));
+    }
+}
+
+#[test]
 fn the_last_good_picture_stays_while_someone_types() {
     let Some(gpu) = gpu() else { return };
     let mut rig = Rig::new(gpu, None, &[math("/m", "0.25", [2, 2])]);
