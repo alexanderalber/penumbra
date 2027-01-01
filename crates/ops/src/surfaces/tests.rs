@@ -121,6 +121,30 @@ fn hostile_numbers_and_amounts_stay_in_bounds() {
 }
 
 #[test]
+fn a_part_at_the_border_is_read_and_stays_in_the_input() {
+    for (part, want) in [
+        ("1,0 1,1", [0.9999, 0.0, 0.0001, 1.0]),
+        ("0,1 1,1", [0.0, 0.9999, 1.0, 0.0001]),
+        ("0.9999,0 1,1", [0.9999, 0.0, 0.0001, 1.0]),
+        ("0.99995,0.99985 0.5,0.5", [0.9999, 0.99985, 0.0001, 0.00015]),
+        ("5,5 1,1", [0.9999, 0.9999, 0.0001, 0.0001]),
+        ("-1,0.5 1e300,1e-300", [0.0, 0.5, 1.0, 0.0001]),
+    ] {
+        let s = parse(&format!("a quad in0 0,0 1,0 1,1 0,1 part {part}")).unwrap().remove(0);
+        assert!(s.part.iter().zip(&want).all(|(a, b)| (a - b).abs() < 1e-9), "{part}: {:?}", s.part);
+        let again = parse(&line(&s)).unwrap().remove(0);
+        assert_eq!(line(&again), line(&s), "{part}");
+    }
+    // Every start near the border, and what an edit may write.
+    for i in 0..=3000 {
+        let at = 0.9985 + f64::from(i) * 1e-6;
+        let text = edit("a quad in0 0,0 1,0 1,1 0,1", &[0], |s| s.part = [at, at, 1.0, 1.0]).unwrap();
+        let [x, y, w, h] = parse(&text).unwrap()[0].part;
+        assert!(w >= MIN_PART && h >= MIN_PART && x + w < 1.0 + 1e-5 && y + h < 1.0 + 1e-5, "{text}");
+    }
+}
+
+#[test]
 fn shapes_without_an_area_are_refused_not_drawn() {
     let m = |t: &str| mesh(&parse(t).unwrap()[0], HD, 0.0);
     assert_eq!(m("a quad in0 0.5,0.5 0.5,0.5 0.5,0.5 0.5,0.5").unwrap_err(), Problem::Crossed);

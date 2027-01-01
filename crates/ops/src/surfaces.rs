@@ -371,7 +371,9 @@ impl Surface {
         self.soft = if self.soft.is_finite() { self.soft.clamp(0.0, 1.0) } else { 0.0 };
         let [x, y, w, h] = self.part.map(|v| if v.is_finite() { v } else { 0.0 });
         let (x, y) = (x.clamp(0.0, 1.0 - MIN_PART), y.clamp(0.0, 1.0 - MIN_PART));
-        self.part = [x, y, w.clamp(MIN_PART, 1.0 - x), h.clamp(MIN_PART, 1.0 - y)];
+        // At the right and lower border rounding leaves a little less than the smallest part.
+        let within = |v: f64, at: f64| v.clamp(MIN_PART, (1.0 - at).max(MIN_PART));
+        self.part = [x, y, within(w, x), within(h, y)];
         self
     }
 }
