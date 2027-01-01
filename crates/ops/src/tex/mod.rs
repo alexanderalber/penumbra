@@ -8,6 +8,7 @@
 
 mod blend_weight;
 pub mod blob_track;
+mod bloom;
 mod blur;
 mod cache;
 mod contour;
@@ -569,6 +570,7 @@ pub fn register(types: &mut NodeTypes) -> Result<(), Error> {
     }
     blob_track::register(types)?;
     blend_weight::register(types)?;
+    bloom::register(types)?;
     blur::register(types)?;
     cache::register(types)?;
     contour::register(types)?;

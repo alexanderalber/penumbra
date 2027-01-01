@@ -113,6 +113,7 @@ counterpart" below.
 | Lookup TOP | `tex.lookup` with a `tex.ramp` into `lut`, or its `palette` | |
 | OpenColorIO TOP | `tex.lookup` with a `.cube` in `file` | `.cube` only: no config, no other LUT formats |
 | Luma Blur TOP | `tex.blur` with the luma picture in `map` | `size` is the radius for white, `black_size` for black |
+| Bloom TOP | `tex.bloom` | `size` is a share of the longer side; compare by eye |
 | Blur, Edge, Slope, Displace, Remap, Lens Distort TOP | `tex.blur`, `tex.edge`, `tex.slope`, `tex.displace`, `tex.remap`, `tex.lens_distort` | `tex.blur` `size` is a radius of three standard deviations; compare by eye |
 | Transform, Fit, Flip, Resolution, Tile, Crop TOP | `tex.transform`, `tex.fit`, `tex.flip`, `tex.resolution`, `tex.tile`, `tex.crop` | Transform translate is in picture sizes, +y down. Crop: `center` and `size` in picture sizes instead of four edges, y from the top |
 | Over, Under, Composite, Add, Multiply, Subtract, Inside, Outside TOP | `tex.composite` with `op` | layer order reversed (above); TouchDesigner's "Swap Operation Order" is `swap`. The output has the size of `in0`; TouchDesigner's `size` param may pick another input, so fit the layers first |

@@ -492,7 +492,7 @@ simulation state.
 
 **Other nodes.** The built-in single-pass nodes have the same `format` param: `tex.level`,
 `tex.noise`, `tex.composite`, `tex.constant` and the other filters and generators. So do
-`tex.blur`, `tex.erode`, `tex.dilate`, `tex.ramp`, `tex.text` and `tex.layer`. A node with
+`tex.blur`, `tex.bloom`, `tex.erode`, `tex.dilate`, `tex.ramp`, `tex.text` and `tex.layer`. A node with
 several passes keeps 16f between them, and only its output takes the format. A format other
 than 16f compiles once in the background. Until it is ready, the node writes the format it had
 before, 16f for a new node.
