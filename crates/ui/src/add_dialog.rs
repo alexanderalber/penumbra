@@ -96,6 +96,7 @@ pub const TOPICS: [(&str, &[&str]); 2] = [
         "mapping",
         &[
             "tex.mapper",
+            "tex.surface_mapper",
             "tex.blend_weight",
             "tex.face_content",
             "tex.scan",
@@ -1612,7 +1613,7 @@ mod tests {
         assert_eq!(tex[1].1, ["tex.ndi_in", "tex.screen_in", "tex.spout_in", "tex.video_in"]);
         assert!(tex[2].1.is_empty(), "the scan workflow is under mapping");
         let mapping = sections_of(&types, "tex", Some("mapping"), &[]);
-        assert_eq!(mapping[0].1, ["tex.mapper"]);
+        assert_eq!(mapping[0].1, ["tex.mapper", "tex.surface_mapper"]);
         assert!(mapping[1].1.is_empty());
         assert_eq!(
             mapping[2].1,
@@ -2030,6 +2031,7 @@ mod tests {
             of("mapping"),
             [
                 "tex.mapper",
+                "tex.surface_mapper",
                 "tex.blend_weight",
                 "tex.face_content",
                 "tex.scan",
