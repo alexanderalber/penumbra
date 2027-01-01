@@ -1,5 +1,5 @@
 //! Single-pass `tex` filters after TouchDesigner's TOPs of the same names: flip, channel mix,
-//! chroma key, cross, displace, edge, fit, lens distort, limit, lookup, matte, monochrome, remap,
+//! chroma key, crop, cross, displace, edge, fit, lens distort, limit, lookup, matte, monochrome, remap,
 //! resolution, slope, threshold, tile. Each is a WGSL file in this directory with its params
 //! declared here; behaviour is ours where TD's differs.
 
@@ -198,6 +198,41 @@ pub(super) fn builtins() -> Vec<Builtin> {
                 ),
             include_str!("chroma_key.wgsl"),
         ),
+        Builtin {
+            size: Size::Custom(|cx, (w, h)| {
+                let size = match cx.param("size") {
+                    Some(Value::Vec2(s)) => *s,
+                    _ => [1.0; 2],
+                };
+                // At least a pixel: a cut of nothing is no reason to stop the picture. `as`
+                // saturates and turns what is no number into 0.
+                let cut = |all: u32, share: f64| {
+                    ((f64::from(all) * share.clamp(0.0, 1.0)).round() as u32).clamp(1, all.max(1))
+                };
+                Ok((cut(w, size[0]), cut(h, size[1])))
+            }),
+            // The output spans part of the input, pixel for pixel: the whole input needs as much
+            // more as it is larger.
+            density: |_, _, _, sizes| {
+                let Some(Sizes { input, output }) = sizes else { return Density::SAME };
+                let part = |cut: u32, all: u32| f64::from(cut) / f64::from(all.max(1));
+                Density::Linear([[part(output.0, input.0), 0.0], [0.0, part(output.1, input.1)]])
+            },
+            ..pass(
+                filter("tex.crop", "Cuts a rectangle out of a picture. The output has the size of the cut, and its pixels are copied unchanged. Use it to cut off borders or to follow a tracked blob.")
+                    .param(
+                        ParamSpec::vec2("center", [0.5, 0.5])
+                            .range(0.0, 1.0)
+                            .doc("The middle of the cut, in picture sizes: 0, 0 is the top left, 0.5, 0.5 the centre. x and y of a blob from tex.blob_track fit. Near an edge the cut stops at it and keeps its size. It always lies on whole pixels"),
+                    )
+                    .param(
+                        ParamSpec::vec2("size", [1.0, 1.0])
+                            .clamp(0.0, 1.0)
+                            .doc("Width and height of the cut, as shares of the picture: 1 is all of it, 0.5 half. The output is rounded to whole pixels and has at least one. For 512 pixels out of 1920, set 512 / 1920 = 0.2667"),
+                    ),
+                include_str!("crop.wgsl"),
+            )
+        },
         pass(
             NodeDesc::new("tex.cross", "Crossfades between two pictures: 0 shows a, 1 shows b")
                 .param(

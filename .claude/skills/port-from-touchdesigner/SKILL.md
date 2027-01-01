@@ -112,7 +112,7 @@ counterpart" below.
 | Math TOP | `tex.level` (`black`, `white`, `brightness`), `tex.channel_mix` (`bias`) | multiplying by a channel: a shader param bound to it |
 | Lookup TOP | `tex.lookup` with a `tex.ramp` into `lut`, or its `palette` | |
 | Blur, Edge, Slope, Displace, Remap, Lens Distort TOP | `tex.blur`, `tex.edge`, `tex.slope`, `tex.displace`, `tex.remap`, `tex.lens_distort` | `tex.blur` `size` is a radius of three standard deviations; compare by eye |
-| Transform, Fit, Flip, Resolution, Tile TOP | `tex.transform`, `tex.fit`, `tex.flip`, `tex.resolution`, `tex.tile` | Transform translate is in picture sizes, +y down |
+| Transform, Fit, Flip, Resolution, Tile, Crop TOP | `tex.transform`, `tex.fit`, `tex.flip`, `tex.resolution`, `tex.tile`, `tex.crop` | Transform translate is in picture sizes, +y down. Crop: `center` and `size` in picture sizes instead of four edges, y from the top |
 | Over, Under, Composite, Add, Multiply, Subtract, Inside, Outside TOP | `tex.composite` with `op` | layer order reversed (above); TouchDesigner's "Swap Operation Order" is `swap`. The output has the size of `in0`; TouchDesigner's `size` param may pick another input, so fit the layers first |
 | Cross, Switch TOP | `tex.cross`, `tex.switch` | Switch with blend: `blend` on; `inactive: skip` stops the chains not shown |
 | Feedback TOP | `tex.feedback` | TouchDesigner's input goes into `initial`; the operator its `top` param names is wired into `previous` |
