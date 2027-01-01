@@ -360,49 +360,58 @@ impl Mapping {
     /// region whose centre lands inside the picture, weighted by the area the cell covers there,
     /// at [`DEMAND_PERCENTILE`]; `None` when nothing of it is visible.
     pub fn surface_demand(&self, out: [f64; 2]) -> Option<[f64; 2]> {
-        let n = DEMAND_SAMPLES;
-        let step = 1.0 / n as f64;
-        // Where the corners of an n x n grid of cells land, in needed picture pixels.
-        let mut grid = Vec::with_capacity((n + 1) * (n + 1));
-        for j in 0..=n {
-            for i in 0..=n {
-                let p = self.project([i as f64 * step, j as f64 * step]);
-                grid.push(p.map(|p| [p[0] * out[0], p[1] * out[1]]));
-            }
-        }
-        let at = |i: usize, j: usize| grid.get(j * (n + 1) + i).copied().flatten();
-        let [_, _, rw, rh] = self.region;
-        let mut across = Vec::with_capacity(n * n);
-        let mut down = Vec::with_capacity(n * n);
-        for j in 0..n {
-            for i in 0..n {
-                let (Some(a), Some(b), Some(c), Some(d)) =
-                    (at(i, j), at(i + 1, j), at(i, j + 1), at(i + 1, j + 1))
-                else {
-                    continue;
-                };
-                let centre = [(a[0] + b[0] + c[0] + d[0]) / 4.0, (a[1] + b[1] + c[1] + d[1]) / 4.0];
-                if !(0.0..=out[0]).contains(&centre[0]) || !(0.0..=out[1]).contains(&centre[1]) {
-                    continue;
-                }
-                // Needed picture pixels per region unit, across the cell and down it.
-                let ds =
-                    [(b[0] + d[0] - a[0] - c[0]) / (2.0 * step), (b[1] + d[1] - a[1] - c[1]) / (2.0 * step)];
-                let dt =
-                    [(c[0] + d[0] - a[0] - b[0]) / (2.0 * step), (c[1] + d[1] - a[1] - b[1]) / (2.0 * step)];
-                let det = ds[0] * dt[1] - dt[0] * ds[1];
-                if !det.is_finite() || det.abs() < 1e-12 {
-                    continue;
-                }
-                // The inverse: region units per needed picture pixel, scaled to surface units.
-                let du = [dt[1] / det * rw, -dt[0] / det * rw];
-                let dv = [-ds[1] / det * rh, ds[0] / det * rh];
-                across.push((1.0 / du[0].hypot(du[1]), det.abs()));
-                down.push((1.0 / dv[0].hypot(dv[1]), det.abs()));
-            }
-        }
-        Some([percentile(across, DEMAND_PERCENTILE)?, percentile(down, DEMAND_PERCENTILE)?])
+        demand(|uv| self.project(uv), self.region, out)
     }
+}
+
+/// [`Mapping::surface_demand`] of any map from a picture onto a screen: `project` takes a point of
+/// the shown `region` (0 to 1 each way) to its place on the screen (shares of it), `out` are the
+/// pixels the screen needs.
+pub(crate) fn demand(
+    project: impl Fn([f64; 2]) -> Option<[f64; 2]>,
+    region: [f64; 4],
+    out: [f64; 2],
+) -> Option<[f64; 2]> {
+    let n = DEMAND_SAMPLES;
+    let step = 1.0 / n as f64;
+    // Where the corners of an n x n grid of cells land, in needed picture pixels.
+    let mut grid = Vec::with_capacity((n + 1) * (n + 1));
+    for j in 0..=n {
+        for i in 0..=n {
+            let p = project([i as f64 * step, j as f64 * step]);
+            grid.push(p.map(|p| [p[0] * out[0], p[1] * out[1]]));
+        }
+    }
+    let at = |i: usize, j: usize| grid.get(j * (n + 1) + i).copied().flatten();
+    let [_, _, rw, rh] = region;
+    let mut across = Vec::with_capacity(n * n);
+    let mut down = Vec::with_capacity(n * n);
+    for j in 0..n {
+        for i in 0..n {
+            let (Some(a), Some(b), Some(c), Some(d)) =
+                (at(i, j), at(i + 1, j), at(i, j + 1), at(i + 1, j + 1))
+            else {
+                continue;
+            };
+            let centre = [(a[0] + b[0] + c[0] + d[0]) / 4.0, (a[1] + b[1] + c[1] + d[1]) / 4.0];
+            if !(0.0..=out[0]).contains(&centre[0]) || !(0.0..=out[1]).contains(&centre[1]) {
+                continue;
+            }
+            // Needed picture pixels per region unit, across the cell and down it.
+            let ds = [(b[0] + d[0] - a[0] - c[0]) / (2.0 * step), (b[1] + d[1] - a[1] - c[1]) / (2.0 * step)];
+            let dt = [(c[0] + d[0] - a[0] - b[0]) / (2.0 * step), (c[1] + d[1] - a[1] - b[1]) / (2.0 * step)];
+            let det = ds[0] * dt[1] - dt[0] * ds[1];
+            if !det.is_finite() || det.abs() < 1e-12 {
+                continue;
+            }
+            // The inverse: region units per needed picture pixel, scaled to surface units.
+            let du = [dt[1] / det * rw, -dt[0] / det * rw];
+            let dv = [-ds[1] / det * rh, ds[0] / det * rh];
+            across.push((1.0 / du[0].hypot(du[1]), det.abs()));
+            down.push((1.0 / dv[0].hypot(dv[1]), det.abs()));
+        }
+    }
+    Some([percentile(across, DEMAND_PERCENTILE)?, percentile(down, DEMAND_PERCENTILE)?])
 }
 
 /// The `q` quantile of equally weighted values (as [`percentile`] with equal weights);
