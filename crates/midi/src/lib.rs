@@ -16,6 +16,7 @@ pub mod clock;
 pub mod clock_out;
 pub mod hub;
 pub mod message;
+mod pace;
 pub mod store;
 
 pub use clock::{Clock, ClockState};

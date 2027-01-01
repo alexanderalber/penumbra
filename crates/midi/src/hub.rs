@@ -43,7 +43,7 @@ use penumbra_osc::hub::{BUSY, Hub as OscHub, Via};
 use serde::Serialize;
 
 use crate::clock::{Clock, ClockState};
-use crate::clock_out::{self, ClockOut, Clocked, SentClock};
+use crate::clock_out::{self, ClockOut, Clocked, STOP, SentClock};
 use crate::message::{Event, Reader};
 use crate::store::{Control, Pairs, Store, control_of};
 
@@ -236,6 +236,8 @@ pub(crate) struct Inner {
     sinks: Mutex<BTreeMap<String, Arc<Output>>>,
     /// The clocks sent, per output, until their thread has ended.
     clocks: Mutex<BTreeMap<String, ClockThread>>,
+    /// The outputs whose device was told to start and not yet to stop, also while they are closed.
+    started: Mutex<BTreeSet<String>>,
     /// The show clock moves in real time ([`Hub::show_runs`]).
     runs: AtomicBool,
     ports: Mutex<Ports>,
@@ -345,6 +347,22 @@ impl Inner {
         self.runs.load(Ordering::Acquire)
     }
 
+    /// Whether the device of the output `name` may still play to a clock.
+    pub(crate) fn started(&self, name: &str) -> bool {
+        lock(&self.started).contains(name)
+    }
+
+    /// Notes that a start goes to the output `name` (`true`: it may have arrived also when it
+    /// failed), or that a stop was sent.
+    pub(crate) fn note_start(&self, name: &str, start: bool) {
+        let mut started = lock(&self.started);
+        if start {
+            started.insert(name.to_string());
+        } else {
+            started.remove(name);
+        }
+    }
+
     /// Notes `sent` messages of the clock on the output `name`, and how the clock stands.
     pub(crate) fn clock_status(&self, name: &str, sent: u64, clock: SentClock) {
         if let Some(s) = lock(&self.outputs).get_mut(name) {
@@ -368,6 +386,7 @@ impl Hub {
                 captured: Mutex::new(BTreeMap::new()),
                 sinks: Mutex::new(BTreeMap::new()),
                 clocks: Mutex::new(BTreeMap::new()),
+                started: Mutex::new(BTreeSet::new()),
                 runs: AtomicBool::new(true),
                 ports: Mutex::new(Ports::default()),
                 watches: Mutex::new(Vec::new()),
@@ -528,7 +547,10 @@ impl Hub {
             .spawn(move || {
                 let run = std::panic::AssertUnwindSafe(|| clock_out::run(&weak, &theirs));
                 if std::panic::catch_unwind(run).is_err() {
-                    log::error!("the MIDI clock for {output} panicked; it starts again");
+                    log::error!("the MIDI clock for {output} panicked; its node starts another");
+                    theirs.lose();
+                    // One that panics again and again is not started in every frame.
+                    std::thread::sleep(POLL);
                 }
                 if let Some(inner) = weak.upgrade() {
                     if let Some(s) = lock(&inner.outputs).get_mut(&output) {
@@ -1165,22 +1187,27 @@ fn open_outputs(
         }
         // As with every send, no lock while the driver has the bytes.
         let result = connect(name).and_then(|mut sink| {
-            let released = open
+            let mut sent = open
                 .release(name, sink.as_mut())
                 .map_err(|e| format!("releasing the notes it held failed ({e})"))?;
-            Ok((sink, released))
+            if inner.started(name) {
+                sink.send(&[STOP]).map_err(|e| format!("stopping its clock failed ({e})"))?;
+                inner.note_start(name, false);
+                sent += 1;
+            }
+            Ok((sink, sent))
         });
         let mut outputs = lock(&inner.outputs);
         let status = outputs
             .entry(name.clone())
             .or_insert_with(|| OutputStatus { name: name.clone(), ..Default::default() });
         match result {
-            Ok((sink, released)) => {
+            Ok((sink, sent)) => {
                 let sink = Arc::new(Output::new(sink));
                 open.outputs.insert(name.clone(), sink.clone());
                 lock(&inner.sinks).insert(name.clone(), sink);
                 status.connected = true;
-                status.sent += released;
+                status.sent += sent;
                 status.error = None;
                 status.generation += 1;
                 if !open.failed_lately(name) {
@@ -1419,6 +1446,9 @@ mod tests {
         open_outputs(&hub.inner, &mut open, &wanted, connect);
         assert_eq!(hub.output("Drums").map(|s| s.generation), Some(2));
         play(&clock, "another start", || took(0xFA));
+        // Nobody knows what the device heard last, so a stop comes before anything else.
+        assert_eq!(lock(&got).first(), Some(&0xFC));
+        lock(&got).clear();
         // Closed while it plays: the stop still goes out.
         open_outputs(&hub.inner, &mut open, &BTreeSet::new(), connect);
         play(&clock, "the stop", || took(0xFC));
@@ -1429,6 +1459,84 @@ mod tests {
         play(&clock, "the start once it is back", || took(0xFA));
         hub.shutdown();
         assert_eq!(lock(&got).last(), Some(&0xFC));
+    }
+
+    #[test]
+    fn a_stop_that_could_not_be_sent_goes_out_once_the_output_is_back() {
+        type End = fn(&Hub, ClockOut) -> Option<ClockOut>;
+        let ends: [(&str, End); 2] = [
+            ("paused", |hub, clock| {
+                hub.show_runs(false);
+                Some(clock)
+            }),
+            ("dropped", |_, _| None),
+        ];
+        for (what, end) in ends {
+            let hub = Hub::new(OscHub::new());
+            let mut open = Open::default();
+            let wanted = BTreeSet::from(["Drums".to_string()]);
+            let got = Arc::new(Mutex::new(Vec::new()));
+            let bad = Arc::new(AtomicBool::new(false));
+            let connect = |_: &str| -> Result<Box<dyn Sink>, String> {
+                let (got, bad) = (got.clone(), bad.clone());
+                Ok(Box::new(Fake(move |b: &[u8]| {
+                    if bad.load(Ordering::Relaxed) {
+                        return Err("busy".to_string());
+                    }
+                    lock(&got).extend_from_slice(b);
+                    Ok(())
+                })))
+            };
+            open_outputs(&hub.inner, &mut open, &wanted, connect);
+            let clock = hub.clock_to("Drums").unwrap().unwrap();
+            play(&clock, "the start", || lock(&got).contains(&0xFA));
+            bad.store(true, Ordering::Relaxed);
+            play(&clock, "the failure", || hub.inner.sink("Drums").is_none());
+            let _kept = end(&hub, clock);
+            std::thread::sleep(Duration::from_millis(50));
+            bad.store(false, Ordering::Relaxed);
+            lock(&got).clear();
+            open_outputs(&hub.inner, &mut open, &wanted, connect);
+            assert_eq!(*lock(&got), [0xFC], "{what}");
+            // Once is enough.
+            hub.shutdown();
+            assert_eq!(*lock(&got), [0xFC], "{what}");
+        }
+    }
+
+    #[test]
+    fn a_clock_whose_driver_panics_can_be_made_anew() {
+        let hub = Hub::new(OscHub::new());
+        let mut open = Open::default();
+        let got = Arc::new(Mutex::new(Vec::new()));
+        let bad = Arc::new(AtomicBool::new(false));
+        let connect = |_: &str| -> Result<Box<dyn Sink>, String> {
+            let (got, bad) = (got.clone(), bad.clone());
+            Ok(Box::new(Fake(move |b: &[u8]| {
+                assert!(!bad.swap(false, Ordering::Relaxed), "a driver that panics");
+                lock(&got).extend_from_slice(b);
+                Ok(())
+            })))
+        };
+        open_outputs(&hub.inner, &mut open, &BTreeSet::from(["Drums".to_string()]), connect);
+        let clock = hub.clock_to("Drums").unwrap().unwrap();
+        play(&clock, "the start", || lock(&got).contains(&0xFA));
+        assert!(!clock.lost());
+        bad.store(true, Ordering::Relaxed);
+        play(&clock, "the panic", || clock.lost());
+        lock(&got).clear();
+        drop(clock);
+        let start = Instant::now();
+        let clock = loop {
+            if let Some(clock) = hub.clock_to("Drums").unwrap() {
+                break clock;
+            }
+            assert!(start.elapsed() < Duration::from_secs(10), "no clock again");
+            std::thread::sleep(Duration::from_millis(5));
+        };
+        play(&clock, "another start", || lock(&got).contains(&0xFA));
+        assert_eq!(lock(&got).iter().find(|b| **b != 0xF8), Some(&0xFC), "the device still played");
+        hub.shutdown();
     }
 
     #[test]
