@@ -1061,6 +1061,17 @@ water      15
 </li>
 </ol>
 <p>You can also edit <code>warp</code> directly. Enter one line per row of points, with a <code>dx,dy</code> pair per point in fractions of the image width and height. This allows up to 33 points per side.</p>
+<h3 id="mapping-without-camera-the-same-warp-for-other-pictures-the-uv-map">The same warp for other pictures: the UV map</h3>
+<p>The <code>map</code> output of <a class="ref" href="#tex.mapper"><code>tex.mapper</code></a> holds the warp itself. Red and green say which point of the input each projector pixel shows: 0, 0 is the top left, 1, 1 the bottom right. Use it to put a second picture through the same corners and mesh, or to read the warp in a shader.</p>
+<ol>
+<li>Connect <code>map</code> to the <code>map</code> input of <a class="ref" href="#tex.remap"><code>tex.remap</code></a>.
+</li>
+<li>Connect the other picture to <code>in</code> of <a class="ref" href="#tex.remap"><code>tex.remap</code></a>. Give that picture the mapper's <code>width</code> and <code>height</code>, if necessary with <a class="ref" href="#tex.resolution"><code>tex.resolution</code></a>. <a class="ref" href="#tex.remap"><code>tex.remap</code></a> makes its output as large as <code>in</code>. At another size a thin line of wrong colours can appear along the edge of the image.
+</li>
+<li>Set <code>extend</code> on <a class="ref" href="#tex.remap"><code>tex.remap</code></a> to <code>zero</code>. The area outside the warped image then stays black.
+</li>
+</ol>
+<p>Red and green are -1 where the mapper leaves the picture black, and blue is 0. Everywhere else blue is 1. The maps of a scan mark empty pixels with -1 too. Soft edges and the alignment grid are not in the map. The map changes only when the corners, the mesh, <code>region</code>, <code>fit</code> or a picture size changes.</p>
 <h3 id="mapping-without-camera-two-projectors-side-by-side-the-soft-edge">Two projectors side by side: the soft edge</h3>
 <p>Connect the same content to two mappers. Use <code>region</code> to specify the x position, y position, width and height of each projector's share as fractions of the full image. These settings give the projectors a 10% overlap.</p>
 <table>
@@ -4990,11 +5001,12 @@ claude mcp add penumbra -- C:\penumbra\penumbra-cli.exe --port 9881 mcp
 <p>Fits part of a picture to one projector. Align the corners, warp the mesh to match the surface and soften the edges where projections overlap.</p>
 <h4>Inputs</h4>
 <ul>
-<li><code>in</code> <span class="kind">tex</span></li>
+<li><code>in</code> <span class="kind">tex</span>: The picture to project. Mappers wired to the same output share one surface and blend with each other</li>
 </ul>
 <h4>Outputs</h4>
 <ul>
-<li><code>out</code> <span class="kind">tex</span></li>
+<li><code>out</code> <span class="kind">tex</span>: The projector's picture, at width x height</li>
+<li><code>map</code> <span class="kind">tex</span>: The warp as a UV map, at width x height: red and green say which point of <code>in</code> a pixel shows, 0 to 1 from the top left. Blue is 1 there. Where the mapper leaves the picture black, red and green are -1 and blue is 0. Wire it to <code>map</code> of tex.remap to warp another picture the same way. Set <code>extend</code> to zero there and give that picture this node's width and height. Soft edges and <code>pattern</code> are not in the map. 32-bit floats, for positions finer than a pixel</li>
 </ul>
 <h4>Params</h4>
 <table class="params">
@@ -5017,7 +5029,7 @@ claude mcp add penumbra -- C:\penumbra\penumbra-cli.exe --port 9881 mcp
 <tr><td><code>warp</code></td><td>text</td><td></td><td></td><td>Mesh warp: one line per grid row, <code>dx,dy</code> offsets in picture sizes; empty is none (edit it in the viewer)</td></tr>
 </tbody>
 </table>
-<p class="mentions">Mentioned in: <a href="#getting-started-a-first-network">Getting started › A first network</a>, <a href="#concepts-nodes-families-and-data-kinds">Concepts › Nodes, families and data kinds</a>, <a href="#glossary">Glossary</a>, <a href="#mapping-without-camera">Mapping without a camera</a>, <a href="#mapping-without-camera-before-you-start">Mapping without a camera › Before you start</a>, <a href="#scanning-the-scan-button-texscan">Scanning › The scan button: tex.scan</a>, <a href="#scanning-2-line-projectors-up-scanalign">Scanning › 2. Line projectors up: scan.align</a>, <a href="#scanning-a-relief-from-scan-to-picture">Scanning › A relief from scan to picture</a>, <a href="#tracking-blobs-in-the-coordinates-of-your-content">Tracking › Blobs in the coordinates of your content</a>, <a href="#shaders-from-a-snippet-to-a-loop-that-moves-with-the-music">Shaders › From a snippet to a loop that moves with the music</a></p>
+<p class="mentions">Mentioned in: <a href="#getting-started-a-first-network">Getting started › A first network</a>, <a href="#concepts-nodes-families-and-data-kinds">Concepts › Nodes, families and data kinds</a>, <a href="#glossary">Glossary</a>, <a href="#mapping-without-camera">Mapping without a camera</a>, <a href="#mapping-without-camera-before-you-start">Mapping without a camera › Before you start</a>, <a href="#mapping-without-camera-the-same-warp-for-other-pictures-the-uv-map">Mapping without a camera › The same warp for other pictures: the UV map</a>, <a href="#scanning-the-scan-button-texscan">Scanning › The scan button: tex.scan</a>, <a href="#scanning-2-line-projectors-up-scanalign">Scanning › 2. Line projectors up: scan.align</a>, <a href="#scanning-a-relief-from-scan-to-picture">Scanning › A relief from scan to picture</a>, <a href="#tracking-blobs-in-the-coordinates-of-your-content">Tracking › Blobs in the coordinates of your content</a>, <a href="#shaders-from-a-snippet-to-a-loop-that-moves-with-the-music">Shaders › From a snippet to a loop that moves with the music</a></p>
 </div></details>
 <details class="entry node" id="tex.math"><summary><code class="name">tex.math</code><span class="sum">Calculates every pixel with a WGSL expression: the difference of two pictures, a vignette, a pattern without any input. For the difference, wire two pictures and set <code>expression</code> to <code>abs(in0.rgb - in1.rgb)</code>.</span></summary>
 <div class="body">
@@ -5317,7 +5329,7 @@ claude mcp add penumbra -- C:\penumbra\penumbra-cli.exe --port 9881 mcp
 <tr><td><code>format</code></td><td>8 | 16f | 32f</td><td><code>&quot;16f&quot;</code></td><td></td><td>Number format of the output, TouchDesigner's Pixel Format. 16f suits most pictures. 8 takes half the memory and clips values to 0 to 1. 32f takes twice the memory<ul><li><code>8</code>: 8 bits per channel, sRGB-encoded so dark tones keep fine steps. Values below 0 and above 1 are clipped: brighter than white, negative values and data such as positions or displacement maps get lost</li><li><code>16f</code>: half floats, about 3 decimal digits, like every other picture</li><li><code>32f</code>: 32-bit floats, about 7 decimal digits. A GPU that cannot filter 32-bit floats gets 16f and a warning</li></ul></td></tr>
 </tbody>
 </table>
-<p class="mentions">Mentioned in: <a href="#scanning">Scanning</a>, <a href="#scanning-the-scan-button-texscan">Scanning › The scan button: tex.scan</a>, <a href="#scanning-1-scan-scancapture">Scanning › 1. Scan: scan.capture</a>, <a href="#scanning-7-the-network">Scanning › 7. The network</a>, <a href="#scanning-a-relief-from-scan-to-picture">Scanning › A relief from scan to picture</a>, <a href="#tracking-blobs-in-the-coordinates-of-your-content">Tracking › Blobs in the coordinates of your content</a></p>
+<p class="mentions">Mentioned in: <a href="#mapping-without-camera-the-same-warp-for-other-pictures-the-uv-map">Mapping without a camera › The same warp for other pictures: the UV map</a>, <a href="#scanning">Scanning</a>, <a href="#scanning-the-scan-button-texscan">Scanning › The scan button: tex.scan</a>, <a href="#scanning-1-scan-scancapture">Scanning › 1. Scan: scan.capture</a>, <a href="#scanning-7-the-network">Scanning › 7. The network</a>, <a href="#scanning-a-relief-from-scan-to-picture">Scanning › A relief from scan to picture</a>, <a href="#tracking-blobs-in-the-coordinates-of-your-content">Tracking › Blobs in the coordinates of your content</a></p>
 </div></details>
 <details class="entry node" id="tex.render"><summary><code class="name">tex.render</code><span class="sum">Renders a 3D scene from a view.camera. The <code>data</code> output gives texture coordinates and part IDs for shaders and masks.</span></summary>
 <div class="body">
@@ -5417,7 +5429,7 @@ claude mcp add penumbra -- C:\penumbra\penumbra-cli.exe --port 9881 mcp
 <tr><td><code>format</code></td><td>8 | 16f | 32f</td><td><code>&quot;16f&quot;</code></td><td></td><td>Number format of the output, TouchDesigner's Pixel Format. 16f suits most pictures. 8 takes half the memory and clips values to 0 to 1. 32f takes twice the memory<ul><li><code>8</code>: 8 bits per channel, sRGB-encoded so dark tones keep fine steps. Values below 0 and above 1 are clipped: brighter than white, negative values and data such as positions or displacement maps get lost</li><li><code>16f</code>: half floats, about 3 decimal digits, like every other picture</li><li><code>32f</code>: 32-bit floats, about 7 decimal digits. A GPU that cannot filter 32-bit floats gets 16f and a warning</li></ul></td></tr>
 </tbody>
 </table>
-<p class="mentions">Mentioned in: <a href="#scripts-pictures-and-meshes">Scripts › Pictures and meshes</a></p>
+<p class="mentions">Mentioned in: <a href="#mapping-without-camera-the-same-warp-for-other-pictures-the-uv-map">Mapping without a camera › The same warp for other pictures: the UV map</a>, <a href="#scripts-pictures-and-meshes">Scripts › Pictures and meshes</a></p>
 </div></details>
 <details class="entry node" id="tex.scan"><summary><code class="name">tex.scan</code><span class="sum">Finds where each projector pixel lands in the camera view. A structured light scan records projected stripes with a camera. The maps stay available until the next scan.</span></summary>
 <div class="body">

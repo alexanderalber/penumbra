@@ -51,6 +51,23 @@ between them still looks distorted. Use a mesh to adjust the interior.
 You can also edit `warp` directly. Enter one line per row of points, with a `dx,dy` pair
 per point in fractions of the image width and height. This allows up to 33 points per side.
 
+## The same warp for other pictures: the UV map
+
+The `map` output of `tex.mapper` holds the warp itself. Red and green say which point of the
+input each projector pixel shows: 0, 0 is the top left, 1, 1 the bottom right. Use it to put a
+second picture through the same corners and mesh, or to read the warp in a shader.
+
+1. Connect `map` to the `map` input of `tex.remap`.
+2. Connect the other picture to `in` of `tex.remap`. Give that picture the mapper's `width` and
+   `height`, if necessary with `tex.resolution`. `tex.remap` makes its output as large as `in`.
+   At another size a thin line of wrong colours can appear along the edge of the image.
+3. Set `extend` on `tex.remap` to `zero`. The area outside the warped image then stays black.
+
+Red and green are -1 where the mapper leaves the picture black, and blue is 0. Everywhere else
+blue is 1. The maps of a scan mark empty pixels with -1 too. Soft edges and the alignment grid are
+not in the map. The map changes only when the corners, the mesh, `region`, `fit` or a picture
+size changes.
+
 ## Two projectors side by side: the soft edge
 
 Connect the same content to two mappers. Use `region` to specify the x position, y

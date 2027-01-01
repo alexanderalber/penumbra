@@ -716,9 +716,12 @@ Fits part of a picture to one projector. Align the corners, warp the mesh to mat
 
 Inputs:
 
-- `in` (tex)
+- `in` (tex): The picture to project. Mappers wired to the same output share one surface and blend with each other
 
-Outputs: `out` (tex).
+Outputs:
+
+- `out` (tex): The projector's picture, at width x height
+- `map` (tex): The warp as a UV map, at width x height: red and green say which point of `in` a pixel shows, 0 to 1 from the top left. Blue is 1 there. Where the mapper leaves the picture black, red and green are -1 and blue is 0. Wire it to `map` of tex.remap to warp another picture the same way. Set `extend` to zero there and give that picture this node's width and height. Soft edges and `pattern` are not in the map. 32-bit floats, for positions finer than a pixel
 
 | param | type | default | range | meaning |
 |---|---|---|---|---|

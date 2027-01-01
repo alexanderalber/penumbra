@@ -2,7 +2,8 @@
 //! TouchDesigner's Stoner does: fit, corner offsets, mesh warp, soft edges where mappers of the
 //! same surface overlap, an alignment grid. Its output is the projector's picture at the
 //! projector's resolution; an `out.projector` shows it, possibly after a colour correction of that
-//! projector alone.
+//! projector alone. Its second output, `map`, holds the warp itself: per pixel the point of the
+//! input shown there, for `tex.remap` and shaders.
 //!
 //! Mappers fed by the same output are one surface. Each tells the others where its region lies
 //! through [`Mappers`], a resource the engine provides and prunes; a mapper whose region changes
@@ -13,7 +14,7 @@ use std::sync::{Arc, Mutex};
 
 use penumbra_core::{Error, NodeId, ParamSpec, Value, lock};
 use penumbra_gpu::projection::Overlay;
-use penumbra_gpu::{Projection, TexRing};
+use penumbra_gpu::{FLOAT_FORMAT, FORMAT, Gpu, Projection, TexRing};
 use penumbra_graph::{
     CookContext, CookError, Cooked, Data, DataKind, Density, FnNodeType, Network, NodeDef, NodeDesc,
     NodeTypes, Operator, Port, Waker,
@@ -24,6 +25,8 @@ use crate::mapping::{Mapping, Mesh, Setup};
 use crate::out::{Fit, item_for};
 
 pub const MAPPER: &str = "tex.mapper";
+/// The index of the `map` output.
+const MAP: usize = 1;
 /// The four corner params, in the order of [`Setup::corners`].
 pub const CORNERS: [&str; 4] = ["corner_tl", "corner_tr", "corner_br", "corner_bl"];
 /// Pattern colours of the mappers on one surface, in node order: neighbours are complementary,
@@ -75,6 +78,18 @@ fn desc() -> NodeDesc {
             .doc("Exponent on the soft edge; above 1 darkens the overlap, below 1 brightens it"),
     )
     .input("in", DataKind::Tex)
+    .describe_input("in", "The picture to project. Mappers wired to the same output share one surface and blend with each other")
+    .describe_output("out", "The projector's picture, at width x height")
+    .output("map", DataKind::Tex)
+    .describe_output(
+        "map",
+        "The warp as a UV map, at width x height: red and green say which point of `in` a pixel shows, \
+         0 to 1 from the top left. Blue is 1 there. Where the mapper leaves the picture black, red and \
+         green are -1 and blue is 0. Wire it to `map` of tex.remap to warp another picture the same way. \
+         Set `extend` to zero there and give that picture this node's width and height. Soft edges and \
+         `pattern` are not in the map. 32-bit floats, for positions finer than a pixel",
+    )
+    .lazy_output("map")
 }
 
 pub fn register(types: &mut NodeTypes) -> Result<(), Error> {
@@ -220,15 +235,43 @@ struct Mapper {
     projection: Option<Projection>,
     /// The mapping for the last params, picture size and input size.
     cached: Option<(MappingKey, Arc<Mapping>)>,
+    maps: TexRing,
+    /// The `map` output while something reads it, and the id of the mapping it shows: a new frame
+    /// of the input leaves the warp as it is, so the map stays and its readers see no change.
+    map: Option<(u64, Data)>,
+}
+
+impl Mapper {
+    /// The `map` output for `mapping`. Half floats near 1 are 1/2048 apart, two pixels of a 4K
+    /// surface, hence 32-bit floats; half floats only on a GPU that cannot draw into those.
+    fn map(&mut self, gpu: &Gpu, mapping: &Mapping) -> Result<Data, CookError> {
+        if let Some((id, map)) = &self.map
+            && *id == mapping.id
+        {
+            // The warp rests: the textures of its last moves go, 130 MB each at 4K.
+            self.maps.trim();
+            return Ok(map.clone());
+        }
+        self.map = None;
+        let format = if gpu.float_targets() { FLOAT_FORMAT } else { FORMAT };
+        let (w, h) = mapping.raster;
+        let target = self.maps.next_in(gpu, w, h, format, MAPPER)?;
+        let projection = self.projection.get_or_insert_with(|| Projection::new(gpu));
+        projection.render_map(gpu, &target, mapping.id, &mapping.vertices, &mapping.indices)?;
+        let map = Data::new(DataKind::Tex, target);
+        self.map = Some((mapping.id, map.clone()));
+        Ok(map)
+    }
 }
 
 impl Operator for Mapper {
     fn gpu_bytes(&self) -> u64 {
-        self.ring.bytes() + self.projection.as_ref().map_or(0, Projection::bytes)
+        self.ring.bytes() + self.maps.bytes() + self.projection.as_ref().map_or(0, Projection::bytes)
     }
 
     fn trim(&mut self) {
         self.ring.trim();
+        self.maps.trim();
     }
 
     fn density(&self, _def: &NodeDef, _desc: &NodeDesc, _input: usize) -> Density {
@@ -274,6 +317,13 @@ impl Operator for Mapper {
         let mut item = item_for(src, &mapping, &peers, tint, [0.0, 0.0, size.0 as f32, size.1 as f32]);
         item.look.overlay = cx.resource::<Mappers>().and_then(|m| m.overlay(cx.node()));
         projection.render(gpu, &target, &[item])?;
-        Ok(Cooked::Outputs(vec![Data::new(DataKind::Tex, target)]))
+        let map = if cx.output_wanted(MAP) {
+            self.map(gpu, &mapping)?
+        } else {
+            self.map = None;
+            self.maps = TexRing::new();
+            Data::skipped(DataKind::Tex)
+        };
+        Ok(Cooked::Outputs(vec![Data::new(DataKind::Tex, target), map]))
     }
 }
