@@ -15,30 +15,23 @@ use serde_json::{Value as Json, json};
 /// The page's place below a directory holding the documentation.
 const PAGE: &str = "docs/penumbra.html";
 
-/// How many directories above the executable's own the documentation is looked for: the
-/// release zip has `docs` beside the exe, a checkout four levels up (`target/<dir>/debug/deps`
-/// for tests).
-const SEARCH_DEPTH: usize = 5;
-
-/// The documentation page beside the executable or a few levels above it; the checkout's when
+/// The documentation page in one of [`penumbra_core::shipped::places`]; the checkout's when
 /// this build runs from its own tree.
 pub fn find_page() -> Result<PathBuf, String> {
     let mut looked = Vec::new();
-    if let Ok(exe) = std::env::current_exe() {
-        for dir in exe.ancestors().skip(1).take(SEARCH_DEPTH + 1) {
-            let page = dir.join("docs").join("penumbra.html");
-            if page.is_file() {
-                return Ok(page);
-            }
-            looked.push(dir.display().to_string());
+    for dir in penumbra_core::shipped::places() {
+        let page = dir.join("docs").join("penumbra.html");
+        if page.is_file() {
+            return Ok(page);
         }
+        looked.push(dir.display().to_string());
     }
     let checkout = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../docs/penumbra.html");
     if checkout.is_file() {
         return Ok(std::path::absolute(&checkout).unwrap_or(checkout));
     }
     Err(format!(
-        "the documentation ({PAGE}) is not beside the program or above it (looked in {}); \
+        "the documentation ({PAGE}) did not come with this program (looked in {}); \
          a checkout writes it with `cargo xtask docs`",
         if looked.is_empty() { "no directory".into() } else { looked.join(", ") }
     ))

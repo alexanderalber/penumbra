@@ -1,7 +1,8 @@
 //! The vocabulary every other penumbra crate shares: show time in integer ticks, ids, names
 //! and parameter paths, parameter values and their metadata, the common error type, a lock
 //! that survives a panic elsewhere, joining
-//! a thread that may never end ([`sync`]), receiving from a UDP socket ([`udp`]) and a TCP stream with time limits ([`tcp`]).
+//! a thread that may never end ([`sync`]), receiving from a UDP socket ([`udp`]) and a TCP stream with time limits ([`tcp`]),
+//! finding the files that ship with penumbra ([`shipped`]).
 //!
 //! No GPU, no UI, no threads (one thread-local: the node being cooked, [`cooking`]).
 
@@ -17,6 +18,7 @@ pub mod palette;
 pub mod param;
 pub mod path;
 pub mod scratch;
+pub mod shipped;
 pub mod sync;
 pub mod table;
 pub mod tcp;

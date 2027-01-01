@@ -133,9 +133,6 @@ pub struct Described {
 
 pub type DescribedFiles = BTreeMap<PathBuf, Described>;
 
-/// Where the shipped library is looked for: as many directories above the executable's own as
-/// the examples (the release zip has it beside the executable, a checkout above `target/`).
-const SHIPPED_SEARCH_DEPTH: usize = 4;
 /// The shipped library's directory name.
 pub const SHIPPED_DIR: &str = "library";
 /// Where a component's own files go in a project: `library/<name>/`, the same path its nodes
@@ -145,13 +142,11 @@ pub const FILES_DIR: &str = "library";
 const MAX_FILES: usize = 64;
 const MAX_FILE_COPY_BYTES: u64 = 64 << 20;
 
-/// The component library shipped with penumbra: a `library` directory beside the executable or
-/// a few levels above it holding at least one component file.
+/// The component library shipped with penumbra: a `library` directory in one of
+/// [`penumbra_core::shipped::places`] holding at least one component file.
 pub fn shipped_source() -> Option<PathBuf> {
-    let exe = std::env::current_exe().ok()?;
-    exe.ancestors()
-        .skip(1)
-        .take(SHIPPED_SEARCH_DEPTH + 1)
+    penumbra_core::shipped::places()
+        .into_iter()
         .map(|d| d.join(SHIPPED_DIR))
         .find(|d| !files_in(d, "penumbra").is_empty())
 }

@@ -12,8 +12,9 @@
 //! Elsewhere: `PENUMBRA_PYTHON` (a `libpython3.XY.so*` or `libpython3.XY.dylib`, or a directory
 //! with one); on macOS then the first `python3` on `PATH` whose prefix (`bin/..`, after
 //! following the executable's symlinks: python.org's framework, Homebrew, setup-python) has
-//! `lib/libpython3.XY.dylib`; else the newest `libpython3.XY.so.1.0` in the usual library
-//! directories.
+//! `lib/libpython3.XY.dylib`, then the newest one in the places Homebrew and python.org's
+//! installer use ([`MACOS_BINS`]), since an app started from Finder does not get the `PATH` of
+//! the shell; else the newest `libpython3.XY.so.1.0` in the usual library directories.
 //!
 //! Everywhere a Python chosen in the app ([`Env::chosen`]) comes second, after
 //! `PENUMBRA_PYTHON`. Such a choice is the way out when the search fails, so more counts for it
@@ -26,6 +27,10 @@ use std::path::{Path, PathBuf};
 pub const MIN_MINOR: u32 = 12;
 /// Minor versions looked for, newest first.
 const MAX_MINOR: u32 = 40;
+
+/// Where Homebrew and python.org's installer put `python3` and `python3.XY` on macOS.
+const MACOS_BINS: [&str; 3] =
+    ["/opt/homebrew/bin", "/usr/local/bin", "/Library/Frameworks/Python.framework/Versions/Current/bin"];
 
 /// A Python found on disk.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -73,6 +78,8 @@ impl Env {
                 d.push(pf);
             }
             d
+        } else if cfg!(target_os = "macos") {
+            lib_dirs(&MACOS_BINS.map(PathBuf::from))
         } else {
             [
                 "/usr/lib",
@@ -286,6 +293,23 @@ fn check_unix(
     None
 }
 
+/// The library directories of the Pythons in `bins`: of each folder's `python3` and of every
+/// `python3.XY` new enough, each directory once.
+fn lib_dirs(bins: &[PathBuf]) -> Vec<PathBuf> {
+    let mut found = Vec::new();
+    for bin in bins {
+        let named = (MIN_MINOR..=MAX_MINOR).map(|m| format!("python3.{m}"));
+        for name in std::iter::once("python3".to_string()).chain(named) {
+            if let Some(lib) = python_lib_dir(&bin.join(name))
+                && !found.contains(&lib)
+            {
+                found.push(lib);
+            }
+        }
+    }
+    found
+}
+
 /// The library directory beside a Python executable, following its symlinks.
 fn python_lib_dir(exe: &Path) -> Option<PathBuf> {
     let exe = exe.canonicalize().ok()?;
@@ -443,6 +467,32 @@ mod tests {
         assert_eq!((found.library, found.minor), (root.join("libpython3.12.so.1.0"), 12));
         let env = Env { explicit: Some(root.join("libpython3.11.so.1.0")), ..Env::default() };
         assert!(find(&env).unwrap_err().contains("is Python 3.11"));
+    }
+
+    /// As from Finder, whose apps get a `PATH` without Homebrew's or python.org's folder.
+    #[cfg(target_os = "macos")]
+    #[test]
+    fn macos_finds_the_newest_installed_python_without_a_path() {
+        let root = scratch("macos-places");
+        for (place, minor) in [("brew", 12), ("org", 13)] {
+            let prefix = root.join(place).join(format!("3.{minor}"));
+            touch(&prefix.join(format!("bin/python3.{minor}")));
+            touch(&prefix.join(format!("lib/libpython3.{minor}.dylib")));
+            let bin = root.join(place).join("bin");
+            std::fs::create_dir(&bin).unwrap();
+            std::os::unix::fs::symlink(
+                prefix.join(format!("bin/python3.{minor}")),
+                bin.join(format!("python3.{minor}")),
+            )
+            .unwrap();
+        }
+        let bins = [root.join("brew/bin"), root.join("none"), root.join("org/bin")];
+        // What the system has in /usr/bin has no library beside it.
+        let env =
+            Env { path: vec!["/usr/bin".into(), "/bin".into()], defaults: lib_dirs(&bins), ..Env::default() };
+        let found = find(&env).unwrap();
+        assert_eq!(found.library, root.join("org/3.13/lib/libpython3.13.dylib").canonicalize().unwrap());
+        assert_eq!((found.minor, found.source), (13, "default location"));
     }
 
     #[cfg(target_os = "macos")]

@@ -164,7 +164,9 @@ mark { background: var(--mark); color: inherit; }
 <details class="entry guide" id="getting-started"><summary><span class="name">Getting started</span></summary>
 <div class="body">
 <h3 id="getting-started-running">Running</h3>
-<p>On Windows, download the zip from the <a href="https://github.com/alexanderalber/penumbra/releases/latest">latest release</a>, unpack it and double-click <code>penumbra.exe</code>. Or build it from source with a current stable Rust:</p>
+<p>On Windows, download the zip from the <a href="https://github.com/alexanderalber/penumbra/releases/latest">latest release</a>, unpack it and double-click <code>penumbra.exe</code>.</p>
+<p>On a Mac with Apple silicon, download the file ending in <code>.dmg</code> from the same page, open it and drag penumbra onto the Applications folder. When you open penumbra for the first time, macOS blocks it because Apple has not notarized the app. Go to <strong>System Settings &gt; Privacy &amp; Security</strong>, scroll down and click <strong>Open Anyway</strong>.</p>
+<p>Or build it from source with a current stable Rust:</p>
 <pre><code>cargo run -p penumbra
 </code></pre>
 <p>On first launch, penumbra opens a demo. Click <code>/show</code> to see a reaction-diffusion pattern grow around the title. Try changing <code>index</code> on <code>/palettes</code> to switch between four colour schemes, or <code>text</code> on <code>/title</code> to change the word. To experiment with the shader on <code>/sharpen</code>, edit <code>sharpen.wgsl</code> in the demo folder. The node reloads the file when you save it.</p>
@@ -236,7 +238,7 @@ mark { background: var(--mark); color: inherit; }
 </li>
 </ul>
 <h3 id="getting-started-the-documentation-page">The documentation page</h3>
-<p>Click <code>?</code> in a node header or beside the node type in the parameter panel. Your browser opens the node's entry in <code>docs/penumbra.html</code>, the offline manual in the release zip.</p>
+<p>Click <code>?</code> in a node header or beside the node type in the parameter panel. Your browser opens the node's entry in <code>docs/penumbra.html</code>, the offline manual that comes with every release.</p>
 <p>The page includes all the guides, node types and commands. Expand an entry to see its details and links to the guides that mention it.</p>
 <p>The search box lists the places that contain all your search terms, names first. Click a result to jump there, or press Enter for the first one. The browser's Back button returns to the results. Escape clears the search.</p>
 <p>Use <a class="ref" href="#help.open"><code>help.open {kind}</code></a> to open a node, command or guide such as <code>scanning</code> from the control channel. It returns the file path and URL. With <code>open: false</code> or in a headless run, it leaves the browser closed. To link directly to an entry, append its name after <code>#</code>, for example <code>penumbra.html#tex.shapes</code>.</p>
@@ -3402,6 +3404,7 @@ fn main(v: PnVertex) -&gt; @location(0) vec4f {
 <li>The newest Python in the installer's default places (<code>%LOCALAPPDATA%\Programs\Python\Python3*</code>, <code>%ProgramFiles%\Python3*</code>).
 </li>
 </ol>
+<p>On macOS, the first three places are the same. The last one is the newest Python from Homebrew or python.org's installer, which penumbra also finds when you open it from Finder. The Python that comes with Apple's developer tools can't run script nodes.</p>
 <p>penumbra loads Python the first time a script runs. If it can't find a suitable interpreter, the script node displays an error while the rest of the app keeps running. Run <a class="ref" href="#script.info"><code>script.info</code></a> on the control channel to see which interpreter penumbra found or why the search failed.</p>
 <p>If Python is installed but the search fails, click <strong>choose Python ...</strong> below the error in the node's parameter panel. On Windows, select <code>python.exe</code>. On macOS or Linux, select <code>python3</code> or the corresponding <code>libpython3.XY.dylib</code> or <code>libpython3.XY.so</code>. The script nodes can then run immediately. penumbra saves the choice for all projects in <code>python.json</code> in its data folder (<code>%LOCALAPPDATA%\penumbra</code> on Windows).</p>
 <p>You can also run <a class="ref" href="#script.choose"><code>script.choose path=&lt;file or folder&gt;</code></a>. Omit <code>path</code> to clear the selection and repeat the search. If a script has already run, restart penumbra to switch interpreters. It can't replace a running interpreter.</p>

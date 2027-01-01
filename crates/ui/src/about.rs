@@ -3,7 +3,7 @@
 //! the project menu (`project.about`); Escape or its close button closes it.
 //!
 //! The third-party notices are an HTML page of about 400 KB that `cargo xtask notices` writes
-//! (`target/THIRD-PARTY-NOTICES.html` in a checkout, beside the exe in the release zip). The
+//! (`target/THIRD-PARTY-NOTICES.html` in a checkout; every package has it). The
 //! window lists its overview (each licence with the number of crates under it) and opens the
 //! page in the browser, so the binary does not carry it.
 //!
@@ -23,10 +23,6 @@ use crate::{automation, theme};
 
 /// The file name of the notices page.
 const NOTICES: &str = "THIRD-PARTY-NOTICES.html";
-
-/// How many directories above the executable's own the page is looked for: beside the exe in
-/// the release zip, `target/` from `target/<profile>/` or `target/<triple>/<profile>/deps`.
-const SEARCH_DEPTH: usize = 4;
 
 /// penumbra's licence, as its manifests state it.
 pub const LICENCE: &str = env!("CARGO_PKG_LICENSE");
@@ -75,24 +71,22 @@ pub struct Licence {
     pub crates: u32,
 }
 
-/// The notices page beside the executable or a few levels above it, else the checkout's.
+/// The notices page in one of [`penumbra_core::shipped::places`], else the checkout's.
 pub fn find_notices() -> Result<PathBuf, String> {
     let mut looked = Vec::new();
-    if let Ok(exe) = std::env::current_exe() {
-        for dir in exe.ancestors().skip(1).take(SEARCH_DEPTH + 1) {
-            let file = dir.join(NOTICES);
-            if file.is_file() {
-                return Ok(file);
-            }
-            looked.push(dir.display().to_string());
+    for dir in penumbra_core::shipped::places() {
+        let file = dir.join(NOTICES);
+        if file.is_file() {
+            return Ok(file);
         }
+        looked.push(dir.display().to_string());
     }
     let checkout = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../target").join(NOTICES);
     if checkout.is_file() {
         return Ok(std::path::absolute(&checkout).unwrap_or(checkout));
     }
     Err(format!(
-        "the third-party notices ({NOTICES}) are not beside the program or above it (looked in {}); \
+        "the third-party notices ({NOTICES}) did not come with this program (looked in {}); \
          a checkout writes them with `cargo xtask notices`",
         if looked.is_empty() { "no directory".into() } else { looked.join(", ") }
     ))

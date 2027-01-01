@@ -1,0 +1,42 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+	<key>CFBundleInfoDictionaryVersion</key>
+	<string>6.0</string>
+	<key>CFBundlePackageType</key>
+	<string>APPL</string>
+	<key>CFBundleIdentifier</key>
+	<string>me.alber.penumbra</string>
+	<key>CFBundleName</key>
+	<string>penumbra</string>
+	<key>CFBundleDisplayName</key>
+	<string>penumbra</string>
+	<key>CFBundleExecutable</key>
+	<string>penumbra</string>
+	<key>CFBundleIconFile</key>
+	<string>penumbra</string>
+	<key>CFBundleShortVersionString</key>
+	<string>{version}</string>
+	<key>CFBundleVersion</key>
+	<string>{version}</string>
+	<key>CFBundleDevelopmentRegion</key>
+	<string>en</string>
+	<key>LSApplicationCategoryType</key>
+	<string>public.app-category.graphics-design</string>
+	<key>LSMinimumSystemVersion</key>
+	<string>{minimum_system}</string>
+	<key>NSHighResolutionCapable</key>
+	<true/>
+	<key>NSHumanReadableCopyright</key>
+	<string>MIT OR Apache-2.0</string>
+	<key>NSMicrophoneUsageDescription</key>
+	<string>penumbra listens to the audio input you choose, so your visuals can follow the sound.</string>
+	<key>NSLocalNetworkUsageDescription</key>
+	<string>penumbra exchanges data with devices on your network, such as lights (Art-Net, sACN), OSC controllers, NDI video and DJ players.</string>
+	<key>NSBonjourServices</key>
+	<array>
+		<string>_ndi._tcp</string>
+	</array>
+</dict>
+</plist>

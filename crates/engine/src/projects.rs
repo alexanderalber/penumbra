@@ -11,8 +11,7 @@
 //! open last, whichever it was (the demo and the examples included), which a start without
 //! arguments opens again ([`read_last`]).
 //!
-//! The examples ship in `examples/` beside the executable (in a checkout: at the repository
-//! root, a few levels above it). penumbra saves into the project it has open, so an example is
+//! The examples ship in an `examples` folder ([`penumbra_core::shipped`] says where). penumbra saves into the project it has open, so an example is
 //! not opened in place but copied into `examples` in [`data_dir`]. That copy is made afresh on
 //! every open, as is the demo: whatever was changed, saved node state and the editor layout
 //! included, goes, so a broken experiment never outlives a reopen. Within a run both save as
@@ -129,18 +128,12 @@ pub fn examples_copy_dir() -> Result<PathBuf, Error> {
     Ok(data_dir()?.join("examples"))
 }
 
-/// How many directories above the executable's own the shipped examples are looked for: the
-/// release zip has them beside it, a checkout three levels up (`target/debug/deps` for tests).
-const EXAMPLES_SEARCH_DEPTH: usize = 4;
-
-/// The shipped `examples` directory: beside the executable or a few levels above it, the
+/// The shipped `examples` directory: in one of [`penumbra_core::shipped::places`], the
 /// first one holding examples (cargo keeps an `examples` directory of its own beside the
 /// executable in a checkout).
 pub fn examples_source() -> Option<PathBuf> {
-    let exe = std::env::current_exe().ok()?;
-    exe.ancestors()
-        .skip(1)
-        .take(EXAMPLES_SEARCH_DEPTH + 1)
+    penumbra_core::shipped::places()
+        .into_iter()
         .map(|d| d.join("examples"))
         .find(|d| !list_examples(d).is_empty())
 }
@@ -359,6 +352,7 @@ pub struct Opened {
 
 /// Switches to the project in `dir` (made from `template` when it has no project file).
 fn switch(engine: &Arc<Engine>, dir: &Path, template: &Content, unsaved: Unsaved) -> Result<Opened, Error> {
+    refuse_bundle(dir)?;
     let shown = absolute(dir).display().to_string();
     let old = engine.session();
     if same_dir(old.dir(), dir) {
@@ -460,11 +454,32 @@ fn refuse_afresh(dir: &Path) -> Result<(), Error> {
     Ok(())
 }
 
+/// An error for a folder inside the macOS app penumbra runs from, such as a shipped example: an
+/// open project writes into its folder, and a changed app no longer matches its signature.
+pub fn refuse_bundle(dir: &Path) -> Result<(), Error> {
+    match penumbra_core::shipped::bundle() {
+        Some(app) => refuse_inside(dir, &app),
+        None => Ok(()),
+    }
+}
+
+fn refuse_inside(dir: &Path, app: &Path) -> Result<(), Error> {
+    if !within(dir, app) {
+        return Ok(());
+    }
+    Err(Error::new(format!(
+        "{} is inside the app {}, where nothing may change; project.example opens a copy of a shipped example, for anything else pick another folder",
+        dir.display(),
+        app.display()
+    )))
+}
+
 /// Whether a copy of the project in `current` may go to `target`.
 fn check_target(target: &Path, current: &Path) -> Result<(), Error> {
     if target.is_file() {
         return Err(Error::new(format!("{} is a file, not a folder", target.display())));
     }
+    refuse_bundle(target)?;
     refuse_afresh(target)?;
     refuse_occupied(target)?;
     if within(target, current) {
@@ -721,6 +736,24 @@ mod tests {
             remember(&file, &d).unwrap();
         }
         assert_eq!(read_recent(&file).len(), RECENT_MAX);
+    }
+
+    #[test]
+    fn nothing_opens_inside_the_app() {
+        let root = temp("bundle");
+        let app = root.join("penumbra.app");
+        let example = app.join("Contents/Resources/examples/waves");
+        std::fs::create_dir_all(&example).unwrap();
+        let e = refuse_inside(&example, &app).unwrap_err();
+        assert!(e.0.contains("project.example"), "{}", e.0);
+        // A folder that is not there yet, and a way in through another one.
+        assert!(refuse_inside(&app.join("new"), &app).is_err());
+        std::fs::create_dir(root.join("mine")).unwrap();
+        assert!(refuse_inside(&root.join("mine/../penumbra.app/x"), &app).is_err());
+        assert!(refuse_inside(&root.join("mine"), &app).is_ok());
+        assert!(refuse_inside(&root.join("penumbra.app projects"), &app).is_ok());
+        // This test program is in no app.
+        assert!(refuse_bundle(&root).is_ok());
     }
 
     #[test]

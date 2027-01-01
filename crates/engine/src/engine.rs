@@ -811,7 +811,7 @@ pub struct Engine {
     /// What each listed component file says about itself, so that listing the library does not
     /// parse files that have not changed.
     described: Mutex<crate::components::DescribedFiles>,
-    /// The component library shipped with penumbra (`library/` beside the executable); `None`
+    /// The component library shipped with penumbra ([`crate::components::shipped_source`]); `None`
     /// offers none (tests).
     shipped: Mutex<Option<std::path::PathBuf>>,
     /// Where the recently opened projects are listed; `None` lists nothing (tests, headless).
