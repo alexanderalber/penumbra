@@ -42,6 +42,7 @@ mod regions;
 mod scope;
 mod shapes;
 mod show_screen;
+mod surfaces;
 pub mod textures;
 pub mod theme;
 pub mod titlebar;

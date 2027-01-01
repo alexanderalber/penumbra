@@ -417,8 +417,8 @@ fn bounds(points: &[[f64; 2]]) -> [f64; 4] {
     if points.is_empty() { [0.0; 4] } else { [lo[0], lo[1], hi[0] - lo[0], hi[1] - lo[1]] }
 }
 
-/// Even-odd.
-fn inside(outline: &[[f64; 2]], p: [f64; 2]) -> bool {
+/// Whether the closed polygon `outline` encloses `p`, by the even-odd rule.
+pub fn inside(outline: &[[f64; 2]], p: [f64; 2]) -> bool {
     let mut inside = false;
     for (a, b) in outline.iter().zip(outline.iter().cycle().skip(1)) {
         if (a[1] > p[1]) != (b[1] > p[1]) && p[0] < a[0] + (p[1] - a[1]) / (b[1] - a[1]) * (b[0] - a[0]) {

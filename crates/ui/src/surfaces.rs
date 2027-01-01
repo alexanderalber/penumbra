@@ -1,0 +1,771 @@
+//! Editing a `tex.surface_mapper` in the viewer: the projector's picture with every surface
+//! outlined in its group's colour. A surface is one face of the object projected on.
+//!
+//! Tools in the strip at the left: **select** (click a surface to select it, drag it to move it,
+//! drag its corners and points, or the small square in the middle of an edge to bend that edge; a
+//! bent edge has two round handles of its own), **quad** (drag a box) and **path** (click the
+//! points). The block under the picture holds the selected surface. **Whole group** passes moves
+//! and changes on to all surfaces with the same group name, **part** shows the surface's input
+//! with a box around the section it shows ([`part`]). A right click offers the actions as words.
+//!
+//! Every change goes through `penumbra_ops::surfaces` and rewrites only the lines of the surfaces
+//! it concerns. A text that does not parse is never written over: the last good outlines stay,
+//! dimmed, and nothing can be edited until the text is right again.
+//!
+//! - `surfaces.rs`: the state, what can be done, the keys.
+//! - [`canvas`]: the picture with the outlines and handles, and the mouse on it.
+//! - [`controls`]: the strip, the row and the block.
+
+mod canvas;
+mod controls;
+mod part;
+#[cfg(test)]
+mod tests;
+
+use std::collections::BTreeMap;
+use std::sync::Arc;
+
+use egui::{Key, Modifiers, Pos2, Rect, Ui};
+use penumbra_core::{GroupId, NodeId, ParamPath, Value};
+use penumbra_graph::{Data, Network, NodeTypes, Op, Port};
+use penumbra_ops::surfaces::{self, Kind, MAX_INPUTS, Order, Surface};
+use penumbra_ops::tex::surface_mapper::{SURFACE_MAPPER, SURFACES};
+
+use crate::Action;
+use crate::frame::{Act, View};
+use crate::icons::Icon;
+use crate::params::Typed;
+
+/// The name new surfaces start from; the next ones count on.
+const NEW_NAME: &str = "surface_1";
+/// How far a copy lies from what it was copied from, in picture sizes.
+const COPY_SHIFT: [f64; 2] = [0.02, 0.02];
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Tool {
+    Select,
+    Quad,
+    Path,
+}
+
+/// What the strip, the block, the menu and the keys do.
+#[derive(Clone, Copy, Debug, PartialEq)]
+enum Do {
+    Tool(Tool),
+    Grid,
+    Part,
+    WholePicture,
+    Whole,
+    Hide,
+    Order(Order),
+    Duplicate,
+    /// The surfaces, whatever point of them is selected.
+    Delete,
+    AddPoint,
+    DeletePoint,
+    Straighten,
+}
+
+/// A handle of the selected surface.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Handle {
+    /// A corner or a point.
+    Point(usize),
+    /// The middle of an edge.
+    Middle(usize),
+    /// One of the two Bezier handles of a bent edge.
+    Bend(usize, usize),
+}
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+enum Grab {
+    Body,
+    Handle(Handle),
+    /// A new quad from where the button went down to the pointer.
+    Create {
+        input: usize,
+    },
+    /// The box of the part, or one of its corners (0 to 3) and sides (4 to 7).
+    Part(Option<usize>),
+}
+
+struct Drag {
+    grab: Grab,
+    group: GroupId,
+    which: Vec<usize>,
+    /// The text when the button went down; every move starts from it.
+    original: String,
+    /// The text as this drag left it. Another one means someone else changed it.
+    expect: String,
+    /// Where the button went down and where the pointer was last, on screen.
+    from: Pos2,
+    last: Pos2,
+    /// How far it has moved, in picture sizes; less than the pointer while Shift is held.
+    moved: [f64; 2],
+}
+
+/// The selected surface. The name finds it again when lines move, the index when it is renamed
+/// from elsewhere (an undo).
+#[derive(Clone, Debug)]
+struct Selected {
+    name: String,
+    index: usize,
+    /// How many surfaces there were.
+    of: usize,
+}
+
+/// A surface as the canvas needs it, worked out once per text.
+struct Shown {
+    outline: Vec<[f64; 2]>,
+    /// x, y, width, height.
+    bounds: [f64; 4],
+    color: [f32; 3],
+    crossed: bool,
+}
+
+/// The last text that parsed, and what is wrong with the present one.
+#[derive(Default)]
+struct Scene {
+    text: String,
+    size: (u32, u32),
+    list: Vec<Surface>,
+    shown: Vec<Shown>,
+    error: Option<String>,
+}
+
+impl Scene {
+    fn new(text: &str, size: (u32, u32), last: &Scene) -> Self {
+        let (list, error) = match surfaces::parse(text) {
+            Ok(list) => (list, None),
+            Err(e) => (last.list.clone(), Some(e)),
+        };
+        let groups = surfaces::groups(&list);
+        let shown = list
+            .iter()
+            .map(|s| {
+                let outline = s.outline(size);
+                let bounds = s.bounds(size);
+                Shown { outline, bounds, color: surfaces::color(&groups, s), crossed: s.is_crossed() }
+            })
+            .collect();
+        Scene { text: text.to_string(), size, list, shown, error }
+    }
+
+    /// The surface at `p`: the topmost visible one, else the topmost hidden one.
+    fn hit(&self, p: [f64; 2]) -> Option<usize> {
+        let at = |off: bool| {
+            self.list
+                .iter()
+                .zip(&self.shown)
+                .enumerate()
+                .rev()
+                .find_map(|(i, (s, shown))| (s.off == off && shown.contains(p)).then_some(i))
+        };
+        at(false).or_else(|| at(true))
+    }
+}
+
+impl Shown {
+    fn contains(&self, p: [f64; 2]) -> bool {
+        let [x, y, w, h] = self.bounds;
+        p[0] >= x && p[0] <= x + w && p[1] >= y && p[1] <= y + h && surfaces::inside(&self.outline, p)
+    }
+}
+
+/// What the editor needs from the app.
+pub struct SurfaceInputs<'a> {
+    pub net: &'a Network,
+    pub types: &'a NodeTypes,
+    pub node: NodeId,
+    /// The pictures of the nodes cooked for the viewers.
+    pub outputs: &'a BTreeMap<NodeId, Vec<Data>>,
+    pub can_edit: bool,
+    pub new_group: &'a dyn Fn() -> GroupId,
+}
+
+impl SurfaceInputs<'_> {
+    fn stored(&self, name: &str) -> Option<&Value> {
+        let node = self.net.node(self.node)?;
+        node.param(self.types.desc(&node.kind)?, name)
+    }
+
+    fn text(&self) -> &str {
+        self.stored(SURFACES).and_then(Value::as_str).unwrap_or_default()
+    }
+
+    fn pattern(&self) -> bool {
+        self.stored("pattern").and_then(Value::as_bool).unwrap_or(false)
+    }
+
+    fn path(&self, param: &str) -> Option<ParamPath> {
+        format!("{}.{param}", self.net.path_of(self.node)?).parse().ok()
+    }
+
+    /// What is wired to `in<i>`.
+    fn source(&self, i: usize) -> Option<Port> {
+        self.net.node(self.node)?.inputs.get(i).copied().flatten().filter(|_| i < MAX_INPUTS)
+    }
+
+    /// The name of the node wired to `in<i>`.
+    fn source_name(&self, i: usize) -> Option<&str> {
+        Some(self.net.node(self.source(i)?.node)?.name.as_str())
+    }
+
+    /// The picture a new surface shows: the first wired one that no surface shows yet, else the
+    /// selected surface's.
+    fn next_input(&self, list: &[Surface], selected: Option<usize>) -> usize {
+        let unused = |i: &usize| self.source(*i).is_some() && !list.iter().any(|s| s.input == *i);
+        let like = selected.and_then(|i| list.get(i)).map_or(0, |s| s.input);
+        (0..MAX_INPUTS).find(unused).unwrap_or(like)
+    }
+}
+
+/// Whether `id` is a `tex.surface_mapper` (the viewer edits its surfaces).
+pub fn is_surface_mapper(net: &Network, id: NodeId) -> bool {
+    net.node(id).is_some_and(|n| n.kind == SURFACE_MAPPER)
+}
+
+pub struct SurfaceEditor {
+    node: Option<NodeId>,
+    tool: Tool,
+    selected: Option<Selected>,
+    /// Changes go to the whole group of the selected surface.
+    whole: bool,
+    handle: Option<Handle>,
+    /// The selection comes from the dropdown, which also finds what others cover: a drag that
+    /// starts on it moves it, whatever lies over it.
+    from_list: bool,
+    /// The part of the selected surface's input is being chosen.
+    part: bool,
+    drag: Option<Drag>,
+    /// The picture and the controls around it: where the keys are the editor's.
+    reach: Rect,
+    /// Where the pointer was at the last choice from a dropdown.
+    chosen_at: Option<Pos2>,
+    /// The history group of the nudges in a row and the text the last one left.
+    nudge: Option<(GroupId, String)>,
+    /// The history group of a number being dragged.
+    field_group: Option<GroupId>,
+    view: View,
+    part_view: View,
+    /// The points of a path being drawn, and whether the last one still follows the button.
+    drawing: Vec<[f64; 2]>,
+    placing: bool,
+    /// The edge the menu was opened on and the place along it.
+    spot: Option<(usize, f64)>,
+    /// The name and the group being typed, with the surface they are for.
+    name: Option<(String, Typed)>,
+    group: Option<(String, Typed)>,
+    scene: Arc<Scene>,
+    /// The text as the edits of this frame leave it; the network has them from the next frame on.
+    edited: Option<String>,
+    /// The input shown for choosing a part, which has to cook for it.
+    wants: Option<Port>,
+}
+
+impl Default for SurfaceEditor {
+    fn default() -> Self {
+        Self {
+            node: None,
+            tool: Tool::Select,
+            selected: None,
+            whole: false,
+            handle: None,
+            from_list: false,
+            part: false,
+            drag: None,
+            reach: Rect::NOTHING,
+            chosen_at: None,
+            nudge: None,
+            field_group: None,
+            view: View::default(),
+            part_view: View::default(),
+            drawing: Vec::new(),
+            placing: false,
+            spot: None,
+            name: None,
+            group: None,
+            scene: Arc::default(),
+            edited: None,
+            wants: None,
+        }
+    }
+}
+
+impl SurfaceEditor {
+    /// The viewer shows something else: nothing has to cook for the editor.
+    pub fn close(&mut self) {
+        self.wants = None;
+    }
+
+    /// The input to cook for the picture in part mode.
+    pub fn wants(&self) -> Option<Port> {
+        self.wants
+    }
+
+    /// Starts a frame: a node other than the last one starts fresh, the surfaces are read again
+    /// when the text has changed, and what is selected is looked up in them.
+    fn follow(&mut self, input: &SurfaceInputs<'_>, size: (u32, u32)) -> Arc<Scene> {
+        if self.node != Some(input.node) {
+            *self = Self { node: Some(input.node), ..Self::default() };
+        }
+        self.edited = None;
+        let text = input.text();
+        if self.scene.text != text || self.scene.size != size {
+            self.scene = Arc::new(Scene::new(text, size, &self.scene));
+        }
+        let scene = self.scene.clone();
+        if scene.error.is_some() {
+            (self.drag, self.nudge) = (None, None);
+            return scene;
+        }
+        let list = &scene.list;
+        if let Some(s) = self.selected.take() {
+            let by_name = list.iter().position(|o| o.name == s.name);
+            let index = by_name.or_else(|| (s.of == list.len()).then_some(s.index));
+            self.selected = index.and_then(|i| Self::pick(list, i));
+        }
+        let surface = self.selected.as_ref().and_then(|s| list.get(s.index));
+        self.whole &= surface.is_some_and(|s| s.group.is_some());
+        self.part &= surface.is_some() && !self.whole;
+        self.handle = self.handle.filter(|h| {
+            surface.is_some_and(|s| match *h {
+                Handle::Point(k) | Handle::Middle(k) => k < s.points.len(),
+                Handle::Bend(k, _) => s.is_bent(k),
+            })
+        });
+        scene
+    }
+
+    fn pick(list: &[Surface], index: usize) -> Option<Selected> {
+        list.get(index).map(|s| Selected { name: s.name.clone(), index, of: list.len() })
+    }
+
+    /// Selects surface `index` of `list`, or nothing. The whole group stays selected when it is one
+    /// of its surfaces.
+    fn select(&mut self, list: &[Surface], index: Option<usize>) {
+        let group = |i: Option<usize>| i.and_then(|i| list.get(i)).and_then(|s| s.group.as_ref());
+        let now = group(self.index());
+        self.whole &= now.is_some() && now == group(index);
+        if index != self.index() {
+            self.part = false;
+        }
+        self.selected = index.and_then(|i| Self::pick(list, i));
+        self.handle = None;
+        self.from_list = false;
+        self.nudge = None;
+    }
+
+    fn index(&self) -> Option<usize> {
+        self.selected.as_ref().map(|s| s.index)
+    }
+
+    /// The surfaces a change goes to.
+    fn which(&self, list: &[Surface]) -> Vec<usize> {
+        let Some((i, s)) = self.index().and_then(|i| Some((i, list.get(i)?))) else { return Vec::new() };
+        match &s.group {
+            Some(g) if self.whole => surfaces::members(list, g),
+            _ => vec![i],
+        }
+    }
+
+    /// The tool in hand. Without a surface there is nothing to select, so a drag draws the first
+    /// one.
+    fn tool(&self) -> Tool {
+        let empty = self.scene.list.is_empty() && self.scene.error.is_none();
+        if self.tool == Tool::Select && empty { Tool::Quad } else { self.tool }
+    }
+
+    fn set_tool(&mut self, tool: Tool) {
+        self.tool = tool;
+        self.part = false;
+        self.drawing.clear();
+        self.placing = false;
+    }
+
+    /// The text to edit: with the changes made earlier in this frame.
+    fn text(&self, input: &SurfaceInputs<'_>) -> String {
+        self.edited.clone().unwrap_or_else(|| input.text().to_string())
+    }
+
+    /// Writes `text` as an edit, unless it is what stands there.
+    fn write(
+        &mut self,
+        input: &SurfaceInputs<'_>,
+        actions: &mut Vec<Action>,
+        label: &str,
+        group: Option<GroupId>,
+        text: String,
+    ) {
+        if self.text(input) == text {
+            return;
+        }
+        let Some(param) = input.path(SURFACES) else { return };
+        let ops = vec![Op::Set { param, value: Value::Text(text.clone()) }];
+        actions.push(Action::Edit { ops, label: label.into(), group });
+        self.edited = Some(text);
+    }
+
+    /// Writes the text `change` makes of the present one; says why when it cannot.
+    fn change(
+        &mut self,
+        input: &SurfaceInputs<'_>,
+        actions: &mut Vec<Action>,
+        label: &str,
+        group: Option<GroupId>,
+        change: impl FnOnce(&str) -> Result<String, String>,
+    ) -> bool {
+        match change(&self.text(input)) {
+            Ok(text) => {
+                self.write(input, actions, label, group, text);
+                true
+            }
+            Err(e) => {
+                actions.push(Action::Message(e));
+                false
+            }
+        }
+    }
+
+    /// Selects surface `index` of the text as edited in this frame.
+    fn select_new(&mut self, input: &SurfaceInputs<'_>, index: usize) {
+        let list = surfaces::parse(&self.text(input)).unwrap_or_default();
+        let whole = self.whole;
+        self.select(&list, Some(index));
+        self.whole = whole;
+    }
+
+    /// Adds `surface` in front of the others and selects it.
+    fn add(&mut self, input: &SurfaceInputs<'_>, surface: &Surface, actions: &mut Vec<Action>) {
+        let mut at = None;
+        self.change(input, actions, "new surface", None, |text| {
+            let (text, index) = surfaces::add(text, surface)?;
+            at = Some(index);
+            Ok(text)
+        });
+        if let Some(index) = at {
+            self.whole = false;
+            self.select_new(input, index);
+        }
+        self.set_tool(Tool::Select);
+    }
+
+    fn run(&mut self, what: Do, input: &SurfaceInputs<'_>, scene: &Scene, actions: &mut Vec<Action>) {
+        let list = &scene.list;
+        let which = self.which(list);
+        let surface = self.index().and_then(|i| list.get(i));
+        match what {
+            Do::Tool(tool) => self.set_tool(tool),
+            Do::Grid => {
+                if let Some(param) = input.path("pattern") {
+                    let value = Value::Bool(!input.pattern());
+                    actions.push(Action::edit(vec![Op::Set { param, value }]));
+                }
+            }
+            Do::Part => {
+                let on = !self.part;
+                self.set_tool(Tool::Select);
+                (self.part, self.handle, self.whole) = (on, None, false);
+            }
+            Do::WholePicture => {
+                self.change(input, actions, "part", None, |t| {
+                    surfaces::edit(t, &which, |s| s.part = [0.0, 0.0, 1.0, 1.0])
+                });
+            }
+            Do::Whole => {
+                self.whole = !self.whole && surface.is_some_and(|s| s.group.is_some());
+                (self.handle, self.part, self.nudge) = (None, false, None);
+            }
+            Do::Hide => {
+                let off = !all_hidden(list, &which);
+                let label = if off { "hide" } else { "show" };
+                self.change(input, actions, label, None, |t| surfaces::edit(t, &which, |s| s.off = off));
+            }
+            Do::Order(order) => {
+                self.change(input, actions, "order", None, |t| Ok(surfaces::reorder(t, &which, order)?.0));
+            }
+            Do::Duplicate => {
+                let mut copies = Vec::new();
+                let whole = self.whole;
+                self.change(input, actions, "duplicate", None, |t| {
+                    let (text, new) = surfaces::duplicate(t, &which, COPY_SHIFT, whole)?;
+                    copies = new;
+                    Ok(text)
+                });
+                if let Some(first) = copies.first() {
+                    self.select_new(input, *first);
+                }
+            }
+            Do::Delete => {
+                if self.change(input, actions, "delete surface", None, |t| surfaces::delete(t, &which)) {
+                    self.select(list, None);
+                }
+            }
+            Do::AddPoint => {
+                let Some((edge, t)) = self.spot.take() else { return };
+                let mut new = None;
+                self.change(input, actions, "new point", None, |text| {
+                    surfaces::edit(text, &which, |s| new = s.insert_point(edge, t))
+                });
+                self.handle = new.map(Handle::Point);
+            }
+            Do::DeletePoint => {
+                let Some(Handle::Point(k)) = self.handle else { return };
+                let mut gone = false;
+                self.change(input, actions, "delete point", None, |text| {
+                    surfaces::edit(text, &which, |s| gone = s.delete_point(k))
+                });
+                if gone {
+                    self.handle = None;
+                }
+            }
+            Do::Straighten => {
+                let Some(edge) = self.edge(surface) else { return };
+                self.change(input, actions, "straight edge", None, |text| {
+                    surfaces::edit(text, &which, |s| s.straighten(edge))
+                });
+                self.handle = None;
+            }
+        }
+        // A nudge after something else is a step of its own.
+        self.nudge = None;
+    }
+
+    /// The bent edge that is selected or that the menu was opened on.
+    fn edge(&self, surface: Option<&Surface>) -> Option<usize> {
+        let edge = match self.handle {
+            Some(Handle::Middle(k) | Handle::Bend(k, _)) => k,
+            Some(Handle::Point(_)) => return None,
+            None => self.spot?.0,
+        };
+        surface.filter(|s| s.is_bent(edge)).map(|_| edge)
+    }
+
+    fn can_delete_point(&self, surface: Option<&Surface>) -> bool {
+        matches!(self.handle, Some(Handle::Point(_)))
+            && surface.is_some_and(|s| s.kind == Kind::Path && s.points.len() > 3)
+    }
+
+    /// The actions on the selection: first those beside the fields (part, whole group), then those
+    /// in the first line of the block.
+    fn acts(
+        &self,
+        input: &SurfaceInputs<'_>,
+        scene: &Scene,
+    ) -> ([Act<'static, Do>; 2], [Act<'static, Do>; 5]) {
+        let list = &scene.list;
+        let which = self.which(list);
+        let on = input.can_edit && scene.error.is_none() && !which.is_empty() && self.drawing.is_empty();
+        let grouped = self.index().and_then(|i| list.get(i)).is_some_and(|s| s.group.is_some());
+        let (n, k) = (list.len(), which.len());
+        // All of them at the end already.
+        let front = which.iter().all(|i| *i + k >= n);
+        let back = which.iter().all(|i| *i < k);
+        let hidden = all_hidden(list, &which);
+        let (eye, show) = if hidden { (Icon::EyeOff, "Show") } else { (Icon::Eye, "Hide") };
+        let show_tip = if hidden { "Hidden. Shows it again" } else { "Hides it on the projector" };
+        let part = "Chooses the part of the picture this surface shows. Again: back to the surfaces";
+        let whole = "Whole group: moves and changes go to every surface with this group name. \
+                     A double click on a surface does the same";
+        (
+            [
+                Act::new(Do::Part, "part", Icon::Crop, "Part of the picture", part)
+                    .key("P")
+                    .on(self.part)
+                    .enabled(on && !self.whole),
+                Act::new(Do::Whole, "whole", Icon::Group, "Whole group", whole)
+                    .key("G")
+                    .on(self.whole)
+                    .enabled(on && grouped),
+            ],
+            [
+                Act::new(Do::Hide, "hide", eye, show, show_tip).key("H").on(on && hidden).enabled(on),
+                Act::new(
+                    Do::Order(Order::Forward),
+                    "forward",
+                    Icon::Forward,
+                    "Forward",
+                    "Further to the front. With Shift to the very front",
+                )
+                .key("Page Up")
+                .enabled(on && !front),
+                Act::new(
+                    Do::Order(Order::Backward),
+                    "backward",
+                    Icon::Backward,
+                    "Backward",
+                    "Further to the back. With Shift to the very back",
+                )
+                .key("Page Down")
+                .enabled(on && !back),
+                Act::new(Do::Duplicate, "duplicate", Icon::Duplicate, "Duplicate", "Adds a copy beside it")
+                    .key("Ctrl+D")
+                    .enabled(on),
+                Act::new(Do::Delete, "delete", Icon::Remove, "Delete", "Deletes the surface")
+                    .key("Del")
+                    .enabled(on),
+            ],
+        )
+    }
+
+    /// The right-click menu: what concerns the point or edge clicked, then the surface.
+    fn menu_acts(&self, input: &SurfaceInputs<'_>, scene: &Scene) -> Vec<Act<'static, Do>> {
+        let surface = self.index().and_then(|i| scene.list.get(i));
+        let ([part, group], [hide, forward, backward, duplicate, delete]) = self.acts(input, scene);
+        let on = input.can_edit && scene.error.is_none() && surface.is_some() && self.drawing.is_empty();
+        if self.part {
+            let whole = surface.is_some_and(|s| s.part != [0.0, 0.0, 1.0, 1.0]);
+            let all = Act::new(
+                Do::WholePicture,
+                "whole_picture",
+                Icon::Picture,
+                "Show the whole picture",
+                "The box back around all of it",
+            );
+            return vec![all.enabled(on && whole), part];
+        }
+        let path = surface.is_some_and(|s| s.kind == Kind::Path);
+        let on_point = matches!(self.handle, Some(Handle::Point(_)));
+        vec![
+            Act::new(Do::AddPoint, "point.add", Icon::Path, "Add a point here", "Splits the edge")
+                .key("double click")
+                .enabled(on && path && self.spot.is_some() && !on_point),
+            Act::new(Do::DeletePoint, "point.delete", Icon::Remove, "Delete the point", "Joins its edges")
+                .key("Del")
+                .enabled(on && self.can_delete_point(surface)),
+            Act::new(Do::Straighten, "straighten", Icon::Rect, "Straighten the edge", "Takes its bend away")
+                .enabled(on && self.edge(surface).is_some()),
+            hide,
+            forward,
+            backward,
+            group,
+            part,
+            duplicate,
+            delete,
+        ]
+    }
+
+    /// The keys over the picture and its controls.
+    fn keys(
+        &mut self,
+        ui: &Ui,
+        input: &SurfaceInputs<'_>,
+        scene: &Scene,
+        px: [f64; 2],
+        actions: &mut Vec<Action>,
+    ) {
+        let list = &scene.list;
+        let pressed = |m: Modifiers, key: Key| ui.input_mut(|i| i.consume_key(m, key));
+        if self.tool() == Tool::Path {
+            return;
+        }
+        if pressed(Modifiers::NONE, Key::Escape) {
+            self.escape(scene);
+            return;
+        }
+        // The others wait for the end of a drag.
+        if self.drag.is_some() || self.index().is_none() {
+            return;
+        }
+        let (beside, line) = self.acts(input, scene);
+        let enabled = |what: Do| beside.iter().chain(&line).any(|a| a.what == what && a.is_enabled());
+        // Shift before none: `consume_key` lets a key without modifiers match with Shift too.
+        let keys = [
+            (Modifiers::COMMAND, Key::D, Do::Duplicate, Do::Duplicate),
+            (Modifiers::NONE, Key::H, Do::Hide, Do::Hide),
+            (Modifiers::NONE, Key::P, Do::Part, Do::Part),
+            (Modifiers::NONE, Key::G, Do::Whole, Do::Whole),
+            (Modifiers::SHIFT, Key::PageUp, Do::Order(Order::Front), Do::Order(Order::Forward)),
+            (Modifiers::SHIFT, Key::PageDown, Do::Order(Order::Back), Do::Order(Order::Backward)),
+            (Modifiers::NONE, Key::PageUp, Do::Order(Order::Forward), Do::Order(Order::Forward)),
+            (Modifiers::NONE, Key::PageDown, Do::Order(Order::Backward), Do::Order(Order::Backward)),
+        ];
+        for (modifiers, key, what, like) in keys {
+            if pressed(modifiers, key) && enabled(like) {
+                self.run(what, input, scene, actions);
+                return;
+            }
+        }
+        if pressed(Modifiers::NONE, Key::Delete) || pressed(Modifiers::NONE, Key::Backspace) {
+            let surface = self.index().and_then(|i| list.get(i));
+            self.spot = None;
+            match self.handle {
+                _ if self.part => {}
+                Some(Handle::Point(_)) if surface.is_some_and(|s| s.kind == Kind::Path) => {
+                    if self.can_delete_point(surface) {
+                        self.run(Do::DeletePoint, input, scene, actions);
+                    } else {
+                        actions.push(Action::Message("a path keeps at least three points".into()));
+                    }
+                }
+                _ if self.edge(surface).is_some() => self.run(Do::Straighten, input, scene, actions),
+                _ => self.run(Do::Delete, input, scene, actions),
+            }
+            return;
+        }
+        let (dx, dy) = ui.input_mut(crate::mapping::arrow_nudge);
+        if dx != 0.0 || dy != 0.0 {
+            self.nudge(input, scene, [dx * px[0], dy * px[1]], actions);
+        }
+    }
+
+    /// Escape takes back one thing: a tool, the part, the handle, the group, the selection.
+    fn escape(&mut self, scene: &Scene) {
+        if self.tool != Tool::Select {
+            self.set_tool(Tool::Select);
+        } else if self.part {
+            self.part = false;
+        } else if self.handle.is_some() {
+            self.handle = None;
+        } else if self.whole {
+            self.whole = false;
+        } else {
+            self.select(&scene.list, None);
+        }
+    }
+
+    /// Moves what is selected by `d` (picture sizes). The nudges in a row are one undo step.
+    fn nudge(&mut self, input: &SurfaceInputs<'_>, scene: &Scene, d: [f64; 2], actions: &mut Vec<Action>) {
+        let last = self.nudge.take().filter(|(_, text)| text == input.text());
+        let group = last.map_or_else(|| (input.new_group)(), |(group, _)| group);
+        let grab = match self.handle {
+            _ if self.part => Grab::Part(None),
+            Some(h) => Grab::Handle(h),
+            None => Grab::Body,
+        };
+        let which = self.which(&scene.list);
+        self.change(input, actions, "nudge", Some(group), |t| {
+            surfaces::edit(t, &which, |s| shift(s, grab, d))
+        });
+        self.nudge = Some((group, self.text(input)));
+    }
+}
+
+fn all_hidden(list: &[Surface], which: &[usize]) -> bool {
+    !which.is_empty() && which.iter().filter_map(|i| list.get(*i)).all(|s| s.off)
+}
+
+/// Moves what `grab` holds of `s` by `d`.
+fn shift(s: &mut Surface, grab: Grab, d: [f64; 2]) {
+    let to = |p: [f64; 2]| [p[0] + d[0], p[1] + d[1]];
+    match grab {
+        Grab::Body => s.move_by(d),
+        Grab::Handle(Handle::Point(k)) => {
+            if let Some(p) = s.points.get(k) {
+                s.set_point(k, to(p.at));
+            }
+        }
+        Grab::Handle(Handle::Middle(k)) => {
+            if let Some(p) = s.edge_point(k, 0.5) {
+                s.bend_through(k, to(p));
+            }
+        }
+        Grab::Handle(Handle::Bend(k, j)) => {
+            if let Some(p) = s.controls(k).and_then(|c| c.get(j + 1).copied()) {
+                s.set_handle(k, j, to(p));
+            }
+        }
+        Grab::Part(handle) => s.part = part::moved(s.part, handle, d),
+        Grab::Create { .. } => {}
+    }
+}

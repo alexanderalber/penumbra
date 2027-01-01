@@ -42,7 +42,7 @@ const GRID_MAX: f32 = 560.0;
 // Looks: sizes, radii and gaps of the parts. Colours come from `theme` and egui's style.
 
 /// An icon button, its icon and its corner radius.
-const BUTTON: Vec2 = vec2(24.0, 22.0);
+pub const BUTTON: Vec2 = vec2(24.0, 22.0);
 const BUTTON_RADIUS: u8 = 4;
 const ICON: f32 = 15.0;
 /// An icon button in the title row, which is no taller than the other sections' headers.
@@ -59,7 +59,7 @@ const BLOCK_GAPS: [f32; 3] = [2.0, 4.0, 5.0];
 /// Between a field's label and the field before it.
 const LABEL_GAP: f32 = 10.0;
 /// Between the widgets in a field and in the row.
-const FIELD_GAP: f32 = 4.0;
+pub const FIELD_GAP: f32 = 4.0;
 /// Height of a field in the block; the width of one number, and the widest of two in a field.
 const FIELD: f32 = 20.0;
 const NUMBER: f32 = 84.0;
@@ -137,6 +137,10 @@ impl<'a, T: Copy> Act<'a, T> {
     pub fn enabled(mut self, enabled: bool) -> Self {
         self.enabled = enabled;
         self
+    }
+
+    pub fn is_enabled(&self) -> bool {
+        self.enabled
     }
 
     /// Whether it is switched on: the tool in hand, the grid showing.
