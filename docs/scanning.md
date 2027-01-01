@@ -649,14 +649,15 @@ once.
 | Ctrl+Z, Ctrl+Y | undo, redo of the region changes |
 | wheel, right or middle drag | zoom, pan |
 
-The header has the same as buttons, and a name field for the one region the selection is in
-(Enter names it). Every change is one `scan.regions` call with the clicked faces' pixels (a
-second or two; the status line says `working...`, changes made meanwhile follow in one call),
-so `regions.json`, the label pictures and the reply are rewritten and every `tex.image_file` showing
-them reloads. The options the command ran with last (`seam`, `smooth`, ...) are kept. Undo and
-redo send the grouping as it was (`regions`); they work while the pointer is over the picture
-and only for the changes made since the editor opened, since the grouping is a file beside the
-scan, not part of the project's history.
+The block under the picture has the same as icons, a dropdown that selects a whole region, and a
+name field for the one region the selection is in (Enter names it). Every change is one
+`scan.regions` call with the clicked faces' pixels (a second or two; the line under the picture
+says `working...`, changes made meanwhile follow in one call), so `regions.json`, the label
+pictures and the reply are rewritten and every `tex.image_file` showing them reloads. The
+options the command ran with last (`seam`, `smooth`, ...) are kept. Undo and redo send the
+grouping as it was (`regions`); they work while the pointer is over the picture and only for the
+changes made since the editor opened, since the grouping is a file beside the scan, not part of
+the project's history.
 
 **The floor** is switched off by default. Against the support (the face the objects stand on),
 every other face's plane shows how it lies: faces parallel to the support meet it only at the

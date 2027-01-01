@@ -88,8 +88,9 @@ if your scripts work with images or meshes.
   header to open [its documentation](#the-documentation-page).
   With several nodes of one type selected, a change goes to all of them. `differs` marks a
   setting whose values are not the same; hover over it to see them.
-- **[Viewer](#the-viewer) (middle right).** Inspect the selected node's output. Use `pin`
-  to keep watching it while you edit another node, or `window` to open a separate window.
+- **[Viewer](#the-viewer) (middle right).** Inspect the selected node's output. Use the
+  pin at the right of its title row to keep watching it while you edit another node, or the
+  arrow beside it to open a separate window.
 - **Changes (bottom right).** The newest edit comes first. Each entry identifies the source
   of the change, such as you, Claude or an edit to the project file. Hover over an entry
   to highlight the affected nodes. Click to select them. Use Undo and Redo in the header.
@@ -223,9 +224,25 @@ the region grouping, which is stored in a separate file beside the scan.
 
 ## The viewer
 
-The viewer shows the selected node's output. If a node has several outputs, click the
-button for the one you want. Use `pin` to keep that node in view while editing others.
-Click `window` to move the preview to a separate window, for example on a second monitor.
+The viewer shows the selected node's output. If a node has several outputs, choose one in
+the dropdown in the title row. The icons at the right of that row are:
+
+- **pin**: keeps that node in view while you edit others.
+- **window** (an arrow leaving a frame): also shows the node in a separate window, for example
+  on a second monitor.
+
+Every icon in the viewer has a tooltip that says what it does and names its key if it has one.
+
+**Editing in the viewer.** For nodes you can edit in the picture, such as `tex.mapper` and
+`tex.shapes`, the controls have fixed places:
+
+- **Left of the picture:** the tools and the alignment grid.
+- **Under the picture:** coordinates or a hint, the zoom, and an icon that fits the picture.
+- **The block below:** the selected corner, point or shape. A dropdown lists all of them, the
+  icons act on the selected one and the fields hold its values.
+
+A right click in the picture opens a menu with the same actions. Dragging with the right
+button moves the picture.
 
 **Size.** The default aspect ratio is 16:9. Drag the top edge to change it or double-click
 the edge to restore 16:9. The project stores this setting (`ui.options {viewer_aspect}`).
@@ -238,13 +255,15 @@ all of them. A `chan.trail` plot spans the full `length` and fills from the righ
 Spectra and image rows use sample numbers along the horizontal axis.
 
 **Comparing channels.** A tempo of 120 BPM and a level between 0 and 1 are hard to read
-on the same scale. Click `scale` to give each channel its own plot and scale, or to
-switch back to a shared scale. In automatic mode the viewer separates the plots when
-a changing signal would look flat. The project remembers your choice (`ui.options {chan_scale}`).
+on the same scale. Click the scale icon in the title row (an `A` in automatic mode) to
+give each channel its own plot and scale, or to switch back to a shared scale. In
+automatic mode the viewer separates the plots when a changing signal would look flat.
+The project remembers your choice (`ui.options {chan_scale}`).
 
 **Audio.** For `chan.beat_analysis`, the viewer initially shows
-[meters](audio.md#the-meters-in-the-viewer). Use `view: meters` in the header to switch
-between meters and plots. The project stores this choice too (`ui.options {audio_view}`).
+[meters](audio.md#the-meters-in-the-viewer). Click the icon with the level bars in the
+title row to switch between meters and plots. The project stores this choice too
+(`ui.options {audio_view}`).
 
 **Interactive previews.** You can [look around a 3D scene](navigation.md), adjust a
 mapper's corners and mesh or edit shapes in `tex.shapes`. To [group scanned faces into
