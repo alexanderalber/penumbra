@@ -63,7 +63,7 @@ pub fn column_share(width: f32, window: f32) -> f32 {
 pub const VIEWER_ASPECT: f32 = 16.0 / 9.0;
 /// The aspects (width over height) a viewer dragged by hand may keep.
 const VIEWER_ASPECTS: (f32, f32) = (0.25, 8.0);
-/// The viewer's lowest height, header included, in points.
+/// The viewer's lowest height for a plain picture, header included, in points.
 pub const VIEWER_MIN: f32 = 100.0;
 /// Height the viewer leaves to the parameters above it, header included, in points.
 pub const PARAMS_ROOM: f32 = 160.0;
@@ -71,17 +71,24 @@ pub const PARAMS_ROOM: f32 = 160.0;
 /// The viewer's height for a picture area `width` wide with `aspect` (width over height), plus
 /// `overhead` (header rows, frame). `room` is the height the viewer and the parameters share:
 /// the viewer leaves [`PARAMS_ROOM`] of it and gets shorter rather than push the parameters
-/// away, but never below [`VIEWER_MIN`].
+/// away, but never below [`viewer_min`].
 pub fn viewer_height(aspect: f32, width: f32, overhead: f32, room: f32) -> f32 {
     let aspect = if aspect.is_finite() && aspect > 0.0 { aspect } else { VIEWER_ASPECT };
     let picture = picture_height(aspect, width);
     let height = if (picture + overhead).is_finite() { picture + overhead } else { VIEWER_MIN };
-    height.min(viewer_max(room)).max(VIEWER_MIN)
+    height.min(viewer_max(room, overhead)).max(viewer_min(overhead))
+}
+
+/// The lowest the viewer may be: [`VIEWER_MIN`], or more when an editor's controls take
+/// `overhead` of it, so that some of its picture is left.
+pub fn viewer_min(overhead: f32) -> f32 {
+    let min = overhead + crate::frame::CANVAS_MIN;
+    if min.is_finite() { min.max(VIEWER_MIN) } else { VIEWER_MIN }
 }
 
 /// The tallest the viewer may be when it shares `room` with the parameters.
-pub fn viewer_max(room: f32) -> f32 {
-    (room - PARAMS_ROOM).max(VIEWER_MIN)
+pub fn viewer_max(room: f32, overhead: f32) -> f32 {
+    (room - PARAMS_ROOM).max(viewer_min(overhead))
 }
 
 /// The height of a picture area `width` wide whose picture (inset by
