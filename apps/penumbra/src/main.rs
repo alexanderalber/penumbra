@@ -139,6 +139,11 @@ fn confirmed_new_project(dir: &Path) -> bool {
 
 fn run() -> Result<(), String> {
     let args = parse_args(std::env::args().skip(1))?;
+    if let Some(dir) = &args.project
+        && (args.headless.is_none() || args.save)
+    {
+        projects::refuse_bundle(dir).map_err(|e| e.0)?;
+    }
     if let Some(dir) = folder_to_confirm(&args)
         && !confirmed_new_project(dir)
     {
@@ -383,8 +388,12 @@ fn after_crash(engine: &Engine, restarted: bool) {
 
 /// The window icon, chosen once at start for the taskbar's colour: a plain sphere on a light
 /// taskbar, the sphere in a ring on a dark one or when the colour is unknown (the icon in the
-/// exe). `None` leaves eframe's default.
+/// exe). `None` leaves eframe's default, an empty icon the one the system shows by itself: a
+/// macOS app has its own in the bundle, sharper than these pictures.
 fn app_icon() -> Option<Arc<egui::IconData>> {
+    if penumbra_core::shipped::bundle().is_some() {
+        return Some(Arc::new(egui::IconData::default()));
+    }
     let png: &[u8] = if penumbra_system::appearance::taskbar_is_light() == Some(true) {
         include_bytes!("../../../assets/app-icon/penumbra-light.png")
     } else {
@@ -629,7 +638,7 @@ mod tests {
         std::fs::remove_dir_all(&dir).unwrap();
     }
 
-    /// The examples ship in the release zip, so a change to the project format, or a node type or
+    /// The examples ship in every package, so a change to the project format, or a node type or
     /// input renamed, must not leave one that no longer opens.
     #[test]
     fn the_examples_open() {
@@ -655,7 +664,7 @@ mod tests {
         assert!(count >= 7, "only {count} examples found");
     }
 
-    /// The content library ships in the release zip and is offered in the add dialog: every
+    /// The content library ships in every package and is offered in the add dialog: every
     /// entry must load, bring the files its nodes name, declare its shaders' params, have a
     /// preview and be in the catalog.
     #[test]

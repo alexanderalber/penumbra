@@ -178,7 +178,20 @@ On first launch, penumbra opens the demo. Click the `/show` node to see the resu
 The demo and bundled [examples](examples/README.md) reset when you reopen them.
 To keep your edits, click the folder icon and choose **Save copy as**.
 
-**Optional software.** To run [Python scripts](docs/scripts.md) inside a node, install
+## Download (macOS)
+
+The macOS version is a preview for Macs with Apple silicon. It has no
+camera input, screen capture or Spout yet.
+
+1. Open the [latest release](https://github.com/alexanderalber/penumbra/releases/latest).
+   Under **Assets**, download the file ending in `-macos-arm64.dmg`.
+2. Open it and drag penumbra onto the Applications folder.
+3. Open penumbra. macOS blocks it the first time because the app is not notarized by Apple.
+   Go to **System Settings > Privacy & Security**, scroll down and click **Open Anyway**.
+
+## Optional software
+
+To run [Python scripts](docs/scripts.md) inside a node, install
 Python 3.12 or newer. Add NumPy for scripts that work with images or 3D models.
 To send or receive video and audio over [NDI](docs/ndi.md), install the NDI Runtime.
 

@@ -185,7 +185,7 @@ const MAX_HOST_BUILDS: usize = 256;
 
 /// pyhost next to the executable, as a package has it, else where cargo left it in a checkout.
 fn host_file() -> Result<PathBuf, String> {
-    let exe = std::env::current_exe().map_err(|e| format!("cannot find the executable: {e}"))?;
+    let exe = penumbra_core::shipped::executable().map_err(|e| format!("cannot find the executable: {e}"))?;
     let dir = exe.parent().unwrap_or(Path::new("."));
     let beside = dir.join(HOST_FILE);
     if beside.is_file() {

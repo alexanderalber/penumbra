@@ -25,11 +25,13 @@
 //! - `notices`: the third-party notices a build must ship with, written to
 //!   `target/THIRD-PARTY-NOTICES.html` by cargo-about (`about.toml`, `about.hbs`). Fails when a
 //!   dependency's licence is not accepted in `about.toml` or cannot be determined.
-//! - `dist`: a release build for the machine it runs on, packed with everything it needs beside
-//!   the executable, the documentation, the examples, the content library and the beat network
-//!   (`assets/models`): `target/dist/penumbra-VERSION-windows-x64.zip` on Windows,
-//!   `penumbra-VERSION-macos-arm64.tar.gz` and `penumbra-VERSION-linux-x64.tar.gz` elsewhere
-//!   (named after the processor built on). On Windows it holds `dxcompiler.dll` (DXC, the shader
+//! - `dist`: a release build for the machine it runs on, packed with everything it needs, the
+//!   documentation, the examples, the content library and the beat network (`assets/models`):
+//!   `target/dist/penumbra-VERSION-windows-x64.zip` on Windows,
+//!   `penumbra-VERSION-linux-x64.tar.gz` on Linux and `penumbra-VERSION-macos-arm64.dmg` on
+//!   macOS (named after the processor built on). The zip and the tar hold a folder with
+//!   everything beside the executable, the disk image an app bundle (`macos.rs`), signed ad hoc
+//!   and not notarized. On Windows the package holds `dxcompiler.dll` (DXC, the shader
 //!   compiler wgpu's DX12 backend prefers), downloaded from Microsoft's release once. Not part
 //!   of `ci`.
 //! - `dxc` (Windows): puts `dxcompiler.dll` into `target/debug/` and `target/release/`, so the
@@ -48,6 +50,8 @@ use std::time::Instant;
 
 #[cfg(windows)]
 mod dxc;
+#[cfg(target_os = "macos")]
+mod macos;
 mod stress;
 
 const LINUX_TARGET: &str = "x86_64-unknown-linux-gnu";
@@ -385,7 +389,7 @@ fn inputs_key(version_args: &[&str], files: &[std::path::PathBuf], extra: &str) 
 /// only, not to build scripts and proc macros.
 const WINDOWS_TARGET: &str = "x86_64-pc-windows-msvc";
 
-/// What ships beside the executable, from the target directory.
+/// The programs and what ships beside them, from the target directory.
 #[cfg(windows)]
 const DIST_BINARIES: &[&str] = &["penumbra.exe", "penumbra-cli.exe", "pyhost.dll"];
 #[cfg(target_os = "macos")]
@@ -458,24 +462,32 @@ fn dist() -> Result<(), String> {
     if stage.exists() {
         std::fs::remove_dir_all(&stage).map_err(|e| format!("cannot clear {}: {e}", stage.display()))?;
     }
-    std::fs::create_dir_all(&stage).map_err(|e| format!("cannot create {}: {e}", stage.display()))?;
+    // Where the programs go and where everything they read goes: one folder, except in an app.
+    #[cfg(target_os = "macos")]
+    let (programs, shared) = (macos::programs(&stage), macos::resources(&stage));
+    #[cfg(not(target_os = "macos"))]
+    let (programs, shared) = (stage.clone(), stage.clone());
+    for dir in [&programs, &shared] {
+        std::fs::create_dir_all(dir).map_err(|e| format!("cannot create {}: {e}", dir.display()))?;
+    }
 
     let release = if cfg!(windows) {
         root.join("target").join(WINDOWS_TARGET).join("release")
     } else {
         root.join("target").join("release")
     };
-    let mut files: Vec<(std::path::PathBuf, &str)> =
-        DIST_BINARIES.iter().map(|f| (release.join(f), *f)).collect();
-    files.push((root.join("target").join("THIRD-PARTY-NOTICES.html"), "THIRD-PARTY-NOTICES.html"));
-    files.push((root.join("LICENSE-MIT"), "LICENSE-MIT"));
-    files.push((root.join("LICENSE-APACHE"), "LICENSE-APACHE"));
+    let mut files: Vec<(PathBuf, PathBuf)> =
+        DIST_BINARIES.iter().map(|f| (release.join(f), programs.join(f))).collect();
+    files.push((notices_file(root), shared.join("THIRD-PARTY-NOTICES.html")));
+    for licence in ["LICENSE-MIT", "LICENSE-APACHE"] {
+        files.push((root.join(licence), shared.join(licence)));
+    }
     #[cfg(windows)]
     let dxc = dxc::fetch(root)?;
     #[cfg(windows)]
-    files.extend(dxc::FILES.iter().map(|(inside, name)| (dxc.join(inside), *name)));
+    files.extend(dxc::FILES.iter().map(|(inside, name)| (dxc.join(inside), programs.join(name))));
     for (from, to) in &files {
-        std::fs::copy(from, stage.join(to)).map_err(|e| format!("cannot copy {}: {e}", from.display()))?;
+        std::fs::copy(from, to).map_err(|e| format!("cannot copy {}: {e}", from.display()))?;
     }
     // On Windows its line endings, whatever the checkout has: the README is for people opening
     // it in whatever editor a double-click picks.
@@ -493,22 +505,39 @@ fn dist() -> Result<(), String> {
         }
     }
     // For a Claude Code session started in the unpacked folder, which reads CLAUDE.md on its own.
-    std::fs::write(stage.join("CLAUDE.md"), claude).map_err(|e| format!("cannot write CLAUDE.md: {e}"))?;
+    // On macOS the README says where it is: nothing may be written in the app, so a session
+    // starts elsewhere.
+    std::fs::write(shared.join("CLAUDE.md"), claude).map_err(|e| format!("cannot write CLAUDE.md: {e}"))?;
 
     // The documentation of exactly this version, readable offline. Getting started shows the
     // screenshot by a path relative to docs/, so it keeps that place.
-    copy_dir(&root.join("docs"), &stage.join("docs"))?;
-    copy_dir(&root.join("examples"), &stage.join("examples"))?;
+    copy_dir(&root.join("docs"), &shared.join("docs"))?;
+    copy_dir(&root.join("examples"), &shared.join("examples"))?;
     // The content library: components with their shaders, offered in the add dialog.
-    copy_dir(&root.join("library"), &stage.join("library"))?;
-    std::fs::create_dir_all(stage.join("assets")).map_err(|e| format!("cannot create assets: {e}"))?;
+    copy_dir(&root.join("library"), &shared.join("library"))?;
+    std::fs::create_dir_all(shared.join("assets")).map_err(|e| format!("cannot create assets: {e}"))?;
     let shot = root.join("assets").join("screenshot.png");
-    std::fs::copy(&shot, stage.join("assets").join("screenshot.png"))
+    std::fs::copy(&shot, shared.join("assets").join("screenshot.png"))
         .map_err(|e| format!("cannot copy {}: {e}", shot.display()))?;
-    // The beat tracker's network and its licence, found at run time in `assets/models` beside
-    // the executable.
-    copy_dir(&root.join("assets").join("models"), &stage.join("assets").join("models"))?;
+    // The beat tracker's network and its licence. All of these are found at run time by
+    // `penumbra_core::shipped`.
+    copy_dir(&root.join("assets").join("models"), &shared.join("assets").join("models"))?;
 
+    #[cfg(target_os = "macos")]
+    let package = {
+        let image = dist.join(format!("{name}.dmg"));
+        macos::pack(root, &stage, &image, version, DIST_BINARIES)?;
+        image
+    };
+    #[cfg(not(target_os = "macos"))]
+    let package = archive(&dist, &name)?;
+    eprintln!("xtask: {} written", package.display());
+    Ok(())
+}
+
+/// Packs the folder `name` in `dist`: a zip on Windows, a gzipped tar elsewhere.
+#[cfg(not(target_os = "macos"))]
+fn archive(dist: &Path, name: &str) -> Result<PathBuf, String> {
     // Windows' own tar (bsdtar) writes zip archives, `-a` picks the format from the extension.
     // Named by full path: the GNU tar of Git for Windows may come first on PATH and cannot.
     // Elsewhere a gzipped tar, which keeps the executables' permission to run.
@@ -525,18 +554,16 @@ fn dist() -> Result<(), String> {
     let status = Command::new(&tar)
         .args(flags)
         .arg(&zip)
-        .arg(&name)
-        .current_dir(&dist)
+        .arg(name)
+        .current_dir(dist)
         .status()
         .map_err(|e| format!("cannot run tar: {e}"))?;
     if !status.success() {
         return Err(format!("packing failed ({status})"));
     }
-    eprintln!("xtask: {} written", zip.display());
-    Ok(())
+    Ok(zip)
 }
 
-/// Copies a directory tree of plain files.
 /// What `penumbra-cli` needs beside it to run; the DLL is loaded only by script nodes, which
 /// the MCP server does not run, so a locked DLL is no error.
 const MCP_FILES: &[(&str, bool)] = &[("penumbra-cli.exe", true), ("pyhost.dll", false)];
@@ -588,6 +615,7 @@ fn move_aside(path: &Path) -> Result<(), String> {
     std::fs::rename(path, &aside).map_err(|e| format!("cannot move {} aside: {e}", path.display()))
 }
 
+/// Copies a directory tree of plain files.
 fn copy_dir(from: &Path, to: &Path) -> Result<(), String> {
     std::fs::create_dir_all(to).map_err(|e| format!("cannot create {}: {e}", to.display()))?;
     let entries = std::fs::read_dir(from).map_err(|e| format!("cannot read {}: {e}", from.display()))?;

@@ -1,7 +1,7 @@
 //! `docs/penumbra.html`: the whole documentation in one self-contained page for the browser,
 //! which the `?` on a node opens at that node's entry. The guide (`docs/*.md`), every node kind
 //! and every command, each an entry that folds open, with a filter box. No external resources:
-//! it must work from the release zip, offline, over `file://`.
+//! it must work from an unpacked release, offline, over `file://`.
 
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::fmt::Write as _;

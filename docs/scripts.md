@@ -20,6 +20,10 @@ works without Python. On Windows, penumbra looks for an interpreter in this orde
 4. The newest Python in the installer's default places (`%LOCALAPPDATA%\Programs\Python\Python3*`,
    `%ProgramFiles%\Python3*`).
 
+On macOS, the first three places are the same. The last one is the newest Python from
+Homebrew or python.org's installer, which penumbra also finds when you open it from Finder.
+The Python that comes with Apple's developer tools can't run script nodes.
+
 penumbra loads Python the first time a script runs. If it can't find a suitable
 interpreter, the script node displays an error while the rest of the app keeps running.
 Run `script.info` on the control channel to see which interpreter penumbra found or

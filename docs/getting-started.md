@@ -4,7 +4,14 @@
 
 On Windows, download the zip from the
 [latest release](https://github.com/alexanderalber/penumbra/releases/latest), unpack it and
-double-click `penumbra.exe`. Or build it from source with a current stable Rust:
+double-click `penumbra.exe`.
+
+On a Mac with Apple silicon, download the file ending in `.dmg` from the same page, open it and
+drag penumbra onto the Applications folder. When you open penumbra for the first time, macOS
+blocks it because Apple has not notarized the app. Go to **System Settings > Privacy &
+Security**, scroll down and click **Open Anyway**.
+
+Or build it from source with a current stable Rust:
 
 ```
 cargo run -p penumbra
@@ -165,7 +172,7 @@ node families. A few group nodes by task.
 ## The documentation page
 
 Click `?` in a node header or beside the node type in the parameter panel. Your browser
-opens the node's entry in `docs/penumbra.html`, the offline manual in the release zip.
+opens the node's entry in `docs/penumbra.html`, the offline manual that comes with every release.
 
 The page includes all the guides, node types and commands. Expand an entry to see its
 details and links to the guides that mention it.

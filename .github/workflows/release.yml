@@ -1,9 +1,13 @@
 # Builds the downloads of a release and publishes them.
 #
 # A tag `vX.Y.Z` pushed to the repository builds penumbra on Windows, Linux and macOS with
-# `cargo xtask dist` and publishes a release named after the tag with the three packages. Its
-# text is `.github/release-notes.md` as of the tagged commit. The tag must name the workspace's
+# `cargo xtask dist` and publishes a release named after the tag with the three packages: a zip
+# for Windows, a tar.gz for Linux and a disk image (.dmg) for macOS. The app in the disk image
+# is signed ad hoc, without an Apple certificate, and not notarized. The release's text is `.github/release-notes.md` as of the tagged commit. The tag must name the workspace's
 # version.
+#
+# The finished disk image is then opened on a second Mac runner, which copies the app out and
+# starts it (`xtask/dist/check-macos-dmg.sh`). Nothing is published unless that passes.
 #
 # A pull request that changes the packaging builds the three packages too and keeps them with
 # the run, without publishing anything.
@@ -20,6 +24,8 @@ on:
       - xtask/**
       - about.toml
       - about.hbs
+      - assets/app-icon/penumbra.icns
+      - crates/core/src/shipped.rs
 
 concurrency:
   group: release-${{ github.ref }}
@@ -72,11 +78,35 @@ jobs:
           path: |
             target/dist/penumbra-*.zip
             target/dist/penumbra-*.tar.gz
+            target/dist/penumbra-*.dmg
           if-no-files-found: error
+
+  # On a runner of its own, without the checkout the app was built from: the app falls back to
+  # that one's docs, licences and beat network, which would hide a file missing in the bundle.
+  # The sources go to `source`, so the build's paths do not exist here.
+  check-dmg:
+    name: check the disk image
+    needs: package
+    runs-on: macos-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          path: source
+          sparse-checkout: xtask/dist
+
+      - uses: actions/download-artifact@v4
+        with:
+          name: penumbra-macos-latest
+          path: package
+
+      # Detaches the image also when a check fails.
+      - name: check
+        run: source/xtask/dist/check-macos-dmg.sh package/penumbra-*.dmg
 
   publish:
     if: github.ref_type == 'tag'
-    needs: package
+    needs: [package, check-dmg]
     runs-on: ubuntu-latest
     permissions:
       contents: write
