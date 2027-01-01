@@ -16,9 +16,6 @@
 //! An editor describes what can be done once, as a list of [`Act`]s: the strip and the block
 //! draw them as icons, the right-click menu ([`View::menu`]) as words.
 
-// The mapper, the shapes and the regions move onto it one after the other.
-#![allow(dead_code)]
-
 use std::borrow::Cow;
 
 use egui::{Color32, CornerRadius, Pos2, Rect, Response, RichText, Sense, Ui, Vec2, pos2, vec2};
@@ -26,6 +23,8 @@ use penumbra_core::GroupId;
 
 use crate::icons::{self, Icon};
 use crate::{automation, theme};
+
+// Arrangement: what sits where and how much room it gets.
 
 /// Width of the strip, the gap to the picture included.
 const STRIP: f32 = 28.0;
@@ -36,15 +35,42 @@ const BLOCK: f32 = 88.0;
 /// Lowest picture area an editor is usable with: the viewer does not get lower than this and
 /// the parts around it.
 pub const CANVAS_MIN: f32 = 60.0;
-/// An icon button.
-const BUTTON: Vec2 = vec2(24.0, 22.0);
-/// An icon button in the title row, which is no taller than the other sections' headers.
-pub const TITLE_BUTTON: Vec2 = vec2(24.0, 20.0);
 /// The block's columns: the labels' widths and the widest the whole grid gets.
 const LABELS: [f32; 2] = [54.0, 56.0];
 const GRID_MAX: f32 = 560.0;
-/// Height of a field in the block.
+
+// Looks: sizes, radii and gaps of the parts. Colours come from `theme` and egui's style.
+
+/// An icon button, its icon and its corner radius.
+const BUTTON: Vec2 = vec2(24.0, 22.0);
+const BUTTON_RADIUS: u8 = 4;
+const ICON: f32 = 15.0;
+/// An icon button in the title row, which is no taller than the other sections' headers.
+pub const TITLE_BUTTON: Vec2 = vec2(24.0, 20.0);
+/// Between two icon buttons.
+pub const BUTTON_GAP: f32 = 2.0;
+/// The height a line between two groups of the strip takes.
+const STRIP_LINE: f32 = 7.0;
+/// The block's corner radius, padding and the gaps above it, under its first line and between
+/// its rows.
+const BLOCK_RADIUS: u8 = 5;
+const BLOCK_PADDING: Vec2 = vec2(8.0, 5.0);
+const BLOCK_GAPS: [f32; 3] = [2.0, 4.0, 5.0];
+/// Between a field's label and the field before it.
+const LABEL_GAP: f32 = 10.0;
+/// Between the widgets in a field and in the row.
+const FIELD_GAP: f32 = 4.0;
+/// Height of a field in the block; the width of one number, and the widest of two in a field.
 const FIELD: f32 = 20.0;
+const NUMBER: f32 = 84.0;
+const NUMBER_OF_TWO: f32 = 64.0;
+/// Width of the zoom.
+const ZOOM_WIDTH: f32 = 56.0;
+/// Size of the text in the row.
+const LINE_TEXT: f32 = 12.0;
+/// Narrowest right-click menu.
+const MENU: f32 = 180.0;
+
 /// How far the right button may move between press and release and still be a click.
 const CLICK: f32 = 4.0;
 /// Zoom range of the canvas, relative to the picture fitting it.
@@ -152,8 +178,8 @@ pub fn icon_button<T: Copy>(
         } else {
             v.text_color()
         };
-        ui.painter().rect_filled(rect, CornerRadius::same(4), fill);
-        icons::paint(ui.painter(), Rect::from_center_size(rect.center(), Vec2::splat(15.0)), act.icon, color);
+        ui.painter().rect_filled(rect, CornerRadius::same(BUTTON_RADIUS), fill);
+        icons::paint(ui.painter(), Rect::from_center_size(rect.center(), Vec2::splat(ICON)), act.icon, color);
     }
     let clicked = r.clicked();
     r.on_hover_text(act.tooltip());
@@ -169,11 +195,11 @@ pub fn strip<T: Copy>(
 ) -> Option<T> {
     let mut ui = ui.new_child(egui::UiBuilder::new().id_salt("strip").max_rect(rect));
     ui.shrink_clip_rect(rect);
-    ui.spacing_mut().item_spacing = vec2(0.0, 2.0);
+    ui.spacing_mut().item_spacing = vec2(0.0, BUTTON_GAP);
     let mut chosen = None;
     for (k, group) in groups.iter().filter(|g| !g.is_empty()).enumerate() {
         if k > 0 {
-            let (line, _) = ui.allocate_exact_size(vec2(BUTTON.x, 7.0), Sense::hover());
+            let (line, _) = ui.allocate_exact_size(vec2(BUTTON.x, STRIP_LINE), Sense::hover());
             let stroke = ui.visuals().widgets.noninteractive.bg_stroke;
             ui.painter().hline(line.shrink2(vec2(2.0, 0.0)).x_range(), line.center().y, stroke);
         }
@@ -314,7 +340,7 @@ impl View {
             .open_memory(open)
             .at_position(self.menu_at)
             .show(|ui| {
-                ui.set_min_width(180.0);
+                ui.set_min_width(MENU);
                 let mut item = |ui: &mut Ui, id: &str, word: &str, tip: &str, key: &str, on: bool| {
                     let r = ui.add(egui::Button::new(word).shortcut_text(key).selected(on));
                     auto.add(format!("viewer.menu.{id}"), r.rect, word);
@@ -346,14 +372,14 @@ impl View {
         let layout = egui::Layout::right_to_left(egui::Align::Center);
         let mut ui = ui.new_child(egui::UiBuilder::new().id_salt("row").max_rect(bar).layout(layout));
         ui.shrink_clip_rect(rect);
-        ui.spacing_mut().item_spacing.x = 4.0;
+        ui.spacing_mut().item_spacing.x = FIELD_GAP;
         let fit = Act::new((), "fit", Icon::Fit, "Fit", "Zoom 100 %, centred");
         if icon_button(&mut ui, BUTTON, &fit, auto) {
             self.fit();
         }
         let mut percent = self.zoom * 100.0;
         let r = ui.add_sized(
-            vec2(56.0, FIELD),
+            vec2(ZOOM_WIDTH, FIELD),
             egui::DragValue::new(&mut percent)
                 .range(ZOOM.0 * 100.0..=ZOOM.1 * 100.0)
                 .speed(1.0)
@@ -372,7 +398,7 @@ impl View {
             Line::Warning(t) => (t, theme::WARNING, false),
             Line::Error(t) => (t, theme::ERROR, false),
         };
-        let mut text = RichText::new(text).color(color).size(12.0);
+        let mut text = RichText::new(text).color(color).size(LINE_TEXT);
         if mono {
             text = text.monospace();
         }
@@ -393,12 +419,12 @@ pub struct Block {
 impl Block {
     /// Its background and its title.
     pub fn new(ui: &mut Ui, rect: Rect, title: &str) -> Self {
-        let plate = rect.with_min_y(rect.min.y + 2.0);
-        ui.painter().rect_filled(plate, CornerRadius::same(5), Color32::from_white_alpha(9));
-        let inner = plate.shrink2(vec2(8.0, 5.0));
+        let plate = rect.with_min_y(rect.min.y + BLOCK_GAPS[0]);
+        ui.painter().rect_filled(plate, CornerRadius::same(BLOCK_RADIUS), theme::VIEWER_BLOCK);
+        let inner = plate.shrink2(BLOCK_PADDING);
         let head = inner.with_max_y(inner.min.y + BUTTON.y);
         let grid = Rect::from_min_max(
-            pos2(inner.min.x, head.max.y + 4.0),
+            pos2(inner.min.x, head.max.y + BLOCK_GAPS[1]),
             pos2(inner.max.x.min(inner.min.x + GRID_MAX), inner.max.y),
         );
         let font = egui::TextStyle::Body.resolve(ui.style());
@@ -422,7 +448,7 @@ impl Block {
         let layout = egui::Layout::left_to_right(egui::Align::Center);
         let mut ui = ui.new_child(egui::UiBuilder::new().id_salt(salt).max_rect(rect).layout(layout));
         ui.shrink_clip_rect(rect.expand(1.0));
-        ui.spacing_mut().item_spacing.x = 4.0;
+        ui.spacing_mut().item_spacing.x = FIELD_GAP;
         ui
     }
 
@@ -440,13 +466,12 @@ impl Block {
         acts: &[Act<'_, T>],
         auto: &mut automation::Registry,
     ) -> Option<T> {
-        const SPACE: f32 = 2.0;
-        let width = acts.len() as f32 * (BUTTON.x + SPACE) - SPACE;
+        let width = acts.len() as f32 * (BUTTON.x + BUTTON_GAP) - BUTTON_GAP;
         // The icons' strokes, not their buttons, end where the fields do.
-        let right = self.head.max.x + 4.0;
+        let right = self.head.max.x + (BUTTON.x - ICON) / 2.0;
         let rect = Rect::from_min_max(pos2(right - width, self.head.min.y), pos2(right, self.head.max.y));
         let mut ui = self.cell(ui, rect, "actions");
-        ui.spacing_mut().item_spacing.x = SPACE;
+        ui.spacing_mut().item_spacing.x = BUTTON_GAP;
         let mut chosen = None;
         for act in acts {
             if icon_button(&mut ui, BUTTON, act, auto) {
@@ -457,7 +482,7 @@ impl Block {
     }
 
     fn row(&self, row: usize) -> Rect {
-        let y = self.grid.min.y + row as f32 * (FIELD + 5.0);
+        let y = self.grid.min.y + row as f32 * (FIELD + BLOCK_GAPS[2]);
         Rect::from_min_max(pos2(self.grid.min.x, y), pos2(self.grid.max.x, y + FIELD))
     }
 
@@ -470,7 +495,7 @@ impl Block {
         add: impl FnOnce(&mut Ui) -> R,
     ) -> R {
         let (line, width) = (self.row(row), self.field_width());
-        let x = if col == 0 { line.min.x } else { line.min.x + LABELS[0] + width + 10.0 };
+        let x = if col == 0 { line.min.x } else { line.min.x + LABELS[0] + width + LABEL_GAP };
         let at = pos2(x, line.center().y);
         let font = egui::TextStyle::Body.resolve(ui.style());
         ui.painter().with_clip_rect(self.grid.expand(2.0).intersect(ui.clip_rect())).text(
@@ -489,7 +514,7 @@ impl Block {
     pub fn hint(&self, ui: &mut Ui, (row, col): (usize, usize), text: &str) {
         let mut rect = self.row(row);
         if col > 0 {
-            rect.min.x += LABELS[0] + self.field_width() + 10.0;
+            rect.min.x += LABELS[0] + self.field_width() + LABEL_GAP;
         }
         rect.max.x = self.head.max.x.max(rect.min.x);
         let text = RichText::new(text).color(theme::TEXT_WEAK);
@@ -545,9 +570,19 @@ pub struct Number<'a> {
 }
 
 impl Number<'_> {
-    /// Draws it `width` wide. A change comes with the history group of the drag it belongs to
+    /// Draws it alone in its field. A change comes with the history group of the drag it belongs to
     /// (kept in `drag`), or with none when it was typed: one drag, one undo step.
     pub fn show(
+        &self,
+        ui: &mut Ui,
+        drag: &mut Option<GroupId>,
+        new_group: &dyn Fn() -> GroupId,
+        auto: &mut automation::Registry,
+    ) -> Option<(f64, Option<GroupId>)> {
+        self.draw(ui, NUMBER.min(ui.available_width()), drag, new_group, auto)
+    }
+
+    fn draw(
         &self,
         ui: &mut Ui,
         width: f32,
@@ -589,6 +624,33 @@ impl Number<'_> {
         r.on_hover_text(self.tip);
         out
     }
+}
+
+/// Two numbers in one field, "a x b". Both values come back when either was changed, with the
+/// history group as from [`Number::show`]; one that shows nothing is 0.
+pub fn pair(
+    ui: &mut Ui,
+    numbers: [Number<'_>; 2],
+    drag: &mut Option<GroupId>,
+    new_group: &dyn Fn() -> GroupId,
+    auto: &mut automation::Registry,
+) -> Option<([f64; 2], Option<GroupId>)> {
+    const TIMES: f32 = 8.0;
+    let gap = ui.spacing().item_spacing.x;
+    let width = ((ui.available_width() - TIMES - 2.0 * gap) / 2.0).clamp(10.0, NUMBER_OF_TWO);
+    let [a, b] = numbers;
+    let changed_a = a.draw(ui, width, drag, new_group, auto);
+    ui.add_sized(vec2(TIMES, FIELD), egui::Label::new(RichText::new("x").color(theme::TEXT_WEAK)));
+    let changed_b = b.draw(ui, width, drag, new_group, auto);
+    let group = changed_a.or(changed_b)?.1;
+    let value = |changed: Option<(f64, _)>, n: &Number<'_>| changed.map(|c| c.0).or(n.value).unwrap_or(0.0);
+    Some(([value(changed_a, &a), value(changed_b, &b)], group))
+}
+
+/// The edge of a picture being edited.
+pub fn picture_edge(painter: &egui::Painter, picture: Rect) {
+    let stroke = egui::Stroke::new(1.0, theme::PICTURE_EDGE);
+    painter.rect_stroke(picture, CornerRadius::ZERO, stroke, egui::StrokeKind::Outside);
 }
 
 #[cfg(test)]
