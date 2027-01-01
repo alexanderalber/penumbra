@@ -3,8 +3,9 @@
 //! `corner_*` param) or mesh point (one entry of `warp`); Shift while dragging moves a tenth as
 //! far. A click selects a handle, and the arrow keys then move it by one picture pixel (Shift:
 //! ten), while the pointer is over the picture. The mouse wheel zooms around the pointer, the right
-//! or middle button pans, so corners dragged beyond the picture stay reachable. The toolbar offers
-//! the mesh size, the grid pattern, a reset and the zoom.
+//! or middle button pans, so corners dragged beyond the picture stay reachable. The strip at the
+//! left switches the grid pattern; the block under the picture holds the mesh size, the selected
+//! handle, its offset as two numbers and a reset. A right click offers the same in a menu.
 //!
 //! Positions are in picture sizes, as the params store them, so what the handles show is where
 //! the points land on the wall.
@@ -15,11 +16,13 @@ use penumbra_graph::{Network, NodeTypes, Op};
 use penumbra_ops::mapping::{Mapping, Mesh};
 use penumbra_ops::tex::mapper::CORNERS;
 
+use crate::frame::{self, Act, Block, Line, Number, Places};
+use crate::icons::Icon;
 use crate::{Action, automation, theme};
 
 /// Grab distance around a handle, in points.
 const GRAB: f32 = 10.0;
-/// Mesh sizes offered in the header (points per side); 0 is no mesh.
+/// Mesh sizes offered (points per side); 0 is no mesh.
 pub const MESH_SIZES: [usize; 5] = [0, 3, 5, 9, 17];
 /// Zoom range of the canvas, relative to the picture fitting it.
 const ZOOM: (f32, f32) = (0.1, 8.0);
@@ -45,8 +48,17 @@ pub struct MapEditor {
     drag: Option<Drag>,
     /// The history group of the arrow-key nudges in a row.
     nudge_group: Option<GroupId>,
+    /// The history group of a number being dragged.
+    field_group: Option<GroupId>,
     /// Zoom and pan of the canvas (the viewer and the viewer window each have their own editor).
-    view: View,
+    view: frame::View,
+}
+
+/// What the strip, the block and the menu offer besides their fields.
+#[derive(Clone, Copy)]
+enum Do {
+    Grid,
+    Reset,
 }
 
 /// Canvas zoom (1: the picture fits) and pan in points. Shared with the shape editor.
@@ -135,6 +147,18 @@ fn stored<'a>(input: &'a MapInputs<'_>, name: &str) -> Option<&'a Value> {
     node.param(desc, name)
 }
 
+/// A handle as the dropdown and the row under the picture name it.
+fn handle_name(handle: Handle) -> String {
+    match handle {
+        Handle::Corner(i) => ["top left", "top right", "bottom right", "bottom left"]
+            .get(i)
+            .copied()
+            .unwrap_or("corner")
+            .to_string(),
+        Handle::Mesh(c, r) => format!("mesh {c}, {r}"),
+    }
+}
+
 /// The current mesh as stored (not as last cooked, which may be a frame behind).
 fn stored_mesh(input: &MapInputs<'_>) -> Option<Mesh> {
     Mesh::parse(stored(input, "warp").and_then(Value::as_str).unwrap_or_default()).ok().flatten()
@@ -168,62 +192,33 @@ fn set_offset(input: &MapInputs<'_>, handle: Handle, value: [f64; 2]) -> Option<
 }
 
 impl MapEditor {
-    fn view(&mut self) -> &mut View {
-        &mut self.view
+    /// A node other than the last one starts fresh.
+    fn follow(&mut self, input: &MapInputs<'_>) {
+        if self.node != Some(input.node) {
+            *self = MapEditor { node: Some(input.node), ..MapEditor::default() };
+        }
     }
 
-    /// The header controls: mesh size, grid pattern, reset.
-    pub fn header(
-        &mut self,
-        ui: &mut Ui,
-        input: &MapInputs<'_>,
-        auto: &mut automation::Registry,
-        actions: &mut Vec<Action>,
-    ) {
-        ui.add_enabled_ui(input.can_edit, |ui| {
-            let mesh = stored_mesh(input);
-            let current = mesh.as_ref().map_or(0, Mesh::cols);
-            let label = |n: usize| if n == 0 { "no mesh".to_string() } else { format!("mesh {n}x{n}") };
-            let mut chosen = None;
-            let r =
-                egui::ComboBox::from_id_salt("viewer.mesh").selected_text(label(current)).show_ui(ui, |ui| {
-                    for (i, n) in MESH_SIZES.into_iter().enumerate() {
-                        let r = ui.selectable_label(n == current, label(n));
-                        auto.add(format!("viewer.mesh.{i}"), r.rect, label(n));
-                        if r.clicked() {
-                            chosen = Some(n);
-                        }
-                    }
-                });
-            auto.add("viewer.mesh", r.response.rect, "mesh");
-            if let Some(n) = chosen.filter(|n| *n != current)
-                && let Some(path) = param(input.node, input.net, "warp")
-            {
-                let text = if n == 0 {
-                    String::new()
-                } else {
-                    let from = mesh.or_else(|| Mesh::new(2, 2));
-                    from.and_then(|m| m.resample(n, n)).map(|m| m.to_text()).unwrap_or_default()
-                };
-                self.selected = None;
-                actions.push(Action::Edit {
-                    ops: vec![Op::Set { param: path, value: Value::Text(text) }],
-                    label: "mesh size".into(),
-                    group: None,
-                });
+    fn grid_act(input: &MapInputs<'_>) -> Act<'static, Do> {
+        let on = stored(input, "pattern").and_then(Value::as_bool).unwrap_or(false);
+        let tip = "Alignment grid in place of the content, on the projector too";
+        Act::new(Do::Grid, "grid", Icon::Grid, "Alignment grid", tip).on(on).enabled(input.can_edit)
+    }
+
+    fn reset_act(input: &MapInputs<'_>) -> Act<'static, Do> {
+        let tip = "Corners back to their fitted place, mesh flat";
+        Act::new(Do::Reset, "reset", Icon::Reset, "Reset the mapping", tip).enabled(input.can_edit)
+    }
+
+    fn run(&mut self, what: Do, input: &MapInputs<'_>, actions: &mut Vec<Action>) {
+        match what {
+            Do::Grid => {
+                let on = stored(input, "pattern").and_then(Value::as_bool).unwrap_or(false);
+                if let Some(path) = param(input.node, input.net, "pattern") {
+                    actions.push(Action::edit(vec![Op::Set { param: path, value: Value::Bool(!on) }]));
+                }
             }
-            let mut pattern = stored(input, "pattern").and_then(Value::as_bool).unwrap_or(false);
-            let r = ui.toggle_value(&mut pattern, "grid");
-            auto.add("viewer.grid", r.rect, "grid");
-            if r.changed()
-                && let Some(path) = param(input.node, input.net, "pattern")
-            {
-                actions.push(Action::edit(vec![Op::Set { param: path, value: Value::Bool(pattern) }]));
-            }
-            let r = ui.button("reset").on_hover_text("Corners back to their fitted place, mesh flat");
-            let reset = r.clicked();
-            auto.add("viewer.reset", r.rect, "reset");
-            if reset {
+            Do::Reset => {
                 let mut ops: Vec<Op> = CORNERS
                     .iter()
                     .filter_map(|n| param(input.node, input.net, n))
@@ -237,9 +232,129 @@ impl MapEditor {
                 }
                 actions.push(Action::Edit { ops, label: "reset mapping".into(), group: None });
             }
+        }
+    }
+
+    /// Everything around the picture. After [`MapEditor::canvas`], so it speaks of what was
+    /// selected there in this frame.
+    pub fn controls(
+        &mut self,
+        ui: &mut Ui,
+        places: &Places,
+        input: &MapInputs<'_>,
+        auto: &mut automation::Registry,
+        actions: &mut Vec<Action>,
+    ) {
+        self.follow(input);
+        let mut chosen = frame::strip(ui, places.strip, &[&[Self::grid_act(input)]], auto);
+
+        let raster = [input.mapping.raster.0, input.mapping.raster.1].map(|n| f64::from(n.max(1)));
+        let line = match self.selected {
+            Some(handle) => {
+                let [x, y] = offset_of(input, handle);
+                let (x, y) = (x * raster[0], y * raster[1]);
+                Line::Coords(format!("{}  {x:+.1}, {y:+.1} px", handle_name(handle)))
+            }
+            None => Line::Hint("Drag a handle; arrow keys move it by a pixel".into()),
+        };
+        self.view.row(ui, places.row, Some(&line), auto);
+
+        let block = Block::new(ui, places.block, "Mapping");
+        chosen = block.actions(ui, &[Self::reset_act(input)], auto).or(chosen);
+        ui.scope(|ui| {
+            if !input.can_edit {
+                ui.disable();
+            }
+            block.field(ui, (0, 0), "mesh", |ui| self.mesh_field(ui, input, auto, actions));
+            block.field(ui, (0, 1), "handle", |ui| self.handle_field(ui, input, auto));
+            block.field(ui, (1, 0), "x", |ui| self.offset_field(ui, input, 0, raster[0], auto, actions));
+            block.field(ui, (1, 1), "y", |ui| self.offset_field(ui, input, 1, raster[1], auto, actions));
         });
-        // View controls work in either editing mode.
-        self.view().controls(ui, auto);
+        if let Some(what) = chosen {
+            self.run(what, input, actions);
+        }
+    }
+
+    fn mesh_field(
+        &mut self,
+        ui: &mut Ui,
+        input: &MapInputs<'_>,
+        auto: &mut automation::Registry,
+        actions: &mut Vec<Action>,
+    ) {
+        let mesh = stored_mesh(input);
+        let size = mesh.as_ref().map_or(0, Mesh::cols);
+        let now = MESH_SIZES.iter().position(|n| *n == size);
+        // A size of the text's own (4 x 7) has no entry: it shows as it is.
+        let own = mesh.as_ref().map(|m| format!("{} x {}", m.cols(), m.rows())).unwrap_or_default();
+        let now = now.filter(|_| mesh.as_ref().is_none_or(|m| m.cols() == m.rows()));
+        let names = MESH_SIZES.map(|n| if n == 0 { "none".to_string() } else { format!("{n} x {n}") });
+        let tip = "Points per side that bend the picture between the corners";
+        let width = ui.available_width();
+        let Some(i) = frame::pick(ui, "mesh", width, now, &own, &names, tip, auto) else { return };
+        let Some(n) = MESH_SIZES.get(i).copied().filter(|_| now != Some(i)) else { return };
+        let Some(path) = param(input.node, input.net, "warp") else { return };
+        let text = if n == 0 {
+            String::new()
+        } else {
+            let from = mesh.or_else(|| Mesh::new(2, 2));
+            from.and_then(|m| m.resample(n, n)).map(|m| m.to_text()).unwrap_or_default()
+        };
+        self.selected = None;
+        actions.push(Action::Edit {
+            ops: vec![Op::Set { param: path, value: Value::Text(text) }],
+            label: "mesh size".into(),
+            group: None,
+        });
+    }
+
+    /// Every handle by name, which also finds one that lies far outside the picture.
+    fn handle_field(&mut self, ui: &mut Ui, input: &MapInputs<'_>, auto: &mut automation::Registry) {
+        let mut handles: Vec<Handle> = (0..CORNERS.len()).map(Handle::Corner).collect();
+        if let Some(mesh) = stored_mesh(input) {
+            handles.extend((0..mesh.rows()).flat_map(|r| (0..mesh.cols()).map(move |c| Handle::Mesh(c, r))));
+        }
+        let now = handles.iter().position(|h| self.selected == Some(*h));
+        let names: Vec<String> = handles.iter().copied().map(handle_name).collect();
+        let tip = "The selected handle; a click on one in the picture selects it too";
+        let width = ui.available_width();
+        if let Some(i) = frame::pick(ui, "pick", width, now, "none", &names, tip, auto) {
+            self.selected = handles.get(i).copied();
+        }
+    }
+
+    /// One coordinate (`axis`) of the selected handle's offset, in pixels of the picture.
+    fn offset_field(
+        &mut self,
+        ui: &mut Ui,
+        input: &MapInputs<'_>,
+        axis: usize,
+        raster: f64,
+        auto: &mut automation::Registry,
+        actions: &mut Vec<Action>,
+    ) {
+        let mut offset = self.selected.map(|h| offset_of(input, h));
+        let number = Number {
+            id: if axis == 0 { "x" } else { "y" },
+            value: offset.and_then(|o| o.get(axis).copied()).map(|v| v * raster),
+            suffix: " px",
+            decimals: 1,
+            speed: 0.5,
+            range: (-8.0 * raster, 8.0 * raster),
+            tip: "How far the selected handle is from its fitted place. Drag (Shift: a tenth), or click \
+                  to type; in the picture the arrow keys move it by a pixel, with Shift by ten",
+        };
+        let Some((px, group)) = number.show(ui, 84.0, &mut self.field_group, input.new_group, auto) else {
+            return;
+        };
+        if let (Some(handle), Some(offset)) = (self.selected, &mut offset)
+            && let Some(v) = offset.get_mut(axis)
+        {
+            *v = px / raster;
+            if let Some(op) = set_offset(input, handle, *offset) {
+                actions.push(Action::Edit { ops: vec![op], label: "map".into(), group });
+            }
+        }
     }
 
     /// The picture (`texture`, `aspect` wide per high) in `area` at the canvas zoom and pan,
@@ -255,7 +370,8 @@ impl MapEditor {
         auto: &mut automation::Registry,
         actions: &mut Vec<Action>,
     ) {
-        let picture = self.view().picture(area, aspect);
+        self.follow(input);
+        let picture = self.view.picture(area, aspect);
         let painter = ui.painter_at(area);
         painter.image(texture, picture, Rect::from_min_max(pos2(0.0, 0.0), pos2(1.0, 1.0)), Color32::WHITE);
         // The picture's edge, so corners dragged outside it show where it is cut off.
@@ -270,7 +386,7 @@ impl MapEditor {
 
     /// Handles over the picture drawn in `fit` (the projector's image on screen); `area` is the
     /// whole viewer.
-    pub fn overlay(
+    fn overlay(
         &mut self,
         ui: &mut Ui,
         area: Rect,
@@ -279,9 +395,6 @@ impl MapEditor {
         auto: &mut automation::Registry,
         actions: &mut Vec<Action>,
     ) {
-        if self.node != Some(input.node) {
-            *self = MapEditor { node: Some(input.node), ..MapEditor::default() };
-        }
         let m = input.mapping;
         let to_screen =
             |p: [f64; 2]| pos2(fit.min.x + p[0] as f32 * fit.width(), fit.min.y + p[1] as f32 * fit.height());
@@ -348,7 +461,16 @@ impl MapEditor {
                 .map(|(h, _)| h)
         };
         let px = [1.0 / f64::from(m.raster.0.max(1)), 1.0 / f64::from(m.raster.1.max(1))];
-        self.view().steer(ui, &response, area);
+        if let Some(at) = self.view.steer(ui, &response, area)
+            && input.can_edit
+            && let Some(handle) = nearest(at)
+        {
+            self.selected = Some(handle);
+        }
+        let acts = [Self::grid_act(input), Self::reset_act(input)];
+        if let Some(what) = self.view.menu(&response, &acts, auto) {
+            self.run(what, input, actions);
+        }
         if input.can_edit {
             // Where the button went down: by the time a drag registers, the pointer has moved.
             let origin = ui.input(|i| i.pointer.press_origin()).or(pointer);
@@ -431,29 +553,6 @@ impl MapEditor {
                 Handle::Mesh(c, r) => format!("viewer.mesh.{c}.{r}"),
             };
             auto.add(id, Rect::from_center_size(*p, vec2(radius * 2.0, radius * 2.0)), "handle");
-        }
-        if let Some(handle) = self.selected {
-            let o = offset_of(input, handle);
-            let text = format!(
-                "{}  {:+.1}, {:+.1} px",
-                match handle {
-                    Handle::Corner(i) => ["top left", "top right", "bottom right", "bottom left"]
-                        .get(i)
-                        .copied()
-                        .unwrap_or("corner")
-                        .to_string(),
-                    Handle::Mesh(c, r) => format!("mesh {c}, {r}"),
-                },
-                o[0] * f64::from(m.raster.0),
-                o[1] * f64::from(m.raster.1)
-            );
-            painter.text(
-                area.left_bottom() + vec2(8.0, -6.0),
-                egui::Align2::LEFT_BOTTOM,
-                text,
-                egui::FontId::monospace(12.0),
-                theme::TEXT_WEAK,
-            );
         }
     }
 }
