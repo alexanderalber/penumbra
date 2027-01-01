@@ -1680,6 +1680,8 @@ water      15
 </li>
 <li><a class="ref" href="#audio.filter"><code>audio.filter</code></a> shapes a sound by frequency. See <a href="#audio-filter">Filter</a>.
 </li>
+<li><a class="ref" href="#audio.compressor"><code>audio.compressor</code></a> turns a sound down while it, or a second sound, is loud. See <a href="#audio-compressor">Compressor</a>.
+</li>
 <li><a class="ref" href="#audio.instrument"><code>audio.instrument</code></a> and <a class="ref" href="#audio.ambience"><code>audio.ambience</code></a> are ready-made sounds in a key and scale, played by channels. See <a href="#audio-instruments-and-ambience">Instruments and ambience</a>.
 </li>
 <li><a class="ref" href="#chan.read"><code>chan.read</code></a> reads an audio node too: the rate, the block's length, <code>peak</code> and <code>rms</code> per channel, and with <code>samples: true</code> the whole block.
@@ -1733,6 +1735,13 @@ water      15
 <p><strong>Types.</strong> <code>lowpass</code> removes the highs above <code>cutoff</code>, <code>highpass</code> the lows below it. <code>bandpass</code> keeps only a band around <code>cutoff</code>, <code>notch</code> cuts a narrow band out, e.g. a hum. <code>peak</code> turns a band around <code>cutoff</code> up or down by <code>gain</code> (dB). <code>low_shelf</code> turns everything below <code>cutoff</code> up or down by <code>gain</code>, e.g. to tame a room's boom. <code>high_shelf</code> does the same above <code>cutoff</code>.</p>
 <p><strong>Resonance.</strong> <code>resonance</code> 0.2 is a plain filter without a bump (Q 0.7). Higher adds a ringing peak at <code>cutoff</code> for lowpass and highpass, and narrows the band of bandpass, notch and peak. At 1 (Q 20) a lowpass nearly whistles. <code>slope</code> 24 removes twice as much per octave as 12, for lowpass and highpass.</p>
 <p><strong>Moving it.</strong> <code>cutoff</code>, <code>resonance</code>, <code>gain</code> and even <code>type</code> glide to a new value in about 15 ms. Bind <code>cutoff</code> to tracking or an lfo: a sweep never clicks or zippers. <code>mix</code> (under more) blends the filtered sound with the input.</p>
+<h3 id="audio-compressor">Compressor</h3>
+<p><a class="ref" href="#audio.compressor"><code>audio.compressor</code></a> turns a sound down while it is loud. Two common uses:</p>
+<p><strong>The music dips at every kick.</strong> Wire the music into <code>in</code> and the kick into <code>sidechain</code>. The kick steers and is not heard in the output, so add it back with an <a class="ref" href="#audio.mix"><code>audio.mix</code></a>. Start with <code>threshold</code> -24, <code>ratio</code> 4, <code>attack</code> 0.005 and <code>release</code> 0.2. The music drops at each kick and swells back before the next one. A lower <code>threshold</code> makes the dip deeper, a longer <code>release</code> the swell slower. With a voice on <code>sidechain</code> the music makes room while someone speaks: <code>release</code> 0.8 keeps it from jumping up between words.</p>
+<p><strong>A voice or a mix gets even.</strong> Leave <code>sidechain</code> empty: the sound steers itself. Start with <code>threshold</code> -24, <code>ratio</code> 3, <code>attack</code> 0.01 and <code>release</code> 0.2. Loud words come down. Then raise <code>gain</code> until the whole is as loud as before: quiet words now stand out more, and so does the room's noise.</p>
+<p><strong>Threshold and ratio.</strong> Peaks above <code>threshold</code> turn the sound down. At <code>ratio</code> 4 a peak 12 dB above it comes out 3 dB above it. The peak meters in the viewer show how loud a sound is: put <code>threshold</code> 6 to 12 dB below its loud peaks.</p>
+<p><strong>A light that dips too.</strong> The output <code>reduction</code> carries how far the sound is turned down now. Bind a brightness to its channel <code>factor</code>: 1 is untouched, 0.5 half. The channel <code>reduction</code> is the same in dB. Watch it while you set <code>threshold</code>: 3 to 6 dB is gentle, 12 dB is a clear dip.</p>
+<p>All channels are turned down by the same amount, so left and right stay in balance. The sidechain may have another sample rate and other channels. It then arrives a little later, as in <a href="#audio-mixing-rates-and-devices">Mixing rates and devices</a>.</p>
 <h3 id="audio-instruments-and-ambience">Instruments and ambience</h3>
 <p>Two nodes make music from channels, with no sound design needed. Both play in a <code>key</code> and <code>scale</code>, so any notes together sound fine. The default is C major pentatonic.</p>
 <p><strong><a class="ref" href="#audio.instrument"><code>audio.instrument</code></a></strong> plays one-shot sounds that fade by themselves: <code>pluck</code>, <code>mallet</code>, <code>bell</code>, <code>kick</code> and <code>hat</code>. Wire channels into <code>play</code>. Each channel is a lane that starts a note when its value crosses <code>threshold</code> (0). <code>trigger</code> picks the direction: <code>up</code> for pulses such as an onset or a key, <code>both</code> for a swinging value, which plays at every pass. The note starts at the exact sample of the crossing, interpolated between frames. A tracked position or an lfo lands within a fraction of a millisecond. A pulse that only knows its frame starts at the frame's first sample. <code>decay</code> sets how long a note rings, <code>brightness</code> how sharp it sounds. <code>voices</code> (32) limits the notes at once; one more fades out the oldest in 5 ms. To try a sound without wiring anything, press <code>play</code> in the params, or run <a class="ref" href="#audio.play"><code>audio.play {path, lane?}</code></a>. One note plays at the next frame, as lane 0 (or <code>lane</code>) would. The note is heard only through an <a class="ref" href="#out.audio"><code>out.audio</code></a> while the show plays. A press while paused is dropped.</p>
@@ -7148,7 +7157,7 @@ claude mcp add penumbra -- C:\penumbra\penumbra-cli.exe --port 9881 mcp
 </div>
 <div class="group" id="family-audio">
 <h3>audio</h3>
-<p class="kinds"><a href="#audio.ambience">audio.ambience</a> <a href="#audio.device_in">audio.device_in</a> <a href="#audio.file">audio.file</a> <a href="#audio.filter">audio.filter</a> <a href="#audio.instrument">audio.instrument</a> <a href="#audio.mix">audio.mix</a> <a href="#audio.null">audio.null</a> <a href="#audio.oscillator">audio.oscillator</a></p>
+<p class="kinds"><a href="#audio.ambience">audio.ambience</a> <a href="#audio.compressor">audio.compressor</a> <a href="#audio.device_in">audio.device_in</a> <a href="#audio.file">audio.file</a> <a href="#audio.filter">audio.filter</a> <a href="#audio.instrument">audio.instrument</a> <a href="#audio.mix">audio.mix</a> <a href="#audio.null">audio.null</a> <a href="#audio.oscillator">audio.oscillator</a></p>
 <details class="entry node" id="audio.ambience"><summary><code class="name">audio.ambience</code><span class="sum">Generates a continuous tone, pad, wind, running water or rain. Adjust pitch, brightness and level smoothly. Each channel connected to <code>gate</code> switches a tone on or off.</span></summary>
 <div class="body">
 <p>Generates a continuous tone, pad, wind, running water or rain. Adjust pitch, brightness and level smoothly. Each channel connected to <code>gate</code> switches a tone on or off.</p>
@@ -7186,6 +7195,33 @@ claude mcp add penumbra -- C:\penumbra\penumbra-cli.exe --port 9881 mcp
 </tbody>
 </table>
 <p class="mentions">Mentioned in: <a href="#audio-sound-is-its-own-family">Audio › Sound is its own family</a>, <a href="#audio-instruments-and-ambience">Audio › Instruments and ambience</a></p>
+</div></details>
+<details class="entry node" id="audio.compressor"><summary><code class="name">audio.compressor</code><span class="sum">Turns a sound down while it is loud, so loud and quiet passages come closer together. With a kick on <code>sidechain</code> the music dips at every kick and swells back. With a voice there, the music makes room for the voice.</span></summary>
+<div class="body">
+<p>Turns a sound down while it is loud, so loud and quiet passages come closer together. With a kick on <code>sidechain</code> the music dips at every kick and swells back. With a voice there, the music makes room for the voice.</p>
+<p class="note">Follows the show clock: cooks again whenever time moves.</p>
+<h4>Inputs</h4>
+<ul>
+<li><code>in</code> <span class="kind">audio</span>: The sound to turn down, at any sample rate and with any channels</li>
+<li><code>sidechain</code> <span class="kind">audio</span>: The sound whose loudness steers, e.g. a kick or a voice. It is not heard in out. Any sample rate and channels. Not connected: <code>in</code> steers itself. Silent: in passes with only gain applied</li>
+</ul>
+<h4>Outputs</h4>
+<ul>
+<li><code>out</code> <span class="kind">audio</span>: The sound turned down, with the channels and the rate of in</li>
+<li><code>reduction</code> <span class="kind">chan</span>: How far the sound is turned down now, without gain. factor: 1 is untouched, 0.5 half the amplitude; bind a light's brightness to it and it dips with the music. reduction: the same in dB, 0 is untouched, 6 is half</li>
+</ul>
+<h4>Params</h4>
+<table class="params">
+<thead><tr><th>param</th><th>type</th><th>default</th><th>range</th><th>meaning</th></tr></thead>
+<tbody>
+<tr><td><code>threshold</code></td><td>float</td><td><code>-24</code></td><td>-60 to 0 dB (soft, held within -100 to 0 dB)</td><td>Peaks louder than this turn the sound down. Lower acts more often and more strongly. Compare it with the peak meters in the viewer of the sound that steers. The effect sets in softly from 3 dB below</td></tr>
+<tr><td><code>ratio</code></td><td>float</td><td><code>4</code></td><td>1 to 20 (soft, held within 1 to 100)</td><td>How strongly it acts above threshold. At 4 a peak 12 dB above threshold comes out 3 dB above it. 1 does nothing, 2 to 4 is gentle, 20 nearly stops the sound at threshold</td></tr>
+<tr><td><code>attack</code></td><td>float</td><td><code>0.01</code></td><td>0.001 to 5 s (soft, held within 0 to 60 s)</td><td>Seconds the sound takes to get about two thirds of the way down when it is too loud. Longer lets the start of a drum hit through. Below 0.001 counts as 0.001, a faster change would click</td></tr>
+<tr><td><code>release</code></td><td>float</td><td><code>0.2</code></td><td>0.001 to 5 s (soft, held within 0 to 60 s)</td><td>Seconds until about a third of the reduction is left when the loud part is over. With a kick on sidechain this is how slowly the music swells back. Very short sounds rough</td></tr>
+<tr><td><code>gain</code></td><td>float</td><td><code>0</code></td><td>-24 to 24 dB</td><td>Turns the result up or down, in dB. Raise it to win back the loudness the compressor takes away. It also lifts quiet passages and noise</td></tr>
+</tbody>
+</table>
+<p class="mentions">Mentioned in: <a href="#audio-sound-is-its-own-family">Audio › Sound is its own family</a>, <a href="#audio-compressor">Audio › Compressor</a></p>
 </div></details>
 <details class="entry node" id="audio.device_in"><summary><code class="name">audio.device_in</code><span class="sum">Captures sound from a microphone or audio interface. Each device input has its own channel at the device's sample rate.</span></summary>
 <div class="body">
@@ -7328,7 +7364,7 @@ claude mcp add penumbra -- C:\penumbra\penumbra-cli.exe --port 9881 mcp
 <tr><td><code>rate</code></td><td>int</td><td><code>0</code></td><td>0 to 192000</td><td>Samples per second of the mix. 0 takes the rate of the first wired input. Inputs at another rate are converted to it</td></tr>
 </tbody>
 </table>
-<p class="mentions">Mentioned in: <a href="#audio-sound-is-its-own-family">Audio › Sound is its own family</a>, <a href="#audio-mixing-rates-and-devices">Audio › Mixing rates and devices</a>, <a href="#audio-playing-sound">Audio › Playing sound</a>, <a href="#ndi-sound">NDI › Sound</a>, <a href="#recording-not-yet">Recording › Not yet</a></p>
+<p class="mentions">Mentioned in: <a href="#audio-sound-is-its-own-family">Audio › Sound is its own family</a>, <a href="#audio-mixing-rates-and-devices">Audio › Mixing rates and devices</a>, <a href="#audio-playing-sound">Audio › Playing sound</a>, <a href="#audio-compressor">Audio › Compressor</a>, <a href="#ndi-sound">NDI › Sound</a>, <a href="#recording-not-yet">Recording › Not yet</a></p>
 </div></details>
 <details class="entry node" id="audio.null"><summary><code class="name">audio.null</code><span class="sum">Passes audio through unchanged. Connect several nodes here to change their sound source by replacing a single wire.</span></summary>
 <div class="body">

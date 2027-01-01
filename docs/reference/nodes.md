@@ -2233,7 +2233,7 @@ Outputs:
 
 ## audio
 
-[audio.ambience](#audioambience), [audio.file](#audiofile), [audio.filter](#audiofilter), [audio.instrument](#audioinstrument), [audio.mix](#audiomix), [audio.null](#audionull), [audio.oscillator](#audiooscillator)
+[audio.ambience](#audioambience), [audio.compressor](#audiocompressor), [audio.file](#audiofile), [audio.filter](#audiofilter), [audio.instrument](#audioinstrument), [audio.mix](#audiomix), [audio.null](#audionull), [audio.oscillator](#audiooscillator)
 
 *inputs:* [audio.device_in](#audiodevice_in)
 
@@ -2268,6 +2268,30 @@ Outputs: `out` (audio).
 | `threshold` *(more)* | float | `0` | -1 to 1 (soft) | A gate channel above this value sounds its tone. 0 suits pulses from 0 to 1 and waves around 0. Does something only while gate is wired. |
 | `rate` *(more)* | int | `48000` | 8000 to 192000 | Samples per second of the sound made. out.audio nodes on one device need the same rate; audio.mix converts between rates |
 | `name` | text | `"ch1"` |  | Name of the channel it makes, as other nodes see it |
+
+### audio.compressor
+
+Turns a sound down while it is loud, so loud and quiet passages come closer together. With a kick on `sidechain` the music dips at every kick and swells back. With a voice there, the music makes room for the voice.
+
+Follows the show clock: cooks again whenever time moves.
+
+Inputs:
+
+- `in` (audio): The sound to turn down, at any sample rate and with any channels
+- `sidechain` (audio): The sound whose loudness steers, e.g. a kick or a voice. It is not heard in out. Any sample rate and channels. Not connected: `in` steers itself. Silent: in passes with only gain applied
+
+Outputs:
+
+- `out` (audio): The sound turned down, with the channels and the rate of in
+- `reduction` (chan): How far the sound is turned down now, without gain. factor: 1 is untouched, 0.5 half the amplitude; bind a light's brightness to it and it dips with the music. reduction: the same in dB, 0 is untouched, 6 is half
+
+| param | type | default | range | meaning |
+|---|---|---|---|---|
+| `threshold` | float | `-24` | -60 to 0 dB (soft, held within -100 to 0 dB) | Peaks louder than this turn the sound down. Lower acts more often and more strongly. Compare it with the peak meters in the viewer of the sound that steers. The effect sets in softly from 3 dB below |
+| `ratio` | float | `4` | 1 to 20 (soft, held within 1 to 100) | How strongly it acts above threshold. At 4 a peak 12 dB above threshold comes out 3 dB above it. 1 does nothing, 2 to 4 is gentle, 20 nearly stops the sound at threshold |
+| `attack` | float | `0.01` | 0.001 to 5 s (soft, held within 0 to 60 s) | Seconds the sound takes to get about two thirds of the way down when it is too loud. Longer lets the start of a drum hit through. Below 0.001 counts as 0.001, a faster change would click |
+| `release` | float | `0.2` | 0.001 to 5 s (soft, held within 0 to 60 s) | Seconds until about a third of the reduction is left when the loud part is over. With a kick on sidechain this is how slowly the music swells back. Very short sounds rough |
+| `gain` | float | `0` | -24 to 24 dB | Turns the result up or down, in dB. Raise it to win back the loudness the compressor takes away. It also lifts quiet passages and noise |
 
 ### audio.device_in
 

@@ -141,6 +141,7 @@ counterpart" below.
 | OSC, MIDI, DMX Out CHOP | `out.osc`, `out.midi`, `out.dmx` | |
 | Audio File In, Audio Device In, Audio Device Out CHOP | `audio.file`, `audio.device_in`, `out.audio` | |
 | Audio Spectrum CHOP, Audio Analysis component, Envelope CHOP | `chan.audio_spectrum`, `chan.beat_analysis`, `chan.audio_envelope` | |
+| Audio Dynamics CHOP | `audio.compressor` | the second input steers in both; no separate limiter, a `ratio` of 20 or more comes close |
 | DAT to CHOP | `chan.from_table` | |
 | Table, File In DAT | `table.text`, `table.file` | |
 | Web Client DAT | `table.web` | reads only (GET), JSON as rows and columns |
