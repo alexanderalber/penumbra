@@ -1,0 +1,18 @@
+Package: penumbra
+Version: {version}
+Architecture: {architecture}
+Maintainer: Alexander Alber <alexanderalber@users.noreply.github.com>
+Installed-Size: {size}
+Section: graphics
+Priority: optional
+Homepage: https://github.com/alexanderalber/penumbra
+Depends: libc6 (>= 2.39), libgcc-s1, libasound2t64 | libasound2, libudev1, libvulkan1, libxkbcommon0, libxkbcommon-x11-0, libwayland-client0, libx11-6, libx11-xcb1, libxcursor1, libxi6
+Recommends: mesa-vulkan-drivers | vulkan-icd, xdg-desktop-portal, xdg-utils, curl
+Suggests: python3-numpy, libpython3.12 | libpython3.13 | libpython3.14
+Description: node-based tool for projection mapping and live visuals
+ penumbra makes visuals for projection mapping, camera blob tracking and audio- or
+ DMX-driven installations from a network of nodes. It needs a graphics card with a Vulkan
+ driver. Script nodes need Python 3.12 or later with its shared library.
+ .
+ The Linux build is a preview: cameras, screen capture, Spout and the SpaceMouse work on
+ Windows only so far.
