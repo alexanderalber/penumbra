@@ -1886,6 +1886,29 @@ mod tests {
         }
     }
 
+    /// What a TouchDesigner user types for a TOP, by its name there or as its nodes are labelled.
+    #[test]
+    fn touchdesigner_top_names_find_the_picture_nodes() {
+        let types = penumbra_ops::builtin_types().unwrap();
+        for (typed, kind) in [
+            ("chanmix", "tex.channel_mix"),
+            ("chanmix top", "tex.channel_mix"),
+            ("channel mix", "tex.channel_mix"),
+            ("crop", "tex.crop"),
+            ("crop top", "tex.crop"),
+            ("bloom", "tex.bloom"),
+            ("bloom top", "tex.bloom"),
+            ("function", "tex.math"),
+            ("expression", "tex.math"),
+            ("ramp top", "tex.ramp"),
+            ("text top", "tex.text"),
+        ] {
+            let search = types.search(typed);
+            let u = Usable { types: &types, in_component: false, library: &[], family: search.family };
+            assert!(u.hit(kind, &search.text.to_lowercase()), "`{typed}` does not find {kind}");
+        }
+    }
+
     #[test]
     fn a_tag_finds_a_type_its_name_does_not() {
         let types = penumbra_ops::builtin_types().unwrap();

@@ -136,7 +136,7 @@ pub const TAGS: &[(&str, &[&str])] = &[
     ("tex.blend_weight", &["edge blend", "soft edge", "projection mapping"]),
     ("tex.bloom", &["glow", "halo", "glare"]),
     ("tex.blur", &["luma blur", "depth of field", "tilt shift"]),
-    ("tex.channel_mix", &["reorder"]),
+    ("tex.channel_mix", &["chanmix", "reorder"]),
     (
         "tex.composite",
         &[
