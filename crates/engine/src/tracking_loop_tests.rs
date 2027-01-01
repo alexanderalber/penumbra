@@ -8,7 +8,7 @@ use std::time::{Duration, Instant};
 
 use serde_json::{Value as Json, json};
 
-use super::{Fixture, eventually, warp};
+use super::{Fixture, warp};
 
 /// The surface's picture, and its aspect.
 const W: f64 = 320.0;
@@ -210,11 +210,14 @@ fn channel(reply: &Json, name: &str) -> f64 {
 #[test]
 fn a_note_on_the_projected_wall_is_found_under_the_even_light_and_the_content_is_not() {
     let Some(l) = Loop::new("tracking_loop", "live") else { return };
-    // The control: a tracker that looks all the time takes the content for blobs.
-    eventually("the simulated content to fool a live tracker", || {
+    // The control: a tracker that looks all the time takes the content for blobs. When depends on the
+    // clouds, so on how many frames the start took. Counted in frames: on a busy machine the software
+    // GPU may take seconds for a few of them.
+    let fooled = (0..100).any(|_| {
         l.step(6);
         !l.blobs().is_empty()
     });
+    assert!(fooled, "the simulated content fools a live tracker");
 
     l.set("/tracker", json!({"mode": "capture"}));
     l.step(1);
