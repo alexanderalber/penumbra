@@ -27,6 +27,8 @@ use penumbra_graph::{Data, DataKind, Network, NodeDesc, NodeStatus, NodeTypes, O
 use crate::add_dialog::{AddDialog, Outcome};
 use crate::automation;
 use crate::layout::{Layout, NODE_SIZE, View, ZOOM};
+use penumbra_ops::chan::controls::ButtonId;
+
 use crate::node_controls::{self, Control};
 use crate::textures::Textures;
 use crate::wires::{self, Ends, Route, flatten, wire_points};
@@ -1450,8 +1452,8 @@ impl Editor {
         layout.set_view(view, now);
     }
 
-    /// The control on the body of a `chan.button`, `chan.slider` or `chan.dropdown`
-    /// ([`node_controls`]). It lies on top of the node: a press there holds the button, moves
+    /// The control on the body of a `chan.button`, `chan.slider`, `chan.dropdown` or
+    /// `chan.tap_tempo` ([`node_controls`]). It lies on top of the node: a press there holds the button, moves
     /// the slider or opens the dropdown's menu, and neither selects nor moves the node. A
     /// momentary press is live state in the engine; a toggle's click, a slider's drag and a
     /// dropdown's pick are edits, one undo step each. Returns the control's response
@@ -1475,12 +1477,15 @@ impl Editor {
         }
         let chans =
             input.outputs.get(&g.id).and_then(|o| o.first()).and_then(|d| d.get::<penumbra_core::Chans>());
-        let first = chans.and_then(|c| c.channels().first()).map(|c| c.value());
-        let mut control = node_controls::of(node, input.types, input.status.get(&g.id), first)?;
+        let live = chans.and_then(|c| node_controls::live_value(&node.kind, c));
+        let mut control = node_controls::of(node, input.types, input.status.get(&g.id), live)?;
         let body = Rect::from_min_max(pos2(g.rect.min.x, g.rect.min.y + HEADER * zoom), g.rect.max);
         let rect = node_controls::rect(body, zoom, control_margin(ui.painter(), g, zoom));
         let resp = ui.interact(rect, ui.scope_id().with(("control", g.id)), Sense::click_and_drag());
         auto.add(format!("control.{path}"), rect, node.kind.clone());
+        for (name, part) in node_controls::parts(&control, rect) {
+            auto.add(format!("control.{path}.{name}"), part, node.kind.clone());
+        }
         let active = !control.bound() && (input.can_edit || !control.edits());
         let param = net_param(input, g.id, "value");
         node_controls::menu(
@@ -1526,11 +1531,10 @@ impl Editor {
     /// while the button may still be down (show mode begins): a drag of nodes, wires or a box
     /// ends without an edit, and the momentary button pressed on a node body is returned, to be
     /// let go in the engine.
-    pub fn let_go(&mut self, layout: &mut Layout) -> Option<NodeId> {
+    pub fn let_go(&mut self, layout: &mut Layout) -> Option<ButtonId> {
         self.drag = Drag::None;
         layout.cancel_move();
-        let press = self.body_press.take()?;
-        (press.what == node_controls::Pressed::Button).then_some(press.node)
+        self.body_press.take()?.button()
     }
 
     /// The primary button went up: a momentary button held from a node body is let go, a
@@ -3259,8 +3263,8 @@ mod tests {
         let mut layout = Layout::load(None);
         editor.drag = Drag::Nodes;
         editor.body_press =
-            Some(node_controls::Press { node: NodeId(7), what: node_controls::Pressed::Button });
-        assert_eq!(editor.let_go(&mut layout), Some(NodeId(7)));
+            Some(node_controls::Press { node: NodeId(7), what: node_controls::Pressed::Button { place: 1 } });
+        assert_eq!(editor.let_go(&mut layout), Some(ButtonId { node: NodeId(7), place: 1 }));
         assert!(matches!(editor.drag, Drag::None));
         assert_eq!(editor.let_go(&mut layout), None, "released once");
         editor.body_press =

@@ -59,3 +59,39 @@ fn a_tapped_tempo_comes_from_a_key_and_outlasts_a_crash_in_show_mode() {
     eventually("the tapped tempo is back", || (read(&r, "bpm") - bpm).abs() < 1e-6);
     e.shutdown();
 }
+
+#[test]
+fn a_press_by_command_taps_without_history() {
+    let f = Fixture::new("tap_tempo_press");
+    f.call("node.create", json!({"path": "/t", "kind": "chan.tap_tempo", "params": {"bpm": 90.0}}));
+    f.call("node.create", json!({"path": "/b", "kind": "chan.button"}));
+    eventually("autosave", || f.file().contains("chan.button"));
+    let entries = || f.call("history.list", json!({}))["entries"].as_array().map_or(0, Vec::len);
+    let (before, file) = (entries(), f.file());
+    f.call("cook.stepping", json!({"on": true}));
+    f.call("cook.step", json!({}));
+    for _ in 0..4 {
+        let r = f.call("chan.press", json!({"path": "/t"}));
+        assert_eq!((&r["button"], &r["held"]), (&json!("tap"), &json!(false)), "{r}");
+        f.call("cook.step", json!({"frames": 30}));
+    }
+    let bpm = read(&f.registry, "bpm");
+    assert!((bpm - 120.0).abs() < 1e-6, "{bpm}");
+    // Later than a pause, so the press below starts a new count and moves the beat.
+    f.call("cook.step", json!({"frames": 200}));
+    assert!(read(&f.registry, "bar") > 0.1);
+    // Down and not let go: it counts at once.
+    f.call("chan.press", json!({"path": "/t", "button": "downbeat", "down": true}));
+    f.call("cook.step", json!({}));
+    assert!(read(&f.registry, "bar") < 1e-6, "{}", read(&f.registry, "bar"));
+    let info = f.call("node.info", json!({"path": "/t"}));
+    let want = json!({"tap": {"held": false, "presses": 4}, "downbeat": {"held": true, "presses": 1}});
+    assert_eq!(info["button"], want, "{info}");
+    assert_eq!((entries(), f.file()), (before, file), "no history, nothing to save");
+
+    assert!(f.fail("chan.press", json!({"path": "/t", "button": "x"})).contains("tap, downbeat"));
+    assert!(f.fail("chan.press", json!({"path": "/b", "button": "tap"})).contains("one button"));
+    // Show mode leaves the buttons alive.
+    f.call("show.lock", json!({}));
+    assert_eq!(f.call("chan.press", json!({"path": "/t"}))["presses"], 5);
+}

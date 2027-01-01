@@ -14,12 +14,18 @@
 //! tempo is the median over the slopes between all pairs of the last taps (Theil and Sen), and
 //! the phase the median of what is left, after leaving out taps that lie off the beat.
 //!
+//! **The presses** come from the params `tap` and `downbeat` and from the two buttons on the node's
+//! body, held in the [`Buttons`] hub. Each of the four rises on its own, so a key held down does
+//! not hide a click.
+//!
 //! It cooks in every frame, shown or not: a tap lasts one frame.
 
 use penumbra_core::{Channel, Chans, Error, Name, ParamSpec, Tick};
 use penumbra_graph::{CookContext, CookError, Cooked, DataKind, FnNodeType, NodeDesc, NodeTypes, Operator};
 
+use super::controls::{ButtonId, Buttons, TAP_BUTTONS, TAP_TEMPO};
 use super::out;
+use crate::pulse::Pulse;
 
 /// Slowest and fastest tempo, in beats per minute.
 const BPM: [f64; 2] = [20.0, 400.0];
@@ -46,9 +52,9 @@ pub(crate) const CHANNELS: [&str; 9] =
 pub(super) fn register(types: &mut NodeTypes) -> Result<(), Error> {
     types.register(FnNodeType::new(
         NodeDesc::new(
-            "chan.tap_tempo",
-            "Sets the tempo by hand. Tap along with the music on a key, a pad or a chan.button, or type the \
-             tempo. The beat channels are named as on chan.beat_analysis, so one can replace the other.",
+            TAP_TEMPO,
+            "Sets the tempo by hand. Click `tap` on the node on every beat, then `1` on the first beat of a \
+             bar. A key, a pad or a chan.button can tap too, or you type the tempo. The beat channels are named as on chan.beat_analysis, so one can replace the other.",
         )
         .stateful()
         .param(ParamSpec::float("bpm", DEFAULT_BPM).clamp(BPM[0], BPM[1]).range(60.0, 200.0).doc(
@@ -58,13 +64,14 @@ pub(super) fn register(types: &mut NodeTypes) -> Result<(), Error> {
                  and `node.reset` goes back to it",
         ))
         .param(ParamSpec::float("tap", 0.0).range(0.0, 1.0).doc(
-            "Each rise past 0.5 is a tap. Bind it to a key's gate, a MIDI pad or a chan.button and tap on \
-             every beat. The fourth tap sets tempo and beat, each one after it makes them more exact, up \
+            "Each rise past 0.5 is a tap, like a click on the button `tap` on the node. Bind it to a key's \
+             gate, a MIDI pad or a chan.button and tap on every beat. The fourth tap sets tempo and beat, each one after it makes them more exact, up \
              to 16. A tap off the beat is left out. After 2 seconds without a tap a new count starts, and \
              fewer than four taps change nothing",
         ))
         .param(ParamSpec::float("downbeat", 0.0).range(0.0, 1.0).doc(
-            "Each rise past 0.5 says: this is the first beat of the bar. The beat moves there too. While you \
+            "Each rise past 0.5 says: this is the first beat of the bar. The button `1` on the node does the \
+             same. The beat moves there too. While you \
              are tapping it counts as one of the taps",
         ))
         .param(
@@ -222,6 +229,8 @@ struct TapTempo {
     taps: Vec<Tick>,
     tap: Rise,
     one: Rise,
+    /// The same for the buttons on the node's body, in the order of [`TAP_BUTTONS`].
+    clicks: [(Pulse, Rise); TAP_BUTTONS.len()],
     /// The number of a beat that is the first of a bar.
     bar_at: f64,
     last: Option<Tick>,
@@ -233,6 +242,21 @@ struct TapTempo {
 }
 
 impl TapTempo {
+    /// Which of the buttons on the node's body went down.
+    fn clicked(&mut self, cx: &CookContext<'_>) -> [bool; TAP_BUTTONS.len()] {
+        let mut rose = [false; TAP_BUTTONS.len()];
+        // Without the hub (a cooker outside the app) nobody can press them.
+        let Some(hub) = cx.resource::<Buttons>() else { return rose };
+        for (place, ((pulse, rise), rose)) in (0u8..).zip(self.clicks.iter_mut().zip(&mut rose)) {
+            let view = hub.check_in(ButtonId { node: cx.node(), place }, cx.waker());
+            *rose = rise.step(pulse.step(view.presses, view.held, cx.frames_since_visit()));
+            if pulse.waiting() {
+                cx.waker().wake();
+            }
+        }
+        rose
+    }
+
     /// Adds a tap at `now` and takes over the beat of the taps, if they have one.
     fn tapped(&mut self, now: Tick, line: &mut Line) -> bool {
         if let Some(&last) = self.taps.last() {
@@ -278,8 +302,9 @@ impl Operator for TapTempo {
         if another {
             line.set_bpm(now, typed);
         }
-        let tap = self.tap.step(cx.float("tap")?) && !first;
-        let one = self.one.step(cx.float("downbeat")?) && !first;
+        let clicks = self.clicked(cx);
+        let tap = (self.tap.step(cx.float("tap")?) || clicks[0]) && !first;
+        let one = (self.one.step(cx.float("downbeat")?) || clicks[1]) && !first;
         let measured = (tap || one) && self.tapped(now, &mut line);
         if one {
             if !measured {

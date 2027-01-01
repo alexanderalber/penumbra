@@ -35,6 +35,10 @@ pub const BUTTON: &str = "chan.button";
 pub const SLIDER: &str = "chan.slider";
 /// Kind of the dropdown node.
 pub const DROPDOWN: &str = "chan.dropdown";
+/// Kind of the tempo by hand, which has two momentary buttons on its body.
+pub const TAP_TEMPO: &str = "chan.tap_tempo";
+/// Its buttons by the params they stand for, in order of [`ButtonId::place`].
+pub const TAP_BUTTONS: [&str; 2] = ["tap", "downbeat"];
 /// Most entries a dropdown takes; the rest are left out with a warning.
 pub const MAX_ENTRIES: usize = 256;
 /// Longest entry a dropdown takes, in bytes.
@@ -44,6 +48,20 @@ pub const SHOW: &str = "show";
 /// The button's `mode` choices.
 pub const MOMENTARY: &str = "momentary";
 pub const TOGGLE: &str = "toggle";
+
+/// A momentary button: the node it is on, and which one of the node's it is. A `chan.button` has
+/// one, at place 0, so its node's id alone names it.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
+pub struct ButtonId {
+    pub node: NodeId,
+    pub place: u8,
+}
+
+impl From<NodeId> for ButtonId {
+    fn from(node: NodeId) -> Self {
+        Self { node, place: 0 }
+    }
+}
 
 /// Who holds a momentary button down. Each holds on its own: the button is down while any does.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
@@ -89,23 +107,23 @@ struct Entry {
     waker: Option<Waker>,
 }
 
-/// The momentary buttons that are held, by node, and how often each was pressed. Cheap to
+/// The momentary buttons that are held, and how often each was pressed. Cheap to
 /// clone (a handle). The engine keeps one for the whole run and empties it when a project
 /// closes.
 #[derive(Clone, Default)]
-pub struct Buttons(Arc<Mutex<BTreeMap<NodeId, Entry>>>);
+pub struct Buttons(Arc<Mutex<BTreeMap<ButtonId, Entry>>>);
 
 impl Buttons {
     pub fn new() -> Self {
         Self::default()
     }
 
-    /// `holder` presses the button of `node` (`down`) or lets go. Returns whether the button
+    /// `holder` presses `button` (`down`) or lets go. Returns whether the button
     /// went down or up by it.
-    pub fn hold(&self, node: NodeId, holder: Holder, down: bool) -> bool {
+    pub fn hold(&self, button: impl Into<ButtonId>, holder: Holder, down: bool) -> bool {
         let waker = {
             let mut map = lock(&self.0);
-            let e = map.entry(node).or_default();
+            let e = map.entry(button.into()).or_default();
             let was = e.is_held();
             match (holder, down) {
                 (Holder::Page(id), true) => {
@@ -136,21 +154,22 @@ impl Buttons {
     }
 
     /// A press and a release at once: the button shows 1 for one frame.
-    pub fn tap(&self, node: NodeId, holder: Holder) {
-        self.hold(node, holder, true);
-        self.hold(node, holder, false);
+    pub fn tap(&self, button: impl Into<ButtonId>, holder: Holder) {
+        let button = button.into();
+        self.hold(button, holder, true);
+        self.hold(button, holder, false);
     }
 
-    pub fn view(&self, node: NodeId) -> ButtonView {
+    pub fn view(&self, button: impl Into<ButtonId>) -> ButtonView {
         lock(&self.0)
-            .get(&node)
+            .get(&button.into())
             .map(|e| ButtonView { held: e.is_held(), presses: e.presses })
             .unwrap_or_default()
     }
 
     /// Forgets the nodes not in `keep`.
     pub fn prune(&self, keep: impl Fn(NodeId) -> bool) {
-        lock(&self.0).retain(|id, _| keep(*id));
+        lock(&self.0).retain(|id, _| keep(id.node));
     }
 
     /// Lets go of every button and forgets them (a project closes).
@@ -159,9 +178,9 @@ impl Buttons {
     }
 
     /// The node wakes when its button goes down or up.
-    fn check_in(&self, node: NodeId, waker: Waker) -> ButtonView {
+    pub(super) fn check_in(&self, button: impl Into<ButtonId>, waker: Waker) -> ButtonView {
         let mut map = lock(&self.0);
-        let e = map.entry(node).or_default();
+        let e = map.entry(button.into()).or_default();
         if e.waker.is_none() {
             e.waker = Some(waker);
         }

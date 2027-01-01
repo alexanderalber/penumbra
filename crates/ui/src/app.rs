@@ -506,8 +506,8 @@ impl PenumbraApp {
                         None => Err(penumbra_core::Error::new("the node is gone")),
                     }
                 }
-                Action::PressButton { node, down } => {
-                    self.engine.buttons().hold(node, penumbra_ops::chan::controls::Holder::Editor, down);
+                Action::PressButton { button, down } => {
+                    self.engine.buttons().hold(button, penumbra_ops::chan::controls::Holder::Editor, down);
                     Ok(())
                 }
                 Action::PlayInstrument(node) => {
@@ -1094,8 +1094,8 @@ impl PenumbraApp {
             // Show mode: no network, no viewer, no thumbnails, so the editor asks the cook
             // thread for nothing and draws little next to the outputs. What the pointer held in
             // the editor when the show began is let go: the editor sees no release while hidden.
-            if let Some(node) = self.editor.let_go(&mut self.layout) {
-                actions.push(Action::PressButton { node, down: false });
+            if let Some(button) = self.editor.let_go(&mut self.layout) {
+                actions.push(Action::PressButton { button, down: false });
             }
             self.show_screen(ui, &session, &net, &view, now, &mut actions);
             self.apply(actions, now);
@@ -1105,11 +1105,9 @@ impl PenumbraApp {
             return;
         }
         self.unlock_armed = None;
-        if let Some(p) = self.show_press.take()
-            && p.what == crate::node_controls::Pressed::Button
-        {
+        if let Some(button) = self.show_press.take().and_then(|p| p.button()) {
             // Unlocked while a show screen button was held: let go of it.
-            actions.push(Action::PressButton { node: p.node, down: false });
+            actions.push(Action::PressButton { button, down: false });
         }
 
         let selected = self.selected();

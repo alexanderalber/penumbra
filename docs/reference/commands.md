@@ -84,7 +84,7 @@ Every command of the running app, as `penumbra-cli ctl <command>` or a control-c
 | command | |
 |---|---|
 | `chan.pick` | Pick an entry of a chan.dropdown as its menu does: {path, entry}, `entry` its name (case aside) or its place counted from 0. An edit, as `node.set` on its `value`; in show mode a change without history for a dropdown flagged `show`. The reply lists the entries |
-| `chan.press` | Press a chan.button as a click on its node does: {path, down?}. Momentary: without `down` a tap (1 for one frame), `down: true` holds it until `down: false`; no history entry. Toggle: a press flips `value` (an edit), `down: false` does nothing |
+| `chan.press` | Press a chan.button or a button of a chan.tap_tempo as a click on its node does: {path, button?, down?}. `button` is for chan.tap_tempo only: `tap` (default) or `downbeat` (the button `1`), both momentary. Momentary: without `down` a tap (1 for one frame), `down: true` holds it until `down: false`; no history entry. Toggle: a press flips `value` (an edit), `down: false` does nothing |
 | `chan.read` | Cook a chan or audio node and read its channels (values now, for sound also peak and rms of the block; {samples: true} for all); {path, output?, samples?} |
 
 ## comp

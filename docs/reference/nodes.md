@@ -2193,7 +2193,7 @@ Outputs:
 
 ### chan.tap_tempo
 
-Sets the tempo by hand. Tap along with the music on a key, a pad or a chan.button, or type the tempo. The beat channels are named as on chan.beat_analysis, so one can replace the other.
+Sets the tempo by hand. Click `tap` on the node on every beat, then `1` on the first beat of a bar. A key, a pad or a chan.button can tap too, or you type the tempo. The beat channels are named as on chan.beat_analysis, so one can replace the other.
 
 Follows the show clock: cooks again whenever time moves. Keeps state from frame to frame. `node.reset`, the reset button or R starts the node over. Cooks in every frame, whether anything shows it or not, so it sees every change of its params.
 
@@ -2206,8 +2206,8 @@ Outputs:
 | param | type | default | range | meaning |
 |---|---|---|---|---|
 | `bpm` | float | `120` | 60 to 200 (soft, held within 20 to 400) | The tempo in beats per minute until you tap. Tapping does not change this param: the channel `bpm` shows the tempo in use. A new value here replaces the tapped tempo, also when it comes from a binding. The project saves this param and not the tapped tempo, and `node.reset` goes back to it |
-| `tap` | float | `0` | 0 to 1 (soft) | Each rise past 0.5 is a tap. Bind it to a key's gate, a MIDI pad or a chan.button and tap on every beat. The fourth tap sets tempo and beat, each one after it makes them more exact, up to 16. A tap off the beat is left out. After 2 seconds without a tap a new count starts, and fewer than four taps change nothing |
-| `downbeat` | float | `0` | 0 to 1 (soft) | Each rise past 0.5 says: this is the first beat of the bar. The beat moves there too. While you are tapping it counts as one of the taps |
+| `tap` | float | `0` | 0 to 1 (soft) | Each rise past 0.5 is a tap, like a click on the button `tap` on the node. Bind it to a key's gate, a MIDI pad or a chan.button and tap on every beat. The fourth tap sets tempo and beat, each one after it makes them more exact, up to 16. A tap off the beat is left out. After 2 seconds without a tap a new count starts, and fewer than four taps change nothing |
+| `downbeat` | float | `0` | 0 to 1 (soft) | Each rise past 0.5 says: this is the first beat of the bar. The button `1` on the node does the same. The beat moves there too. While you are tapping it counts as one of the taps |
 | `beats_per_bar` | int | `4` | 2 to 8 (soft, held within 1 to 64) | Beats in one bar (4 for 4/4, 3 for a waltz): how often bar and bar_beat come round |
 | `offset` | float | `0` | -200 to 200 (soft, held within -5000 to 5000) | Milliseconds to move beat and bar ahead by, to make up for the projector's delay |
 

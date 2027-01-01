@@ -1,6 +1,6 @@
 //! `chan.tap_tempo` in a network.
 
-use super::controls::{Buttons, Holder};
+use super::controls::{ButtonId, Buttons, Holder};
 use super::tests::{F, create, set};
 use penumbra_core::ParamPath;
 use penumbra_graph::Op;
@@ -238,4 +238,57 @@ fn offset_moves_the_beat_ahead_and_any_value_is_safe() {
             assert!((0.0..1.0).contains(&t.get("beat")) && t.get("bpm") >= 20.0, "{param} {bad}");
         }
     }
+}
+
+impl Tapped {
+    /// The button at `place` on the body of `/t`.
+    fn on_node(&self, place: u8) -> ButtonId {
+        ButtonId { node: self.f.net.resolve(&"/t".parse().unwrap()).unwrap(), place }
+    }
+}
+
+#[test]
+fn the_buttons_on_the_node_tap_beside_what_is_bound() {
+    let mut t = Tapped::new(&[]);
+    let (tap, one) = (t.on_node(0), t.on_node(1));
+    // Held and never let go, it is one tap.
+    t.buttons.hold(tap, Holder::Editor, true);
+    t.run(100);
+    assert_eq!(t.get("bpm"), 120.0);
+    t.buttons.hold(tap, Holder::Editor, false);
+    t.run(200);
+    // In turn on the node and on the button that is bound: 36 frames are 100 bpm.
+    for k in 0..4 {
+        if k % 2 == 0 {
+            t.buttons.tap(tap, Holder::Editor)
+        } else {
+            t.press("/tap")
+        }
+        t.run(1);
+        if k < 3 {
+            t.run(35);
+        }
+    }
+    assert!((t.get("bpm") - 100.0).abs() < 1e-9, "{}", t.get("bpm"));
+    // The one counts while the bound button is held down.
+    let bound = t.f.net.resolve(&"/one".parse().unwrap()).unwrap();
+    t.buttons.hold(bound, Holder::Command, true);
+    t.run(200);
+    t.buttons.tap(one, Holder::Editor);
+    t.run(1);
+    assert_eq!((t.get("bar_beat"), t.get("downbeat")), (0.0, 1.0));
+    assert!((t.get("bpm") - 100.0).abs() < 1e-9);
+}
+
+#[test]
+fn two_presses_between_two_frames_are_two_rises() {
+    let mut t = Tapped::new(&[]);
+    let one = t.on_node(1);
+    t.run(50);
+    t.buttons.tap(one, Holder::Editor);
+    t.buttons.tap(one, Holder::Editor);
+    // The first puts the bar on frame 51, the second two frames later: 60 frames on, two beats are
+    // over.
+    t.run(63);
+    assert!((t.get("bar") * 4.0 - 2.0).abs() < 1e-6, "{}", t.get("bar"));
 }
