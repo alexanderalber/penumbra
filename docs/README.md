@@ -21,7 +21,8 @@ to find a node, a command or a topic.
 ## Projection and tracking
 
 - [Mapping without a camera](mapping-without-camera.md) explains how to align a projection by
-  eye, warp an image with a mesh, draw masks and blend overlapping projections.
+  eye, warp an image with a mesh, give each face of an object a picture of its own, draw masks
+  and blend overlapping projections.
 - [Scanning](scanning.md) uses a camera and projected patterns to map content onto objects
   and align multiple projectors.
 - [Camera](camera.md) covers webcams, capture cards, noise reduction and optical flow.

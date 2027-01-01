@@ -166,7 +166,7 @@ cameras, NDI, OSC and keyboard input appear under "inputs". Most tabs correspond
 node families. A few group nodes by task.
 
 - `rendering` contains the 3D nodes. `system` contains scripts, components and notes.
-- `mapping` includes `tex.mapper`, `tex.scan` and shapes. Projector outputs are under `out`.
+- `mapping` includes `tex.mapper`, `tex.surface_mapper`, `tex.scan` and shapes. Projector outputs are under `out`.
 - `simulations` includes `tex.fluid`, `vol.smoke` and rigid bodies.
 - `library` contains ready-made effects.
 
@@ -233,8 +233,8 @@ the dropdown in the title row. The icons at the right of that row are:
 
 Every icon in the viewer has a tooltip that says what it does and names its key if it has one.
 
-**Editing in the viewer.** For nodes you can edit in the picture, such as `tex.mapper` and
-`tex.shapes`, the controls have fixed places:
+**Editing in the viewer.** For nodes you can edit in the picture, such as `tex.mapper`,
+`tex.surface_mapper` and `tex.shapes`, the controls have fixed places:
 
 - **Left of the picture:** the tools and the alignment grid.
 - **Under the picture:** coordinates or a hint, the zoom, and an icon that fits the picture.
