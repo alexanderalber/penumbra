@@ -4620,12 +4620,13 @@ claude mcp add penumbra -- C:\penumbra\penumbra-cli.exe --port 9881 mcp
 <table class="params">
 <thead><tr><th>param</th><th>type</th><th>default</th><th>range</th><th>meaning</th></tr></thead>
 <tbody>
-<tr><td><code>black</code></td><td>float</td><td><code>0</code></td><td>0 to 1 (soft)</td><td>Input value that becomes 0, per channel; darker goes below 0. The first step</td></tr>
-<tr><td><code>white</code></td><td>float</td><td><code>1</code></td><td>0 to 1 (soft)</td><td>Input value that becomes 1, per channel; brighter goes above 1 (not clipped)</td></tr>
+<tr><td><code>mode</code></td><td>channels | luminance</td><td><code>&quot;channels&quot;</code></td><td></td><td>What the steps work on, from black to invert<ul><li><code>channels</code>: red, green and blue each by itself: contrast also raises the saturation, and a strong change shifts the hue</li><li><code>luminance</code>: the brightness, and the colour is scaled with it: hue and saturation stay. invert makes bright parts dark and keeps their colour. A strong colour made bright can go above 1, and negative values count as 0</li></ul></td></tr>
+<tr><td><code>black</code></td><td>float</td><td><code>0</code></td><td>0 to 1 (soft)</td><td>Input value that becomes 0; darker becomes 0 too. The first step</td></tr>
+<tr><td><code>white</code></td><td>float</td><td><code>1</code></td><td>0 to 1 (soft)</td><td>Input value that becomes 1; brighter goes above 1 (not clipped)</td></tr>
 <tr><td><code>gamma</code></td><td>float</td><td><code>1</code></td><td>0.01 to 10</td><td>Bends the midtones after black and white: above 1 brightens them, below 1 darkens; 0 and 1 stay</td></tr>
 <tr><td><code>contrast</code></td><td>float</td><td><code>1</code></td><td>0 to 4 (soft)</td><td>Spreads values away from mid grey (0.5) after gamma: 0 is flat grey, 2 doubles the distance</td></tr>
 <tr><td><code>brightness</code></td><td>float</td><td><code>1</code></td><td>0 to 4 (soft)</td><td>Multiplies the colour after contrast: 0 is black, 2 twice as bright</td></tr>
-<tr><td><code>invert</code></td><td>bool</td><td><code>false</code></td><td></td><td>1 minus the colour, after all the steps above; alpha stays</td></tr>
+<tr><td><code>invert</code></td><td>bool</td><td><code>false</code></td><td></td><td>1 minus the value, after all the steps above; alpha stays</td></tr>
 <tr><td><code>opacity</code></td><td>float</td><td><code>1</code></td><td>0 to 1 (soft)</td><td>Multiplies alpha: 0 transparent, 1 as the input; fades a layer in a composite</td></tr>
 <tr class="section"><th colspan="5">more</th></tr>
 <tr><td><code>format</code></td><td>8 | 16f | 32f</td><td><code>&quot;16f&quot;</code></td><td></td><td>Number format of the output, TouchDesigner's Pixel Format. 16f suits most pictures. 8 takes half the memory and clips values to 0 to 1. 32f takes twice the memory<ul><li><code>8</code>: 8 bits per channel, sRGB-encoded so dark tones keep fine steps. Values below 0 and above 1 are clipped: brighter than white, negative values and data such as positions or displacement maps get lost</li><li><code>16f</code>: half floats, about 3 decimal digits, like every other picture</li><li><code>32f</code>: 32-bit floats, about 7 decimal digits. A GPU that cannot filter 32-bit floats gets 16f and a warning</li></ul></td></tr>

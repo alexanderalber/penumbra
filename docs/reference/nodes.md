@@ -547,12 +547,13 @@ Outputs: `out` (tex).
 
 | param | type | default | range | meaning |
 |---|---|---|---|---|
-| `black` | float | `0` | 0 to 1 (soft) | Input value that becomes 0, per channel; darker goes below 0. The first step |
-| `white` | float | `1` | 0 to 1 (soft) | Input value that becomes 1, per channel; brighter goes above 1 (not clipped) |
+| `mode` | channels \| luminance | `"channels"` |  | What the steps work on, from black to invert; channels: red, green and blue each by itself: contrast also raises the saturation, and a strong change shifts the hue; luminance: the brightness, and the colour is scaled with it: hue and saturation stay. invert makes bright parts dark and keeps their colour. A strong colour made bright can go above 1, and negative values count as 0 |
+| `black` | float | `0` | 0 to 1 (soft) | Input value that becomes 0; darker becomes 0 too. The first step |
+| `white` | float | `1` | 0 to 1 (soft) | Input value that becomes 1; brighter goes above 1 (not clipped) |
 | `gamma` | float | `1` | 0.01 to 10 | Bends the midtones after black and white: above 1 brightens them, below 1 darkens; 0 and 1 stay |
 | `contrast` | float | `1` | 0 to 4 (soft) | Spreads values away from mid grey (0.5) after gamma: 0 is flat grey, 2 doubles the distance |
 | `brightness` | float | `1` | 0 to 4 (soft) | Multiplies the colour after contrast: 0 is black, 2 twice as bright |
-| `invert` | bool | `false` |  | 1 minus the colour, after all the steps above; alpha stays |
+| `invert` | bool | `false` |  | 1 minus the value, after all the steps above; alpha stays |
 | `opacity` | float | `1` | 0 to 1 (soft) | Multiplies alpha: 0 transparent, 1 as the input; fades a layer in a composite |
 | `format` *(more)* | 8 \| 16f \| 32f | `"16f"` |  | Number format of the output, TouchDesigner's Pixel Format. 16f suits most pictures. 8 takes half the memory and clips values to 0 to 1. 32f takes twice the memory; 8: 8 bits per channel, sRGB-encoded so dark tones keep fine steps. Values below 0 and above 1 are clipped: brighter than white, negative values and data such as positions or displacement maps get lost; 16f: half floats, about 3 decimal digits, like every other picture; 32f: 32-bit floats, about 7 decimal digits. A GPU that cannot filter 32-bit floats gets 16f and a warning |
 

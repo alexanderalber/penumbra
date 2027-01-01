@@ -1,4 +1,5 @@
-//! Options of the picture filters on WARP, each in a graph: the soft limit.
+//! Options of the picture filters on WARP, each in a graph: the soft limit, the level on the
+//! brightness.
 
 use penumbra_core::Value;
 use penumbra_gpu::{Gpu, Pixels};
@@ -102,4 +103,49 @@ fn a_soft_limit_approaches_max_without_a_kink() {
     let px = through(&gpu, "soft_inf", hot, [1, 1], "tex.limit", &soft(&[("alpha", Value::Bool(true))]));
     let p = px.get(0, 0).unwrap();
     assert!(near(p, [1.0, 0.816, 0.0, 1.0], 1e-3), "{p:?}");
+}
+
+#[test]
+fn a_level_on_the_luminance_keeps_hue_and_saturation() {
+    let Some(gpu) = gpu() else { return };
+    let run = |name: &str, body: &str, params: Params| {
+        let mut p = vec![("mode", "luminance".into())];
+        p.extend(params.iter().cloned());
+        through(&gpu, name, body, [4, 1], "tex.level", &p)
+    };
+    let luma = |p: [f32; 4]| 0.2126 * p[0] + 0.7152 * p[1] + 0.0722 * p[2];
+    // An orange, the same darker, the same half transparent, and a transparent pixel.
+    let orange = "array<vec4f, 4>(vec4f(0.8, 0.4, 0.1, 1.0), vec4f(0.08, 0.04, 0.01, 1.0), \
+        vec4f(0.4, 0.2, 0.05, 0.5), vec4f(0.0))[i32(x)]";
+    // Left alone, it is the input.
+    let px = run("level_same", orange, &[]);
+    assert!(near(px.get(0, 0).unwrap(), [0.8, 0.4, 0.1, 1.0], 1e-3));
+    assert!(near(px.get(1, 0).unwrap(), [0.08, 0.04, 0.01, 1.0], 1e-4));
+    assert!(near(px.get(2, 0).unwrap(), [0.4, 0.2, 0.05, 0.5], 1e-3));
+    let steps: [(&str, Params, f32); 4] = [
+        ("level_gamma", &[("gamma", Value::Float(2.0))], 0.463_35_f32.sqrt()),
+        ("level_contrast", &[("contrast", Value::Float(0.5))], 0.481_68),
+        ("level_black", &[("black", Value::Float(0.25)), ("white", Value::Float(0.75))], 0.426_7),
+        ("level_invert", &[("invert", Value::Bool(true))], 0.536_65),
+    ];
+    for (name, params, want) in steps {
+        let px = run(name, orange, params);
+        let p = px.get(0, 0).unwrap();
+        assert!((luma(p) - want).abs() < 2e-3, "{name}: {} for {want}", luma(p));
+        assert!((p[1] / p[0] - 0.5).abs() < 2e-3 && (p[2] / p[0] - 0.125).abs() < 2e-3, "{name}: {p:?}");
+        assert!(near(px.get(2, 0).unwrap(), p.map(|c| c * 0.5), 2e-3), "{name}: straight colour counts");
+        assert_eq!(px.get(3, 0).unwrap(), [0.0; 4], "{name}: nothing stays nothing");
+    }
+    // Black has no hue: what the steps lift it to is grey. Just above black the grey prevails,
+    // and no channel jumps.
+    let dark = "vec4f(vec3f(1.0, 0.0, 0.0) * x * 0.0004, 1.0)";
+    let px = run("level_dark", dark, &[("invert", Value::Bool(true))]);
+    assert!(near(px.get(0, 0).unwrap(), [1.0; 4], 1e-3), "{:?}", px.get(0, 0));
+    assert!(px.data.windows(2).all(|p| (p[1][0] - p[0][0]).abs() < 0.4), "{:?}", px.data);
+    assert!(px.data.iter().all(|p| (luma(*p) - 1.0).abs() < 2e-3), "{:?}", px.data);
+    // Negative and infinite values give finite ones, never below 0.
+    let odd = "array<vec4f, 4>(vec4f(1.0, -0.3, 0.0, 1.0), vec4f(-1.0, -1.0, -1.0, 1.0), \
+        vec4f(bitcast<f32>(0x7f800000u + u32(x * 0.0)), 0.0, 0.0, 1.0), vec4f(0.1, 0.1, 0.1, 1.0))[i32(x)]";
+    let px = run("level_odd", odd, &[("contrast", Value::Float(2.0))]);
+    assert!(px.data.iter().flatten().all(|c| !c.is_nan() && *c >= 0.0), "{:?}", px.data);
 }

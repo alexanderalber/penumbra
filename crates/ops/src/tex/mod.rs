@@ -293,14 +293,20 @@ fn core_builtins() -> Vec<Builtin> {
         Builtin {
             desc: NodeDesc::new("tex.level", "Adjusts brightness, contrast and gamma. Set the black and white points, invert the colours or lower `opacity` to fade the picture out.")
                 .param(
+                    ParamSpec::choice("mode", &["channels", "luminance"])
+                        .doc("What the steps work on, from black to invert")
+                        .choice_doc("channels", "red, green and blue each by itself: contrast also raises the saturation, and a strong change shifts the hue")
+                        .choice_doc("luminance", "the brightness, and the colour is scaled with it: hue and saturation stay. invert makes bright parts dark and keeps their colour. A strong colour made bright can go above 1, and negative values count as 0"),
+                )
+                .param(
                     ParamSpec::float("black", 0.0)
                         .range(0.0, 1.0)
-                        .doc("Input value that becomes 0, per channel; darker goes below 0. The first step"),
+                        .doc("Input value that becomes 0; darker becomes 0 too. The first step"),
                 )
                 .param(
                     ParamSpec::float("white", 1.0)
                         .range(0.0, 1.0)
-                        .doc("Input value that becomes 1, per channel; brighter goes above 1 (not clipped)"),
+                        .doc("Input value that becomes 1; brighter goes above 1 (not clipped)"),
                 )
                 .param(
                     ParamSpec::float("gamma", 1.0)
@@ -320,7 +326,7 @@ fn core_builtins() -> Vec<Builtin> {
                 )
                 .param(
                     ParamSpec::bool("invert", false)
-                        .doc("1 minus the colour, after all the steps above; alpha stays"),
+                        .doc("1 minus the value, after all the steps above; alpha stays"),
                 )
                 .param(
                     ParamSpec::float("opacity", 1.0)
