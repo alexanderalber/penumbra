@@ -150,6 +150,16 @@ fn a_level_on_the_luminance_keeps_hue_and_saturation() {
         vec4f(bitcast<f32>(0x7f800000u + u32(x * 0.0)), 0.0, 0.0, 1.0), vec4f(0.1, 0.1, 0.1, 1.0))[i32(x)]";
     let px = run("level_odd", odd, &[("contrast", Value::Float(2.0))]);
     assert!(px.data.iter().flatten().all(|c| !c.is_nan() && *c >= 0.0), "{:?}", px.data);
+    // Lights so bright, or steps so steep, that the new brightness is beyond every number.
+    let bright = "array<vec4f, 4>(vec4f(bitcast<f32>(0x7f800000u + u32(x * 0.0)), 0.0, 0.0, 1.0), \
+        vec4f(65504.0, 0.0, 0.0, 1.0), vec4f(0.0, 4.0, 0.0, 1.0), vec4f(0.0, 0.0, 0.002, 1.0))[i32(x)]";
+    for (gamma, brightness, opacity) in
+        [(0.5, 1.0, 1.0), (0.1, 1.0, 1.0), (0.01, 1.0, 1.0), (0.01, 1e30, 0.0)]
+    {
+        let p = [("gamma", gamma), ("brightness", brightness), ("opacity", opacity)];
+        let px = run("level_bright", bright, &p.map(|(n, v)| (n, Value::Float(v))));
+        assert!(px.data.iter().flatten().all(|c| !c.is_nan() && *c >= 0.0), "{gamma}: {:?}", px.data);
+    }
 }
 
 #[test]
