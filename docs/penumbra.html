@@ -197,7 +197,7 @@ mark { background: var(--mark); color: inherit; }
 </li>
 <li><strong>Parameters (top right).</strong> Select a node to see its settings, name, type, description, lock, processing time and video memory use. Expand a section to see related settings. Less common settings are under <code>more</code>. Click <code>?</code> beside the type or in the node's header to open <a href="#getting-started-the-documentation-page">its documentation</a>. With several nodes of one type selected, a change goes to all of them. <code>differs</code> marks a setting whose values are not the same; hover over it to see them.
 </li>
-<li><strong><a href="#getting-started-the-viewer">Viewer</a> (middle right).</strong> Inspect the selected node's output. Use <code>pin</code> to keep watching it while you edit another node, or <code>window</code> to open a separate window.
+<li><strong><a href="#getting-started-the-viewer">Viewer</a> (middle right).</strong> Inspect the selected node's output. Use the pin at the right of its title row to keep watching it while you edit another node, or the arrow beside it to open a separate window.
 </li>
 <li><strong>Changes (bottom right).</strong> The newest edit comes first. Each entry identifies the source of the change, such as you, Claude or an edit to the project file. Hover over an entry to highlight the affected nodes. Click to select them. Use Undo and Redo in the header.
 </li>
@@ -273,11 +273,28 @@ mark { background: var(--mark); color: inherit; }
 <p>Most shortcuts apply to the pane under the pointer. To fit the entire network on screen, move the pointer over the node editor and press F. If the layout is hard to follow, press L to arrange the nodes in columns.</p>
 <p>Dragging nodes counts as a single edit. Undo and redo normally apply to the whole project. While typing, you undo text edits. Over the region editor's image, you undo changes to the region grouping, which is stored in a separate file beside the scan.</p>
 <h3 id="getting-started-the-viewer">The viewer</h3>
-<p>The viewer shows the selected node's output. If a node has several outputs, click the button for the one you want. Use <code>pin</code> to keep that node in view while editing others. Click <code>window</code> to move the preview to a separate window, for example on a second monitor.</p>
+<p>The viewer shows the selected node's output. If a node has several outputs, choose one in the dropdown in the title row. The icons at the right of that row are:</p>
+<ul>
+<li><strong>pin</strong>: keeps that node in view while you edit others.
+</li>
+<li><strong>window</strong> (an arrow leaving a frame): also shows the node in a separate window, for example on a second monitor.
+</li>
+</ul>
+<p>Every icon in the viewer has a tooltip that says what it does and names its key if it has one.</p>
+<p><strong>Editing in the viewer.</strong> For nodes you can edit in the picture, such as <a class="ref" href="#tex.mapper"><code>tex.mapper</code></a> and <a class="ref" href="#tex.shapes"><code>tex.shapes</code></a>, the controls have fixed places:</p>
+<ul>
+<li><strong>Left of the picture:</strong> the tools and the alignment grid.
+</li>
+<li><strong>Under the picture:</strong> coordinates or a hint, the zoom, and an icon that fits the picture.
+</li>
+<li><strong>The block below:</strong> the selected corner, point or shape. A dropdown lists all of them, the icons act on the selected one and the fields hold its values.
+</li>
+</ul>
+<p>A right click in the picture opens a menu with the same actions. Dragging with the right button moves the picture.</p>
 <p><strong>Size.</strong> The default aspect ratio is 16:9. Drag the top edge to change it or double-click the edge to restore 16:9. The project stores this setting (<a class="ref" href="#ui.options"><code>ui.options {viewer_aspect}</code></a>). If there isn't enough vertical space, the viewer shrinks to leave room for the parameters.</p>
 <p><strong>Reading channel plots.</strong> The vertical axis shows the value. The horizontal axis usually shows how many seconds ago each sample was recorded. For a channel with one value per frame, the viewer plots the last 240 frames. For a channel with multiple samples, it plots all of them. A <a class="ref" href="#chan.trail"><code>chan.trail</code></a> plot spans the full <code>length</code> and fills from the right. Spectra and image rows use sample numbers along the horizontal axis.</p>
-<p><strong>Comparing channels.</strong> A tempo of 120 BPM and a level between 0 and 1 are hard to read on the same scale. Click <code>scale</code> to give each channel its own plot and scale, or to switch back to a shared scale. In automatic mode the viewer separates the plots when a changing signal would look flat. The project remembers your choice (<a class="ref" href="#ui.options"><code>ui.options {chan_scale}</code></a>).</p>
-<p><strong>Audio.</strong> For <a class="ref" href="#chan.beat_analysis"><code>chan.beat_analysis</code></a>, the viewer initially shows <a href="#audio-the-meters-in-the-viewer">meters</a>. Use <code>view: meters</code> in the header to switch between meters and plots. The project stores this choice too (<a class="ref" href="#ui.options"><code>ui.options {audio_view}</code></a>).</p>
+<p><strong>Comparing channels.</strong> A tempo of 120 BPM and a level between 0 and 1 are hard to read on the same scale. Click the scale icon in the title row (an <code>A</code> in automatic mode) to give each channel its own plot and scale, or to switch back to a shared scale. In automatic mode the viewer separates the plots when a changing signal would look flat. The project remembers your choice (<a class="ref" href="#ui.options"><code>ui.options {chan_scale}</code></a>).</p>
+<p><strong>Audio.</strong> For <a class="ref" href="#chan.beat_analysis"><code>chan.beat_analysis</code></a>, the viewer initially shows <a href="#audio-the-meters-in-the-viewer">meters</a>. Click the icon with the level bars in the title row to switch between meters and plots. The project stores this choice too (<a class="ref" href="#ui.options"><code>ui.options {audio_view}</code></a>).</p>
 <p><strong>Interactive previews.</strong> You can <a href="#navigation">look around a 3D scene</a>, adjust a mapper's corners and mesh or edit shapes in <a class="ref" href="#tex.shapes"><code>tex.shapes</code></a>. To <a href="#scanning-51-regions-scanregions">group scanned faces into regions</a>, open <code>regions_camera.png</code> with <a class="ref" href="#tex.image_file"><code>tex.image_file</code></a>.</p>
 <h3 id="getting-started-when-a-frame-takes-too-long">When a frame takes too long</h3>
 <p>At 60 Hz each frame has about 16.7 ms to finish. If it takes longer, the display may repeat the previous frame. Check the time in the status bar.</p>
@@ -791,16 +808,16 @@ water      15
 <p>Use <strong>free view</strong> to inspect geometry or a <a class="ref" href="#tex.render"><code>tex.render</code></a> scene from any angle without changing the output. The viewer has its own camera. Moving it leaves the undo history untouched.</p>
 <h3 id="navigation-the-viewers-modes">The viewer's modes</h3>
 <p>Geometry nodes always open in free view, with the same framing as the thumbnail.</p>
-<p>For <a class="ref" href="#tex.render"><code>tex.render</code></a>, choose a mode below the viewer's header.</p>
+<p>For <a class="ref" href="#tex.render"><code>tex.render</code></a>, choose a mode with the icons left of the picture.</p>
 <ul>
-<li><strong>picture</strong> shows the rendered output. This is the default.
+<li><strong>picture</strong> (the framed landscape) shows the rendered output. This is the default.
 </li>
-<li><strong>free</strong> lets you explore the scene from the viewer's camera. It starts at the same position as the render camera. The viewer shows the render camera in silver, projector lights as yellow frusta, spotlights as cones, point lights as small stars and directional lights as arrows.
+<li><strong>free</strong> (the cube) lets you explore the scene from the viewer's camera. It starts at the same position as the render camera. The viewer shows the render camera in silver, projector lights as yellow frusta, spotlights as cones, point lights as small stars and directional lights as arrows.
 </li>
-<li><strong>steer</strong> lets you move the render camera while watching the output. Each drag, turn of the mouse wheel or continuous push on the 3D mouse counts as one undo step.
+<li><strong>steer</strong> (the film camera) lets you move the render camera while watching the output. Each drag, turn of the mouse wheel or continuous push on the 3D mouse counts as one undo step.
 </li>
 </ul>
-<p>To use the angle you found in free view, click <strong>take view</strong>. This copies the position, target, roll and field of view to the render camera in one undo step. For an orthographic camera it copies <code>size</code> in place of the field of view.</p>
+<p>To use the angle you found in free view, click the last icon, <strong>take view</strong>. This copies the position, target, roll and field of view to the render camera in one undo step. For an orthographic camera it copies <code>size</code> in place of the field of view.</p>
 <p>Connect a <a class="ref" href="#view.camera"><code>view.camera</code></a> to the <code>camera</code> input of <a class="ref" href="#tex.render"><code>tex.render</code></a> before you render, steer or use <a class="ref" href="#render.frame"><code>render.frame</code></a>. For precise positioning, enter values in the parameter panel. You can't steer a camera whose <code>calibration</code> parameter contains a <a class="ref" href="#calib.solve"><code>calib.solve</code></a> result because moving the camera would invalidate the calibration.</p>
 <h3 id="navigation-orthographic-cameras">Orthographic cameras</h3>
 <p>Set <code>projection</code> on <a class="ref" href="#view.camera"><code>view.camera</code></a> to <code>orthographic</code> for a plan or elevation view. Objects appear the same size at any distance because the camera uses parallel rays.</p>
@@ -1041,23 +1058,23 @@ water      15
 <ol>
 <li>Select the mapper. The viewer shows the projector image with a handle at each corner.
 </li>
-<li>Turn on <strong>grid</strong> in the viewer's header (<code>pattern</code>). The projector displays an alignment grid in place of the content.
+<li>Turn on the alignment grid with the icon left of the picture (<code>pattern</code>). The projector displays the grid in place of the content.
 </li>
-<li>Drag each handle until the corresponding grid corner lines up with the corner of the surface. Hold Shift to reduce the drag distance to a tenth. For precise adjustments, click a handle and use the arrow keys to move it one pixel at a time. Shift plus an arrow key moves it ten pixels.
+<li>Drag each handle until the corresponding grid corner lines up with the corner of the surface. Hold Shift to reduce the drag distance to a tenth. For precise adjustments, click a handle and use the arrow keys to move it one pixel at a time. Shift plus an arrow key moves it ten pixels. You can also type the handle's distance from its fitted place into <code>x</code> and <code>y</code> under the picture.
 </li>
-<li>Turn <strong>grid</strong> off.
+<li>Turn the grid off.
 </li>
 </ol>
-<p>If a handle goes beyond the edge of the image, zoom out with the mouse wheel or pan by dragging with the right or middle button. You can undo each drag separately. <strong>reset</strong> restores all four corners and flattens the mesh.</p>
+<p>If a handle goes beyond the edge of the image, zoom out with the mouse wheel or pan by dragging with the right or middle button. The <code>handle</code> dropdown under the picture also selects a handle you can't see. You can undo each drag separately. The reset icon in the block under the picture restores all four corners and flattens the mesh.</p>
 <p>Under <em>warp</em>, the corner parameters (<code>corner_tl</code>, <code>corner_tr</code>, <code>corner_br</code>, <code>corner_bl</code>) use fractions of the projector image. A change of 0.1 moves a corner by a tenth of the width or height. <code>region</code> selects the part of the content to project. <code>fit</code> determines how it fills the image before you adjust the corners.</p>
 <h3 id="mapping-without-camera-mesh-warp-a-surface-that-bends">Mesh warp: a surface that bends</h3>
 <p>On a column, curved screen or uneven wall, the corners may line up while the image between them still looks distorted. Use a mesh to adjust the interior.</p>
 <ol>
 <li>Align the corners first. Moving a corner later moves the whole mesh.
 </li>
-<li>In the viewer's header, change <strong>no mesh</strong> to <strong>mesh 3x3</strong>. Drag a grid point to bend the image smoothly around that point and its neighbours.
+<li>Under the picture, change <code>mesh</code> from <strong>none</strong> to <strong>3 x 3</strong>. Drag a grid point to bend the image smoothly around that point and its neighbours.
 </li>
-<li>If you need finer control, increase the grid size up to <strong>mesh 17x17</strong>. The mapper resamples the existing adjustments onto the new grid.
+<li>If you need finer control, increase the grid size up to <strong>17 x 17</strong>. The mapper resamples the existing adjustments onto the new grid.
 </li>
 </ol>
 <p>You can also edit <code>warp</code> directly. Enter one line per row of points, with a <code>dx,dy</code> pair per point in fractions of the image width and height. This allows up to 33 points per side.</p>
@@ -1083,18 +1100,18 @@ water      15
 </table>
 <p>With <code>blend</code> enabled (the default), each image fades towards its edge so that the overlap stays at full brightness. A wider overlap makes small alignment errors less visible but reduces the total width you can cover.</p>
 <ol>
-<li>Turn on <strong>grid</strong> on both mappers. The first two grids are red and cyan. Where their lines coincide, they appear white.
+<li>Turn on the grid on both mappers. The first two grids are red and cyan. Where their lines coincide, they appear white.
 </li>
 <li>Align the first projector using its corners. Then drag the second projector's corners until the grid lines coincide in the overlap.
 </li>
-<li>Turn <strong>grid</strong> off. If the overlap looks too bright, raise <code>blend_gamma</code> under <em>more</em> slightly. If it looks too dark, lower it.
+<li>Turn the grid off. If the overlap looks too bright, raise <code>blend_gamma</code> under <em>more</em> slightly. If it looks too dark, lower it.
 </li>
 </ol>
 <p><strong>Brightness.</strong> If one projector is brighter, lower its <code>gain</code> under <em>colour</em> on <a class="ref" href="#out.projector"><code>out.projector</code></a> until the two halves match. With a camera, <a class="ref" href="#projector.match"><code>projector.match</code></a> can match both brightness and colour.</p>
 <p><strong>Black levels.</strong> Even when displaying black, a projector emits some light. In the overlap, light from both projectors can produce a grey band in dark scenes. Manual blending leaves this band visible. With a camera, <a class="ref" href="#projector.flatfield"><code>projector.flatfield</code></a> can raise the black level outside the overlap to match it (<a href="#helpers-even-light-across-a-projector-and-black-in-overlaps">Helpers</a>).</p>
 <p><strong>Stacked projectors.</strong> To double the light over the same area, give both projectors the full <code>region</code> and turn <code>blend</code> off.</p>
 <h3 id="mapping-without-camera-masks-light-only-part-of-the-surface">Masks: light only part of the surface</h3>
-<p>Select <a class="ref" href="#tex.shapes"><code>tex.shapes</code></a> to draw a mask. The tools appear in the viewer's header.</p>
+<p>Select <a class="ref" href="#tex.shapes"><code>tex.shapes</code></a> to draw a mask. The tools appear left of the picture.</p>
 <ul>
 <li>With <strong>rect</strong> or <strong>ellipse</strong>, drag a box to set the shape's bounds.
 </li>
@@ -1103,6 +1120,7 @@ water      15
 <li>With <strong>select</strong>, move a shape or drag its handles.
 </li>
 </ul>
+<p>The block under the picture shows the selected shape. Set its size there, or its <code>repeat</code> for a row or grid of copies and the distance between them (<code>every</code>), all in pixels.</p>
 <p>Each shape has a tag. Use <code>tag</code> to choose which tags to include in the mask. Set <code>op</code> on <a class="ref" href="#tex.composite"><code>tex.composite</code></a> to <code>multiply</code>. Connect the content to <code>in0</code> and the <code>mask</code> output of <a class="ref" href="#tex.shapes"><code>tex.shapes</code></a> to <code>in1</code>. Black areas in the mask keep the wall dark.</p>
 <p>The position of <a class="ref" href="#tex.composite"><code>tex.composite</code></a> in the network determines whether the mask moves when you adjust the mapping.</p>
 <ul>
@@ -1365,7 +1383,7 @@ water      15
 <tr><td>wheel, right or middle drag</td><td>zoom, pan</td></tr>
 </tbody>
 </table>
-<p>The header has the same as buttons, and a name field for the one region the selection is in (Enter names it). Every change is one <a class="ref" href="#scan.regions"><code>scan.regions</code></a> call with the clicked faces' pixels (a second or two; the status line says <code>working...</code>, changes made meanwhile follow in one call), so <code>regions.json</code>, the label pictures and the reply are rewritten and every <a class="ref" href="#tex.image_file"><code>tex.image_file</code></a> showing them reloads. The options the command ran with last (<code>seam</code>, <code>smooth</code>, ...) are kept. Undo and redo send the grouping as it was (<code>regions</code>); they work while the pointer is over the picture and only for the changes made since the editor opened, since the grouping is a file beside the scan, not part of the project's history.</p>
+<p>The block under the picture has the same as icons, a dropdown that selects a whole region, and a name field for the one region the selection is in (Enter names it). Every change is one <a class="ref" href="#scan.regions"><code>scan.regions</code></a> call with the clicked faces' pixels (a second or two; the line under the picture says <code>working...</code>, changes made meanwhile follow in one call), so <code>regions.json</code>, the label pictures and the reply are rewritten and every <a class="ref" href="#tex.image_file"><code>tex.image_file</code></a> showing them reloads. The options the command ran with last (<code>seam</code>, <code>smooth</code>, ...) are kept. Undo and redo send the grouping as it was (<code>regions</code>); they work while the pointer is over the picture and only for the changes made since the editor opened, since the grouping is a file beside the scan, not part of the project's history.</p>
 <p><strong>The floor</strong> is switched off by default. Against the support (the face the objects stand on), every other face's plane shows how it lies: faces parallel to the support meet it only at the horizon, faces that are not meet it in a line that runs between or across them (a crate's front meets its lid along their shared edge). The floor is the lowest large face in the camera picture below the support that lies parallel to it; faces on its plane are <code>floor</code>, other faces parallel to it <code>level</code> (the support, other tops), the rest <code>upright</code>. A region is the kind most of its pixels are. Without a support in <code>scene.json</code> nothing is classed and the floor stays on; <code>enable</code> switches a floor region on, <code>disable</code> switches anything off.</p>
 <p><strong>Cleaning</strong>, per region in the camera picture: the seams between its faces up to about twice <code>seam</code> wide (camera pixels, 10) are closed with pixels nothing measured, holes filled the same way, the edge smoothed (<code>smooth</code>, a Gaussian of 2.5 pixels). Then, with <code>straight</code> (on by default), four straight lines are fitted to the region's border (along an object standing in front the border is left out, notches such as a crate's handle recess are closed first); where the quadrilateral fits (at most 4 % of the region outside it, at most 4 % of it on other faces, three quarters of it filled), it replaces the region, and the reply lists its corners. Regions that are no quadrilateral (a front half hidden behind another crate, one cut by the picture's frame) get straight borders where a line fits them, as <a class="ref" href="#scan.scene"><code>scan.scene</code></a> does for faces (between two regions on the line their planes meet in where it fits), and keep their cleaned raster elsewhere. Objects always stay out, and where two regions claim a pixel the one whose own face lies nearest gets it. Each projector's regions are the camera regions it lights: per projector pixel the region of the camera pixel it lands on (pixels the decode only filled in count where they continue the region of the nearest measured pixel), gaps of a few pixels closed.</p>
 <p><strong>Suggestions:</strong> thin faces (rib strips, rims; at most 20 camera pixels across) that touch a larger face across a narrow seam and lie on its plane within 3 camera pixels are listed in the reply as <code>suggestions</code> (both faces, a pixel inside each). They are never applied: a person confirms them with a <code>merge</code>.</p>
@@ -1873,9 +1891,9 @@ water      15
 <li><strong>Spectrum:</strong> the <code>spectrum</code> output as bars, low to high, coloured as the low, mid and high bands (by the <code>low_hz</code> and <code>high_hz</code> channels).
 </li>
 </ul>
-<p>In a narrow column the spectrum and the rows' names are left out. <code>view: meters</code> in the viewer's header switches to the plot of the channels and back (<a class="ref" href="#ui.options"><code>ui.options {audio_view: &quot;meters&quot; | &quot;plot&quot;}</code></a>); the choice is kept with the project and holds for every analysis. The meters keep their short memory (peaks, recent hits) in the viewer: switching nodes starts it over.</p>
+<p>In a narrow column the spectrum and the rows' names are left out. The icon with the level bars at the right of the viewer's title row switches to the plot of the channels and back (<a class="ref" href="#ui.options"><code>ui.options {audio_view: &quot;meters&quot; | &quot;plot&quot;}</code></a>); the choice is kept with the project and holds for every analysis. The meters keep their short memory (peaks, recent hits) in the viewer: switching nodes starts it over.</p>
 <h3 id="audio-the-meters-as-a-picture">The meters as a picture</h3>
-<p>The analysis' third output, <code>meters</code>, is the same meters as a texture, to project during a sound check, put on a monitor output or lay over the show: wire it into a tex node, or pick it in the viewer's header (<a class="ref" href="#ui.view"><code>ui.view {path, output: &quot;meters&quot;}</code></a>). <code>width</code> and <code>height</code> in the analysis' <code>meters</code> section (1920 x 1080; <code>keep_size</code> pins them against <a class="ref" href="#res.optimize"><code>res.optimize</code></a>) set the picture's size; it is laid out as the viewer would draw it at about 640 x 360 and enlarged, so type and lines keep their proportions at any size, and below about 150 pixels of height the spectrum and the rows' names go, as in a narrow viewer.</p>
+<p>The analysis' third output, <code>meters</code>, is the same meters as a texture, to project during a sound check, put on a monitor output or lay over the show: wire it into a tex node, or pick it in the dropdown of outputs in the viewer's title row (<a class="ref" href="#ui.view"><code>ui.view {path, output: &quot;meters&quot;}</code></a>). <code>width</code> and <code>height</code> in the analysis' <code>meters</code> section (1920 x 1080; <code>keep_size</code> pins them against <a class="ref" href="#res.optimize"><code>res.optimize</code></a>) set the picture's size; it is laid out as the viewer would draw it at about 640 x 360 and enlarged, so type and lines keep their proportions at any size, and below about 150 pixels of height the spectrum and the rows' names go, as in a narrow viewer.</p>
 <p>Around the meters the texture is transparent, ready for a <a class="ref" href="#tex.composite"><code>tex.composite</code></a> over the show. For a solid picture, composite it over a <a class="ref" href="#tex.constant"><code>tex.constant</code></a> of the colour wanted. The viewer shows this output on black, as its meters view.</p>
 <p>The output is drawn only while something reads it: a wire into a node that cooks (for an output, the viewer or a thumbnail), the viewer showing it, or <a class="ref" href="#node.snapshot"><code>node.snapshot</code></a>. Otherwise the analysis does not draw, and holds no textures for it. While drawn it costs about a quarter of a millisecond at 1080p and keeps its own short memory (peaks, recent hits) on a steady clock, as the viewer does; <a class="ref" href="#node.reset"><code>node.reset</code></a> (or R) on the analysis clears it, and it starts over when the output is read again after a pause. It is drawn when the analysis cooks, that is when audio arrives, also while the show is paused. The text is set in Inter; a size seen for the first time shows its characters a frame or two later.</p>
 <h3 id="audio-tempo-and-beat">Tempo and beat</h3>
@@ -5029,7 +5047,7 @@ claude mcp add penumbra -- C:\penumbra\penumbra-cli.exe --port 9881 mcp
 <tr><td><code>warp</code></td><td>text</td><td></td><td></td><td>Mesh warp: one line per grid row, <code>dx,dy</code> offsets in picture sizes; empty is none (edit it in the viewer)</td></tr>
 </tbody>
 </table>
-<p class="mentions">Mentioned in: <a href="#getting-started-a-first-network">Getting started › A first network</a>, <a href="#concepts-nodes-families-and-data-kinds">Concepts › Nodes, families and data kinds</a>, <a href="#glossary">Glossary</a>, <a href="#mapping-without-camera">Mapping without a camera</a>, <a href="#mapping-without-camera-before-you-start">Mapping without a camera › Before you start</a>, <a href="#mapping-without-camera-the-same-warp-for-other-pictures-the-uv-map">Mapping without a camera › The same warp for other pictures: the UV map</a>, <a href="#scanning-the-scan-button-texscan">Scanning › The scan button: tex.scan</a>, <a href="#scanning-2-line-projectors-up-scanalign">Scanning › 2. Line projectors up: scan.align</a>, <a href="#scanning-a-relief-from-scan-to-picture">Scanning › A relief from scan to picture</a>, <a href="#tracking-blobs-in-the-coordinates-of-your-content">Tracking › Blobs in the coordinates of your content</a>, <a href="#shaders-from-a-snippet-to-a-loop-that-moves-with-the-music">Shaders › From a snippet to a loop that moves with the music</a></p>
+<p class="mentions">Mentioned in: <a href="#getting-started-a-first-network">Getting started › A first network</a>, <a href="#getting-started-the-viewer">Getting started › The viewer</a>, <a href="#concepts-nodes-families-and-data-kinds">Concepts › Nodes, families and data kinds</a>, <a href="#glossary">Glossary</a>, <a href="#mapping-without-camera">Mapping without a camera</a>, <a href="#mapping-without-camera-before-you-start">Mapping without a camera › Before you start</a>, <a href="#mapping-without-camera-the-same-warp-for-other-pictures-the-uv-map">Mapping without a camera › The same warp for other pictures: the UV map</a>, <a href="#scanning-the-scan-button-texscan">Scanning › The scan button: tex.scan</a>, <a href="#scanning-2-line-projectors-up-scanalign">Scanning › 2. Line projectors up: scan.align</a>, <a href="#scanning-a-relief-from-scan-to-picture">Scanning › A relief from scan to picture</a>, <a href="#tracking-blobs-in-the-coordinates-of-your-content">Tracking › Blobs in the coordinates of your content</a>, <a href="#shaders-from-a-snippet-to-a-loop-that-moves-with-the-music">Shaders › From a snippet to a loop that moves with the music</a></p>
 </div></details>
 <details class="entry node" id="tex.math"><summary><code class="name">tex.math</code><span class="sum">Calculates every pixel with a WGSL expression: the difference of two pictures, a vignette, a pattern without any input. For the difference, wire two pictures and set <code>expression</code> to <code>abs(in0.rgb - in1.rgb)</code>.</span></summary>
 <div class="body">

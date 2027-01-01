@@ -505,9 +505,9 @@ Selected, the analysis shows meters in the viewer, made to be read at a glance d
 - **Spectrum:** the `spectrum` output as bars, low to high, coloured as the low, mid and high
   bands (by the `low_hz` and `high_hz` channels).
 
-In a narrow column the spectrum and the rows' names are left out. `view: meters` in the
-viewer's header switches to the plot of the channels and back (`ui.options {audio_view:
-"meters" | "plot"}`); the choice is kept with the project and holds for every analysis. The
+In a narrow column the spectrum and the rows' names are left out. The icon with the level bars
+at the right of the viewer's title row switches to the plot of the channels and back
+(`ui.options {audio_view: "meters" | "plot"}`); the choice is kept with the project and holds for every analysis. The
 meters keep their short memory (peaks, recent hits) in the viewer: switching nodes starts it
 over.
 
@@ -515,7 +515,7 @@ over.
 
 The analysis' third output, `meters`, is the same meters as a texture, to project during a
 sound check, put on a monitor output or lay over the show: wire it into a tex node, or pick it
-in the viewer's header (`ui.view {path, output: "meters"}`). `width` and `height` in the
+in the dropdown of outputs in the viewer's title row (`ui.view {path, output: "meters"}`). `width` and `height` in the
 analysis' `meters` section (1920 x 1080; `keep_size` pins them against `res.optimize`) set the
 picture's size; it is laid out as the viewer would draw it at about 640 x 360 and enlarged, so
 type and lines keep their proportions at any size, and below about 150 pixels of height the

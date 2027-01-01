@@ -20,17 +20,19 @@ If you have a camera, [scanning](scanning.md) can align the projection pixel by 
 ## Corners: a flat surface
 
 1. Select the mapper. The viewer shows the projector image with a handle at each corner.
-2. Turn on **grid** in the viewer's header (`pattern`). The projector displays an alignment
-   grid in place of the content.
+2. Turn on the alignment grid with the icon left of the picture (`pattern`). The projector
+   displays the grid in place of the content.
 3. Drag each handle until the corresponding grid corner lines up with the corner of the
    surface. Hold Shift to reduce the drag distance to a tenth. For precise adjustments,
    click a handle and use the arrow keys to move it one pixel at a time. Shift plus an
-   arrow key moves it ten pixels.
-4. Turn **grid** off.
+   arrow key moves it ten pixels. You can also type the handle's distance from its fitted
+   place into `x` and `y` under the picture.
+4. Turn the grid off.
 
 If a handle goes beyond the edge of the image, zoom out with the mouse wheel or pan by
-dragging with the right or middle button. You can undo each drag separately. **reset**
-restores all four corners and flattens the mesh.
+dragging with the right or middle button. The `handle` dropdown under the picture also
+selects a handle you can't see. You can undo each drag separately. The reset icon in the
+block under the picture restores all four corners and flattens the mesh.
 
 Under *warp*, the corner parameters (`corner_tl`, `corner_tr`, `corner_br`, `corner_bl`)
 use fractions of the projector image. A change of 0.1 moves a corner by a tenth of the
@@ -43,9 +45,9 @@ On a column, curved screen or uneven wall, the corners may line up while the ima
 between them still looks distorted. Use a mesh to adjust the interior.
 
 1. Align the corners first. Moving a corner later moves the whole mesh.
-2. In the viewer's header, change **no mesh** to **mesh 3x3**. Drag a grid point to bend
+2. Under the picture, change `mesh` from **none** to **3 x 3**. Drag a grid point to bend
    the image smoothly around that point and its neighbours.
-3. If you need finer control, increase the grid size up to **mesh 17x17**. The mapper
+3. If you need finer control, increase the grid size up to **17 x 17**. The mapper
    resamples the existing adjustments onto the new grid.
 
 You can also edit `warp` directly. Enter one line per row of points, with a `dx,dy` pair
@@ -83,11 +85,11 @@ With `blend` enabled (the default), each image fades towards its edge so that th
 overlap stays at full brightness. A wider overlap makes small alignment errors less
 visible but reduces the total width you can cover.
 
-1. Turn on **grid** on both mappers. The first two grids are red and cyan. Where their
+1. Turn on the grid on both mappers. The first two grids are red and cyan. Where their
    lines coincide, they appear white.
 2. Align the first projector using its corners. Then drag the second projector's corners
    until the grid lines coincide in the overlap.
-3. Turn **grid** off. If the overlap looks too bright, raise `blend_gamma` under *more*
+3. Turn the grid off. If the overlap looks too bright, raise `blend_gamma` under *more*
    slightly. If it looks too dark, lower it.
 
 **Brightness.** If one projector is brighter, lower its `gain` under *colour* on
@@ -105,12 +107,15 @@ the full `region` and turn `blend` off.
 
 ## Masks: light only part of the surface
 
-Select `tex.shapes` to draw a mask. The tools appear in the viewer's header.
+Select `tex.shapes` to draw a mask. The tools appear left of the picture.
 
 - With **rect** or **ellipse**, drag a box to set the shape's bounds.
 - With **poly**, click to add points. Double-click, press Enter or click the first
   point to close the polygon.
 - With **select**, move a shape or drag its handles.
+
+The block under the picture shows the selected shape. Set its size there, or its `repeat` for
+a row or grid of copies and the distance between them (`every`), all in pixels.
 
 Each shape has a tag. Use `tag` to choose which tags to include in the mask.
 Set `op` on `tex.composite` to `multiply`. Connect the content to `in0` and the `mask`

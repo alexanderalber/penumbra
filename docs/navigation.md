@@ -7,19 +7,20 @@ the output. The viewer has its own camera. Moving it leaves the undo history unt
 
 Geometry nodes always open in free view, with the same framing as the thumbnail.
 
-For `tex.render`, choose a mode below the viewer's header.
+For `tex.render`, choose a mode with the icons left of the picture.
 
-- **picture** shows the rendered output. This is the default.
-- **free** lets you explore the scene from the viewer's camera. It starts at the same
-  position as the render camera. The viewer shows the render camera in silver, projector
-  lights as yellow frusta, spotlights as cones, point lights as small stars and directional
-  lights as arrows.
-- **steer** lets you move the render camera while watching the output. Each drag, turn of
-  the mouse wheel or continuous push on the 3D mouse counts as one undo step.
+- **picture** (the framed landscape) shows the rendered output. This is the default.
+- **free** (the cube) lets you explore the scene from the viewer's camera. It starts at the
+  same position as the render camera. The viewer shows the render camera in silver,
+  projector lights as yellow frusta, spotlights as cones, point lights as small stars and
+  directional lights as arrows.
+- **steer** (the film camera) lets you move the render camera while watching the output.
+  Each drag, turn of the mouse wheel or continuous push on the 3D mouse counts as one undo
+  step.
 
-To use the angle you found in free view, click **take view**. This copies the position,
-target, roll and field of view to the render camera in one undo step. For an orthographic
-camera it copies `size` in place of the field of view.
+To use the angle you found in free view, click the last icon, **take view**. This copies the
+position, target, roll and field of view to the render camera in one undo step. For an
+orthographic camera it copies `size` in place of the field of view.
 
 Connect a `view.camera` to the `camera` input of `tex.render` before you render, steer or
 use `render.frame`. For precise positioning, enter values in the parameter panel. You can't
