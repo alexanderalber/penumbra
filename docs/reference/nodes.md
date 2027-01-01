@@ -721,7 +721,7 @@ Inputs:
 Outputs:
 
 - `out` (tex): The projector's picture, at width x height
-- `map` (tex): The warp as a UV map, at width x height: red and green say which point of `in` a pixel shows, 0 to 1 from the top left. Blue is 1 there. Where the mapper leaves the picture black, red and green are -1 and blue is 0. Wire it to `map` of tex.remap to warp another picture the same way. Set `extend` to zero there and give that picture this node's width and height. Soft edges and `pattern` are not in the map. 32-bit floats, for positions finer than a pixel
+- `map` (tex): The warp as a UV map, at width x height: red and green say which point of `in` a pixel shows, 0 to 1 from the top left. Blue is 1 there. Where the mapper leaves the picture black, red and green are -1 and blue is 0. Wire it to `map` of tex.remap to warp another picture the same way. Set `resolution` to map there. Soft edges and `pattern` are not in the map. 32-bit floats, for positions finer than a pixel
 
 | param | type | default | range | meaning |
 |---|---|---|---|---|
@@ -956,6 +956,7 @@ Outputs: `out` (tex).
 | param | type | default | range | meaning |
 |---|---|---|---|---|
 | `extend` | hold \| zero \| repeat \| mirror | `"hold"` |  | What shows where the map points outside 0 to 1; hold: the edge pixels continue outwards; zero: transparent black; repeat: the input again, tiled; mirror: the input again, mirrored, so the copies meet at the edges |
+| `resolution` | in \| map | `"in"` |  | Where the output's size comes from; in: the size of `in`. The map is scaled to it, which can leave a thin line of wrong colours around empty parts of the map; map: the size of `map`, each pixel read as it is. Pixels the map marks as empty (red and green -1) are transparent, whatever `extend` says. Use it for a scan map or the `map` of tex.mapper |
 | `format` *(more)* | 8 \| 16f \| 32f | `"16f"` |  | Number format of the output, TouchDesigner's Pixel Format. 16f suits most pictures. 8 takes half the memory and clips values to 0 to 1. 32f takes twice the memory; 8: 8 bits per channel, sRGB-encoded so dark tones keep fine steps. Values below 0 and above 1 are clipped: brighter than white, negative values and data such as positions or displacement maps get lost; 16f: half floats, about 3 decimal digits, like every other picture; 32f: 32-bit floats, about 7 decimal digits. A GPU that cannot filter 32-bit floats gets 16f and a warning |
 
 ### tex.render

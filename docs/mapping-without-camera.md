@@ -60,10 +60,13 @@ input each projector pixel shows: 0, 0 is the top left, 1, 1 the bottom right. U
 second picture through the same corners and mesh, or to read the warp in a shader.
 
 1. Connect `map` to the `map` input of `tex.remap`.
-2. Connect the other picture to `in` of `tex.remap`. Give that picture the mapper's `width` and
-   `height`, if necessary with `tex.resolution`. `tex.remap` makes its output as large as `in`.
-   At another size a thin line of wrong colours can appear along the edge of the image.
-3. Set `extend` on `tex.remap` to `zero`. The area outside the warped image then stays black.
+2. Connect the other picture to `in` of `tex.remap`. The picture can have any size.
+3. Set `resolution` on `tex.remap` to `map`. The output then has the mapper's `width` and `height`,
+   and the area outside the warped image is transparent.
+
+With `resolution` on `in`, the default, the output is as large as the picture at `in`. If that
+size differs from the mapper's, a thin line of wrong colours can appear along the edge of the
+image.
 
 Red and green are -1 where the mapper leaves the picture black, and blue is 0. Everywhere else
 blue is 1. The maps of a scan mark empty pixels with -1 too. Soft edges and the alignment grid are
