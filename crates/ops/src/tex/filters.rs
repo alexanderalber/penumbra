@@ -562,7 +562,7 @@ pub(super) fn builtins() -> Vec<Builtin> {
                     .param(
                         ParamSpec::float("overlap", 0.0)
                             .clamp(0.0, 0.5)
-                            .doc("How far neighbouring copies lie on each other, as a share of a copy. They fade into each other there, and a picture whose edges do not match shows no hard seam. The copies get larger to make room. With repeat 1, 1 the output is one tile that repeats without a seam. 0 is off"),
+                            .doc("How far neighbouring copies lie on each other, as a share of a copy. They fade into each other there, and a picture whose edges do not match shows no hard seam. The copies get larger to make room. With repeat 1, 1 and `mirror` off, the output is one tile that repeats without a seam. 0 is off"),
                     )
                     .param(
                         ParamSpec::vec2("offset", [0.0, 0.0])
