@@ -5,7 +5,7 @@ use std::time::{Duration, Instant};
 
 use penumbra_core::{Rate, Value};
 use penumbra_gpu::Pixels;
-use penumbra_graph::{Density, Op, reads};
+use penumbra_graph::{Density, JobStatus, Op, reads};
 
 use super::{Rig, connect, create, gpu, set};
 
@@ -27,7 +27,8 @@ fn settled(rig: &mut Rig) -> Pixels {
     loop {
         rig.cook("/m");
         let s = rig.cooker.status(rig.id("/m")).unwrap();
-        let busy = matches!(s.job, Some(penumbra_graph::JobStatus::Running { .. }));
+        // On a busy machine the compile may still wait for a thread.
+        let busy = matches!(s.job, Some(JobStatus::Queued | JobStatus::Running { .. }));
         if !busy
             && s.error.is_none()
             && let Some(t) = rig.tex("/m")

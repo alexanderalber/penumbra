@@ -171,19 +171,27 @@ fn a_cube_is_read_red_fastest_and_blended_by_tetrahedra() {
 #[test]
 fn values_beyond_the_range_hold_its_ends_and_none_is_nan() {
     let Some(gpu) = gpu() else { return };
-    let odd = "array<vec4f, 8>(vec4f(-3.0, 0.5, 9.0, 1.0), vec4f(vec3f(bitcast<f32>(0x7f800000u + u32(x * 0.0))), 1.0), \
-        vec4f(vec3f(bitcast<f32>(0xff800000u + u32(x * 0.0))), 1.0), vec4f(vec3f(bitcast<f32>(0x7fc00000u + u32(x * 0.0))), 1.0), \
-        vec4f(0.0), vec4f(1.0), vec4f(-1.0, 0.0, 3.0, 1.0), vec4f(60000.0, 1e-7, -1e-7, 1.0))[i32(x)]";
+    // Infinity, minus infinity and NaN at 1 to 3, chosen as whole numbers: with such floats among the
+    // constants, FXC (Direct3D's old compiler) made every pixel NaN.
+    let odd = "select(
+        array<vec4f, 8>(vec4f(-3.0, 0.5, 9.0, 1.0), vec4f(0.0), vec4f(0.0), vec4f(0.0), \
+            vec4f(0.0), vec4f(1.0), vec4f(-1.0, 0.0, 3.0, 1.0), vec4f(60000.0, 1e-7, -1e-7, 1.0))[i32(x)],
+        vec4f(vec3f(bitcast<f32>(array<u32, 4>(0u, 0x7f800000u, 0xff800000u, 0x7fc00000u)[i32(x) % 4])), 1.0),
+        x >= 1.0 && x <= 3.0)";
     for (name, file) in
         [("cube_odd_3d", cube(3, |c| c)), ("cube_odd_1d", "LUT_1D_SIZE 2\n0 0 0\n1 1 1".into())]
     {
         for space in ["srgb", "linear"] {
-            let [_, px] = through(&gpu, &format!("{name}_{space}"), &file, odd, [8, 1], space);
-            assert!(px.data.iter().flatten().all(|v| (0.0..=1.0005).contains(v)), "{name}: {:?}", px.data);
-            assert!(near(px.get(0, 0).unwrap(), [0.0, 0.5, 1.0, 1.0], 1e-3), "{:?}", px.get(0, 0));
+            let [before, px] = through(&gpu, &format!("{name}_{space}"), &file, odd, [8, 1], space);
+            let all = format!("{name} {space}: {:?} from {:?}", px.data, before.data);
+            let [finite, more, less, nan] = [0, 1, 2, 3].map(|x| before.get(x, 0).unwrap()[0]);
+            assert!(finite == -3.0 && more > 1e38 && less < -1e38 && nan.is_nan(), "the source: {all}");
+            assert!(px.data.iter().flatten().all(|v| (0.0..=1.0005).contains(v)), "{all}");
+            assert!(near(px.get(0, 0).unwrap(), [0.0, 0.5, 1.0, 1.0], 1e-3), "{all}");
             assert!(
                 near(px.get(1, 0).unwrap(), [1.0; 4], 1e-3)
-                    && near(px.get(2, 0).unwrap(), [0.0, 0.0, 0.0, 1.0], 1e-3)
+                    && near(px.get(2, 0).unwrap(), [0.0, 0.0, 0.0, 1.0], 1e-3),
+                "{all}"
             );
         }
     }
