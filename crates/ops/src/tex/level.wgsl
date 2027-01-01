@@ -18,15 +18,18 @@ const DARK: f32 = 0.001;
 // The steps on the brightness. Black has no hue to keep, so what the steps lift it to is grey.
 // That grey fades out up to DARK; without it the noise in the dark would come out in full colour.
 // A negative channel counts as 0: with it in the sum, a strong colour could have no brightness.
+// The steps can leave every number behind, and infinity times 0 is none, so each result is held.
+const MOST: f32 = 1e30;
+
 fn by_luminance(rgb: vec3f) -> vec3f {
-    let c = clamp(rgb, vec3f(0.0), vec3f(1e30));
+    let c = clamp(rgb, vec3f(0.0), vec3f(MOST));
     let l = pn_luma(c);
-    let to = max(steps(vec3f(l, 0.0, 0.0)).xy, vec2f(0.0));
+    let to = clamp(steps(vec3f(l, 0.0, 0.0)).xy, vec2f(0.0), vec2f(MOST));
     let grey = min(to.y * max(1.0 - l / DARK, 0.0), to.x);
     if (l <= 0.0) {
         return vec3f(grey);
     }
-    return c * ((to.x - grey) / l) + grey;
+    return min(c * min((to.x - grey) / l, MOST) + grey, vec3f(MOST));
 }
 
 @fragment
