@@ -1,11 +1,13 @@
-//! `tex.erode` and `tex.dilate`: a rectangular minimum or maximum, separable, so two passes of
-//! `erode_dilate.wgsl` through an intermediate texture (one pass when one side of the size is 0).
+//! `tex.erode` and `tex.dilate`: a minimum or maximum over a rectangle or an ellipse. The
+//! rectangle is separable, so two passes of `erode_dilate.wgsl` through an intermediate texture
+//! (one pass when one side of the size is 0). The ellipse is not: one pass of
+//! `erode_dilate_round.wgsl`, and one before it from [`RUNS_FROM`] on that gathers runs of pixels.
 //! The pass between stays half floats; only the last one writes the `format` asked for.
 
 use std::sync::{Arc, LazyLock};
 
 use penumbra_core::{Error, ParamSpec, Unit, Value};
-use penumbra_gpu::{Gpu, Pass, PassInput, TexRing};
+use penumbra_gpu::{Gpu, Pass, PassInput, Tex, TexRing};
 use penumbra_graph::{
     CookContext, CookError, Cooked, Data, DataKind, FnNodeType, JobStatus, NodeDesc, NodeTypes, Operator,
 };
@@ -18,20 +20,31 @@ const ERODE: &str = "tex.erode";
 const DILATE: &str = "tex.dilate";
 const SOURCE: &str = include_str!("erode_dilate.wgsl");
 
+const ROUND: &str = include_str!("erode_dilate_round.wgsl");
+
 /// Largest radius in pixels, on either axis.
 const MAX_RADIUS: f64 = 256.0;
+
+/// Largest radius of the round shape. Its cost grows with the radius and is several times the box's,
+/// and a pass that runs for seconds loses the GPU: this stays far from it at 4K on a GPU ten
+/// times slower than a fast desktop one.
+const MAX_ROUND: f64 = 64.0;
+
+/// Radius across from which the round shape gathers runs of pixels first; below, its rows are
+/// short enough to read pixel by pixel.
+const RUNS_FROM: f64 = 8.0;
 
 fn desc(kind: &str) -> NodeDesc {
     let (summary, size_doc, extend_doc) = if kind == DILATE {
         (
             "Expands bright areas in a picture. Use it to thicken lines or fill small holes in a mask. Each channel takes the highest value among nearby pixels.",
-            "How far bright parts grow, in pixels across and down, at most 256: each pixel takes the largest value within this distance. 0 on one side leaves that direction as it is. A fraction such as 1.5 takes the outermost pixel in by half",
+            "How far bright parts grow, in pixels across and down, at most 256 (64 when round): each pixel takes the largest value within this distance. 0 on one side leaves that direction as it is. A fraction such as 1.5 takes the outermost pixel in by half",
             "What the dilate reads beyond the input's edges; hold keeps the edges as they are",
         )
     } else {
         (
             "Shrinks bright areas in a picture. Use it to thin lines or remove specks from a mask. Each channel takes the lowest value among nearby pixels.",
-            "How far bright parts shrink, in pixels across and down, at most 256: each pixel takes the smallest value within this distance. 0 on one side leaves that direction as it is. A fraction such as 1.5 takes the outermost pixel in by half",
+            "How far bright parts shrink, in pixels across and down, at most 256 (64 when round): each pixel takes the smallest value within this distance. 0 on one side leaves that direction as it is. A fraction such as 1.5 takes the outermost pixel in by half",
             "What the erode reads beyond the input's edges; hold keeps shapes that touch the edge from shrinking away from it",
         )
     };
@@ -42,6 +55,12 @@ fn desc(kind: &str) -> NodeDesc {
                 .range(0.0, 32.0)
                 .unit(Unit::Pixels)
                 .doc(size_doc),
+        )
+        .param(
+            ParamSpec::choice("shape", &["box", "round"])
+                .doc("The form of the area each pixel looks at. It shows at corners and around small dots")
+                .choice_doc("box", "a rectangle: corners stay square, a dot becomes a square. The fastest")
+                .choice_doc("round", "a circle, or an ellipse with two different values in `size`: equally far in every direction. At most 64 pixels, and slower the larger the size. For more, put two nodes in a row: their sizes add up"),
         )
         .param(super::extend("hold").more().doc(extend_doc))
         .input("in", DataKind::Tex)
@@ -58,7 +77,22 @@ static PARAMS: LazyLock<Vec<ParamSpec>> = LazyLock::new(|| {
     params
 });
 
-/// The half-float pass.
+/// The params of the round shape's passes.
+static ROUND_PARAMS: LazyLock<Vec<ParamSpec>> = LazyLock::new(|| {
+    let mut params = desc(ERODE).params;
+    params.push(ParamSpec::int("stage", 1));
+    params.push(ParamSpec::vec2("radius", [0.0; 2]));
+    params.push(ParamSpec::int("run", 1));
+    params.push(ParamSpec::float("grow", 0.0));
+    params
+});
+
+/// The half-float pass of the round shape.
+fn round_pass(gpu: &Gpu) -> Result<Arc<Pass>, Error> {
+    gpu.cached_pass("tex.erode round", ROUND, &ROUND_PARAMS)
+}
+
+/// The half-float pass of the box.
 fn pass(gpu: &Gpu) -> Result<Arc<Pass>, Error> {
     gpu.cached_pass(ERODE, SOURCE, &PARAMS)
 }
@@ -71,6 +105,8 @@ pub fn register(types: &mut NodeTypes) -> Result<(), Error> {
                     kind,
                     pass: PassCell::default(),
                     last: FormatPass::default(),
+                    round: PassCell::default(),
+                    round_last: FormatPass::default(),
                     middle: TexRing::new(),
                     out: TexRing::new(),
                 }) as Box<dyn Operator>
@@ -82,7 +118,8 @@ pub fn register(types: &mut NodeTypes) -> Result<(), Error> {
 }
 
 fn warm_up(gpu: &Gpu) -> Result<(), Error> {
-    pass(gpu).map(|_| ())
+    pass(gpu)?;
+    round_pass(gpu).map(|_| ())
 }
 
 struct Morph {
@@ -92,8 +129,60 @@ struct Morph {
     pass: PassCell,
     /// The pass in the format asked for, for the last direction.
     last: FormatPass,
+    /// The same two for the round shape.
+    round: PassCell,
+    round_last: FormatPass,
     middle: TexRing,
     out: TexRing,
+}
+
+impl Morph {
+    /// The round shape: `size` still as the param gives it.
+    fn cook_round(
+        &mut self,
+        cx: &CookContext<'_>,
+        gpu: &Gpu,
+        src: &Tex,
+        size: [f64; 2],
+    ) -> Result<Tex, CookError> {
+        if size.iter().any(|r| *r > MAX_ROUND) {
+            cx.warn(format!(
+                "shape round goes up to size {MAX_ROUND} and is held there; two nodes in a row add up, and shape box goes up to {MAX_RADIUS}"
+            ));
+        }
+        let size = size.map(|r| r.min(MAX_ROUND));
+        let format = super::format::asked(cx, gpu)?;
+        let last = self.round_last.get(cx, gpu, "tex.erode round", ROUND, &ROUND_PARAMS, format)?;
+        let (w, h) = src.size();
+        // Half the radius balances the reads per row against the rows too short for a run.
+        // Nothing wider than the picture: a run has to fit into it.
+        let run = if size[0] < RUNS_FROM { 1 } else { ((size[0] / 2.0) as u32).clamp(1, w.max(1)) };
+        let grow = if self.kind == DILATE { 1.0 } else { 0.0 };
+        let param = |stage: i64| {
+            move |name: &str| match name {
+                "stage" => Some(Value::Int(stage)),
+                "radius" => Some(Value::Vec2(size)),
+                "run" => Some(Value::Int(i64::from(run))),
+                "grow" => Some(Value::Float(grow)),
+                _ => cx.param(name).cloned(),
+            }
+        };
+        let mut runs = src.clone();
+        if run > 1 {
+            let pass = self.round.get(gpu, round_pass)?;
+            runs = self.middle.next_in(gpu, w, h, pass.format(), self.kind)?;
+            let inputs = [Some(src)];
+            pass.render(
+                gpu,
+                &runs,
+                &PassInput { inputs: &inputs, seconds: 0.0, frame: 0, param: &param(0) },
+            )?;
+        }
+        let target = self.out.next_in(gpu, w, h, last.format(), self.kind)?;
+        let inputs = [Some(src), Some(&runs)];
+        last.render(gpu, &target, &PassInput { inputs: &inputs, seconds: 0.0, frame: 0, param: &param(1) })?;
+        Ok(target)
+    }
 }
 
 impl Operator for Morph {
@@ -108,8 +197,6 @@ impl Operator for Morph {
 
     fn cook(&mut self, cx: &CookContext<'_>) -> Result<Cooked, CookError> {
         let gpu = gpu(cx)?;
-        let format = super::format::asked(cx, gpu)?;
-        let last = self.last.get(cx, gpu, ERODE, SOURCE, &PARAMS, format)?;
         let inputs = inputs(cx);
         let src = inputs.first().copied().flatten().ok_or_else(|| waiting(cx))?;
         let (w, h) = src.size();
@@ -118,6 +205,12 @@ impl Operator for Morph {
             _ => [0.0; 2],
         };
         let radius = |r: f64| if r.is_nan() { 0.0 } else { r.clamp(0.0, MAX_RADIUS) };
+        if cx.text("shape")? == "round" {
+            let out = self.cook_round(cx, gpu, src, size.map(radius))?;
+            return Ok(Cooked::Outputs(vec![Data::new(DataKind::Tex, out)]));
+        }
+        let format = super::format::asked(cx, gpu)?;
+        let last = self.last.get(cx, gpu, ERODE, SOURCE, &PARAMS, format)?;
         let mut passes: Vec<([f64; 2], f64)> = Vec::with_capacity(2);
         for (axis, r) in [([1.0, 0.0], radius(size[0])), ([0.0, 1.0], radius(size[1]))] {
             if r > 0.0 {
@@ -154,6 +247,6 @@ impl Operator for Morph {
     }
 
     fn job_status(&self) -> Option<JobStatus> {
-        self.last.job_status()
+        self.last.job_status().or_else(|| self.round_last.job_status())
     }
 }

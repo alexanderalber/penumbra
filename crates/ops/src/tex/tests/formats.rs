@@ -184,11 +184,12 @@ fn kinds_with_their_own_passes_write_the_asked_format() {
     let size = [("width", Value::Int(4)), ("height", Value::Int(2))];
     // (kind, params, whether in0 is the constant)
     type Case<'a> = (&'a str, Vec<(&'a str, Value)>, bool);
-    let kinds: [Case; 7] = [
+    let kinds: [Case; 8] = [
         ("tex.blur", vec![("size", Value::Float(2.0))], true),
         ("tex.blur", vec![("size", Value::Float(2.0)), ("direction", "vertical".into())], true),
         ("tex.erode", vec![], true),
         ("tex.dilate", vec![("size", Value::Vec2([0.0, 1.0]))], true),
+        ("tex.dilate", vec![("size", Value::Vec2([9.0, 9.0])), ("shape", "round".into())], true),
         ("tex.ramp", size.to_vec(), false),
         ("tex.text", size.to_vec(), false),
         ("tex.layer", vec![("file", "layers".into())], false),

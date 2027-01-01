@@ -1,10 +1,10 @@
 //! Options of the picture filters on WARP, each in a graph: the soft limit, the level on the
-//! brightness.
+//! brightness, the round erode and dilate.
 
 use penumbra_core::Value;
 use penumbra_gpu::{Gpu, Pixels};
 
-use super::{Rig, connect, create, gpu, scratch};
+use super::{Rig, connect, create, gpu, scratch, set};
 
 type Params<'a> = &'a [(&'a str, Value)];
 
@@ -148,4 +148,141 @@ fn a_level_on_the_luminance_keeps_hue_and_saturation() {
         vec4f(bitcast<f32>(0x7f800000u + u32(x * 0.0)), 0.0, 0.0, 1.0), vec4f(0.1, 0.1, 0.1, 1.0))[i32(x)]";
     let px = run("level_odd", odd, &[("contrast", Value::Float(2.0))]);
     assert!(px.data.iter().flatten().all(|c| !c.is_nan() && *c >= 0.0), "{:?}", px.data);
+}
+
+/// Pixel `i` of `n` under `extend`, `None` for nothing there.
+fn placed(i: i64, n: i64, extend: &str) -> Option<i64> {
+    match extend {
+        "zero" => (0..n).contains(&i).then_some(i),
+        "repeat" => Some(i.rem_euclid(n)),
+        "mirror" => {
+            let t = i.rem_euclid(2 * n);
+            Some(if t < n { t } else { 2 * n - 1 - t })
+        }
+        _ => Some(i.clamp(0, n - 1)),
+    }
+}
+
+/// `px` through a round minimum or maximum of `size`, pixel by pixel over the whole ellipse.
+fn round_reference(px: &Pixels, size: [f64; 2], grow: bool, extend: &str) -> Vec<[f32; 4]> {
+    let (w, h) = (i64::from(px.width), i64::from(px.height));
+    let at = |x: i64, y: i64| match (placed(x, w, extend), placed(y, h, extend)) {
+        (Some(x), Some(y)) => px.data[(y * w + x) as usize],
+        _ => [0.0; 4],
+    };
+    let pick = |a: [f32; 4], b: [f32; 4]| -> [f32; 4] {
+        std::array::from_fn(|c| if grow { a[c].max(b[c]) } else { a[c].min(b[c]) })
+    };
+    let mix = |a: [f32; 4], b: [f32; 4], t: f64| -> [f32; 4] {
+        std::array::from_fn(|c| a[c] + (b[c] - a[c]) * t as f32)
+    };
+    let [rx, ry] = size;
+    let row = |x: i64, y: i64, half: f64| {
+        let n = half.floor() as i64;
+        let m = (x - n..=x + n).fold(at(x, y), |m, i| pick(m, at(i, y)));
+        mix(m, pick(m, pick(at(x - n - 1, y), at(x + n + 1, y))), half - half.floor())
+    };
+    let mut out = Vec::new();
+    for y in 0..h {
+        for x in 0..w {
+            let mut m = row(x, y, rx);
+            for k in 1..=ry.ceil() as i64 {
+                let d = k as f64 / (ry + 0.5);
+                let half = ((rx + 0.5) * (1.0 - d * d).max(0.0).sqrt() - 0.5).max(0.0);
+                let both = pick(m, pick(row(x, y - k, half), row(x, y + k, half)));
+                m = mix(m, both, (ry - (k - 1) as f64).min(1.0));
+            }
+            out.push(m);
+        }
+    }
+    out
+}
+
+/// Scattered bright and dark specks in every channel, smooth ground between them.
+const SPECKS: &str = "vec4f(pn_noise(vec3f(x, y, 0.0) * 0.21, 3u), \
+    f32(pn_hash(vec3u(u32(x), u32(y), 7u)).x % 23u == 0u), \
+    -2.0 * f32(pn_hash(vec3u(u32(x), u32(y), 9u)).y % 31u == 0u), 1.0)";
+
+#[test]
+fn a_round_erode_or_dilate_is_the_extreme_over_the_ellipse() {
+    let Some(gpu) = gpu() else { return };
+    let src = through(&gpu, "round_src", SPECKS, [61, 37], "tex.dilate", &[("size", Value::Vec2([0.0; 2]))]);
+    for (i, (size, extend)) in [
+        ([1.0, 1.0], "hold"),
+        ([5.0, 3.0], "zero"),
+        ([2.5, 6.25], "mirror"),
+        // From 8 on through the runs; wider than the picture, too.
+        ([12.0, 12.0], "hold"),
+        ([12.4, 7.7], "zero"),
+        ([17.0, 9.5], "mirror"),
+        ([21.0, 20.0], "repeat"),
+        ([9.0, 0.0], "repeat"),
+        ([0.0, 9.3], "hold"),
+        ([64.0, 4.0], "repeat"),
+        ([64.0, 50.0], "mirror"),
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        for (kind, grow) in [("tex.erode", false), ("tex.dilate", true)] {
+            let p = [("size", Value::Vec2(size)), ("shape", "round".into()), ("extend", extend.into())];
+            let got = through(&gpu, &format!("round_{i}_{grow}"), SPECKS, [61, 37], kind, &p);
+            let want = round_reference(&src, size, grow, extend);
+            let worst = got
+                .data
+                .iter()
+                .zip(&want)
+                .flat_map(|(a, b)| (0..4).map(move |c| (a[c] - b[c]).abs()))
+                .fold(0.0, f32::max);
+            assert!(worst < 2e-3, "{kind} {size:?} {extend}: off by {worst}");
+        }
+    }
+}
+
+#[test]
+fn a_round_dilate_makes_a_disc_of_a_dot_and_grows_smoothly() {
+    let Some(gpu) = gpu() else { return };
+    let dot = "vec4f(f32(x == 60.0 && y == 60.0))";
+    let area = |size: [f64; 2]| -> f64 {
+        let p = [("size", Value::Vec2(size)), ("shape", "round".into())];
+        let px = through(&gpu, "round_dot", dot, [121, 121], "tex.dilate", &p);
+        px.data.iter().map(|p| f64::from(p[0])).sum()
+    };
+    for size in [[10.0, 10.0], [30.0, 30.0], [40.0, 12.0], [55.5, 20.25]] {
+        let want = std::f64::consts::PI * (size[0] + 0.5) * (size[1] + 0.5);
+        let got = area(size);
+        assert!((got / want - 1.0).abs() < 0.03, "{size:?}: {got}, want {want}");
+    }
+    // In steps of a tenth of a pixel no pixel jumps.
+    let run = |r: f64| {
+        let p = [("size", Value::Vec2([r, r])), ("shape", "round".into())];
+        through(&gpu, "round_grow", dot, [121, 121], "tex.dilate", &p)
+    };
+    let mut before = run(7.0);
+    for i in 1..=25 {
+        let now = run(7.0 + f64::from(i) * 0.1);
+        for (a, b) in before.data.iter().zip(&now.data) {
+            assert!(b[0] >= a[0] - 1e-3 && b[0] - a[0] < 0.6, "{i}: {} to {}", a[0], b[0]);
+        }
+        before = now;
+    }
+}
+
+#[test]
+fn a_round_dilate_is_held_at_its_largest_size_with_a_warning() {
+    let Some(gpu) = gpu() else { return };
+    let ops = [
+        create("/c", "tex.constant", &[("width", Value::Int(1)), ("height", Value::Int(1))]),
+        create("/d", "tex.dilate", &[("size", Value::Vec2([1e300, 300.0])), ("shape", "round".into())]),
+        connect("/c", "/d", 0),
+    ];
+    let mut rig = Rig::new(gpu, None, &ops);
+    let px = rig.pixels("/d");
+    assert_eq!(px.data, [[0.0, 0.0, 0.0, 1.0]]);
+    let warning = rig.cooker.status(rig.id("/d")).unwrap().warning.unwrap_or_default();
+    assert!(warning.contains("up to size 64"), "{warning}");
+    // The box goes further, without one.
+    rig.edit(&[set("/d.shape", "box".into())]);
+    rig.cook_until_new("/d", rig.version("/d"));
+    assert_eq!(rig.cooker.status(rig.id("/d")).unwrap().warning, None);
 }
