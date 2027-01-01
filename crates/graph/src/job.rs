@@ -36,6 +36,11 @@ pub enum JobStatus {
 
 type Task = Box<dyn FnOnce() + Send>;
 
+/// The stack of a worker, in bytes. Shader compilers call themselves once per nested bracket: at the
+/// 256 that Direct3D's allows, it used 1.7 of the usual 2 MiB, and a stack that overflows ends the
+/// process. Only what is used costs memory.
+pub const JOB_STACK: usize = 8 << 20;
+
 /// A fixed set of worker threads that run jobs in order of submission.
 pub struct JobPool {
     tx: Sender<Task>,
@@ -53,6 +58,7 @@ impl JobPool {
             let rx = rx.clone();
             std::thread::Builder::new()
                 .name(format!("pn-job-{i}"))
+                .stack_size(JOB_STACK)
                 .spawn(move || worker(&rx))
                 .map_err(|e| Error::new(format!("cannot start job thread: {e}")))?;
         }
