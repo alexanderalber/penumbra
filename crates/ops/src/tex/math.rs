@@ -346,6 +346,10 @@ impl Operator for Math {
                 Err(e) => self.refused = Some(e.0),
             }
         }
+        // Exact frames wait for the compile, so a recording has the same frames on every machine.
+        if cx.exact_frames() && crate::pts::program::finish(&mut self.slot) {
+            self.current = self.slot.latest().cloned();
+        }
         let problem = self.refused.as_deref().or(self.slot.error());
         let Some(current) = &self.current else {
             return Err(problem.map_or(CookError::Pending, CookError::failed));
