@@ -430,7 +430,8 @@ fn overlays(scene: &Scene<'_>, needs: &Needs) -> BTreeMap<NodeId, Overlay> {
 }
 
 /// Pixel-sized params whose look changes when the nodes in `changed` change size: theirs, and
-/// those of the nodes downstream that follow their size. As `/blur1.size`.
+/// those of the nodes downstream that follow their size. As `/blur1.size`. Not those that do
+/// nothing now, such as the radius for a map that is not wired.
 pub fn pixel_params(net: &Network, types: &NodeTypes, cooker: &Cooker, changed: &[NodeId]) -> Vec<String> {
     let mut out = BTreeSet::new();
     let mut seen: BTreeSet<NodeId> = BTreeSet::new();
@@ -446,8 +447,11 @@ pub fn pixel_params(net: &Network, types: &NodeTypes, cooker: &Cooker, changed: 
             // Its own size stays; what it shows is rescaled into it.
             continue;
         }
+        let status = cooker.status_brief(id);
+        let bound = |p: &str| status.as_ref().and_then(|s| s.bound.get(p).cloned());
         for spec in desc.params.iter().filter(|s| s.unit == Unit::Pixels) {
-            if spec.name != "width" && spec.name != "height" {
+            let counts = desc.inapplicable(node, &spec.name, bound).is_none();
+            if counts && spec.name != "width" && spec.name != "height" {
                 out.insert(format!("{}.{}", path(net, id), spec.name));
             }
         }

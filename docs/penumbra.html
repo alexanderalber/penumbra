@@ -400,6 +400,10 @@ mark { background: var(--mark); color: inherit; }
 </table>
 <p><strong>Adding inputs.</strong> <a class="ref" href="#tex.composite"><code>tex.composite</code></a>, <a class="ref" href="#tex.switch"><code>tex.switch</code></a>, <a class="ref" href="#tex.sequence"><code>tex.sequence</code></a>, <a class="ref" href="#chan.merge"><code>chan.merge</code></a>, <a class="ref" href="#chan.switch"><code>chan.switch</code></a>, <a class="ref" href="#geo.merge"><code>geo.merge</code></a> and <a class="ref" href="#light.merge"><code>light.merge</code></a> accept up to 64 inputs of the same kind. The editor numbers them from zero (<code>in0</code>, <code>in1</code>, ...). Connect the spare input at the bottom to reveal another. Disconnecting an input in the middle leaves a gap so that layer order and switch indices stay the same. Omit <code>input</code> in <a class="ref" href="#node.connect"><code>node.connect</code></a> to use the next free input.</p>
 <p><strong>Images (<code>tex</code>).</strong> Start with noise, a solid colour, text, an image, a video or a PSD layer. You can adjust levels, blur or transform the image, combine layers and write custom shaders. Use <a class="ref" href="#tex.mapper"><code>tex.mapper</code></a> for projection mapping and <a class="ref" href="#tex.render"><code>tex.render</code></a> for 3D scenes.</p>
+<ul>
+<li><a class="ref" href="#tex.blur"><code>tex.blur</code></a> takes a <code>map</code> that says how far each part is blurred. For depth of field, make the map from the distance in alpha of <a class="ref" href="#tex.render"><code>tex.render</code></a>'s <code>data</code> output.
+</li>
+</ul>
 <p><strong>Channels (<code>chan</code>).</strong> Generate signals with <code>lfo</code>, <code>noise</code> or <code>constant</code>, process them with <code>math</code> and <code>filter</code>, or exchange values over OSC. Use <a href="#concepts-bindings">bindings</a> to control parameters. <code>trail</code> stores recent samples for plotting or further processing. It starts empty and fills as samples arrive. <code>range</code> brings values into the range a parameter needs, <code>count</code> counts presses, <code>switch</code> chooses between sets of channels, <code>analyze</code> gives the sum or the largest of many values and <code>delay</code> plays channels back later.</p>
 <ul>
 <li><a class="ref" href="#tex.from_chan"><code>tex.from_chan</code></a> converts channels into an image with one row per channel and one pixel per sample. A shader can then look up values in the image. Channels named <code>r</code>, <code>g</code>, <code>b</code> and optionally <code>a</code> can also reconstruct a colour from <a class="ref" href="#chan.from_tex"><code>chan.from_tex</code></a>.
@@ -3729,12 +3733,13 @@ claude mcp add penumbra -- C:\penumbra\penumbra-cli.exe --port 9881 mcp
 </table>
 <p class="mentions">Mentioned in: <a href="#tracking">Tracking</a>, <a href="#tracking-setting-up">Tracking › Setting up</a>, <a href="#simulations-sand">Simulations › sand</a>, <a href="#simulations-growth">Simulations › growth</a>, <a href="#simulations-waves">Simulations › waves</a>, <a href="#simulations-reaction-diffusion">Simulations › reaction-diffusion</a>, <a href="#simulations-physarum">Simulations › physarum</a>, <a href="#simulations-lenia">Simulations › lenia</a>, <a href="#control-recording-a-headless-run">Control › Recording a headless run</a></p>
 </div></details>
-<details class="entry node" id="tex.blur"><summary><code class="name">tex.blur</code><span class="sum">Softens a picture with a Gaussian blur. Blur in both directions or choose just the horizontal or vertical axis.</span></summary>
+<details class="entry node" id="tex.blur"><summary><code class="name">tex.blur</code><span class="sum">Softens a picture with a Gaussian blur. Blur in both directions or choose just the horizontal or vertical axis. Wire a <code>map</code> to blur some parts more than others, for depth of field or a tilt shift.</span></summary>
 <div class="body">
-<p>Softens a picture with a Gaussian blur. Blur in both directions or choose just the horizontal or vertical axis.</p>
+<p>Softens a picture with a Gaussian blur. Blur in both directions or choose just the horizontal or vertical axis. Wire a <code>map</code> to blur some parts more than others, for depth of field or a tilt shift.</p>
 <h4>Inputs</h4>
 <ul>
 <li><code>in</code> <span class="kind">tex</span></li>
+<li><code>map</code> <span class="kind">tex</span>: How far each part is blurred: black by <code>black_size</code>, white by <code>size</code>. Any size. Sharp parts do not bleed into blurred ones around them, and where the map jumps the blur ends at a hard edge. A soft map gives a soft change</li>
 </ul>
 <h4>Outputs</h4>
 <ul>
@@ -3744,14 +3749,16 @@ claude mcp add penumbra -- C:\penumbra\penumbra-cli.exe --port 9881 mcp
 <table class="params">
 <thead><tr><th>param</th><th>type</th><th>default</th><th>range</th><th>meaning</th></tr></thead>
 <tbody>
-<tr><td><code>size</code></td><td>float</td><td><code>8</code></td><td>0 to 100 px (soft, held within 0 to 512 px)</td><td>Blur radius in pixels (three standard deviations of the Gaussian); below 0.5 leaves the input as it is</td></tr>
+<tr><td><code>size</code></td><td>float</td><td><code>8</code></td><td>0 to 100 px (soft, held within 0 to 512 px)</td><td>Blur radius in pixels (three standard deviations of the Gaussian); below 0.5 leaves the input as it is. With a <code>map</code>, the radius where the map is white</td></tr>
+<tr><td><code>black_size</code></td><td>float</td><td><code>0</code></td><td>0 to 100 px (soft, held within 0 to 512 px)</td><td>Blur radius where the map is black. A grey map value gives a radius in between</td></tr>
+<tr><td><code>channel</code></td><td>luminance | red | green | blue | alpha</td><td><code>&quot;luminance&quot;</code></td><td></td><td>Channel of the map that sets the radius; colour is read on black (premultiplied)<ul><li><code>luminance</code>: the brightness as the eye weighs it (Rec. 709)</li><li><code>red</code>: the red channel only</li><li><code>green</code>: the green channel only</li><li><code>blue</code>: the blue channel only</li><li><code>alpha</code>: the opacity</li></ul></td></tr>
 <tr><td><code>direction</code></td><td>both | horizontal | vertical</td><td><code>&quot;both&quot;</code></td><td></td><td>Which way the picture is smeared<ul><li><code>both</code>: in every direction, a round blur</li><li><code>horizontal</code>: only left and right, as motion across</li><li><code>vertical</code>: only up and down</li></ul></td></tr>
 <tr class="section"><th colspan="5">more</th></tr>
 <tr><td><code>extend</code></td><td>hold | zero | repeat | mirror</td><td><code>&quot;hold&quot;</code></td><td></td><td>What the blur reads beyond the input's edges; hold keeps the edges from darkening<ul><li><code>hold</code>: the edge pixels continue outwards</li><li><code>zero</code>: transparent black</li><li><code>repeat</code>: the input again, tiled</li><li><code>mirror</code>: the input again, mirrored, so the copies meet at the edges</li></ul></td></tr>
 <tr><td><code>format</code></td><td>8 | 16f | 32f</td><td><code>&quot;16f&quot;</code></td><td></td><td>Number format of the output, TouchDesigner's Pixel Format. 16f suits most pictures. 8 takes half the memory and clips values to 0 to 1. 32f takes twice the memory<ul><li><code>8</code>: 8 bits per channel, sRGB-encoded so dark tones keep fine steps. Values below 0 and above 1 are clipped: brighter than white, negative values and data such as positions or displacement maps get lost</li><li><code>16f</code>: half floats, about 3 decimal digits, like every other picture</li><li><code>32f</code>: 32-bit floats, about 7 decimal digits. A GPU that cannot filter 32-bit floats gets 16f and a warning</li></ul></td></tr>
 </tbody>
 </table>
-<p class="mentions">Mentioned in: <a href="#mapping-without-camera-masks-light-only-part-of-the-surface">Mapping without a camera › Masks: light only part of the surface</a>, <a href="#shaders-precision-8-16f-or-32f">Shaders › Precision: 8, 16f or 32f</a></p>
+<p class="mentions">Mentioned in: <a href="#concepts-nodes-families-and-data-kinds">Concepts › Nodes, families and data kinds</a>, <a href="#mapping-without-camera-masks-light-only-part-of-the-surface">Mapping without a camera › Masks: light only part of the surface</a>, <a href="#shaders-precision-8-16f-or-32f">Shaders › Precision: 8, 16f or 32f</a></p>
 </div></details>
 <details class="entry node" id="tex.cache"><summary><code class="name">tex.cache</code><span class="sum">Delays a picture by a set number of frames. Use <code>index</code> to choose how far back to look. Turn off <code>record</code> to freeze the stored frames.</span></summary>
 <div class="body">

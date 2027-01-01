@@ -3339,6 +3339,7 @@ fn resolution_analysis_walks_back_from_the_projectors() {
 }
 
 mod audio_spectrum;
+mod blur;
 mod bodies;
 mod copies;
 mod cube;

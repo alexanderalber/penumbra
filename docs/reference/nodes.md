@@ -74,17 +74,20 @@ Outputs:
 
 ### tex.blur
 
-Softens a picture with a Gaussian blur. Blur in both directions or choose just the horizontal or vertical axis.
+Softens a picture with a Gaussian blur. Blur in both directions or choose just the horizontal or vertical axis. Wire a `map` to blur some parts more than others, for depth of field or a tilt shift.
 
 Inputs:
 
 - `in` (tex)
+- `map` (tex): How far each part is blurred: black by `black_size`, white by `size`. Any size. Sharp parts do not bleed into blurred ones around them, and where the map jumps the blur ends at a hard edge. A soft map gives a soft change
 
 Outputs: `out` (tex).
 
 | param | type | default | range | meaning |
 |---|---|---|---|---|
-| `size` | float | `8` | 0 to 100 px (soft, held within 0 to 512 px) | Blur radius in pixels (three standard deviations of the Gaussian); below 0.5 leaves the input as it is |
+| `size` | float | `8` | 0 to 100 px (soft, held within 0 to 512 px) | Blur radius in pixels (three standard deviations of the Gaussian); below 0.5 leaves the input as it is. With a `map`, the radius where the map is white |
+| `black_size` | float | `0` | 0 to 100 px (soft, held within 0 to 512 px) | Blur radius where the map is black. A grey map value gives a radius in between. Does something only while map is wired. |
+| `channel` | luminance \| red \| green \| blue \| alpha | `"luminance"` |  | Channel of the map that sets the radius; colour is read on black (premultiplied); luminance: the brightness as the eye weighs it (Rec. 709); red: the red channel only; green: the green channel only; blue: the blue channel only; alpha: the opacity. Does something only while map is wired. |
 | `direction` | both \| horizontal \| vertical | `"both"` |  | Which way the picture is smeared; both: in every direction, a round blur; horizontal: only left and right, as motion across; vertical: only up and down |
 | `extend` *(more)* | hold \| zero \| repeat \| mirror | `"hold"` |  | What the blur reads beyond the input's edges; hold keeps the edges from darkening; hold: the edge pixels continue outwards; zero: transparent black; repeat: the input again, tiled; mirror: the input again, mirrored, so the copies meet at the edges |
 | `format` *(more)* | 8 \| 16f \| 32f | `"16f"` |  | Number format of the output, TouchDesigner's Pixel Format. 16f suits most pictures. 8 takes half the memory and clips values to 0 to 1. 32f takes twice the memory; 8: 8 bits per channel, sRGB-encoded so dark tones keep fine steps. Values below 0 and above 1 are clipped: brighter than white, negative values and data such as positions or displacement maps get lost; 16f: half floats, about 3 decimal digits, like every other picture; 32f: 32-bit floats, about 7 decimal digits. A GPU that cannot filter 32-bit floats gets 16f and a warning |
