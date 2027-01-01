@@ -30,9 +30,23 @@ const MAX_RADIUS: f64 = 256.0;
 /// times slower than a fast desktop one.
 const MAX_ROUND: f64 = 64.0;
 
-/// Radius across from which the round shape gathers runs of pixels first; below, its rows are
-/// short enough to read pixel by pixel.
+/// Radius from which the round shape gathers runs of pixels first. A smaller circle has few enough
+/// pixels to read one by one.
 const RUNS_FROM: f64 = 8.0;
+
+/// How many pixels a run of the round shape has, 1 for no runs, at `size` in a picture `w` wide.
+/// Half the radius balances the reads per row against the rows too short for a run. An ellipse
+/// narrower than [`RUNS_FROM`] gets runs once it is so high that it has as many pixels as that
+/// circle: it has many rows.
+fn run(size: [f64; 2], w: u32) -> u32 {
+    let [across, down] = size;
+    let many = across >= 2.0 && across * down >= RUNS_FROM * RUNS_FROM;
+    if across < RUNS_FROM && !many {
+        return 1;
+    }
+    // Nothing wider than the picture: a run has to fit into it.
+    ((across / 2.0) as u32).max(2).min(w.max(1))
+}
 
 fn desc(kind: &str) -> NodeDesc {
     let (summary, size_doc, extend_doc) = if kind == DILATE {
@@ -154,9 +168,7 @@ impl Morph {
         let format = super::format::asked(cx, gpu)?;
         let last = self.round_last.get(cx, gpu, "tex.erode round", ROUND, &ROUND_PARAMS, format)?;
         let (w, h) = src.size();
-        // Half the radius balances the reads per row against the rows too short for a run.
-        // Nothing wider than the picture: a run has to fit into it.
-        let run = if size[0] < RUNS_FROM { 1 } else { ((size[0] / 2.0) as u32).clamp(1, w.max(1)) };
+        let run = run(size, w);
         let grow = if self.kind == DILATE { 1.0 } else { 0.0 };
         let param = |stage: i64| {
             move |name: &str| match name {
@@ -248,5 +260,37 @@ impl Operator for Morph {
 
     fn job_status(&self) -> Option<JobStatus> {
         self.last.job_status().or_else(|| self.round_last.job_status())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// The reads of a pixel in the middle of a large picture, as `erode_dilate_round.wgsl` makes them.
+    fn reads(size: [f64; 2]) -> f64 {
+        let run = f64::from(run(size, 1920));
+        let row = |half: f64| {
+            let pixels = 2.0 * half.floor() + 1.0;
+            let whole = if pixels >= run { (pixels / run).ceil() } else { pixels };
+            whole + if half > half.floor() { 2.0 } else { 0.0 }
+        };
+        let [rx, ry] = size;
+        let rows: f64 = (1..=ry.ceil() as i64)
+            .map(|k| ((rx + 0.5) * (1.0 - (k as f64 / (ry + 0.5)).powi(2)).max(0.0).sqrt() - 0.5).max(0.0))
+            .map(|half| 2.0 * row(half))
+            .sum();
+        rows + row(rx) + if run > 1.0 { run } else { 0.0 }
+    }
+
+    #[test]
+    fn no_round_size_costs_much_more_than_the_largest_circle() {
+        let circle = reads([MAX_ROUND; 2]);
+        for across in 0..=256 {
+            for down in 0..=64 {
+                let size = [f64::from(across) / 4.0 - 0.01, f64::from(down)].map(|v| v.max(0.0));
+                assert!(reads(size) < 1.25 * circle, "{size:?}: {}, the circle {circle}", reads(size));
+            }
+        }
     }
 }
