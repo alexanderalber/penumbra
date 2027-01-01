@@ -127,16 +127,22 @@ counterpart" below.
 | Window COMP | `out.projector` (`display`, or `window` for a preview) | |
 | Movie File Out TOP | `out.video` (`record`, `file`) | |
 | Constant CHOP | `chan.constant` | `name0`, `value0` as in TouchDesigner; `rows` for more |
-| LFO CHOP | `chan.lfo` | `frequency` becomes `rate`, `amp` `amplitude`, type `tri` `triangle`; check where the wave starts |
+| LFO CHOP | `chan.lfo` | `frequency` becomes `rate`, `amp` `amplitude`, type `tri` `triangle`; check where the wave starts. Type `pulse` is a trigger of one frame; TouchDesigner's pulse with a width is `square` with `width` |
 | Noise CHOP | `chan.noise` | |
-| Math CHOP | `chan.math` (`op`, `b`) | a from-range/to-range is a `subtract`, a `multiply` and an `add`; or do the sum where the value is used |
+| Math CHOP | `chan.math` (`op`, `b`) | a from-range/to-range is `chan.range`; combining the channels of one input (sum, average, maximum) is `chan.analyze` |
 | Function CHOP | `chan.math` `sin`, `cos`, `tan`, `atan2` (input 1 is y into `a`, input 2 x into `b`), `abs` | `chan.math` works in radians. Check the CHOP's angle unit (`angunit`): degrees need a `multiply` by 0.0174533 first (by 57.2958 after `atan2`), cycles by 6.28319. Other functions (log, exp, sqrt): `script.python` or a `power` |
 | Lag, Filter CHOP | `chan.filter` | Lag: `type` `first_order` with `rise` and `fall` |
 | Speed CHOP | `chan.integrator` | with Limit loop: `limit` `loop`, `min`, `max` |
 | Limit CHOP | `chan.math` `min`/`max` (clamp) or `modulo` (loop), `floor` (quantise) | |
 | Merge, Select, Rename, Null CHOP | `chan.merge`, `chan.select`, `chan.rename`, `chan.null` | |
 | Trail, Slope, Trigger, Timer CHOP | `chan.trail`, `chan.derivative`, `chan.envelope`, `chan.clock` | |
-| Count, Logic, Pattern, Cross, Delay, Hold CHOP | `script.python`, or `chan.math` where one op does it | |
+| Count, Delay CHOP | `chan.count`, `chan.delay` | Count: `limit` `loop` with `max` |
+| Cross, Switch CHOP | `chan.switch` | `index` with a fraction and `blend` on fades |
+| Analyze CHOP | `chan.analyze` | `over` `samples` for one number per channel |
+| Spring CHOP | `chan.filter` with `type` `spring` | `rate` in swings per second and `damping` in place of spring constant, mass and damping |
+| Beat CHOP | `chan.tap_tempo` | the tempo typed or tapped; from music `chan.beat_grid` or `chan.beat_analysis` |
+| Clock CHOP | `chan.date_time` | the date and time of day; seconds since a start are `chan.clock` |
+| Logic, Pattern, Hold CHOP | `script.python`, or `chan.math` where one op does it | one value after the other: `chan.stagger` |
 | Keyboard, Mouse, MIDI, OSC, DMX In CHOP | `chan.keyboard_in`, `chan.mouse_in`, `chan.midi_in`, `chan.osc_in`, `chan.dmx_in` | |
 | OSC, MIDI, DMX Out CHOP | `out.osc`, `out.midi`, `out.dmx` | |
 | Audio File In, Audio Device In, Audio Device Out CHOP | `audio.file`, `audio.device_in`, `out.audio` | |
