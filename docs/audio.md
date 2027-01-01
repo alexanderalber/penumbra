@@ -38,6 +38,8 @@ a `chan` input.
   or M4A), looped or once, at `rate` whatever the file's rate. See
   [Playing sound files](#playing-sound-files).
 - `audio.filter` shapes a sound by frequency. See [Filter](#filter).
+- `audio.compressor` turns a sound down while it, or a second sound, is loud. See
+  [Compressor](#compressor).
 - `audio.instrument` and `audio.ambience` are ready-made sounds in a key and scale, played by
   channels. See [Instruments and ambience](#instruments-and-ambience).
 - `chan.read` reads an audio node too: the rate, the block's length, `peak` and `rms` per
@@ -231,6 +233,33 @@ lowpass and highpass.
 **Moving it.** `cutoff`, `resonance`, `gain` and even `type` glide to a new value in about
 15 ms. Bind `cutoff` to tracking or an lfo: a sweep never clicks or zippers. `mix` (under
 more) blends the filtered sound with the input.
+
+## Compressor
+
+`audio.compressor` turns a sound down while it is loud. Two common uses:
+
+**The music dips at every kick.** Wire the music into `in` and the kick into `sidechain`. The kick
+steers and is not heard in the output, so add it back with an `audio.mix`. Start with `threshold`
+-24, `ratio` 4, `attack` 0.005 and `release` 0.2. The music drops at each kick and swells back
+before the next one. A lower `threshold` makes the dip deeper, a longer `release` the swell slower.
+With a voice on `sidechain` the music makes room while someone speaks: `release` 0.8 keeps it from
+jumping up between words.
+
+**A voice or a mix gets even.** Leave `sidechain` empty: the sound steers itself. Start with
+`threshold` -24, `ratio` 3, `attack` 0.01 and `release` 0.2. Loud words come down. Then raise `gain`
+until the whole is as loud as before: quiet words now stand out more, and so does the room's noise.
+
+**Threshold and ratio.** Peaks above `threshold` turn the sound down. At `ratio` 4 a peak 12 dB
+above it comes out 3 dB above it. The peak meters in the viewer show how loud a sound is: put
+`threshold` 6 to 12 dB below its loud peaks.
+
+**A light that dips too.** The output `reduction` carries how far the sound is turned down now. Bind a
+brightness to its channel `factor`: 1 is untouched, 0.5 half. The channel `reduction` is the same in
+dB. Watch it while you set `threshold`: 3 to 6 dB is gentle, 12 dB is a clear dip.
+
+All channels are turned down by the same amount, so left and right stay in balance. The sidechain
+may have another sample rate and other channels. It then arrives a little later, as in
+[Mixing rates and devices](#mixing-rates-and-devices).
 
 ## Instruments and ambience
 

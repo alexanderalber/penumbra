@@ -7,7 +7,8 @@
 //!   not on the show clock, so it keeps listening while the show is paused.
 //! - **`audio.oscillator`** ([`oscillator`]) makes a test tone or noise on the show clock,
 //!   **`audio.mix`** ([`mix`]) adds sounds by a gain each, **`audio.filter`** ([`filter`])
-//!   shapes a sound by frequency. [`block`] says which samples a generator owes per cook.
+//!   shapes a sound by frequency, **`audio.compressor`** ([`compressor`]) turns it down while it
+//!   or a second sound is loud. [`block`] says which samples a generator owes per cook.
 //! - **`audio.file`** ([`file`]) plays a sound file on the show clock, as `tex.video_file` plays
 //!   a video.
 //! - **`audio.instrument`** ([`instrument`]) plays ready-made one-shot sounds (pluck, mallet,
@@ -45,6 +46,9 @@ pub mod beat_grid;
 #[cfg(test)]
 mod beat_grid_tests;
 pub mod block;
+pub mod compressor;
+#[cfg(test)]
+mod compressor_tests;
 pub mod cues;
 pub mod envelope;
 #[cfg(test)]
@@ -247,6 +251,7 @@ pub fn register(types: &mut NodeTypes) -> Result<(), Error> {
     oscillator::register(types)?;
     mix::register(types)?;
     filter::register(types)?;
+    compressor::register(types)?;
     instrument::register(types)?;
     file::register(types)?;
     beat_grid::register(types)?;

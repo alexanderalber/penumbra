@@ -337,6 +337,18 @@ pub const TAGS: &[(&str, &[&str])] = &[
         "chan.tap_tempo",
         &["beat", "bpm", "metronome", "tap", "manual tempo", "beat grid", "downbeat", "resync"],
     ),
+    (
+        "audio.compressor",
+        &[
+            "audio dynamics",
+            "sidechain",
+            "ducking",
+            "pumping",
+            "limiter",
+            "dynamic range",
+            "even out loudness",
+        ],
+    ),
     ("audio.file", &["audio file in"]),
     ("table.file", &["file in"]),
     (

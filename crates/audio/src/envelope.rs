@@ -64,9 +64,7 @@ impl Envelope {
             Detect::Peak => {
                 let rise = coefficient(attack, rate);
                 for &x in samples {
-                    let d = if x.is_finite() { x.abs().min(CLIP) } else { 0.0 };
-                    self.held = d.max(self.held * fall);
-                    self.level = self.held + (self.level - self.held) * rise;
+                    self.peak_step(x, rise, fall);
                 }
             }
             Detect::Rms => {
@@ -81,6 +79,21 @@ impl Envelope {
         }
         for v in [&mut self.power, &mut self.held, &mut self.level] {
             if !v.is_finite() || *v < TINY {
+                *v = 0.0;
+            }
+        }
+        self.level
+    }
+
+    /// The peak level after one more sample, for coefficients of the attack (`rise`) and the
+    /// release (`fall`) from [`coefficient`]: [`Envelope::run`] for a caller that needs the level
+    /// at every sample. It also smooths any other quantity that is 0 at rest.
+    pub fn peak_step(&mut self, x: f64, rise: f64, fall: f64) -> f64 {
+        let d = if x.is_finite() { x.abs().min(CLIP) } else { 0.0 };
+        self.held = d.max(self.held * fall);
+        self.level = self.held + (self.level - self.held) * rise;
+        for v in [&mut self.held, &mut self.level] {
+            if *v < TINY {
                 *v = 0.0;
             }
         }

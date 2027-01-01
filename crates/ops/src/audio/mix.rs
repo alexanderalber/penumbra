@@ -12,13 +12,14 @@
 //!   the mix's rate by a [`penumbra_audio::Resampler`] that lives across cooks, and queued
 //!   ([`queue`]). Each new block of the first input takes as many samples from each queue.
 //!   The queue absorbs the jitter of a device and follows its clock's drift. Gaps and drops
-//!   fade, are counted and shown as a warning for [`WARN_SECONDS`].
+//!   fade, are counted and shown as a warning for [`lane::WARN_SECONDS`].
 //! - **Repeats:** when the first input hands on the same block as before (a device that
 //!   delivered nothing), the mix hands on its last block too; new blocks of the other inputs
 //!   are queued for later. At the same tick after a param change, the last block is mixed again
 //!   with the new gains, and with the new block of an input in step that was cooked again. A
 //!   gain change glides across the block.
 
+pub mod lane;
 pub mod queue;
 
 use penumbra_core::{Channel, Chans, Error, Name, ParamSpec, Tick};
@@ -26,7 +27,7 @@ use penumbra_graph::{
     CookContext, CookError, Cooked, Data, DataKind, FnNodeType, NodeDesc, NodeTypes, Operator,
 };
 
-use queue::Queue;
+use lane::{Lane, names, slices};
 
 use super::oscillator::{MAX_RATE, MIN_RATE};
 
@@ -34,8 +35,6 @@ use super::oscillator::{MAX_RATE, MIN_RATE};
 pub const MIX: &str = "audio.mix";
 /// Inputs of the mixer, each with a gain param.
 pub const MIX_INPUTS: usize = 8;
-/// How long a gap or a drop stays shown as a warning, seconds of sound.
-pub const WARN_SECONDS: f64 = 2.0;
 
 pub fn register(types: &mut NodeTypes) -> Result<(), Error> {
     let mut desc = NodeDesc::new(MIX, "Mixes sounds with a separate volume control for each input").param(
@@ -69,20 +68,6 @@ pub fn register(types: &mut NodeTypes) -> Result<(), Error> {
     types.register(FnNodeType::new(desc, || Box::new(Mix::default()) as Box<dyn Operator>))
 }
 
-/// One input other than the first.
-struct Lane {
-    rate: f64,
-    names: Vec<Name>,
-    /// None: in step, added as it comes.
-    queue: Option<Queue>,
-    seen: Option<Data>,
-    /// The tick its last block came at.
-    tick: Option<Tick>,
-    /// Gaps and drops counted so far, and the samples of sound the warning stays.
-    counted: (u64, u64),
-    warn_left: usize,
-}
-
 /// What the mix is set up for; another starts everything over.
 #[derive(Clone, PartialEq)]
 struct Setup {
@@ -112,14 +97,6 @@ struct Mix {
     last: Option<Last>,
     /// The gains as the last block ended.
     gains: Option<[f64; MIX_INPUTS + 1]>,
-}
-
-fn names(c: &Chans) -> Vec<Name> {
-    c.channels().iter().map(|c| c.name.clone()).collect()
-}
-
-fn slices(c: &Chans) -> Vec<&[f64]> {
-    c.channels().iter().map(|c| c.samples.as_slice()).collect()
 }
 
 impl Operator for Mix {
@@ -210,74 +187,10 @@ impl Operator for Mix {
         let mut warnings = Vec::new();
         for &(i, c, d) in others {
             let Some(slot) = self.lanes.get_mut(i) else { continue };
-            if slot.as_ref().is_some_and(|l| l.rate != c.rate() || l.names != names(c)) {
-                *slot = None;
+            let name = format!("in{i}");
+            if let Some(take) = lane::next(slot, &name, c, d, rate, len, tick, &mut warnings) {
+                takes.push((i, take));
             }
-            let is_new = slot.as_ref().is_none_or(|l| l.seen.as_ref().is_none_or(|s| !s.same(d)));
-            let lane = match slot {
-                Some(l) => l,
-                None => {
-                    let in_step = c.rate() == rate && c.len() == len;
-                    let queue = if in_step {
-                        None
-                    } else {
-                        match new_queue(i, c, rate, Some(len)) {
-                            Ok(q) => Some(q),
-                            Err(e) => {
-                                warnings.push(format!("{e}: left out"));
-                                continue;
-                            }
-                        }
-                    };
-                    slot.insert(Lane {
-                        rate: c.rate(),
-                        names: names(c),
-                        queue,
-                        seen: None,
-                        tick: None,
-                        counted: (0, 0),
-                        warn_left: 0,
-                    })
-                }
-            };
-            if lane.queue.is_none() && !(is_new && c.len() == len) {
-                // Out of step from now on.
-                match new_queue(i, c, rate, Some(len)) {
-                    Ok(q) => lane.queue = Some(q),
-                    Err(e) => {
-                        warnings.push(format!("{e}: left out"));
-                        continue;
-                    }
-                }
-            }
-            lane.seen = Some(d.clone());
-            lane.tick = Some(tick);
-            let take = match lane.queue.as_mut() {
-                None => c.channels().iter().map(|ch| ch.samples.clone()).collect(),
-                Some(q) => {
-                    if is_new && let Err(e) = q.push(&slices(c)) {
-                        warnings.push(format!("in{i}: {e}"));
-                    }
-                    let take = q.take(len);
-                    let counted = (q.underruns, q.overruns);
-                    if counted != lane.counted {
-                        // `as`: a count of samples.
-                        lane.warn_left = (WARN_SECONDS * rate) as usize;
-                        lane.counted = counted;
-                    }
-                    if lane.warn_left > 0 {
-                        warnings.push(format!(
-                            "in{i}: {} gaps, {} drops so far (queue {:.0} ms)",
-                            counted.0,
-                            counted.1,
-                            q.latency_seconds() * 1000.0
-                        ));
-                    }
-                    lane.warn_left = lane.warn_left.saturating_sub(len);
-                    take
-                }
-            };
-            takes.push((i, take));
         }
         for w in warnings {
             cx.warn(w);
@@ -299,56 +212,16 @@ impl Mix {
             // Seen for the first time: it joins with the first input's next block.
             return false;
         };
-        if lane.rate != c.rate() || lane.names != names(c) || lane.seen.as_ref().is_some_and(|s| s.same(d)) {
+        let Some(again) = lane.late(&format!("in{i}"), c, d, rate, tick) else { return false };
+        let Some(take) = self.last.as_mut().and_then(|l| l.takes.iter_mut().find(|(j, _)| *j == i)) else {
+            return false;
+        };
+        if take.1.first().map_or(0, Vec::len) != c.len() {
             return false;
         }
-        if lane.tick == Some(tick) {
-            lane.seen = Some(d.clone());
-            if lane.queue.is_some() {
-                return false;
-            }
-            let Some(take) = self.last.as_mut().and_then(|l| l.takes.iter_mut().find(|(j, _)| *j == i))
-            else {
-                return false;
-            };
-            if take.1.first().map_or(0, Vec::len) != c.len() {
-                return false;
-            }
-            take.1 = c.channels().iter().map(|ch| ch.samples.clone()).collect();
-            return true;
-        }
-        if lane.queue.is_none() {
-            match new_queue(i, c, rate, None) {
-                Ok(q) => lane.queue = Some(q),
-                Err(e) => {
-                    log::warn!("audio.mix: {e}");
-                    return false;
-                }
-            }
-        }
-        lane.seen = Some(d.clone());
-        lane.tick = Some(tick);
-        if let Some(q) = lane.queue.as_mut()
-            && let Err(e) = q.push(&slices(c))
-        {
-            log::warn!("audio.mix: in{i}: {e}");
-        }
-        false
+        take.1 = again;
+        true
     }
-}
-
-/// A queue for input `i`, whose first block came with one of `len` samples of the first input
-/// (or alone). Its first guess of the swing: a sample or two when both blocks match in
-/// length after the conversion (two sources on the show clock), else the longer block.
-fn new_queue(i: usize, c: &Chans, rate: f64, len: Option<usize>) -> Result<Queue, String> {
-    // `as`: a block's length in samples at the mix's rate.
-    let arriving = c.len() as f64 * rate / c.rate();
-    let swing = match len {
-        Some(l) if (arriving - l as f64).abs() <= 2.0 => 2.0,
-        Some(l) => arriving.max(l as f64),
-        None => arriving,
-    };
-    Queue::new(c.rate(), rate, c.channels().len().max(1), swing).map_err(|e| format!("in{i}: {e}"))
 }
 
 /// Adds what each input gave, by its gain gliding from `from` to `to`, onto the first input's
