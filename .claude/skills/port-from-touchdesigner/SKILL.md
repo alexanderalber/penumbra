@@ -109,7 +109,7 @@ counterpart" below.
 | Rectangle, Circle TOP | `tex.primitive` | many shapes with tags: `tex.shapes` |
 | Text TOP | `tex.text` | a changing text: bind `text` to a channel with a format (`node.bind {param, from, format: "{.0}"}`) or to a table cell |
 | Level, HSV Adjust, Monochrome, Threshold, Limit TOP | `tex.level`, `tex.hsv`, `tex.monochrome`, `tex.threshold`, `tex.limit` | |
-| Math TOP | `tex.level` (`black`, `white`, `brightness`), `tex.channel_mix` (`bias`) | multiplying by a channel: a shader param bound to it |
+| Math, Function TOP | `tex.math` (one expression, `a` to `d` bound to channels), or `tex.level` (`black`, `white`, `brightness`), `tex.channel_mix` (`bias`) | `in0` has premultiplied alpha; three numbers keep its alpha |
 | Lookup TOP | `tex.lookup` with a `tex.ramp` into `lut`, or its `palette` | |
 | OpenColorIO TOP | `tex.lookup` with a `.cube` in `file` | `.cube` only: no config, no other LUT formats |
 | Luma Blur TOP | `tex.blur` with the luma picture in `map` | `size` is the radius for white, `black_size` for black |

@@ -37,6 +37,8 @@ The fragment entry point `main` takes a `PnVertex` and returns linear RGBA with
 premultiplied alpha. Values above 1 are preserved. To write to arbitrary pixels, use
 a compute function for `main` (see [Compute shaders](#compute-shaders)).
 
+For a single expression, use `tex.math`: you type it into a param and need no file.
+
 ## Params
 
 Declare a parameter with a comment starting with `// @param`. It appears under "from
@@ -257,7 +259,8 @@ neighbours two more. A GPU gives a program 7 to 15 of them; more is an error tha
 starting with `pn_` and the names in the list above cannot be attributes, nor can `near_begin`,
 `near_next`, `near_radius` and `Near`.
 
-For one line of arithmetic, `pts.math` takes the expression as a param instead of a file.
+For one line of arithmetic, `pts.math` takes the expression as a param instead of a file, and so
+does `tex.math` for pictures.
 
 ## On Windows (Direct3D 12)
 
@@ -492,7 +495,7 @@ simulation state.
 
 **Other nodes.** The built-in single-pass nodes have the same `format` param: `tex.level`,
 `tex.noise`, `tex.composite`, `tex.constant` and the other filters and generators. So do
-`tex.blur`, `tex.bloom`, `tex.erode`, `tex.dilate`, `tex.ramp`, `tex.text` and `tex.layer`. A node with
+`tex.blur`, `tex.bloom`, `tex.erode`, `tex.dilate`, `tex.math`, `tex.ramp`, `tex.text` and `tex.layer`. A node with
 several passes keeps 16f between them, and only its output takes the format. A format other
 than 16f compiles once in the background. Until it is ready, the node writes the format it had
 before, 16f for a new node.

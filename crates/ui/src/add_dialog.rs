@@ -1838,6 +1838,8 @@ mod tests {
             ("material shader", "mat.shader"),
             ("top to pop", "pts.from_tex"),
             ("pop to top", "tex.from_pts"),
+            ("function top", "tex.math"),
+            ("math top", "tex.math"),
             ("sop to pop", "pts.from_geo"),
             ("sprinkle pop", "pts.from_geo"),
             ("pop to sop", "geo.from_pts"),

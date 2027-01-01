@@ -27,6 +27,7 @@ pub(crate) mod liquid;
 pub(crate) mod liquid_emitter;
 mod lookup;
 pub mod mapper;
+mod math;
 pub(crate) mod meters_picture;
 pub mod ndi_in;
 mod optical_flow;
@@ -587,6 +588,7 @@ pub fn register(types: &mut NodeTypes) -> Result<(), Error> {
     layer::register(types)?;
     lookup::register(types)?;
     mapper::register(types)?;
+    math::register(types)?;
     ndi_in::register(types)?;
     optical_flow::register(types)?;
     ramp::register(types)?;
