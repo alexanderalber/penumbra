@@ -95,6 +95,62 @@ fn the_outline_reaches_as_far_from_the_letters_everywhere() {
 }
 
 #[test]
+fn a_wide_outline_is_solid_around_dots_and_in_bowls() {
+    let Some(gpu) = gpu() else { return };
+    let size = [330, 130];
+    for font in ["Inter", "Noto Serif", "JetBrains Mono"] {
+        let word = [("text", Value::from("i. \u{f6}o :-")), ("font", font.into()), ("size", f(50.0))];
+        let bare = text(&gpu, size, &word);
+        let solid: Vec<(f32, f32)> = (0..bare.height)
+            .flat_map(|y| (0..bare.width).map(move |x| (x, y)))
+            .filter(|&(x, y)| bare.get(x, y).unwrap()[3] > 0.5)
+            .map(|(x, y)| (x as f32, y as f32))
+            .collect();
+        for outline in [0.05, 0.1, 0.2, 0.5, 1.0] {
+            let mut p = word.to_vec();
+            p.extend([("outline", f(outline)), ("outline_color", Value::Vec4([0.0, 1.0, 0.0, 1.0]))]);
+            let px = text(&gpu, size, &p);
+            let wide = outline as f32 * 50.0;
+            for y in 0..px.height {
+                for x in 0..px.width {
+                    let square = |(ex, ey): &(f32, f32)| (ex - x as f32).powi(2) + (ey - y as f32).powi(2);
+                    let near = solid.iter().map(square).fold(f32::INFINITY, f32::min).sqrt();
+                    let got = px.get(x, y).unwrap()[3];
+                    if near < wide - 1.0 {
+                        assert!(got > 0.95, "{font} {outline} at {x}, {y}, {near} from a letter: {got}");
+                    } else if near > wide + 2.0 {
+                        assert!(got < 0.05, "{font} {outline} at {x}, {y}, {near} from a letter: {got}");
+                    }
+                }
+            }
+        }
+    }
+}
+
+#[test]
+fn exact_frames_wait_for_the_text() {
+    let Some(gpu) = gpu() else { return };
+    let ops = [create("/t", "tex.text", &params([200, 100], &[("text", "one".into())]))];
+    let mut rig = Rig::new(gpu.clone(), None, &ops);
+    rig.cooker.set_exact_frames(true);
+    let shown = |rig: &mut Rig| {
+        rig.cook("/t");
+        ink(&gpu.read(&rig.tex("/t").expect("a picture at once")).unwrap())
+    };
+    let one = shown(&mut rig);
+    rig.edit(&[set("/t.text", "one two".into())]);
+    let two = shown(&mut rig);
+    assert!(two[2] - two[0] > one[2] - one[0] + 20, "{one:?} {two:?}");
+    // One started before is waited out, and the one this frame asks for comes at once.
+    rig.cooker.set_exact_frames(false);
+    rig.edit(&[set("/t.text", "three more words".into())]);
+    rig.cook("/t");
+    rig.cooker.set_exact_frames(true);
+    rig.edit(&[set("/t.text", "one".into())]);
+    assert_eq!(shown(&mut rig), one);
+}
+
+#[test]
 fn without_an_outline_its_colour_changes_nothing() {
     let Some(gpu) = gpu() else { return };
     let p = [("text", Value::from("Ag")), ("size", f(60.0)), ("color", Value::Vec4([3.0, -1.0, 0.5, 0.7]))];

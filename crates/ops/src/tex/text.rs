@@ -19,6 +19,7 @@ use penumbra_graph::{
 };
 
 use crate::on_gpu;
+use crate::pts::program::finish;
 
 /// Longest text rasterised. Layout time grows with the square of a line's length
 /// (measured: 16k characters 0.2 s, 200k 62 s).
@@ -272,10 +273,21 @@ impl Operator for Text {
         // One raster in flight; a newer key waits for it rather than replacing it. Replacing
         // dropped every result while a slider dragged `size`, so nothing showed until the drag
         // stopped. The job's end cooks the node again, which starts the next one.
-        if self.key.as_ref() != Some(&key) && !self.slot.busy() {
-            self.key = Some(key.clone());
-            let gpu = gpu.clone();
-            self.slot.start(cx.spawn(move |_job| rasterise(&gpu, &key).map(Arc::new)));
+        // Exact frames wait for the raster, so a recording or a stepped run has the text at once:
+        // for one under way first, then for the one this frame asks for.
+        let exact = cx.exact_frames();
+        if self.key.as_ref() != Some(&key) {
+            if exact && finish(&mut self.slot) {
+                self.current = self.slot.latest().cloned();
+            }
+            if !self.slot.busy() {
+                self.key = Some(key.clone());
+                let gpu = gpu.clone();
+                self.slot.start(cx.spawn(move |_job| rasterise(&gpu, &key).map(Arc::new)));
+            }
+        }
+        if exact && finish(&mut self.slot) {
+            self.current = self.slot.latest().cloned();
         }
         let Some(raster) = self.current.clone() else {
             return Err(match self.slot.error() {
@@ -402,14 +414,10 @@ impl<'a> Setter<'a> {
         if runs.is_empty() {
             runs.push((0..text.len(), plain));
         }
-        let ends_in_gap = |range: &std::ops::Range<usize>| {
-            let line = text.get(range.clone()).unwrap_or_default().trim_end();
-            line.chars().rev().find(|c| !attaches(*c)).is_some_and(|c| !joins(c))
-        };
-        let width = width.map(|w| {
-            let gap = if ends_in_gap(&(0..text.len())) { gap } else { 0.0 };
-            (w + gap).max(1.0) as f32
-        });
+        // Lines may be as much wider as the gap after their last letter. With joined letters in the
+        // text, a line may have no gap there.
+        let spare = if text.contains(joins) { 0.0 } else { gap };
+        let width = width.map(|w| (w + spare).max(1.0) as f32);
         let para = ParagraphStyle { align: self.align, width, ..ParagraphStyle::default() };
         let layout = effectcraft_text::layout::layout_rich_uncached(text, &runs, std::slice::from_ref(&para));
 
@@ -418,12 +426,21 @@ impl<'a> Setter<'a> {
         let top = layout.lines.first().map_or(0.0, |l| f64::from(l.baseline - l.ascent));
         let bottom = layout.lines.last().map_or(0.0, |l| f64::from(l.baseline + l.descent));
         let left = layout.lines.iter().map(|l| f64::from(l.x)).fold(f64::INFINITY, f64::min);
+        // Whether the letter at the right end has a gap after it. In text that runs both ways it is
+        // not the last one of the line's text.
+        let ends_in_gap = |l: &effectcraft_text::layout::Line| {
+            let visible = l.range.start + text.get(l.range.clone()).unwrap_or_default().trim_end().len();
+            let glyphs = layout.glyphs.get(l.glyphs.clone()).unwrap_or_default();
+            let last = glyphs.iter().filter(|g| g.cluster < visible).max_by(|a, b| a.x.total_cmp(&b.x));
+            let letter = last.and_then(|g| text.get(g.cluster..)?.chars().next());
+            letter.is_some_and(|c| !joins(c))
+        };
         let right = layout
             .lines
             .iter()
             .map(|l| {
                 let end = f64::from(l.x + l.width);
-                if gap != 0.0 && ends_in_gap(&l.range) { end - gap } else { end }
+                if gap != 0.0 && ends_in_gap(l) { end - gap } else { end }
             })
             .fold(f64::NEG_INFINITY, f64::max);
         let (left, right) = if left <= right { (left, right) } else { (0.0, 0.0) };
@@ -547,6 +564,7 @@ fn rasterise(gpu: &Gpu, key: &Key) -> Result<Raster, String> {
         {
             let mut mask = blank()?;
             mask.fill_path(&p, tiny_skia::FillRule::Winding, true, shift);
+            fill_gaps(&mut mask, &letters, outline);
             line = Some(mask);
         }
     }
@@ -581,6 +599,71 @@ fn rasterise(gpu: &Gpu, key: &Key) -> Result<Raster, String> {
     let ay = (top + bottom) / 2.0;
     let size = f64::from(size as f32);
     Ok(Raster { tex, anchor: [ax - x0, ay - y0], size, missing_font: resolved.missing, too_long: !fits })
+}
+
+/// Fills what the stroke leaves open inside an outline wider than a dot or a hole of a letter.
+/// There the stroke's inner edge has passed the middle and come out on the other side, and runs
+/// against the outer edge, so that a ring around the dot counts as outside. Every pixel well within
+/// `outline` of a letter belongs to it; the outermost pixel, with its soft edge, is the stroke's.
+///
+/// The distance is exact (Felzenszwalb and Huttenlocher): along the columns first, then per row the
+/// nearest of what the columns found, kept as the lower envelope of a parabola for each. It takes
+/// the same time for any text and any outline.
+fn fill_gaps(line: &mut tiny_skia::Mask, letters: &tiny_skia::Mask, outline: f64) {
+    let w = letters.width() as usize;
+    // Distance up or down to the next pixel a letter covers.
+    let mut column: Vec<f32> =
+        letters.data().iter().map(|c| if *c >= 64 { 0.0 } else { f32::INFINITY }).collect();
+    let mut above = vec![f32::INFINITY; w];
+    for row in column.chunks_exact_mut(w) {
+        for (d, a) in row.iter_mut().zip(&mut above) {
+            *d = d.min(*a + 1.0);
+            *a = *d;
+        }
+    }
+    above.fill(f32::INFINITY);
+    for row in column.chunks_exact_mut(w).rev() {
+        for (d, a) in row.iter_mut().zip(&mut above) {
+            *d = d.min(*a + 1.0);
+            *a = *d;
+        }
+    }
+    struct Nearest {
+        x: f64,
+        /// The square of its column's distance.
+        square: f64,
+        /// From where on it is the nearest.
+        from: f64,
+    }
+    let mut nearest: Vec<Nearest> = Vec::new();
+    for (row, covered) in column.chunks_exact(w).zip(line.data_mut().chunks_exact_mut(w)) {
+        nearest.clear();
+        for (x, d) in row.iter().enumerate().filter(|(_, d)| f64::from(**d) < outline) {
+            let (x, square) = (x as f64, f64::from(*d).powi(2));
+            let mut from = f64::NEG_INFINITY;
+            while let Some(last) = nearest.last() {
+                let meet = (square + x * x - last.square - last.x * last.x) / (2.0 * (x - last.x));
+                if meet > last.from {
+                    from = meet;
+                    break;
+                }
+                nearest.pop();
+            }
+            nearest.push(Nearest { x, square, from });
+        }
+        let mut rest = nearest.iter().peekable();
+        let Some(mut here) = rest.next() else { continue };
+        for (x, c) in covered.iter_mut().enumerate() {
+            let x = x as f64;
+            while let Some(next) = rest.next_if(|n| n.from <= x) {
+                here = next;
+            }
+            if *c < 255 {
+                let d = ((x - here.x).powi(2) + here.square).sqrt();
+                *c = (*c).max(((outline - d).clamp(0.0, 1.0) * 255.0) as u8);
+            }
+        }
+    }
 }
 
 pub(super) fn to_skia(path: &BezPath) -> Option<tiny_skia::Path> {
@@ -687,6 +770,23 @@ mod tests {
         let ((a, ab), (b, bb)) = (xs(0.0), xs(0.5));
         assert!((ab.right - ab.left - (bb.right - bb.left)).abs() < 1e-3);
         assert!(a.glyphs.iter().zip(&b.glyphs).all(|(a, b)| a.id == b.id && (a.x - b.x).abs() < 1e-3));
+        // Text that runs both ways: the gap left out is the one after the letter at the right end,
+        // whichever end of the text that is. So there the extent ends as it does without spacing.
+        let arabic = "\u{633}\u{644}\u{627}\u{645}";
+        for text in [format!("{arabic} abc"), format!("abc {arabic}"), format!("abc {arabic} def")] {
+            let past_the_last = |spacing: f64| {
+                let (l, b) = lay(&text, spacing, 1.0);
+                b.right - l.glyphs.iter().map(|g| f64::from(g.x)).fold(f64::NEG_INFINITY, f64::max)
+            };
+            let (plain, spaced) = (past_the_last(0.0), past_the_last(0.3));
+            assert!((plain - spaced).abs() < 0.1, "{text}: {plain} {spaced}");
+            // And no line is wider than its box.
+            let k = Key { spacing: 0.3, ..key(&format!("{text} {text} {text}"), Fit::Off) };
+            for width in (200..900).step_by(7) {
+                let (_, b) = Setter::new(&k).lay(&k.text, 50.0, Some(f64::from(width)));
+                assert!(b.right - b.left < f64::from(width) + 0.1, "{text} in {width}: {b:?}");
+            }
+        }
         let baselines = |k: f64| {
             let (l, _) = lay("a\nb\nc", 0.0, k);
             l.lines.iter().map(|l| l.baseline.round()).collect::<Vec<_>>()
