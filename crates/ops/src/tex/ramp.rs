@@ -59,7 +59,7 @@ fn desc() -> NodeDesc {
             .doc("How many times the ramp fits on that way. Above 1 it is shorter, and `extend` fills the rest. With circular, a whole number closes without an extra edge (an even one with mirror). Repeats finer than a pixel turn into their average colour"),
     )
     .param(ParamSpec::float("phase", 0.0).range(0.0, 1.0).doc(
-        "Moves the colours along, 1 by the length of one ramp: to the right, up, outwards or counter-clockwise. With extend repeat, 1 looks like 0 again, with mirror 2 does. Bind a channel that keeps rising for a steady flow",
+        "Moves the colours along, 1 by the length of one ramp: to the right, up, outwards or counter-clockwise. With extend repeat, 1 looks like 0 again, with mirror 2 does. With circular, the picture turns, and a `phase` as large as `repeat` is one full turn. Bind a channel that keeps rising for a steady flow",
     ))
     .param(
         ParamSpec::choice("extend", &["hold", "repeat", "mirror"])

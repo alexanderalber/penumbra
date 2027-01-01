@@ -68,7 +68,7 @@ pub fn register(types: &mut NodeTypes) -> Result<(), Error> {
     )
     .param(
         ParamSpec::text("expression", "in0").lines(2).doc(
-            "A WGSL expression, worked out once per pixel. in0 to in7 are the inputs' colours at the pixel, linear, with premultiplied alpha. in0(uv + vec2f(0.1, 0.0)) reads in0 at another place. Other names: uv (0 to 1 from the top left), pixel (whole numbers from 0), resolution, aspect (width / height), time, frame, rand(k) and rand3(k) (by pixel), a, b, c and d, pn_noise and the other helpers of tex.shader that take no picture, and WGSL's functions: sin, clamp, mix, smoothstep, length, ... One number gives grey. One to three numbers keep in0's alpha and are opaque without in0; with two, blue is 0. Four numbers set alpha too. So in0 - in1 has alpha 0 for two opaque pictures: write in0.rgb - in1.rgb",
+            "A WGSL expression, worked out once per pixel. in0 to in7 are the inputs' colours at the pixel, linear, with premultiplied alpha. in0(uv + vec2f(0.1, 0.0)) reads in0 at another place. Where that magnifies a part, res.optimize does not notice and may make in0 too small: turn on keep_size on the node that makes the picture. Other names: uv (0 to 1 from the top left), pixel (whole numbers from 0), resolution, aspect (width / height), time, frame, rand(k) and rand3(k) (by pixel), a, b, c and d, pn_noise and the other helpers of tex.shader that take no picture, and WGSL's functions: sin, clamp, mix, smoothstep, length, ... One number gives grey. One to three numbers keep in0's alpha and are opaque without in0; with two, blue is 0. Four numbers set alpha too. So in0 - in1 has alpha 0 for two opaque pictures: write in0.rgb - in1.rgb",
         ),
     );
     for (name, doc) in VALUES.iter().zip([
