@@ -1300,12 +1300,18 @@ Outputs: `out` (tex).
 | param | type | default | range | meaning |
 |---|---|---|---|---|
 | `text` | text | `"Text"` |  | What is written. Line breaks are kept; align sets how the lines line up. Bind it to a table cell, or to a channel with a format like `{.1} m` |
-| `size` | float | `100` | 4 to 500 px (soft, held within 1 to 2000 px) | Font size in pixels of the output picture (the font's em, a little more than a capital's height) |
+| `size` | float | `100` | 4 to 500 px (soft, held within 1 to 2000 px) | Font size in pixels of the output picture (the font's em, a little more than a capital's height). Does something only with fit off or wrap. |
+| `fit` | off \| wrap \| size \| wrap_size | `"off"` |  | Whether the text adapts to `box`; off: lines break only where the text does, and `size` sets the size; wrap: lines also break between words at the width of `box`. A single word wider than that sticks out; size: the largest size at which the text fits into `box`. Lines break only where the text does; wrap_size: the largest size at which the text fits into `box` with lines broken between words |
+| `box` | vec2 | `[0.9, 0.9]` | 0 to 1 | Width and height the text may take, in image sizes; with wrap only the width counts. The box lies around `position`, or beside it with align left or right. An outline reaches over its edge. A number keeps its size as long as it has as many digits. Does something only with fit wrap, size or wrap_size. |
 | `color` | colour | `[1, 1, 1, 1]` |  | Colour of the text, linear RGBA with straight alpha; the rest is transparent |
 | `position` | vec2 | `[0.5, 0.5]` | 0 to 1 (soft) | Where the text's anchor sits, in image sizes; 0, 0 is the top left |
 | `align` | center \| left \| right | `"center"` |  | How the lines line up with each other, and which point of the block sits at position; center: centred; the block's centre at position; left: flush left; the block's left edge at position; right: flush right; the block's right edge at position |
 | `font` | text | `"Inter"` |  | Family name; Inter, JetBrains Mono, Noto Serif are bundled |
 | `style` | text | `"Regular"` |  | Style within the family: Regular, Bold, Italic, Light, ... The menu lists the family's styles |
+| `spacing` | float | `0` | -0.2 to 1 (soft, held within -1 to 10) | Letter spacing in ems: 0.1 adds a tenth of the font size after each letter. Letters that join, as in Arabic, stay joined; only the gaps between words grow |
+| `line_spacing` | float | `1` | 0.5 to 3 (soft, held within 0 to 10) | Distance from line to line; 1 is 1.2 times the font size |
+| `outline` | float | `0` | 0 to 0.2 (soft, held within 0 to 1) | Width of a line around the letters, in ems: 0.05 is a twentieth of the font size. It lies outside the letters and has round corners. 0 draws none |
+| `outline_color` | colour | `[0, 0, 0, 1]` |  | Colour of the outline, linear RGBA with straight alpha. For hollow letters set the alpha of `color` to 0. Does something only with outline above 0. |
 | `width` *(more)* | int | `1920` | 1 to 16384 px | Width of the picture made, in pixels; res.optimize may change it to what the projectors need, unless keep_size is on |
 | `height` *(more)* | int | `1080` | 1 to 16384 px | Height of the picture made, in pixels; res.optimize may change it to what the projectors need, unless keep_size is on |
 | `keep_size` *(more)* | bool | `false` |  | res.optimize leaves width and height alone. For a deliberate resolution: a simulation, a pixel look |

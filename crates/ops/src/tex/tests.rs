@@ -3377,6 +3377,7 @@ mod shader_iterations;
 mod shader_outputs;
 mod shader_warnings;
 mod smoke;
+mod text;
 
 /// A grey camera frame of 32 x 16 pixels, luma `y` give or take `noise` codes at random. One
 /// blue-difference sample follows the seed's parity, so consecutive seeds never make identical

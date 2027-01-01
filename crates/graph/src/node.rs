@@ -662,6 +662,14 @@ impl NodeDesc {
                     )));
                 }
             }
+            Condition::Positive { param } => {
+                let number = |s: &ParamSpec| matches!(s.kind, ParamKind::Float | ParamKind::Int);
+                if *param == p.name || !self.param_spec(param).is_some_and(number) {
+                    return Err(Error::new(format!(
+                        "applies with `{param}` above 0, which is no other number param"
+                    )));
+                }
+            }
         }
         Ok(())
     }
@@ -1356,6 +1364,21 @@ mod tests {
         assert!(bad(ParamSpec::float("x", 0.0).applies_unless_bound("x")), "itself");
         assert!(!bad(ParamSpec::float("x", 0.0).applies_unless_bound("note")));
         assert!(!bad(ParamSpec::float("x", 0.0).applies_when("preset", &["kick"])));
+        assert!(bad(ParamSpec::float("x", 0.0).applies_above_zero("preset")), "no number");
+        assert!(bad(ParamSpec::float("x", 0.0).applies_above_zero("x")), "itself");
+        let wide = |v: f64| {
+            let d = synth()
+                .param(ParamSpec::float("line", v))
+                .param(ParamSpec::float("x", 0.0).applies_above_zero("line"));
+            d.validate().unwrap();
+            d.param_spec("x").unwrap().inapplicable(
+                |p| d.param_spec(p).map(|s| s.default.clone()),
+                |_| false,
+                |_| false,
+            )
+        };
+        assert_eq!(wide(0.0).unwrap(), "Does something only with line above 0");
+        assert_eq!(wide(0.1), None);
     }
 
     #[test]

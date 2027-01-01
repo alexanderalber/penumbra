@@ -105,9 +105,9 @@ counterpart" below.
 |---|---|---|
 | Movie File In TOP | `tex.image_file` (stills), `tex.video_file` (videos, GIFs) | |
 | Video Device In, NDI In, Syphon Spout In TOP | `tex.video_in`, `tex.ndi_in`, `tex.spout_in` | |
-| Constant, Noise, Ramp TOP | `tex.constant`, `tex.noise`, `tex.ramp` | Noise: `frequency` is cells per picture height, start at 1 / period and tune by eye. `amplitude` 1 spans less than TouchDesigner's amp 1: compare the min and max that `node.snapshot` returns. Ramp: the keys DAT's rows become `keys` lines `pos r g b a` in linear. The ring types swap names: TD `circular` (rings) is `radial`, TD `radial` (once around) is `circular` |
+| Constant, Noise, Ramp TOP | `tex.constant`, `tex.noise`, `tex.ramp` | Noise: `frequency` is cells per picture height, start at 1 / period and tune by eye. `amplitude` 1 spans less than TouchDesigner's amp 1: compare the min and max that `node.snapshot` returns. Ramp: the keys DAT's rows become `keys` lines `pos r g b a` in linear. The ring types swap names: TD `circular` (rings) is `radial`, TD `radial` (once around) is `circular`. Past the ends and a moving ramp: `extend`, `phase`, `repeat` |
 | Rectangle, Circle TOP | `tex.primitive` | many shapes with tags: `tex.shapes` |
-| Text TOP | `tex.text` | a changing text: bind `text` to a channel with a format (`node.bind {param, from, format: "{.0}"}`) or to a table cell |
+| Text TOP | `tex.text` | a changing text: bind `text` to a channel with a format (`node.bind {param, from, format: "{.0}"}`) or to a table cell. Word wrap and automatic size: `fit` with `box` |
 | Level, HSV Adjust, Monochrome, Threshold, Limit TOP | `tex.level`, `tex.hsv`, `tex.monochrome`, `tex.threshold`, `tex.limit` | |
 | Math, Function TOP | `tex.math` (one expression, `a` to `d` bound to channels), or `tex.level` (`black`, `white`, `brightness`), `tex.channel_mix` (`bias`) | `in0` has premultiplied alpha; three numbers keep its alpha |
 | Lookup TOP | `tex.lookup` with a `tex.ramp` into `lut`, or its `palette` | |
