@@ -1,0 +1,9 @@
+[Desktop Entry]
+Type=Application
+Name=penumbra
+Comment=Node-based tool for projection mapping, blob tracking and live visuals
+Exec=penumbra
+Icon=penumbra
+Terminal=false
+Categories=Graphics;AudioVideo;
+StartupWMClass=penumbra

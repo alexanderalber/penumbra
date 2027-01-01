@@ -34,6 +34,9 @@
 //!   and not notarized. On Windows the package holds `dxcompiler.dll` (DXC, the shader
 //!   compiler wgpu's DX12 backend prefers), downloaded from Microsoft's release once. Not part
 //!   of `ci`.
+//! - `deb` (Linux): a Debian package of the folder the last `dist` made,
+//!   `target/dist/penumbra-VERSION-linux-x64.deb` (`deb.rs`). Needs `dpkg-deb`. The release
+//!   workflow does not build it.
 //! - `dxc` (Windows): puts `dxcompiler.dll` into `target/debug/` and `target/release/`, so the
 //!   builds `cargo run` starts compile shaders with DXC too. Without it they use FXC, which is
 //!   several times slower.
@@ -48,6 +51,8 @@ use std::process::{Command, ExitCode, Stdio};
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::time::Instant;
 
+#[cfg(target_os = "linux")]
+mod deb;
 #[cfg(windows)]
 mod dxc;
 #[cfg(target_os = "macos")]
@@ -121,10 +126,14 @@ fn main() -> ExitCode {
         "notices" => notices(),
         "dist" => dist(),
         "mcp" => mcp(),
+        #[cfg(target_os = "linux")]
+        "deb" => root()
+            .and_then(|root| deb::pack(root, &dist_platform()?, env!("CARGO_PKG_VERSION")))
+            .map(|package| eprintln!("xtask: {} written", package.display())),
         #[cfg(windows)]
         "dxc" => root().and_then(dxc::install),
         other => Err(format!(
-            "unknown task `{other}`; tasks: ci, fmt, clippy, test, slow, stress, linux, layers, bless, docs, notices, dist, mcp, dxc"
+            "unknown task `{other}`; tasks: ci, fmt, clippy, test, slow, stress, linux, layers, bless, docs, notices, dist, deb, mcp, dxc"
         )),
     };
     match result {
