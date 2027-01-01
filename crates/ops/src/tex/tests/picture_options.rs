@@ -327,6 +327,10 @@ fn a_round_erode_or_dilate_is_the_extreme_over_the_ellipse() {
         // From 8 on through the runs; wider than the picture, too.
         ([12.0, 12.0], "hold"),
         ([12.4, 7.7], "zero"),
+        // Narrow and high, through runs of two and three.
+        ([2.0, 40.0], "zero"),
+        ([3.5, 30.25], "repeat"),
+        ([7.99, 36.0], "mirror"),
         ([17.0, 9.5], "mirror"),
         ([21.0, 20.0], "repeat"),
         ([9.0, 0.0], "repeat"),
