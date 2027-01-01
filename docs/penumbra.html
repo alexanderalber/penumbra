@@ -1657,6 +1657,8 @@ water      15
 </li>
 <li><a class="ref" href="#chan.audio_pitch"><code>chan.audio_pitch</code></a> estimates the <a href="#audio-pitch">pitch</a> of a voice, whistle or instrument.
 </li>
+<li><a class="ref" href="#chan.audio_waveform"><code>chan.audio_waveform</code></a> gives the samples themselves, to draw an <a href="#audio-waveform">oscilloscope line</a>.
+</li>
 <li><a class="ref" href="#chan.beat_analysis"><code>chan.beat_analysis</code></a> tracks <a href="#audio-tempo-and-beat">beats, bars and tempo</a> live and reports levels and hits.
 </li>
 <li><a class="ref" href="#chan.beat_grid"><code>chan.beat_grid</code></a> analyses the <a href="#audio-beats-of-a-sound-file">beats, bars, levels and hits of a file</a> in advance. Connect it to <a class="ref" href="#audio.file"><code>audio.file</code></a>.
@@ -1751,6 +1753,13 @@ water      15
 <p><strong>Values.</strong> <code>unit</code> is <code>level</code> by default: 0 at <code>floor</code> (-60 dB), 1 at full scale. <code>linear</code> and <code>db</code> are as for the envelope: a sine at -20 dBFS reads 0.1 or -20 dB in its band. A band rises over <code>attack</code> (0 s, at once) and falls over <code>release</code> (0.2 s).</p>
 <p><strong>Outputs.</strong> <code>out</code> is one channel, <code>spectrum</code>, whose samples are the bands, low to high. The viewer draws it as a curve over the band number. <code>texture</code> is the same numbers as a picture, <code>bands</code> pixels wide, in grey. <code>history</code> (1) sets its rows. With more rows, row 0 at the top is now, and every new block of sound moves the older rows down by one: a scrolling spectrogram. In a shader, <code>uv.x</code> is the frequency band and <code>uv.y</code> how long ago. The texture is made only while something reads it; its rows start empty when it is read again.</p>
 <p><strong>Resolution.</strong> Each frame looks at the newest 11 to 85 ms of sound (512 to 4096 samples at 48 kHz): more for narrow bands, less for wide ones. Bands below about 200 Hz are narrower than that resolution with 32 log bands. A tone there spreads into its neighbours, and with many bands neighbouring low bands repeat one value.</p>
+<h3 id="audio-waveform">Waveform</h3>
+<p><a class="ref" href="#chan.audio_waveform"><code>chan.audio_waveform</code></a> gives the newest <code>length</code> samples of a sound (1024, or 21 ms at 48 kHz) as channel samples, from -1 to 1 at full scale.</p>
+<p><strong>An oscilloscope line.</strong> Set <code>layout</code> to <code>line</code>. Wire it into <a class="ref" href="#pts.from_chan"><code>pts.from_chan</code></a>, then <a class="ref" href="#geo.from_pts"><code>geo.from_pts</code></a> with <code>mode</code> <code>lines</code>, then <a class="ref" href="#tex.render"><code>tex.render</code></a>. Its <a class="ref" href="#view.camera"><code>view.camera</code></a> looks from <code>[0, -3, 0]</code>. The line is 2 m wide and stands upright. To draw a quiet sound higher, put a <a class="ref" href="#geo.transform"><code>geo.transform</code></a> before the render and raise the third number of its <code>scale</code>. The <code>width</code> of <a class="ref" href="#geo.from_pts"><code>geo.from_pts</code></a> sets how thick the line is.</p>
+<p><strong>A figure.</strong> <code>layout</code> <code>figure</code> moves the line across with the first sound channel and up with the second. Two tones at 200 and 300 Hz draw a Lissajous figure. Stereo music draws a cloud: a slanted line where both sides are the same, wider the more they differ.</p>
+<p><strong>A picture.</strong> Leave <code>layout</code> at <code>channels</code> and wire it into <a class="ref" href="#tex.from_chan"><code>tex.from_chan</code></a> with <code>low</code> -1. The picture has one row per sound channel and a pixel per sample.</p>
+<p><strong>Standing still.</strong> With <code>steady</code> on, the picture starts where the wave rises through 0, so a steady tone stands still. Below about 20 Hz, and in a sound without such a point, it shows the newest samples. When a device delivers nothing, the last picture stays.</p>
+<p>The channels keep the sound's sample rate. A param bound to them reads only the newest sample shown, which jumps from frame to frame. For the loudness bind <a class="ref" href="#chan.audio_envelope"><code>chan.audio_envelope</code></a>.</p>
 <h3 id="audio-pitch">Pitch</h3>
 <p><a class="ref" href="#chan.audio_pitch"><code>chan.audio_pitch</code></a> finds which tone is sounding: the note of a voice, a whistle or an instrument, or the strongest tone of a mix. Its <code>note</code> holds the last sure tone through pauses, so a picture keeps its state between two phrases.</p>
 <table>
@@ -4471,7 +4480,7 @@ claude mcp add penumbra -- C:\penumbra\penumbra-cli.exe --port 9881 mcp
 <tr><td><code>high</code></td><td>float</td><td><code>1</code></td><td>0 to 2 (soft)</td><td>Channel value that becomes white (1); higher values go above 1</td></tr>
 </tbody>
 </table>
-<p class="mentions">Mentioned in: <a href="#concepts-nodes-families-and-data-kinds">Concepts › Nodes, families and data kinds</a>, <a href="#shaders-from-a-snippet-to-a-loop-that-moves-with-the-music">Shaders › From a snippet to a loop that moves with the music</a></p>
+<p class="mentions">Mentioned in: <a href="#concepts-nodes-families-and-data-kinds">Concepts › Nodes, families and data kinds</a>, <a href="#audio-waveform">Audio › Waveform</a>, <a href="#shaders-from-a-snippet-to-a-loop-that-moves-with-the-music">Shaders › From a snippet to a loop that moves with the music</a></p>
 </div></details>
 <details class="entry node" id="tex.from_pts"><summary><code class="name">tex.from_pts</code><span class="sum">Converts a point attribute into a texture. Each pixel stores one point's values as 32-bit floats. Use positions or colours in tex.shader, tex.scatter or geo.tex_instance.</span></summary>
 <div class="body">
@@ -5224,7 +5233,7 @@ claude mcp add penumbra -- C:\penumbra\penumbra-cli.exe --port 9881 mcp
 <tr><td><code>ao_strength</code></td><td>float</td><td><code>1</code></td><td>0 to 3 (soft, held within 0 to 8)</td><td>How much of the hidden ambient light is taken away: 1 as estimated, 0.3 at most 30 %, above 1 darker</td></tr>
 </tbody>
 </table>
-<p class="mentions">Mentioned in: <a href="#concepts-nodes-families-and-data-kinds">Concepts › Nodes, families and data kinds</a>, <a href="#glossary">Glossary</a>, <a href="#navigation">Looking around in 3D</a>, <a href="#navigation-the-viewers-modes">Looking around in 3D › The viewer's modes</a>, <a href="#helpers-resolution">The Helpers window › Resolution</a>, <a href="#mapping-without-camera-a-3d-model-of-the-object-model-mapping">Mapping without a camera › A 3D model of the object: Model mapping</a>, <a href="#points-points-on-screen">Points › Points on screen</a>, <a href="#points-particles">Points › Particles</a>, <a href="#points-emit-from-a-model-or-a-text">Points › Emit from a model or a text</a>, <a href="#scripts-pictures-and-meshes">Scripts › Pictures and meshes</a></p>
+<p class="mentions">Mentioned in: <a href="#concepts-nodes-families-and-data-kinds">Concepts › Nodes, families and data kinds</a>, <a href="#glossary">Glossary</a>, <a href="#navigation">Looking around in 3D</a>, <a href="#navigation-the-viewers-modes">Looking around in 3D › The viewer's modes</a>, <a href="#helpers-resolution">The Helpers window › Resolution</a>, <a href="#mapping-without-camera-a-3d-model-of-the-object-model-mapping">Mapping without a camera › A 3D model of the object: Model mapping</a>, <a href="#audio-waveform">Audio › Waveform</a>, <a href="#points-points-on-screen">Points › Points on screen</a>, <a href="#points-particles">Points › Particles</a>, <a href="#points-emit-from-a-model-or-a-text">Points › Emit from a model or a text</a>, <a href="#scripts-pictures-and-meshes">Scripts › Pictures and meshes</a></p>
 </div></details>
 <details class="entry node" id="tex.render_volume"><summary><code class="name">tex.render_volume</code><span class="sum">Renders a 3D volume such as vol.smoke from the front. Dense smoke hides the background. Thin smoke lets it show through.</span></summary>
 <div class="body">
@@ -5875,7 +5884,7 @@ claude mcp add penumbra -- C:\penumbra\penumbra-cli.exe --port 9881 mcp
 </div>
 <div class="group" id="family-chan">
 <h3>chan</h3>
-<p class="kinds"><a href="#chan.analyze">chan.analyze</a> <a href="#chan.audio_envelope">chan.audio_envelope</a> <a href="#chan.audio_pitch">chan.audio_pitch</a> <a href="#chan.audio_spectrum">chan.audio_spectrum</a> <a href="#chan.beat_analysis">chan.beat_analysis</a> <a href="#chan.beat_grid">chan.beat_grid</a> <a href="#chan.button">chan.button</a> <a href="#chan.clock">chan.clock</a> <a href="#chan.constant">chan.constant</a> <a href="#chan.count">chan.count</a> <a href="#chan.data_in">chan.data_in</a> <a href="#chan.date_time">chan.date_time</a> <a href="#chan.delay">chan.delay</a> <a href="#chan.derivative">chan.derivative</a> <a href="#chan.dmx_in">chan.dmx_in</a> <a href="#chan.dropdown">chan.dropdown</a> <a href="#chan.envelope">chan.envelope</a> <a href="#chan.feedback">chan.feedback</a> <a href="#chan.filter">chan.filter</a> <a href="#chan.from_pts">chan.from_pts</a> <a href="#chan.from_table">chan.from_table</a> <a href="#chan.from_tex">chan.from_tex</a> <a href="#chan.http_in">chan.http_in</a> <a href="#chan.integrator">chan.integrator</a> <a href="#chan.keyboard_in">chan.keyboard_in</a> <a href="#chan.lfo">chan.lfo</a> <a href="#chan.math">chan.math</a> <a href="#chan.merge">chan.merge</a> <a href="#chan.midi_in">chan.midi_in</a> <a href="#chan.mouse_in">chan.mouse_in</a> <a href="#chan.noise">chan.noise</a> <a href="#chan.null">chan.null</a> <a href="#chan.osc_in">chan.osc_in</a> <a href="#chan.prolink_in">chan.prolink_in</a> <a href="#chan.range">chan.range</a> <a href="#chan.rename">chan.rename</a> <a href="#chan.select">chan.select</a> <a href="#chan.sequence">chan.sequence</a> <a href="#chan.slider">chan.slider</a> <a href="#chan.spacemouse_in">chan.spacemouse_in</a> <a href="#chan.stagger">chan.stagger</a> <a href="#chan.switch">chan.switch</a> <a href="#chan.tap_tempo">chan.tap_tempo</a> <a href="#chan.trail">chan.trail</a></p>
+<p class="kinds"><a href="#chan.analyze">chan.analyze</a> <a href="#chan.audio_envelope">chan.audio_envelope</a> <a href="#chan.audio_pitch">chan.audio_pitch</a> <a href="#chan.audio_spectrum">chan.audio_spectrum</a> <a href="#chan.audio_waveform">chan.audio_waveform</a> <a href="#chan.beat_analysis">chan.beat_analysis</a> <a href="#chan.beat_grid">chan.beat_grid</a> <a href="#chan.button">chan.button</a> <a href="#chan.clock">chan.clock</a> <a href="#chan.constant">chan.constant</a> <a href="#chan.count">chan.count</a> <a href="#chan.data_in">chan.data_in</a> <a href="#chan.date_time">chan.date_time</a> <a href="#chan.delay">chan.delay</a> <a href="#chan.derivative">chan.derivative</a> <a href="#chan.dmx_in">chan.dmx_in</a> <a href="#chan.dropdown">chan.dropdown</a> <a href="#chan.envelope">chan.envelope</a> <a href="#chan.feedback">chan.feedback</a> <a href="#chan.filter">chan.filter</a> <a href="#chan.from_pts">chan.from_pts</a> <a href="#chan.from_table">chan.from_table</a> <a href="#chan.from_tex">chan.from_tex</a> <a href="#chan.http_in">chan.http_in</a> <a href="#chan.integrator">chan.integrator</a> <a href="#chan.keyboard_in">chan.keyboard_in</a> <a href="#chan.lfo">chan.lfo</a> <a href="#chan.math">chan.math</a> <a href="#chan.merge">chan.merge</a> <a href="#chan.midi_in">chan.midi_in</a> <a href="#chan.mouse_in">chan.mouse_in</a> <a href="#chan.noise">chan.noise</a> <a href="#chan.null">chan.null</a> <a href="#chan.osc_in">chan.osc_in</a> <a href="#chan.prolink_in">chan.prolink_in</a> <a href="#chan.range">chan.range</a> <a href="#chan.rename">chan.rename</a> <a href="#chan.select">chan.select</a> <a href="#chan.sequence">chan.sequence</a> <a href="#chan.slider">chan.slider</a> <a href="#chan.spacemouse_in">chan.spacemouse_in</a> <a href="#chan.stagger">chan.stagger</a> <a href="#chan.switch">chan.switch</a> <a href="#chan.tap_tempo">chan.tap_tempo</a> <a href="#chan.trail">chan.trail</a></p>
 <details class="entry node" id="chan.analyze"><summary><code class="name">chan.analyze</code><span class="sum">Reduces many channel values to one: their sum, mean, smallest or largest value, their length as a vector, or which of them is the largest.</span></summary>
 <div class="body">
 <p>Reduces many channel values to one: their sum, mean, smallest or largest value, their length as a vector, or which of them is the largest.</p>
@@ -5919,7 +5928,7 @@ claude mcp add penumbra -- C:\penumbra\penumbra-cli.exe --port 9881 mcp
 <tr><td><code>floor</code></td><td>float</td><td><code>-60</code></td><td>-120 to -20 dB (soft, held within -200 to -1 dB)</td><td>Quieter than this counts as silence: 0 in linear and level, the floor itself in db</td></tr>
 </tbody>
 </table>
-<p class="mentions">Mentioned in: <a href="#audio">Audio</a>, <a href="#audio-loudness">Audio › Loudness</a></p>
+<p class="mentions">Mentioned in: <a href="#audio">Audio</a>, <a href="#audio-loudness">Audio › Loudness</a>, <a href="#audio-waveform">Audio › Waveform</a></p>
 </div></details>
 <details class="entry node" id="chan.audio_pitch"><summary><code class="name">chan.audio_pitch</code><span class="sum">Detects the pitch of a voice, whistle or instrument. Read <code>note</code> as a MIDI note number or <code>frequency</code> in Hz. Both hold the last clear pitch during pauses.</span></summary>
 <div class="body">
@@ -5978,6 +5987,30 @@ claude mcp add penumbra -- C:\penumbra\penumbra-cli.exe --port 9881 mcp
 </tbody>
 </table>
 <p class="mentions">Mentioned in: <a href="#audio">Audio</a>, <a href="#audio-spectrum">Audio › Spectrum</a></p>
+</div></details>
+<details class="entry node" id="chan.audio_waveform"><summary><code class="name">chan.audio_waveform</code><span class="sum">Gives the newest samples of a sound, to draw its wave. For an oscilloscope line set <code>layout</code> to line, then connect pts.from_chan, geo.from_pts with <code>mode</code> lines, and tex.render with a view.camera at [0, -3, 0]. For a picture connect tex.from_chan with <code>low</code> -1.</span></summary>
+<div class="body">
+<p>Gives the newest samples of a sound, to draw its wave. For an oscilloscope line set <code>layout</code> to line, then connect pts.from_chan, geo.from_pts with <code>mode</code> lines, and tex.render with a view.camera at [0, -3, 0]. For a picture connect tex.from_chan with <code>low</code> -1.</p>
+<p class="note">Keeps state from frame to frame. <a class="ref" href="#node.reset"><code>node.reset</code></a>, the reset button or R starts the node over.</p>
+<h4>Inputs</h4>
+<ul>
+<li><code>audio</code> <span class="kind">audio</span>: The sound to draw, e.g. from an audio.device_in, at any sample rate and with any channels</li>
+</ul>
+<h4>Outputs</h4>
+<ul>
+<li><code>out</code> <span class="kind">chan</span>: <code>length</code> samples per channel, oldest first, at the sound's sample rate. Full scale is -1 to 1. A param bound to it reads only the last sample: bind chan.audio_envelope for the loudness</li>
+</ul>
+<h4>Params</h4>
+<table class="params">
+<thead><tr><th>param</th><th>type</th><th>default</th><th>range</th><th>meaning</th></tr></thead>
+<tbody>
+<tr><td><code>channel</code></td><td>text</td><td></td><td></td><td>The sound channel to show, e.g. <code>ch1</code>. Empty: every channel in layout channels, all mixed in layout line</td></tr>
+<tr><td><code>length</code></td><td>int</td><td><code>1024</code></td><td>128 to 8192 (soft, held within 2 to 16384)</td><td>How many samples of the sound it gives. 1024 are 21 ms at 48000 samples per second: about nine waves of a 440 Hz tone</td></tr>
+<tr><td><code>steady</code></td><td>bool</td><td><code>true</code></td><td></td><td>Starts at a point where the wave rises through 0, so a steady tone stands still. Off: always the newest samples, and a tone runs through the picture</td></tr>
+<tr><td><code>layout</code></td><td>channels | line | figure</td><td><code>&quot;channels&quot;</code></td><td></td><td>Which channels come out<ul><li><code>channels</code>: one per sound channel, with its name: for tex.from_chan or a graph</li><li><code>line</code>: x from -1 to 1 and z with the wave: for pts.from_chan, a line that stands upright</li><li><code>figure</code>: x with the first sound channel and z with the second: left against right draws a Lissajous figure</li></ul></td></tr>
+</tbody>
+</table>
+<p class="mentions">Mentioned in: <a href="#audio">Audio</a>, <a href="#audio-waveform">Audio › Waveform</a></p>
 </div></details>
 <details class="entry node" id="chan.beat_analysis"><summary><code class="name">chan.beat_analysis</code><span class="sum">Detects beats, hits and tempo as audio plays. Drive animations with the beat, overall level or separate bass, mid and treble levels.</span></summary>
 <div class="body">
@@ -7640,7 +7673,7 @@ claude mcp add penumbra -- C:\penumbra\penumbra-cli.exe --port 9881 mcp
 <ul>
 <li><code>out</code> <span class="kind">pts</span></li>
 </ul>
-<p class="mentions">Mentioned in: <a href="#points-if-you-know-touchdesigner">Points › If you know TouchDesigner</a>, <a href="#points-values-out-and-in">Points › Values out and in</a></p>
+<p class="mentions">Mentioned in: <a href="#audio-waveform">Audio › Waveform</a>, <a href="#points-if-you-know-touchdesigner">Points › If you know TouchDesigner</a>, <a href="#points-values-out-and-in">Points › Values out and in</a></p>
 </div></details>
 <details class="entry node" id="pts.from_geo"><summary><code class="name">pts.from_geo</code><span class="sum">Creates points at mesh vertices or across the surface. Draw a model as dots or use the points to emit particles from a model or 3D text.</span></summary>
 <div class="body">
@@ -8229,7 +8262,7 @@ claude mcp add penumbra -- C:\penumbra\penumbra-cli.exe --port 9881 mcp
 <tr><td><code>orient</code></td><td>none | normal</td><td><code>&quot;none&quot;</code></td><td></td><td>copies: how each copy is turned<ul><li><code>none</code>: every copy keeps the model's own turn</li><li><code>normal</code>: each copy turns its +y to the point's <code>normal</code>, keeping +z up as far as it can</li></ul></td></tr>
 </tbody>
 </table>
-<p class="mentions">Mentioned in: <a href="#concepts-nodes-families-and-data-kinds">Concepts › Nodes, families and data kinds</a>, <a href="#points-what-a-pts-value-is">Points › What a pts value is</a>, <a href="#points-points-on-screen">Points › Points on screen</a>, <a href="#points-a-picture-for-each-point">Points › A picture for each point</a>, <a href="#points-if-you-know-touchdesigner">Points › If you know TouchDesigner</a>, <a href="#points-particles">Points › Particles</a>, <a href="#points-soft-glowing-particles">Points › Soft, glowing particles</a>, <a href="#points-trails">Points › Trails</a>, <a href="#points-even-and-smooth-lines">Points › Even and smooth lines</a>, <a href="#points-lines-between-near-points-plexus">Points › Lines between near points (plexus)</a>, <a href="#points-a-picture-as-points">Points › A picture as points</a>, <a href="#shaders-material-shaders">Shaders › Material shaders</a></p>
+<p class="mentions">Mentioned in: <a href="#concepts-nodes-families-and-data-kinds">Concepts › Nodes, families and data kinds</a>, <a href="#audio-waveform">Audio › Waveform</a>, <a href="#points-what-a-pts-value-is">Points › What a pts value is</a>, <a href="#points-points-on-screen">Points › Points on screen</a>, <a href="#points-a-picture-for-each-point">Points › A picture for each point</a>, <a href="#points-if-you-know-touchdesigner">Points › If you know TouchDesigner</a>, <a href="#points-particles">Points › Particles</a>, <a href="#points-soft-glowing-particles">Points › Soft, glowing particles</a>, <a href="#points-trails">Points › Trails</a>, <a href="#points-even-and-smooth-lines">Points › Even and smooth lines</a>, <a href="#points-lines-between-near-points-plexus">Points › Lines between near points (plexus)</a>, <a href="#points-a-picture-as-points">Points › A picture as points</a>, <a href="#shaders-material-shaders">Shaders › Material shaders</a></p>
 </div></details>
 <details class="entry node" id="geo.instance"><summary><code class="name">geo.instance</code><span class="sum">Places a copy of a model for each row in a table. Use the rows to arrange objects in a grid, a ring or a crowd.</span></summary>
 <div class="body">
@@ -8430,7 +8463,7 @@ claude mcp add penumbra -- C:\penumbra\penumbra-cli.exe --port 9881 mcp
 <tr><td><code>order</code></td><td>srt | str | rst | rts | tsr | trs</td><td><code>&quot;srt&quot;</code></td><td></td><td>The order of scale, rotate and translate. Each step also acts on what the steps before it did<ul><li><code>srt</code>: scale, rotate, translate: the move follows the world axes, whatever the turn and size</li><li><code>str</code>: scale, translate, rotate: the move turns with rotate, so the object circles the origin</li><li><code>rst</code>: rotate, scale, translate: a non-uniform scale stretches along the world axes and skews a turned object</li><li><code>rts</code>: rotate, translate, scale: the move grows with scale, and a non-uniform scale skews a turned object</li><li><code>tsr</code>: translate, scale, rotate: the move grows with scale and turns with rotate, circling the origin</li><li><code>trs</code>: translate, rotate, scale: the move turns and grows, and a non-uniform scale skews a turned object</li></ul></td></tr>
 </tbody>
 </table>
-<p class="mentions">Mentioned in: <a href="#concepts-nodes-families-and-data-kinds">Concepts › Nodes, families and data kinds</a>, <a href="#points-emit-from-a-model-or-a-text">Points › Emit from a model or a text</a></p>
+<p class="mentions">Mentioned in: <a href="#concepts-nodes-families-and-data-kinds">Concepts › Nodes, families and data kinds</a>, <a href="#audio-waveform">Audio › Waveform</a>, <a href="#points-emit-from-a-model-or-a-text">Points › Emit from a model or a text</a></p>
 </div></details>
 <details class="entry node" id="geo.uv_project"><summary><code class="name">geo.uv_project</code><span class="sum">Sets how a texture wraps around a model. Choose a flat, cylindrical, spherical or box projection. This replaces the model's texture coordinates.</span></summary>
 <div class="body">
@@ -8854,7 +8887,7 @@ claude mcp add penumbra -- C:\penumbra\penumbra-cli.exe --port 9881 mcp
 <tr><td><code>far</code></td><td>float</td><td><code>100</code></td><td>0.001 to 1000000</td><td>Farthest distance drawn, in metres from the camera; anything beyond is left out</td></tr>
 </tbody>
 </table>
-<p class="mentions">Mentioned in: <a href="#concepts-nodes-families-and-data-kinds">Concepts › Nodes, families and data kinds</a>, <a href="#navigation-the-viewers-modes">Looking around in 3D › The viewer's modes</a>, <a href="#navigation-orthographic-cameras">Looking around in 3D › Orthographic cameras</a>, <a href="#points-points-on-screen">Points › Points on screen</a>, <a href="#points-particles">Points › Particles</a>, <a href="#points-a-picture-as-points">Points › A picture as points</a></p>
+<p class="mentions">Mentioned in: <a href="#concepts-nodes-families-and-data-kinds">Concepts › Nodes, families and data kinds</a>, <a href="#navigation-the-viewers-modes">Looking around in 3D › The viewer's modes</a>, <a href="#navigation-orthographic-cameras">Looking around in 3D › Orthographic cameras</a>, <a href="#audio-waveform">Audio › Waveform</a>, <a href="#points-points-on-screen">Points › Points on screen</a>, <a href="#points-particles">Points › Particles</a>, <a href="#points-a-picture-as-points">Points › A picture as points</a></p>
 </div></details>
 <details class="entry node" id="view.null"><summary><code class="name">view.null</code><span class="sum">Passes the camera view through unchanged. Connect other nodes here so you can replace the camera with one wire.</span></summary>
 <div class="body">

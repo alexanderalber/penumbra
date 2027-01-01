@@ -253,6 +253,7 @@ pub const TAGS: &[(&str, &[&str])] = &[
             "math",
         ],
     ),
+    ("chan.audio_waveform", &["oscilloscope", "scope", "lissajous", "vectorscope", "samples"]),
     ("chan.beat_analysis", &["audio analysis"]),
     ("chan.clock", &["timer", "stopwatch", "countdown", "elapsed time"]),
     ("chan.count", &["counter", "tally", "clicks", "presses"]),

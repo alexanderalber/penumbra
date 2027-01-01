@@ -1359,7 +1359,7 @@ Outputs:
 
 ## chan
 
-[chan.analyze](#chananalyze), [chan.audio_envelope](#chanaudio_envelope), [chan.audio_pitch](#chanaudio_pitch), [chan.audio_spectrum](#chanaudio_spectrum), [chan.beat_analysis](#chanbeat_analysis), [chan.beat_grid](#chanbeat_grid), [chan.button](#chanbutton), [chan.clock](#chanclock), [chan.constant](#chanconstant), [chan.count](#chancount), [chan.date_time](#chandate_time), [chan.delay](#chandelay), [chan.derivative](#chanderivative), [chan.dropdown](#chandropdown), [chan.envelope](#chanenvelope), [chan.feedback](#chanfeedback), [chan.filter](#chanfilter), [chan.from_pts](#chanfrom_pts), [chan.from_table](#chanfrom_table), [chan.from_tex](#chanfrom_tex), [chan.integrator](#chanintegrator), [chan.lfo](#chanlfo), [chan.math](#chanmath), [chan.merge](#chanmerge), [chan.noise](#channoise), [chan.null](#channull), [chan.range](#chanrange), [chan.rename](#chanrename), [chan.select](#chanselect), [chan.sequence](#chansequence), [chan.slider](#chanslider), [chan.stagger](#chanstagger), [chan.switch](#chanswitch), [chan.tap_tempo](#chantap_tempo), [chan.trail](#chantrail)
+[chan.analyze](#chananalyze), [chan.audio_envelope](#chanaudio_envelope), [chan.audio_pitch](#chanaudio_pitch), [chan.audio_spectrum](#chanaudio_spectrum), [chan.audio_waveform](#chanaudio_waveform), [chan.beat_analysis](#chanbeat_analysis), [chan.beat_grid](#chanbeat_grid), [chan.button](#chanbutton), [chan.clock](#chanclock), [chan.constant](#chanconstant), [chan.count](#chancount), [chan.date_time](#chandate_time), [chan.delay](#chandelay), [chan.derivative](#chanderivative), [chan.dropdown](#chandropdown), [chan.envelope](#chanenvelope), [chan.feedback](#chanfeedback), [chan.filter](#chanfilter), [chan.from_pts](#chanfrom_pts), [chan.from_table](#chanfrom_table), [chan.from_tex](#chanfrom_tex), [chan.integrator](#chanintegrator), [chan.lfo](#chanlfo), [chan.math](#chanmath), [chan.merge](#chanmerge), [chan.noise](#channoise), [chan.null](#channull), [chan.range](#chanrange), [chan.rename](#chanrename), [chan.select](#chanselect), [chan.sequence](#chansequence), [chan.slider](#chanslider), [chan.stagger](#chanstagger), [chan.switch](#chanswitch), [chan.tap_tempo](#chantap_tempo), [chan.trail](#chantrail)
 
 *inputs:* [chan.data_in](#chandata_in), [chan.dmx_in](#chandmx_in), [chan.http_in](#chanhttp_in), [chan.keyboard_in](#chankeyboard_in), [chan.midi_in](#chanmidi_in), [chan.mouse_in](#chanmouse_in), [chan.osc_in](#chanosc_in), [chan.prolink_in](#chanprolink_in), [chan.spacemouse_in](#chanspacemouse_in)
 
@@ -1450,6 +1450,27 @@ Outputs:
 | `unit` | level \| linear \| db | `"level"` |  | What number a band gives; level: 0 at floor to 1 at full scale, even in dB: ready to drive a param; linear: the amplitude: 1 is full scale, a sine at -20 dBFS reads 0.1. 0 below floor; db: dBFS: 0 is full scale, -20 a tenth of it. Never below floor |
 | `floor` | float | `-60` | -120 to -20 dB (soft, held within -200 to -1 dB) | Quieter than this counts as silence: 0 in linear and level, the floor itself in db |
 | `history` *(texture)* | int | `1` | 1 to 512 (soft, held within 1 to 2048) | Rows of texture: 1 is the spectrum now; more keep that many blocks of the past below it, newest at the top, as a scrolling spectrogram |
+
+### chan.audio_waveform
+
+Gives the newest samples of a sound, to draw its wave. For an oscilloscope line set `layout` to line, then connect pts.from_chan, geo.from_pts with `mode` lines, and tex.render with a view.camera at [0, -3, 0]. For a picture connect tex.from_chan with `low` -1.
+
+Keeps state from frame to frame. `node.reset`, the reset button or R starts the node over.
+
+Inputs:
+
+- `audio` (audio): The sound to draw, e.g. from an audio.device_in, at any sample rate and with any channels
+
+Outputs:
+
+- `out` (chan): `length` samples per channel, oldest first, at the sound's sample rate. Full scale is -1 to 1. A param bound to it reads only the last sample: bind chan.audio_envelope for the loudness
+
+| param | type | default | range | meaning |
+|---|---|---|---|---|
+| `channel` | text |  |  | The sound channel to show, e.g. `ch1`. Empty: every channel in layout channels, all mixed in layout line |
+| `length` | int | `1024` | 128 to 8192 (soft, held within 2 to 16384) | How many samples of the sound it gives. 1024 are 21 ms at 48000 samples per second: about nine waves of a 440 Hz tone |
+| `steady` | bool | `true` |  | Starts at a point where the wave rises through 0, so a steady tone stands still. Off: always the newest samples, and a tone runs through the picture |
+| `layout` | channels \| line \| figure | `"channels"` |  | Which channels come out; channels: one per sound channel, with its name: for tex.from_chan or a graph; line: x from -1 to 1 and z with the wave: for pts.from_chan, a line that stands upright; figure: x with the first sound channel and z with the second: left against right draws a Lissajous figure |
 
 ### chan.beat_analysis
 
