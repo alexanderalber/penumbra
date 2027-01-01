@@ -2,6 +2,8 @@
 
 Use `tex.mapper` to align an image with a surface by eye. Watch the projection as you
 drag corners and mesh points in the viewer. The projected image updates immediately.
+For an object with several faces, such as boxes or a facade, use
+[`tex.surface_mapper`](#many-surfaces-a-picture-for-each-face).
 If you have a camera, [scanning](scanning.md) can align the projection pixel by pixel.
 
 ![A tex.mapper selected: its corners moved, a 5 x 5 mesh bent, the alignment grid on. A second mapper beside it shares the content, with a soft edge on its left](../assets/mapper.png)
@@ -52,6 +54,79 @@ between them still looks distorted. Use a mesh to adjust the interior.
 
 You can also edit `warp` directly. Enter one line per row of points, with a `dx,dy` pair
 per point in fractions of the image width and height. This allows up to 33 points per side.
+
+## Many surfaces: a picture for each face
+
+`tex.surface_mapper` puts many pictures onto many surfaces. A surface here is one face of the
+object: a wall, a window, the side of a box. All of them lie in one projector's picture.
+
+![A tex.surface_mapper selected: four pictures on the faces of a stack of boxes, a column and a ball. The column is selected, with handles on its corners and on its bent edges](../assets/surface-mapper.png)
+
+| you have | use |
+|---|---|
+| one picture on one flat or bent surface | `tex.mapper` |
+| one picture shared by several projectors | a `tex.mapper` for each projector |
+| several faces, each with a picture of its own | `tex.surface_mapper` |
+
+The [projection-boxes example](../examples/projection-boxes/README.md) simulates a projector and a
+stack of boxes. You can practise there without a projector.
+
+### The first surface
+
+1. Add `tex.surface_mapper` from the add dialog's `mapping` tab. Set `width` and `height` to the
+   projector's resolution.
+2. Connect a picture to `in0` and the mapper to `out.projector`.
+3. Select the mapper. The quad tool is already in hand. Drag a box in the viewer.
+4. Drag the four corners onto the corners of the face. Shift, the arrow keys, the wheel and the
+   right mouse button work [as on `tex.mapper`](#corners-a-flat-surface).
+5. For the next face, take the quad tool left of the picture again. Ctrl+D copies the selected
+   surface.
+
+**Grid.** The grid icon left of the picture (`pattern`) shows a grid with its name on every
+surface, on the projector too.
+
+**The block under the picture** belongs to the selected surface. Choose its `picture` there and
+give it a `name`. The icons hide the surface, move it in front of others or behind them, copy it
+and delete it. The dropdown lists every surface, the front one first.
+
+### Shapes, parts and soft edges
+
+- **Bent edges.** Drag the small square in the middle of an edge. Two round handles appear for the
+  fine shape. A double click on the square makes the edge straight again. Use this for a column or
+  an arch.
+- **Paths.** The path tool draws any outline. Click its points, then click the first one again or
+  press Enter. A path fits its picture to the box around the outline and does not correct
+  perspective. Use a quad for a face seen at an angle.
+- **Part of a picture.** The crop icon beside `picture` (key P) shows the input with a box. The
+  surface shows what lies in the box. Two walls can share one video this way.
+- **Soft edge.** `soft` is the width of the fade in pixels. The fade starts at the outline and
+  goes inwards.
+
+### Groups and brightness
+
+Surfaces with the same name in `group` belong together and share a colour in the grid. Double-click
+one of them or press G to move, hide and change the whole group at once.
+
+The input `level` sets the brightness of surfaces by name. Connect channels to it: a channel named
+`windows` fades the group `windows`, a channel named `door` fades the surface `door`. At 1 the
+surface is fully lit, at 0 it is off. For example, name a `chan.lfo` `windows` or rename a channel
+of `chan.beat_analysis` with `chan.rename`.
+
+### Several projectors
+
+- **A flat wall or facade.** Draw the surfaces once. Connect the surface mapper to one `tex.mapper`
+  for each projector and [overlap them](#two-projectors-side-by-side-the-soft-edge).
+- **An object with depth.** Each projector sees the object from another side. Give each one a
+  `tex.surface_mapper` of its own, and connect the same pictures to all of them.
+
+### Limits
+
+- Two soft surfaces that share an edge leave a dark seam, because both fade inwards. Set `soft` to
+  0 on both, or let the surface behind reach under the one in front.
+- A surface that fades shows what lies behind it. To keep the back one dark, put a surface with a
+  black picture between them.
+- A surface whose corners cross keeps its last shape and the node shows a warning. Move one corner
+  back.
 
 ## The same warp for other pictures: the UV map
 

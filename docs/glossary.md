@@ -150,7 +150,8 @@ the selected nodes. See [State](helpers.md#state).
 
 **Surface.** The image shared by several `tex.mapper` nodes connected to the same source.
 Each mapper displays a `region` of that image. Overlapping regions can blend together.
-`tex.shapes` uses the coordinates of the shared image for its masks.
+`tex.shapes` uses the coordinates of the shared image for its masks. On `tex.surface_mapper`
+a surface is one face of the object, such as a wall or a window.
 
 **Thumbnail.** A small live preview on a node. By default, previews update when there
 is time left after rendering the outputs. Right-click the editor to keep them live,

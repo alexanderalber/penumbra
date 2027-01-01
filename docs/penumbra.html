@@ -95,7 +95,7 @@ mark { background: var(--mark); color: inherit; }
 </ul>
 <h2 id="intro-projection-and-tracking">Projection and tracking</h2>
 <ul>
-<li><a href="#mapping-without-camera">Mapping without a camera</a> explains how to align a projection by eye, warp an image with a mesh, draw masks and blend overlapping projections.
+<li><a href="#mapping-without-camera">Mapping without a camera</a> explains how to align a projection by eye, warp an image with a mesh, give each face of an object a picture of its own, draw masks and blend overlapping projections.
 </li>
 <li><a href="#scanning">Scanning</a> uses a camera and projected patterns to map content onto objects and align multiple projectors.
 </li>
@@ -230,7 +230,7 @@ mark { background: var(--mark); color: inherit; }
 <ul>
 <li><code>rendering</code> contains the 3D nodes. <code>system</code> contains scripts, components and notes.
 </li>
-<li><code>mapping</code> includes <a class="ref" href="#tex.mapper"><code>tex.mapper</code></a>, <a class="ref" href="#tex.scan"><code>tex.scan</code></a> and shapes. Projector outputs are under <code>out</code>.
+<li><code>mapping</code> includes <a class="ref" href="#tex.mapper"><code>tex.mapper</code></a>, <a class="ref" href="#tex.surface_mapper"><code>tex.surface_mapper</code></a>, <a class="ref" href="#tex.scan"><code>tex.scan</code></a> and shapes. Projector outputs are under <code>out</code>.
 </li>
 <li><code>simulations</code> includes <a class="ref" href="#tex.fluid"><code>tex.fluid</code></a>, <a class="ref" href="#vol.smoke"><code>vol.smoke</code></a> and rigid bodies.
 </li>
@@ -281,7 +281,7 @@ mark { background: var(--mark); color: inherit; }
 </li>
 </ul>
 <p>Every icon in the viewer has a tooltip that says what it does and names its key if it has one.</p>
-<p><strong>Editing in the viewer.</strong> For nodes you can edit in the picture, such as <a class="ref" href="#tex.mapper"><code>tex.mapper</code></a> and <a class="ref" href="#tex.shapes"><code>tex.shapes</code></a>, the controls have fixed places:</p>
+<p><strong>Editing in the viewer.</strong> For nodes you can edit in the picture, such as <a class="ref" href="#tex.mapper"><code>tex.mapper</code></a>, <a class="ref" href="#tex.surface_mapper"><code>tex.surface_mapper</code></a> and <a class="ref" href="#tex.shapes"><code>tex.shapes</code></a>, the controls have fixed places:</p>
 <ul>
 <li><strong>Left of the picture:</strong> the tools and the alignment grid.
 </li>
@@ -798,7 +798,7 @@ water      15
 <p><strong>Show clock.</strong> The shared time source for animations. It counts 60 frames per second from zero when a project opens. Pause or resume it in the status bar. See <a href="#concepts-time">Time</a>.</p>
 <p><strong>Show mode.</strong> A mode that prevents accidental edits and project switches during a performance. Live inputs and controls keep working. If the editor fails or the GPU device is lost, penumbra tries to restart. Press Ctrl+Shift+L or right-click empty canvas and choose <strong>Show mode</strong>. See <a href="#getting-started-show-mode">Show mode</a>.</p>
 <p><strong>State.</strong> Data a node keeps between frames, such as the previous image in a feedback loop, cached frames or a background learned by a tracker. To keep it across restarts, enable <strong>keep node state across restarts</strong> in the Helpers window. Press R to reset the selected nodes. See <a href="#helpers-state">State</a>.</p>
-<p><strong>Surface.</strong> The image shared by several <a class="ref" href="#tex.mapper"><code>tex.mapper</code></a> nodes connected to the same source. Each mapper displays a <code>region</code> of that image. Overlapping regions can blend together. <a class="ref" href="#tex.shapes"><code>tex.shapes</code></a> uses the coordinates of the shared image for its masks.</p>
+<p><strong>Surface.</strong> The image shared by several <a class="ref" href="#tex.mapper"><code>tex.mapper</code></a> nodes connected to the same source. Each mapper displays a <code>region</code> of that image. Overlapping regions can blend together. <a class="ref" href="#tex.shapes"><code>tex.shapes</code></a> uses the coordinates of the shared image for its masks. On <a class="ref" href="#tex.surface_mapper"><code>tex.surface_mapper</code></a> a surface is one face of the object, such as a wall or a window.</p>
 <p><strong>Thumbnail.</strong> A small live preview on a node. By default, previews update when there is time left after rendering the outputs. Right-click the editor to keep them live, update them only when time permits or turn them off. See <a href="#concepts-what-the-editor-shows">What the editor shows</a>.</p>
 <p><strong>Viewer.</strong> The large preview on the right. It shows the output of the selected node or the node you pinned with <code>pin</code>. You can also edit mapper corners, shapes and scanned regions directly in the viewer. See <a href="#getting-started-the-viewer">The viewer</a>.</p>
 <p><strong>Wire.</strong> A connection from a node's output to an input of the same data kind. The colour identifies the kind. A wire carries the entire output. Only feedback inputs can close a loop. See <a href="#concepts-nodes-families-and-data-kinds">Nodes, families and data kinds</a>.</p>
@@ -1045,7 +1045,7 @@ water      15
 </div></details>
 <details class="entry guide" id="mapping-without-camera"><summary><span class="name">Mapping without a camera</span></summary>
 <div class="body">
-<p>Use <a class="ref" href="#tex.mapper"><code>tex.mapper</code></a> to align an image with a surface by eye. Watch the projection as you drag corners and mesh points in the viewer. The projected image updates immediately. If you have a camera, <a href="#scanning">scanning</a> can align the projection pixel by pixel.</p>
+<p>Use <a class="ref" href="#tex.mapper"><code>tex.mapper</code></a> to align an image with a surface by eye. Watch the projection as you drag corners and mesh points in the viewer. The projected image updates immediately. For an object with several faces, such as boxes or a facade, use <a href="#mapping-without-camera-many-surfaces-a-picture-for-each-face"><code>tex.surface_mapper</code></a>. If you have a camera, <a href="#scanning">scanning</a> can align the projection pixel by pixel.</p>
 <p><img src="../assets/mapper.png" alt="A tex.mapper selected: its corners moved, a 5 x 5 mesh bent, the alignment grid on. A second mapper beside it shares the content, with a soft edge on its left"></p>
 <h3 id="mapping-without-camera-before-you-start">Before you start</h3>
 <ul>
@@ -1078,6 +1078,63 @@ water      15
 </li>
 </ol>
 <p>You can also edit <code>warp</code> directly. Enter one line per row of points, with a <code>dx,dy</code> pair per point in fractions of the image width and height. This allows up to 33 points per side.</p>
+<h3 id="mapping-without-camera-many-surfaces-a-picture-for-each-face">Many surfaces: a picture for each face</h3>
+<p><a class="ref" href="#tex.surface_mapper"><code>tex.surface_mapper</code></a> puts many pictures onto many surfaces. A surface here is one face of the object: a wall, a window, the side of a box. All of them lie in one projector's picture.</p>
+<p><img src="../assets/surface-mapper.png" alt="A tex.surface_mapper selected: four pictures on the faces of a stack of boxes, a column and a ball. The column is selected, with handles on its corners and on its bent edges"></p>
+<table>
+<thead><tr><th>you have</th><th>use</th></tr></thead>
+<tbody>
+<tr><td>one picture on one flat or bent surface</td><td><a class="ref" href="#tex.mapper"><code>tex.mapper</code></a></td></tr>
+<tr><td>one picture shared by several projectors</td><td>a <a class="ref" href="#tex.mapper"><code>tex.mapper</code></a> for each projector</td></tr>
+<tr><td>several faces, each with a picture of its own</td><td><a class="ref" href="#tex.surface_mapper"><code>tex.surface_mapper</code></a></td></tr>
+</tbody>
+</table>
+<p>The <a href="../examples/projection-boxes/README.md">projection-boxes example</a> simulates a projector and a stack of boxes. You can practise there without a projector.</p>
+<h4 id="mapping-without-camera-the-first-surface">The first surface</h4>
+<ol>
+<li>Add <a class="ref" href="#tex.surface_mapper"><code>tex.surface_mapper</code></a> from the add dialog's <code>mapping</code> tab. Set <code>width</code> and <code>height</code> to the projector's resolution.
+</li>
+<li>Connect a picture to <code>in0</code> and the mapper to <a class="ref" href="#out.projector"><code>out.projector</code></a>.
+</li>
+<li>Select the mapper. The quad tool is already in hand. Drag a box in the viewer.
+</li>
+<li>Drag the four corners onto the corners of the face. Shift, the arrow keys, the wheel and the right mouse button work <a href="#mapping-without-camera-corners-a-flat-surface">as on <code>tex.mapper</code></a>.
+</li>
+<li>For the next face, take the quad tool left of the picture again. Ctrl+D copies the selected surface.
+</li>
+</ol>
+<p><strong>Grid.</strong> The grid icon left of the picture (<code>pattern</code>) shows a grid with its name on every surface, on the projector too.</p>
+<p><strong>The block under the picture</strong> belongs to the selected surface. Choose its <code>picture</code> there and give it a <code>name</code>. The icons hide the surface, move it in front of others or behind them, copy it and delete it. The dropdown lists every surface, the front one first.</p>
+<h4 id="mapping-without-camera-shapes-parts-and-soft-edges">Shapes, parts and soft edges</h4>
+<ul>
+<li><strong>Bent edges.</strong> Drag the small square in the middle of an edge. Two round handles appear for the fine shape. A double click on the square makes the edge straight again. Use this for a column or an arch.
+</li>
+<li><strong>Paths.</strong> The path tool draws any outline. Click its points, then click the first one again or press Enter. A path fits its picture to the box around the outline and does not correct perspective. Use a quad for a face seen at an angle.
+</li>
+<li><strong>Part of a picture.</strong> The crop icon beside <code>picture</code> (key P) shows the input with a box. The surface shows what lies in the box. Two walls can share one video this way.
+</li>
+<li><strong>Soft edge.</strong> <code>soft</code> is the width of the fade in pixels. The fade starts at the outline and goes inwards.
+</li>
+</ul>
+<h4 id="mapping-without-camera-groups-and-brightness">Groups and brightness</h4>
+<p>Surfaces with the same name in <code>group</code> belong together and share a colour in the grid. Double-click one of them or press G to move, hide and change the whole group at once.</p>
+<p>The input <code>level</code> sets the brightness of surfaces by name. Connect channels to it: a channel named <code>windows</code> fades the group <code>windows</code>, a channel named <code>door</code> fades the surface <code>door</code>. At 1 the surface is fully lit, at 0 it is off. For example, name a <a class="ref" href="#chan.lfo"><code>chan.lfo</code></a> <code>windows</code> or rename a channel of <a class="ref" href="#chan.beat_analysis"><code>chan.beat_analysis</code></a> with <a class="ref" href="#chan.rename"><code>chan.rename</code></a>.</p>
+<h4 id="mapping-without-camera-several-projectors">Several projectors</h4>
+<ul>
+<li><strong>A flat wall or facade.</strong> Draw the surfaces once. Connect the surface mapper to one <a class="ref" href="#tex.mapper"><code>tex.mapper</code></a> for each projector and <a href="#mapping-without-camera-two-projectors-side-by-side-the-soft-edge">overlap them</a>.
+</li>
+<li><strong>An object with depth.</strong> Each projector sees the object from another side. Give each one a <a class="ref" href="#tex.surface_mapper"><code>tex.surface_mapper</code></a> of its own, and connect the same pictures to all of them.
+</li>
+</ul>
+<h4 id="mapping-without-camera-limits">Limits</h4>
+<ul>
+<li>Two soft surfaces that share an edge leave a dark seam, because both fade inwards. Set <code>soft</code> to 0 on both, or let the surface behind reach under the one in front.
+</li>
+<li>A surface that fades shows what lies behind it. To keep the back one dark, put a surface with a black picture between them.
+</li>
+<li>A surface whose corners cross keeps its last shape and the node shows a warning. Move one corner back.
+</li>
+</ul>
 <h3 id="mapping-without-camera-the-same-warp-for-other-pictures-the-uv-map">The same warp for other pictures: the UV map</h3>
 <p>The <code>map</code> output of <a class="ref" href="#tex.mapper"><code>tex.mapper</code></a> holds the warp itself. Red and green say which point of the input each projector pixel shows: 0, 0 is the top left, 1, 1 the bottom right. Use it to put a second picture through the same corners and mesh, or to read the warp in a shader.</p>
 <ol>
@@ -5048,7 +5105,7 @@ claude mcp add penumbra -- C:\penumbra\penumbra-cli.exe --port 9881 mcp
 <tr><td><code>warp</code></td><td>text</td><td></td><td></td><td>Mesh warp: one line per grid row, <code>dx,dy</code> offsets in picture sizes; empty is none (edit it in the viewer)</td></tr>
 </tbody>
 </table>
-<p class="mentions">Mentioned in: <a href="#getting-started-a-first-network">Getting started › A first network</a>, <a href="#getting-started-the-viewer">Getting started › The viewer</a>, <a href="#concepts-nodes-families-and-data-kinds">Concepts › Nodes, families and data kinds</a>, <a href="#glossary">Glossary</a>, <a href="#mapping-without-camera">Mapping without a camera</a>, <a href="#mapping-without-camera-before-you-start">Mapping without a camera › Before you start</a>, <a href="#mapping-without-camera-the-same-warp-for-other-pictures-the-uv-map">Mapping without a camera › The same warp for other pictures: the UV map</a>, <a href="#scanning-the-scan-button-texscan">Scanning › The scan button: tex.scan</a>, <a href="#scanning-2-line-projectors-up-scanalign">Scanning › 2. Line projectors up: scan.align</a>, <a href="#scanning-a-relief-from-scan-to-picture">Scanning › A relief from scan to picture</a>, <a href="#tracking-blobs-in-the-coordinates-of-your-content">Tracking › Blobs in the coordinates of your content</a>, <a href="#shaders-from-a-snippet-to-a-loop-that-moves-with-the-music">Shaders › From a snippet to a loop that moves with the music</a></p>
+<p class="mentions">Mentioned in: <a href="#getting-started-a-first-network">Getting started › A first network</a>, <a href="#getting-started-the-viewer">Getting started › The viewer</a>, <a href="#concepts-nodes-families-and-data-kinds">Concepts › Nodes, families and data kinds</a>, <a href="#glossary">Glossary</a>, <a href="#mapping-without-camera">Mapping without a camera</a>, <a href="#mapping-without-camera-before-you-start">Mapping without a camera › Before you start</a>, <a href="#mapping-without-camera-many-surfaces-a-picture-for-each-face">Mapping without a camera › Many surfaces: a picture for each face</a>, <a href="#mapping-without-camera-the-first-surface">Mapping without a camera › The first surface</a>, <a href="#mapping-without-camera-several-projectors">Mapping without a camera › Several projectors</a>, <a href="#mapping-without-camera-the-same-warp-for-other-pictures-the-uv-map">Mapping without a camera › The same warp for other pictures: the UV map</a>, <a href="#scanning-the-scan-button-texscan">Scanning › The scan button: tex.scan</a>, <a href="#scanning-2-line-projectors-up-scanalign">Scanning › 2. Line projectors up: scan.align</a>, <a href="#scanning-a-relief-from-scan-to-picture">Scanning › A relief from scan to picture</a>, <a href="#tracking-blobs-in-the-coordinates-of-your-content">Tracking › Blobs in the coordinates of your content</a>, <a href="#shaders-from-a-snippet-to-a-loop-that-moves-with-the-music">Shaders › From a snippet to a loop that moves with the music</a></p>
 </div></details>
 <details class="entry node" id="tex.math"><summary><code class="name">tex.math</code><span class="sum">Calculates every pixel with a WGSL expression: the difference of two pictures, a vignette, a pattern without any input. For the difference, wire two pictures and set <code>expression</code> to <code>abs(in0.rgb - in1.rgb)</code>.</span></summary>
 <div class="body">
@@ -5836,6 +5893,7 @@ claude mcp add penumbra -- C:\penumbra\penumbra-cli.exe --port 9881 mcp
 <tr><td><code>format</code></td><td>8 | 16f | 32f</td><td><code>&quot;16f&quot;</code></td><td></td><td>Number format of the output, TouchDesigner's Pixel Format. 16f suits most pictures. 8 takes half the memory and clips values to 0 to 1. 32f takes twice the memory<ul><li><code>8</code>: 8 bits per channel, sRGB-encoded so dark tones keep fine steps. Values below 0 and above 1 are clipped: brighter than white, negative values and data such as positions or displacement maps get lost</li><li><code>16f</code>: half floats, about 3 decimal digits, like every other picture</li><li><code>32f</code>: 32-bit floats, about 7 decimal digits. A GPU that cannot filter 32-bit floats gets 16f and a warning</li></ul></td></tr>
 </tbody>
 </table>
+<p class="mentions">Mentioned in: <a href="#getting-started-a-first-network">Getting started › A first network</a>, <a href="#getting-started-the-viewer">Getting started › The viewer</a>, <a href="#glossary">Glossary</a>, <a href="#mapping-without-camera">Mapping without a camera</a>, <a href="#mapping-without-camera-many-surfaces-a-picture-for-each-face">Mapping without a camera › Many surfaces: a picture for each face</a>, <a href="#mapping-without-camera-the-first-surface">Mapping without a camera › The first surface</a>, <a href="#mapping-without-camera-several-projectors">Mapping without a camera › Several projectors</a></p>
 </div></details>
 <details class="entry node" id="tex.switch"><summary><code class="name">tex.switch</code><span class="sum">Switches or crossfades between pictures. Set <code>index</code> to select an input. Turn on <code>blend</code> to mix adjacent inputs with a fractional index.</span></summary>
 <div class="body">
@@ -6236,7 +6294,7 @@ claude mcp add penumbra -- C:\penumbra\penumbra-cli.exe --port 9881 mcp
 <tr><td><code>keep_size</code></td><td>bool</td><td><code>false</code></td><td></td><td>res.optimize leaves the width and height of the meters output alone</td></tr>
 </tbody>
 </table>
-<p class="mentions">Mentioned in: <a href="#getting-started-the-viewer">Getting started › The viewer</a>, <a href="#concepts-inputs-and-nodes-that-cook-differently">Concepts › Inputs and nodes that cook differently</a>, <a href="#concepts-nodes-families-and-data-kinds">Concepts › Nodes, families and data kinds</a>, <a href="#concepts-midi-controllers">Concepts › MIDI controllers</a>, <a href="#audio">Audio</a>, <a href="#audio-setting-up">Audio › Setting up</a>, <a href="#audio-tempo-by-hand">Audio › Tempo by hand</a>, <a href="#audio-beats-of-a-sound-file">Audio › Beats of a sound file</a>, <a href="#dj-link">DJ gear</a>, <a href="#ndi-receiving-texndi_in">NDI › Receiving: tex.ndi_in</a>, <a href="#shaders-from-a-snippet-to-a-loop-that-moves-with-the-music">Shaders › From a snippet to a loop that moves with the music</a></p>
+<p class="mentions">Mentioned in: <a href="#getting-started-the-viewer">Getting started › The viewer</a>, <a href="#concepts-inputs-and-nodes-that-cook-differently">Concepts › Inputs and nodes that cook differently</a>, <a href="#concepts-nodes-families-and-data-kinds">Concepts › Nodes, families and data kinds</a>, <a href="#concepts-midi-controllers">Concepts › MIDI controllers</a>, <a href="#mapping-without-camera-groups-and-brightness">Mapping without a camera › Groups and brightness</a>, <a href="#audio">Audio</a>, <a href="#audio-setting-up">Audio › Setting up</a>, <a href="#audio-tempo-by-hand">Audio › Tempo by hand</a>, <a href="#audio-beats-of-a-sound-file">Audio › Beats of a sound file</a>, <a href="#dj-link">DJ gear</a>, <a href="#ndi-receiving-texndi_in">NDI › Receiving: tex.ndi_in</a>, <a href="#shaders-from-a-snippet-to-a-loop-that-moves-with-the-music">Shaders › From a snippet to a loop that moves with the music</a></p>
 </div></details>
 <details class="entry node" id="chan.beat_grid"><summary><code class="name">chan.beat_grid</code><span class="sum">Finds beats, bars and sections in an audio file. Connect audio.file directly to analyse the track in the background. Use <code>tick</code> for each beat and <code>downbeat</code> for the first beat of each bar.</span></summary>
 <div class="body">
@@ -6917,7 +6975,7 @@ claude mcp add penumbra -- C:\penumbra\penumbra-cli.exe --port 9881 mcp
 <tr><td><code>phase</code></td><td>float</td><td><code>0</code></td><td>0 to 1 (soft)</td><td>Shift along the wave, in waves: 0.25 is a quarter wave ahead. Sets lfos of one rate apart</td></tr>
 </tbody>
 </table>
-<p class="mentions">Mentioned in: <a href="#concepts-nodes-families-and-data-kinds">Concepts › Nodes, families and data kinds</a>, <a href="#concepts-scrubbing-a-clip">Concepts › Scrubbing a clip</a>, <a href="#points-emit-from-a-model-or-a-text">Points › Emit from a model or a text</a>, <a href="#shaders-from-a-snippet-to-a-loop-that-moves-with-the-music">Shaders › From a snippet to a loop that moves with the music</a></p>
+<p class="mentions">Mentioned in: <a href="#concepts-nodes-families-and-data-kinds">Concepts › Nodes, families and data kinds</a>, <a href="#concepts-scrubbing-a-clip">Concepts › Scrubbing a clip</a>, <a href="#mapping-without-camera-groups-and-brightness">Mapping without a camera › Groups and brightness</a>, <a href="#points-emit-from-a-model-or-a-text">Points › Emit from a model or a text</a>, <a href="#shaders-from-a-snippet-to-a-loop-that-moves-with-the-music">Shaders › From a snippet to a loop that moves with the music</a></p>
 </div></details>
 <details class="entry node" id="chan.math"><summary><code class="name">chan.math</code><span class="sum">Calculates with channel values sample by sample. Add, multiply or compare two inputs, or leave <code>b</code> disconnected to use a fixed number.</span></summary>
 <div class="body">
@@ -7156,7 +7214,7 @@ claude mcp add penumbra -- C:\penumbra\penumbra-cli.exe --port 9881 mcp
 <tr><td><code>names</code></td><td>text</td><td></td><td></td><td>Space-separated <code>from=to</code> pairs, the first match wins: <code>tx=x ty=y</code>. With one <code>*</code> on each side the matched part carries over: <code>pos*=p*</code> makes pos_a into p_a</td></tr>
 </tbody>
 </table>
-<p class="mentions">Mentioned in: <a href="#dmx-setting-up">DMX › Setting up</a></p>
+<p class="mentions">Mentioned in: <a href="#mapping-without-camera-groups-and-brightness">Mapping without a camera › Groups and brightness</a>, <a href="#dmx-setting-up">DMX › Setting up</a></p>
 </div></details>
 <details class="entry node" id="chan.select"><summary><code class="name">chan.select</code><span class="sum">Picks some of the input's channels by name or pattern, in the order given</span></summary>
 <div class="body">
@@ -10217,7 +10275,7 @@ rope,1,1,0,6,0.5,-0.5,-0.5,,,,1.8
 <tr><td><code>lift</code></td><td>float</td><td><code>1</code></td><td>0 to 4</td><td>Scales the black lift at the <code>black</code> input: 1 as measured, 0 none. Raise it where the camera underrated the black (black outside an overlap still darker than inside). projector.flatfield measures the lift</td></tr>
 </tbody>
 </table>
-<p class="mentions">Mentioned in: <a href="#concepts-nodes-families-and-data-kinds">Concepts › Nodes, families and data kinds</a>, <a href="#glossary">Glossary</a>, <a href="#helpers-outputs">The Helpers window › Outputs</a>, <a href="#helpers-test-patterns">The Helpers window › Test patterns</a>, <a href="#helpers-matching-projectors">The Helpers window › Matching projectors</a>, <a href="#helpers-even-light-across-a-projector-and-black-in-overlaps">The Helpers window › Even light across a projector, and black in overlaps</a>, <a href="#mapping-without-camera-before-you-start">Mapping without a camera › Before you start</a>, <a href="#mapping-without-camera-two-projectors-side-by-side-the-soft-edge">Mapping without a camera › Two projectors side by side: the soft edge</a>, <a href="#mapping-without-camera-a-3d-model-of-the-object-model-mapping">Mapping without a camera › A 3D model of the object: Model mapping</a>, <a href="#scanning-the-scan-button-texscan">Scanning › The scan button: tex.scan</a>, <a href="#scanning-1-scan-scancapture">Scanning › 1. Scan: scan.capture</a>, <a href="#scanning-4-relief-scanrelief">Scanning › 4. Relief: scan.relief</a>, <a href="#scanning-7-the-network">Scanning › 7. The network</a>, <a href="#scanning-a-relief-from-scan-to-picture">Scanning › A relief from scan to picture</a>, <a href="#screen-capturing-texscreen_in">Screen and window capture › Capturing: tex.screen_in</a>, <a href="#shaders-from-a-snippet-to-a-loop-that-moves-with-the-music">Shaders › From a snippet to a loop that moves with the music</a></p>
+<p class="mentions">Mentioned in: <a href="#concepts-nodes-families-and-data-kinds">Concepts › Nodes, families and data kinds</a>, <a href="#glossary">Glossary</a>, <a href="#helpers-outputs">The Helpers window › Outputs</a>, <a href="#helpers-test-patterns">The Helpers window › Test patterns</a>, <a href="#helpers-matching-projectors">The Helpers window › Matching projectors</a>, <a href="#helpers-even-light-across-a-projector-and-black-in-overlaps">The Helpers window › Even light across a projector, and black in overlaps</a>, <a href="#mapping-without-camera-before-you-start">Mapping without a camera › Before you start</a>, <a href="#mapping-without-camera-the-first-surface">Mapping without a camera › The first surface</a>, <a href="#mapping-without-camera-two-projectors-side-by-side-the-soft-edge">Mapping without a camera › Two projectors side by side: the soft edge</a>, <a href="#mapping-without-camera-a-3d-model-of-the-object-model-mapping">Mapping without a camera › A 3D model of the object: Model mapping</a>, <a href="#scanning-the-scan-button-texscan">Scanning › The scan button: tex.scan</a>, <a href="#scanning-1-scan-scancapture">Scanning › 1. Scan: scan.capture</a>, <a href="#scanning-4-relief-scanrelief">Scanning › 4. Relief: scan.relief</a>, <a href="#scanning-7-the-network">Scanning › 7. The network</a>, <a href="#scanning-a-relief-from-scan-to-picture">Scanning › A relief from scan to picture</a>, <a href="#screen-capturing-texscreen_in">Screen and window capture › Capturing: tex.screen_in</a>, <a href="#shaders-from-a-snippet-to-a-loop-that-moves-with-the-music">Shaders › From a snippet to a loop that moves with the music</a></p>
 </div></details>
 <details class="entry node" id="out.spout"><summary><code class="name">out.spout</code><span class="sum">Shares video via Spout on Windows. Other programs on this PC can receive the picture.</span></summary>
 <div class="body">

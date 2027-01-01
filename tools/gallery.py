@@ -38,6 +38,8 @@ JPG_QUALITY = 90
 SHOWCASE = [
     ("demo", None, "/show", 45),
     ("curl-noise", EXAMPLES / "curl-noise", "/out", 45),
+    # 6.1 s: between two beats, so the faces of both sides are lit.
+    ("projection-boxes", EXAMPLES / "projection-boxes", "/view", 6.1),
     ("projection-room", EXAMPLES / "projection-room", "/view", 10),
     # 45 s: the lamp stands to the right and throws the shadow of the gold onto the wall.
     ("materials", EXAMPLES / "materials", "/out", 45),
