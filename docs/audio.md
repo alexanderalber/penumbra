@@ -8,6 +8,8 @@ brighter as the music gets louder.
 - `chan.audio_envelope` measures [loudness](#loudness) separately for each input channel.
 - `chan.audio_spectrum` gives the [spectrum](#spectrum) as a set of numbers and a texture.
 - `chan.audio_pitch` estimates the [pitch](#pitch) of a voice, whistle or instrument.
+- `chan.audio_waveform` gives the samples themselves, to draw an
+  [oscilloscope line](#waveform).
 - `chan.beat_analysis` tracks [beats, bars and tempo](#tempo-and-beat) live and reports
   levels and hits.
 - `chan.beat_grid` analyses the [beats, bars, levels and hits of a file](#beats-of-a-sound-file)
@@ -323,6 +325,30 @@ something reads it; its rows start empty when it is read again.
 48 kHz): more for narrow bands, less for wide ones. Bands below about 200 Hz are narrower than
 that resolution with 32 log bands. A tone there spreads into its neighbours, and with many
 bands neighbouring low bands repeat one value.
+
+## Waveform
+
+`chan.audio_waveform` gives the newest `length` samples of a sound (1024, or 21 ms at 48 kHz) as
+channel samples, from -1 to 1 at full scale.
+
+**An oscilloscope line.** Set `layout` to `line`. Wire it into `pts.from_chan`, then `geo.from_pts`
+with `mode` `lines`, then `tex.render`. Its `view.camera` looks from `[0, -3, 0]`. The line is 2 m
+wide and stands upright. To draw a quiet sound higher, put a `geo.transform` before the render and
+raise the third number of its `scale`. The `width` of `geo.from_pts` sets how thick the line is.
+
+**A figure.** `layout` `figure` moves the line across with the first sound channel and up with the
+second. Two tones at 200 and 300 Hz draw a Lissajous figure. Stereo music draws a cloud: a slanted
+line where both sides are the same, wider the more they differ.
+
+**A picture.** Leave `layout` at `channels` and wire it into `tex.from_chan` with `low` -1. The
+picture has one row per sound channel and a pixel per sample.
+
+**Standing still.** With `steady` on, the picture starts where the wave rises through 0, so a steady
+tone stands still. Below about 20 Hz, and in a sound without such a point, it shows the newest
+samples. When a device delivers nothing, the last picture stays.
+
+The channels keep the sound's sample rate. A param bound to them reads only the newest sample shown,
+which jumps from frame to frame. For the loudness bind `chan.audio_envelope`.
 
 ## Pitch
 

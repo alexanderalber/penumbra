@@ -31,7 +31,8 @@
 //! - **`chan.audio_envelope`** ([`envelope`]) is the loudness of every channel now, with an
 //!   attack and a release; **`chan.audio_spectrum`** ([`spectrum`]) the spectrum in bands, as
 //!   one channel and as a texture (a row now, or a scrolling spectrogram);
-//!   **`chan.audio_pitch`** ([`pitch_track`]) which tone is sounding, held through pauses.
+//!   **`chan.audio_pitch`** ([`pitch_track`]) which tone is sounding, held through pauses;
+//!   **`chan.audio_waveform`** ([`waveform`]) the newest samples themselves, to draw.
 //!
 //! The device streams belong to the engine's [`Hub`], which opens what [`wants`] lists after
 //! every change of the network.
@@ -73,6 +74,9 @@ mod spectrum_tests;
 pub mod synth;
 #[cfg(test)]
 mod tests;
+pub mod waveform;
+#[cfg(test)]
+mod waveform_tests;
 
 use penumbra_audio::{Analyzer, Cursor, Hub, Settings, Watch};
 use penumbra_core::{Channel, Chans, Error, Name, ParamSpec, SampleAxis, Unit};
@@ -250,6 +254,7 @@ pub fn register(types: &mut NodeTypes) -> Result<(), Error> {
     envelope::register(types)?;
     spectrum::register(types)?;
     pitch_track::register(types)?;
+    waveform::register(types)?;
     types.register(FnNodeType::new(
         NodeDesc::new("audio.null", "Passes audio through unchanged. Connect several nodes here to change their sound source by replacing a single wire.")
             .input("in", DataKind::Audio)
