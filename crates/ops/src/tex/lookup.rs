@@ -108,12 +108,13 @@ pub fn register(types: &mut NodeTypes) -> Result<(), Error> {
     )
 }
 
+/// Whether a file or a palette is chosen. A palette may also be a number.
+fn set(value: Option<&Value>) -> bool {
+    value.is_some_and(|v| v.as_str().is_none_or(|t| !t.trim().is_empty()))
+}
+
 fn inactive(node: &NodeDef, desc: &NodeDesc, name: &str) -> Option<&'static str> {
-    let set = |name: &str| {
-        // A palette may also be a number.
-        node.is_bound(name)
-            || node.param(desc, name).is_some_and(|v| v.as_str().is_none_or(|t| !t.trim().is_empty()))
-    };
+    let set = |name: &str| node.is_bound(name) || set(node.param(desc, name));
     match name {
         "index" | "row" | "palette" | "steps" if set("file") => {
             Some("`file` is set and takes the place of this")
@@ -168,10 +169,13 @@ impl Operator for Lookup {
             if self.watch.take().is_some() {
                 self.slot = AsyncSlot::default();
                 self.ring.trim();
+                self.pass.rest();
             }
             return self.plain.cook(cx);
         }
-        self.slot.poll();
+        if self.slot.poll() {
+            self.plain.trim();
+        }
         // Before the file is remembered: a cook before the GPU arrives must not count as the
         // load started.
         let gpu = gpu(cx)?;
@@ -181,20 +185,26 @@ impl Operator for Lookup {
         if moved || changed {
             if moved {
                 self.watch = Some(cx.watch_file(&path));
-                self.plain.trim();
             }
             let gpu = gpu.clone();
             self.slot.start(
                 cx.spawn(move |_job| cube::load(&path).and_then(|file| upload(&gpu, file).map_err(|e| e.0))),
             );
         }
+        if cx.exact_frames() {
+            crate::pts::program::finish(&mut self.slot);
+        }
         let input = cx.input(0).ok_or_else(|| waiting(cx))?;
         let src = input.get::<Tex>().ok_or_else(|| waiting(cx))?;
         // A filter that failed would hold its last picture and stop a running show, so a bad
         // file is a warning and the picture goes on.
         let Some(loaded) = self.slot.latest() else {
-            let Some(e) = self.slot.error() else { return Err(CookError::Pending) };
-            cx.warn(format!("{e}\n(the picture passes unchanged)"));
+            if let Some(e) = self.slot.error() {
+                cx.warn(format!("{e}\n(the picture passes unchanged)"));
+            } else if cx.def().inputs.get(1).is_some_and(Option::is_some) || set(cx.param("palette")) {
+                // The first file is still loading: the picture the node had without one goes on.
+                return self.plain.cook(cx);
+            }
             return Ok(Cooked::Outputs(vec![input.clone()]));
         };
         if let Some(e) = self.slot.error() {

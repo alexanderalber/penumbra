@@ -235,7 +235,10 @@ impl Bloom {
         let since = |s: &State| Tick(now.0.saturating_sub(s.at.0)).seconds();
         self.before = from.filter(|s| s.glow.size() == glow.size() && since(s) > 0.0 && since(s) <= gap);
         let glow = match &self.before {
-            None => glow,
+            None => {
+                self.keeping.rest();
+                glow
+            }
             Some(before) => {
                 let keep = (-since(before) / time).exp();
                 let format = if gpu.float_targets() { FLOAT_FORMAT } else { FORMAT };
@@ -264,6 +267,7 @@ impl Bloom {
         self.state = None;
         self.before = None;
         self.kept.trim();
+        self.keeping.rest();
     }
 }
 

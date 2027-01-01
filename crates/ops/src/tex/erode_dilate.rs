@@ -218,9 +218,11 @@ impl Operator for Morph {
         };
         let radius = |r: f64| if r.is_nan() { 0.0 } else { r.clamp(0.0, MAX_RADIUS) };
         if cx.text("shape")? == "round" {
+            self.last.rest();
             let out = self.cook_round(cx, gpu, src, size.map(radius))?;
             return Ok(Cooked::Outputs(vec![Data::new(DataKind::Tex, out)]));
         }
+        self.round_last.rest();
         let format = super::format::asked(cx, gpu)?;
         let last = self.last.get(cx, gpu, ERODE, SOURCE, &PARAMS, format)?;
         let mut passes: Vec<([f64; 2], f64)> = Vec::with_capacity(2);
