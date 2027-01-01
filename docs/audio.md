@@ -366,8 +366,9 @@ wide and stands upright. To draw a quiet sound higher, put a `geo.transform` bef
 raise the third number of its `scale`. The `width` of `geo.from_pts` sets how thick the line is.
 
 **A figure.** `layout` `figure` moves the line across with the first sound channel and up with the
-second. Two tones at 200 and 300 Hz draw a Lissajous figure. Stereo music draws a cloud: a slanted
-line where both sides are the same, wider the more they differ.
+second. It needs a sound with two channels: a stereo file or a device with two inputs. Stereo music
+draws a cloud: a slanted line where both sides are the same, wider the more they differ. A file with
+200 Hz on the left and 300 Hz on the right draws a Lissajous figure.
 
 **A picture.** Leave `layout` at `channels` and wire it into `tex.from_chan` with `low` -1. The
 picture has one row per sound channel and a pixel per sample.

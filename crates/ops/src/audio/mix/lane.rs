@@ -79,7 +79,10 @@ pub(crate) fn next(
             })
         }
     };
-    if lane.queue.is_none() && !(is_new && c.len() == len) {
+    // At the tick of its last block a source of the first input changed while the show is paused: the
+    // same block goes along once more.
+    let in_step = c.len() == len && (is_new || lane.tick == Some(tick));
+    if lane.queue.is_none() && !in_step {
         // Out of step from now on.
         match new_queue(name, c, rate, Some(len)) {
             Ok(q) => lane.queue = Some(q),
@@ -165,4 +168,34 @@ fn new_queue(name: &str, c: &Chans, rate: f64, len: Option<usize>) -> Result<Que
         None => arriving,
     };
     Queue::new(c.rate(), rate, c.channels().len().max(1), swing).map_err(|e| format!("{name}: {e}"))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use penumbra_core::Channel;
+    use penumbra_graph::DataKind;
+
+    fn block(x: f64) -> Data {
+        let samples = vec![x; 800];
+        let channel = Channel { name: Name::new("ch1").unwrap(), samples };
+        Data::new(DataKind::Audio, Chans::new(48_000.0, vec![channel]).unwrap())
+    }
+
+    #[test]
+    fn a_first_input_cooked_again_at_the_same_tick_leaves_the_lane_in_step() {
+        let mut slot = None;
+        let mut take = |d: &Data, tick: i64| {
+            let mut warnings = Vec::new();
+            let c = d.get::<Chans>().unwrap();
+            let out = next(&mut slot, "in1", c, d, 48_000.0, 800, Tick(tick), &mut warnings);
+            assert_eq!(warnings, Vec::<String>::new());
+            out.unwrap()[0][799]
+        };
+        let (a, b, c) = (block(0.1), block(0.2), block(0.3));
+        assert_eq!([take(&a, 1), take(&b, 2)], [0.1, 0.2]);
+        // The show is paused, and the first input gives another block at the tick it stands at.
+        assert_eq!([take(&b, 2), take(&b, 2)], [0.2, 0.2]);
+        assert_eq!(take(&c, 3), 0.3, "still in step, so it comes without the queue's delay");
+    }
 }

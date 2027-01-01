@@ -39,7 +39,7 @@ pub fn register(types: &mut NodeTypes) -> Result<(), Error> {
     .sampled()
     .param(ParamSpec::text("channel", "").doc(
         "The sound channel to show, e.g. `ch1`. Empty: every channel in layout channels, all mixed in layout line",
-    ))
+    ).applies_when("layout", &["channels", "line"]))
     .param(
         ParamSpec::int("length", 1024)
             // `as`: a small count to a param range.
