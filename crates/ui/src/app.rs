@@ -719,21 +719,10 @@ impl PenumbraApp {
         if ctx.text_edit_focused() || self.viewer.regions.has_pointer(ctx) {
             return;
         }
-        let (undo, redo, lock) = ctx.input_mut(|i| {
-            let redo = i.consume_key(Modifiers::COMMAND | Modifiers::SHIFT, Key::Z)
-                || i.consume_key(Modifiers::COMMAND, Key::Y);
-            let lock = i.consume_shortcut(&crate::editor::SHOW_MODE_KEYS);
-            (i.consume_key(Modifiers::COMMAND, Key::Z), redo, lock)
-        });
-        if lock {
+        if ctx.input_mut(|i| i.consume_shortcut(&crate::editor::SHOW_MODE_KEYS)) {
             actions.push(Action::Show(true));
         }
-        if undo {
-            actions.push(Action::Undo);
-        }
-        if redo {
-            actions.push(Action::Redo);
-        }
+        undo_keys(ctx, actions);
         // A project that listens to Space keeps it for itself.
         let taken = penumbra_ops::keyboard::Key::parse("space")
             .is_some_and(|k| penumbra_ops::keyboard::lists(net, self.engine.session().types(), k));
@@ -1539,6 +1528,10 @@ impl PenumbraApp {
         let mut close = false;
         let frame = view.time;
         let mut content = |ui: &mut Ui| {
+            // A window of its own has keys of its own: those pressed in it never reach the main one.
+            if !session.locked() && !ui.ctx().text_edit_focused() && !window.regions.has_pointer(ui.ctx()) {
+                undo_keys(ui.ctx(), actions);
+            }
             let (map, shapes, names) =
                 node_editors(net, session.types(), view, Some(id), can_edit, &new_group);
             let regions = region_inputs(net, session.types(), Some(id), session.dir(), can_edit);
@@ -2106,6 +2099,21 @@ fn same_size(a: Option<egui::Vec2>, b: Option<egui::Vec2>) -> bool {
     match (a, b) {
         (Some(a), Some(b)) => (a - b).abs().max_elem() < 0.25,
         (a, b) => a == b,
+    }
+}
+
+/// Ctrl+Z, and Ctrl+Shift+Z or Ctrl+Y.
+fn undo_keys(ctx: &egui::Context, actions: &mut Vec<Action>) {
+    let (undo, redo) = ctx.input_mut(|i| {
+        let redo = i.consume_key(Modifiers::COMMAND | Modifiers::SHIFT, Key::Z)
+            || i.consume_key(Modifiers::COMMAND, Key::Y);
+        (i.consume_key(Modifiers::COMMAND, Key::Z), redo)
+    });
+    if undo {
+        actions.push(Action::Undo);
+    }
+    if redo {
+        actions.push(Action::Redo);
     }
 }
 
