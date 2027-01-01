@@ -1,5 +1,5 @@
 //! Single-pass `tex` filters after TouchDesigner's TOPs of the same names: flip, channel mix,
-//! chroma key, crop, cross, displace, edge, fit, lens distort, limit, lookup, matte, monochrome, remap,
+//! chroma key, crop, cross, displace, edge, fit, lens distort, limit, matte, monochrome, remap,
 //! resolution, slope, threshold, tile. Each is a WGSL file in this directory with its params
 //! declared here; behaviour is ours where TD's differs.
 
@@ -388,34 +388,6 @@ pub(super) fn builtins() -> Vec<Builtin> {
                 ),
             concat!(include_str!("limit.wgsl"), include_str!("soft_limit.wgsl")),
         ),
-        Builtin {
-            // The lookup texture is read along a row by value, not shown.
-            density: |_, _, input, _| if input == 1 { Density::Unrelated } else { Density::SAME },
-            ..pass(
-                NodeDesc::new("tex.lookup", "Recolours a picture using a gradient or palette. Use brightness to pick a colour or apply a separate curve to each channel.")
-                    .param(
-                        ParamSpec::choice("index", &["luminance", "channels"])
-                            .doc("Which input values pick the place in the lookup row (0 its left end, 1 its right)")
-                            .choice_doc("luminance", "the brightness picks one colour of the row (a gradient map)")
-                            .choice_doc("channels", "red, green and blue each through the row's own channel (a curve per channel)"),
-                    )
-                    .param(
-                        ParamSpec::float("row", 0.5)
-                            .range(0.0, 1.0)
-                            .doc("Height in the lookup texture that is read; 0 is the top"),
-                    )
-                    .param(ParamSpec::palette("palette", "").doc(
-                        "A palette or colormap to read instead of the lut (a name, hex colours, or a number from a channel); empty reads the lut",
-                    ))
-                    .param(ParamSpec::bool("steps", false).doc(
-                        "With a palette: equal bands, one per colour, instead of blending between them",
-                    ))
-                    .input("in", DataKind::Tex)
-                    .input("lut", DataKind::Tex)
-                    .output("out", DataKind::Tex),
-                include_str!("lookup.wgsl"),
-            )
-        },
         pass(
             NodeDesc::new(
                 "tex.matte",

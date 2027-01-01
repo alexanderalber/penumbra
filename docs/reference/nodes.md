@@ -665,7 +665,7 @@ Outputs:
 
 ### tex.lookup
 
-Recolours a picture using a gradient or palette. Use brightness to pick a colour or apply a separate curve to each channel.
+Recolours a picture using a gradient, a palette or a colour look from a `.cube` file. Use brightness to pick a colour or apply a separate curve to each channel.
 
 Inputs:
 
@@ -680,6 +680,8 @@ Outputs: `out` (tex).
 | `row` | float | `0.5` | 0 to 1 (soft) | Height in the lookup texture that is read; 0 is the top |
 | `palette` | palette |  |  | A palette or colormap to read instead of the lut (a name, hex colours, or a number from a channel); empty reads the lut |
 | `steps` | bool | `false` |  | With a palette: equal bands, one per colour, instead of blending between them |
+| `file` | file (cube) |  |  | A `.cube` file with a colour look, as DaVinci Resolve, Photoshop and others write them, 1D or 3D. Relative to the project directory; saving it again reloads the node. While a file is set, it replaces `lut` and `palette`. Values outside the file's range, mostly 0 to 1, count as its nearest end: highlights above 1 are clipped. A tex.limit with mode `soft` in front keeps their shading. For a weaker look, mix with the original in tex.cross |
+| `space` | srgb \| linear | `"srgb"` |  | The values the `.cube` file was made for. The wrong choice shifts the colours, most of all in the dark parts; srgb: values as a screen or a video file has them, which nearly every file expects. Also right for a file that turns a camera's log recording into a normal picture, directly after the tex.video_file; linear: linear light, as pictures are between nodes: for files made for that, such as ones for 3D renders |
 | `format` *(more)* | 8 \| 16f \| 32f | `"16f"` |  | Number format of the output, TouchDesigner's Pixel Format. 16f suits most pictures. 8 takes half the memory and clips values to 0 to 1. 32f takes twice the memory; 8: 8 bits per channel, sRGB-encoded so dark tones keep fine steps. Values below 0 and above 1 are clipped: brighter than white, negative values and data such as positions or displacement maps get lost; 16f: half floats, about 3 decimal digits, like every other picture; 32f: 32-bit floats, about 7 decimal digits. A GPU that cannot filter 32-bit floats gets 16f and a warning |
 
 ### tex.mapper

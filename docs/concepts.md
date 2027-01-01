@@ -354,6 +354,9 @@ to make a gradient or `tex.lookup` to recolour an image. The library components 
 and `pulse` also accept palettes. In a [shader](shaders.md#params), declare a palette
 with `// @param look palette = blood`.
 
+For a colour look made in a grading program, set `file` of `tex.lookup` to its `.cube` file.
+It changes every colour of a picture, and takes the place of the palette.
+
 - **Palettes** are a handful of colours meant one by one (a colour per face): `sea`, `blood`,
   `candy`, `pumpkin`, `ember`, `neon`, `pastel`, `forest`, `primaries`,
   `mono`. **Colormaps** are ramps meant to be blended along: `grey`, `fire`, `ice`, `viridis`,
