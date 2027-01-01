@@ -61,6 +61,9 @@ pub struct Viewer {
     pub chan_scale: ChanScale,
     /// What `ChanScale::Auto` decided last, for its hysteresis.
     auto_lanes: bool,
+    /// Room kept free left and right of the title row and an editor's controls, for a viewer that
+    /// fills a window of its own to the edge.
+    pub margin: f32,
     /// The picture area drawn last, without the parts of the frame around it.
     pub picture: Option<Rect>,
     /// What an audio analysis shows; kept in the layout, set by the app before drawing.
@@ -146,8 +149,9 @@ impl Viewer {
         let acts = self.title_acts(data, target, in_window);
 
         // No wider than what is visible: the panel's content may reach past the column.
+        ui.add_space(self.margin);
         let all = ui.available_rect_before_wrap();
-        let right = all.max.x.min(ui.clip_rect().max.x).max(all.min.x);
+        let right = (all.max.x.min(ui.clip_rect().max.x) - self.margin).max(all.min.x);
         let row = Rect::from_min_size(all.min, vec2(right - all.min.x, frame::TITLE_BUTTON.y));
         ui.allocate_rect(row, Sense::hover());
         let icons = (acts.len() as f32 * (frame::TITLE_BUTTON.x + SPACE) - SPACE).max(0.0);
@@ -291,10 +295,10 @@ impl Viewer {
         auto: &mut automation::Registry,
         actions: &mut Vec<Action>,
     ) {
-        if let Some(map) = map {
-            // A projector's mapping controls get their own line: the header is full already.
-            ui.horizontal(|ui| self.map.header(ui, map, auto, actions));
-        }
+        let shown = outputs.and_then(|o| o.get(self.output as usize).or_else(|| o.first()));
+        // An editor works on a picture: a table output shows alone, as from any other node.
+        let pictured = shown.is_none_or(|d| d.kind() == DataKind::Tex);
+        let map = map.filter(|_| pictured);
         if let Some(input) = shapes {
             self.shapes.header(ui, input, auto, actions);
         }
@@ -309,7 +313,12 @@ impl Viewer {
         let visible = (ui.clip_rect().max.x - ui.cursor().min.x).max(0.0);
         let size = vec2(ui.available_width().min(visible), ui.available_height());
         let (area, _) = ui.allocate_exact_size(size, Sense::hover());
-        let parts = Parts { strip: render.is_some(), ..Parts::default() };
+        let parts = if map.is_some() {
+            Parts { strip: true, row: true, block: true }
+        } else {
+            Parts { strip: render.is_some(), ..Parts::default() }
+        };
+        let area = if parts == Parts::default() { area } else { area.shrink2(vec2(self.margin, 0.0)) };
         let places = frame::places(area, parts);
         if let Some(nav) = render {
             self.mode_strip(ui, places.strip, nav.net, nav.scene, auto, actions);
@@ -318,6 +327,36 @@ impl Viewer {
         let sense =
             if mode.is_some_and(|m| m != Mode::Picture) { Sense::click_and_drag() } else { Sense::hover() };
         let response = ui.interact(rect, ui.scope_id().with("viewer_canvas"), sense);
+        self.canvas(
+            ui, rect, &response, target, outputs, time, background, textures, map, shapes, regions, nav,
+            auto, actions,
+        );
+        // After the picture, so they speak of what was selected there in this frame.
+        if let Some(map) = map {
+            self.map.controls(ui, &places, map, auto, actions);
+        }
+    }
+
+    /// The picture itself in `rect`, with an editor's handles over it.
+    #[allow(clippy::too_many_arguments)]
+    fn canvas(
+        &mut self,
+        ui: &mut Ui,
+        rect: Rect,
+        response: &egui::Response,
+        target: Option<NodeId>,
+        outputs: Option<&Vec<Data>>,
+        time: Option<FrameTime>,
+        background: Color32,
+        textures: &mut Textures,
+        map: Option<&MapInputs<'_>>,
+        shapes: Option<&ShapeInputs<'_>>,
+        regions: Option<&RegionInputs>,
+        nav: Option<&NavInputs<'_>>,
+        auto: &mut automation::Registry,
+        actions: &mut Vec<Action>,
+    ) {
+        let mode = nav.map(|n| self.nav.mode(n.scene));
         self.picture = Some(rect);
         auto.add("viewer", rect, "viewer");
         let painter = ui.painter_at(rect);
@@ -338,7 +377,7 @@ impl Viewer {
                 (area.width() * ppp).round().max(16.0) as u32,
                 (area.height() * ppp).round().max(16.0) as u32,
             );
-            let m = crate::navigate::mouse_move(ui, &response, area.height());
+            let m = crate::navigate::mouse_move(ui, response, area.height());
             let now = std::time::Instant::now();
             if response.double_clicked() && mode == Mode::Free {
                 self.nav.home(nav.scene.node);

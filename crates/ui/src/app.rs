@@ -51,6 +51,8 @@ const SECTION_HEADER: f32 = 30.0;
 /// The viewer's title row and margins (width, height) around its picture area, until the first
 /// frame has measured them.
 const VIEWER_OVERHEAD: Vec2 = vec2(12.0, 28.0);
+/// Room between the edge of the viewer's own window and its controls.
+const WINDOW_MARGIN: f32 = 6.0;
 
 /// What the app is started with besides the engine.
 pub struct AppOptions {
@@ -1532,6 +1534,7 @@ impl PenumbraApp {
         let title = format!("Viewer {}", net.path_of(id).map(|p| p.to_string()).unwrap_or_default());
         let builder =
             egui::ViewportBuilder::default().with_title(title.clone()).with_inner_size([1280.0, 800.0]);
+        self.window_viewer.margin = WINDOW_MARGIN;
         let (window, textures, auto) = (&mut self.window_viewer, &mut self.textures, &mut self.auto);
         let mut close = false;
         let frame = view.time;
