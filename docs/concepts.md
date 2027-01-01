@@ -124,6 +124,8 @@ custom shaders. Use `tex.mapper` for projection mapping and `tex.render` for 3D 
 - `tex.bloom` makes lamps, neon and bright text glow.
 - `tex.blur` takes a `map` that says how far each part is blurred. For depth of field, make the
   map from the distance in alpha of `tex.render`'s `data` output.
+- `tex.math` calculates every pixel with an expression you type. `abs(in0.rgb - in1.rgb)` is the
+  difference of two pictures, `in0.rgb * (1.0 - smoothstep(0.3, 0.8, length(uv - 0.5)))` a vignette.
 
 **Channels (`chan`).** Generate signals with `lfo`, `noise` or `constant`, process them with
 `math` and `filter`, or exchange values over OSC. Use [bindings](#bindings) to control

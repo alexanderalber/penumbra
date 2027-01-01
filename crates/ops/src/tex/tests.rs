@@ -3350,6 +3350,7 @@ mod geo;
 mod layers;
 mod liquid;
 mod mat_shader;
+mod math;
 mod mesh_out;
 mod palettes;
 mod parts;

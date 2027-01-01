@@ -8,7 +8,7 @@ Sections: [tex](#tex), [chan](#chan), [audio](#audio), [table](#table), [pts](#p
 
 ## tex
 
-[tex.blob_track](#texblob_track), [tex.bloom](#texbloom), [tex.blur](#texblur), [tex.cache](#texcache), [tex.channel_mix](#texchannel_mix), [tex.chroma_key](#texchroma_key), [tex.composite](#texcomposite), [tex.constant](#texconstant), [tex.contour](#texcontour), [tex.crop](#texcrop), [tex.cross](#texcross), [tex.denoise](#texdenoise), [tex.dilate](#texdilate), [tex.displace](#texdisplace), [tex.edge](#texedge), [tex.erode](#texerode), [tex.feedback](#texfeedback), [tex.fit](#texfit), [tex.flip](#texflip), [tex.fluid](#texfluid), [tex.from_chan](#texfrom_chan), [tex.from_pts](#texfrom_pts), [tex.hsv](#texhsv), [tex.image_file](#teximage_file), [tex.layer](#texlayer), [tex.lens_distort](#texlens_distort), [tex.level](#texlevel), [tex.limit](#texlimit), [tex.liquid](#texliquid), [tex.liquid_emitter](#texliquid_emitter), [tex.lookup](#texlookup), [tex.mapper](#texmapper), [tex.matte](#texmatte), [tex.monochrome](#texmonochrome), [tex.noise](#texnoise), [tex.null](#texnull), [tex.optical_flow](#texoptical_flow), [tex.primitive](#texprimitive), [tex.quantize](#texquantize), [tex.ramp](#texramp), [tex.remap](#texremap), [tex.render](#texrender), [tex.render_volume](#texrender_volume), [tex.resolution](#texresolution), [tex.scatter](#texscatter), [tex.select](#texselect), [tex.sequence](#texsequence), [tex.shader](#texshader), [tex.slope](#texslope), [tex.switch](#texswitch), [tex.text](#textext), [tex.threshold](#texthreshold), [tex.tile](#textile), [tex.time_machine](#textime_machine), [tex.transform](#textransform), [tex.video_file](#texvideo_file)
+[tex.blob_track](#texblob_track), [tex.bloom](#texbloom), [tex.blur](#texblur), [tex.cache](#texcache), [tex.channel_mix](#texchannel_mix), [tex.chroma_key](#texchroma_key), [tex.composite](#texcomposite), [tex.constant](#texconstant), [tex.contour](#texcontour), [tex.crop](#texcrop), [tex.cross](#texcross), [tex.denoise](#texdenoise), [tex.dilate](#texdilate), [tex.displace](#texdisplace), [tex.edge](#texedge), [tex.erode](#texerode), [tex.feedback](#texfeedback), [tex.fit](#texfit), [tex.flip](#texflip), [tex.fluid](#texfluid), [tex.from_chan](#texfrom_chan), [tex.from_pts](#texfrom_pts), [tex.hsv](#texhsv), [tex.image_file](#teximage_file), [tex.layer](#texlayer), [tex.lens_distort](#texlens_distort), [tex.level](#texlevel), [tex.limit](#texlimit), [tex.liquid](#texliquid), [tex.liquid_emitter](#texliquid_emitter), [tex.lookup](#texlookup), [tex.mapper](#texmapper), [tex.math](#texmath), [tex.matte](#texmatte), [tex.monochrome](#texmonochrome), [tex.noise](#texnoise), [tex.null](#texnull), [tex.optical_flow](#texoptical_flow), [tex.primitive](#texprimitive), [tex.quantize](#texquantize), [tex.ramp](#texramp), [tex.remap](#texremap), [tex.render](#texrender), [tex.render_volume](#texrender_volume), [tex.resolution](#texresolution), [tex.scatter](#texscatter), [tex.select](#texselect), [tex.sequence](#texsequence), [tex.shader](#texshader), [tex.slope](#texslope), [tex.switch](#texswitch), [tex.text](#textext), [tex.threshold](#texthreshold), [tex.tile](#textile), [tex.time_machine](#textime_machine), [tex.transform](#textransform), [tex.video_file](#texvideo_file)
 
 *inputs:* [tex.ndi_in](#texndi_in), [tex.screen_in](#texscreen_in), [tex.spout_in](#texspout_in), [tex.video_in](#texvideo_in)
 
@@ -735,6 +735,29 @@ Outputs: `out` (tex).
 | `corner_bl` *(warp)* | vec2 | `[0, 0]` | -0.5 to 0.5 (soft) | Bottom left corner, moved from its fitted place, in picture sizes |
 | `warp` *(warp)* | text |  |  | Mesh warp: one line per grid row, `dx,dy` offsets in picture sizes; empty is none (edit it in the viewer) |
 | `blend_gamma` *(more)* | float | `1` | 0.2 to 3 (soft) | Exponent on the soft edge; above 1 darkens the overlap, below 1 brightens it |
+
+### tex.math
+
+Calculates every pixel with a WGSL expression: the difference of two pictures, a vignette, a pattern without any input. For the difference, wire two pictures and set `expression` to `abs(in0.rgb - in1.rgb)`.
+
+Inputs:
+
+- `in0 .. in7` (tex): The pictures the expression reads as in0 to in7. One of another size is stretched over the output. An unwired one reads as transparent black. Any number, up to 8: each one wired adds a free slot below it
+
+Outputs: `out` (tex).
+
+| param | type | default | range | meaning |
+|---|---|---|---|---|
+| `expression` | text | `"in0"` |  | A WGSL expression, worked out once per pixel. in0 to in7 are the inputs' colours at the pixel, linear, with premultiplied alpha. in0(uv + vec2f(0.1, 0.0)) reads in0 at another place. Other names: uv (0 to 1 from the top left), pixel (whole numbers from 0), resolution, aspect (width / height), time, frame, rand(k) and rand3(k) (by pixel), a, b, c and d, pn_noise and the other helpers of tex.shader that take no picture, and WGSL's functions: sin, clamp, mix, smoothstep, length, ... One number gives grey. One to three numbers keep in0's alpha and are opaque without in0; with two, blue is 0. Four numbers set alpha too. So in0 - in1 has alpha 0 for two opaque pictures: write in0.rgb - in1.rgb |
+| `a` *(more)* | float | `0` | -1 to 1 (soft) | A number the expression reads as a. Bind it to a channel to steer the expression |
+| `b` *(more)* | float | `0` | -1 to 1 (soft) | A number the expression reads as b |
+| `c` *(more)* | float | `0` | -1 to 1 (soft) | A number the expression reads as c |
+| `d` *(more)* | float | `0` | -1 to 1 (soft) | A number the expression reads as d |
+| `width` | int | `1920` | 1 to 16384 px | Width of the output in pixels while no input is wired. With inputs, the output has the size of the first wired one. res.optimize may change it unless keep_size is on |
+| `height` | int | `1080` | 1 to 16384 px | Height of the output in pixels while no input is wired. res.optimize may change it unless keep_size is on |
+| `keep_size` *(more)* | bool | `false` |  | res.optimize leaves width and height alone. For a deliberate resolution: a simulation, a pixel look |
+| `extend` *(more)* | hold \| zero \| repeat \| mirror | `"hold"` |  | What in0(place) reads beyond the input's edges, for every input; hold: the edge pixels continue outwards; zero: transparent black; repeat: the input again, tiled; mirror: the input again, mirrored, so the copies meet at the edges |
+| `format` *(more)* | 8 \| 16f \| 32f | `"16f"` |  | Number format of the output, TouchDesigner's Pixel Format. 16f suits most pictures. 8 takes half the memory and clips values to 0 to 1. 32f takes twice the memory. A result below 0 or above 1 survives only in 16f and 32f; 8: 8 bits per channel, sRGB-encoded so dark tones keep fine steps. Values below 0 and above 1 are clipped: brighter than white, negative values and data such as positions or displacement maps get lost; 16f: half floats, about 3 decimal digits, like every other picture; 32f: 32-bit floats, about 7 decimal digits. A GPU that cannot filter 32-bit floats gets 16f and a warning |
 
 ### tex.matte
 

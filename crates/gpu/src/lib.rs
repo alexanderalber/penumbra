@@ -25,6 +25,7 @@ pub mod chain;
 pub mod compute;
 pub mod deferred;
 pub mod environment;
+pub mod expression;
 pub(crate) mod finer;
 pub mod geo;
 pub mod header;
