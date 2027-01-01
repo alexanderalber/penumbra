@@ -178,3 +178,51 @@ fn a_dropdown_on_its_node_picks_an_entry_from_its_menu() {
     assert_eq!(history, 1, "one pick, one entry");
     engine.shutdown();
 }
+
+#[test]
+fn clicks_on_a_tap_tempo_set_its_tempo() {
+    let dir = ScratchDir::unborn("ui-controls-tempo");
+    let types = Arc::new(penumbra_ops::builtin_types().unwrap());
+    let project = r#"(
+        version: 1,
+        nodes: {
+            "/t": (kind: "chan.tap_tempo", params: {"bpm": 90.0}, pos: [0, 0]),
+            "/right": (kind: "chan.constant", pos: [400, 0]),
+        },
+    )"#;
+    let content = penumbra_project::parse(project, &types).unwrap();
+    let session = Arc::new(Session::open(dir.path(), types, &content).unwrap());
+    let engine = Engine::start(session).unwrap();
+    let call = |method: &str, params: Json| json!({"method": method, "params": params});
+    let mut script = vec![
+        json!({"wait": 1.0}),
+        call("ui.state", json!({"positions": true})),
+        call("cook.stepping", json!({"on": true})),
+        call("cook.step", json!({})),
+    ];
+    for _ in 0..4 {
+        script.push(call("ui.click", json!({"id": "control./t.tap"})));
+        script.push(call("cook.step", json!({"frames": 30})));
+    }
+    script.extend([
+        call("chan.read", json!({"path": "/t"})),
+        call("ui.click", json!({"id": "control./t.downbeat"})),
+        // Pressed and dragged off: still one press, and the node stays.
+        call("ui.drag", json!({"from": {"id": "control./t.tap"}, "to": {"id": "node./right"}, "steps": 6})),
+        call("node.info", json!({"path": "/t"})),
+        call("ui.state", json!({"positions": true})),
+    ]);
+    let script: Vec<String> = script.iter().map(Json::to_string).collect();
+    let options = headless::Options { size: [1200.0, 800.0], pixels_per_point: 1.0, software: true };
+    let replies = headless::run(engine.clone(), &script.join("\n"), &options).unwrap();
+    let read = reply(&replies, "chan.read", 0);
+    let bpm = read["channels"].as_array().unwrap().iter().find(|c| c["name"] == "bpm").unwrap();
+    assert!((bpm["value"].as_f64().unwrap() - 120.0).abs() < 1e-6, "{read}");
+    let want = json!({"tap": {"held": false, "presses": 5}, "downbeat": {"held": false, "presses": 1}});
+    assert_eq!(reply(&replies, "node.info", 0)["button"], want);
+    let (before, after) = (reply(&replies, "ui.state", 0), reply(&replies, "ui.state", 1));
+    assert_eq!(before["positions"], after["positions"], "the node did not move");
+    assert_eq!(after["selection"], json!([]), "nothing got selected");
+    assert_eq!(engine.session().doc().with_history(|h| h.entries().len()), 0);
+    engine.shutdown();
+}

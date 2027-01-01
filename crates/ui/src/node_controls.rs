@@ -1,5 +1,5 @@
-//! The controls drawn on the body of a `chan.button`, `chan.slider` or `chan.dropdown` in the
-//! editor: what they show, where they sit, how a pointer position becomes a value and what a
+//! The controls drawn on the body of a `chan.button`, `chan.slider`, `chan.dropdown` or
+//! `chan.tap_tempo` in the editor: what they show, where they sit, how a pointer position becomes a value and what a
 //! press does ([`interact`], and [`menu`] for a dropdown's entries). The node editor ([`crate::editor`]) and the show screen both draw and press
 //! them through this module; they only place them.
 //!
@@ -11,10 +11,11 @@ use egui::{
     Align2, Color32, CornerRadius, CursorIcon, FontId, Painter, PointerButton, Rect, Response, Stroke,
     StrokeKind, Ui, pos2, vec2,
 };
-use penumbra_core::{GroupId, NodeId, ParamPath, Value};
+use penumbra_core::{Chans, GroupId, NodeId, ParamPath, Value};
 use penumbra_graph::{DataKind, NodeDef, NodeStatus, NodeTypes, Op};
 use penumbra_ops::chan::controls::{
-    BUTTON, DROPDOWN, SLIDER, TOGGLE, dropdown_entries, dropdown_pick, slider_value,
+    BUTTON, ButtonId, DROPDOWN, SLIDER, TAP_BUTTONS, TAP_TEMPO, TOGGLE, dropdown_entries, dropdown_pick,
+    slider_value,
 };
 
 use crate::{Action, automation, theme};
@@ -28,9 +29,14 @@ const LINE: f32 = 18.0;
 /// Steps a slider's range is divided into: a drag lands on one of them.
 const STEPS: f64 = 1000.0;
 
+/// The faces of a `chan.tap_tempo`'s buttons, in the order of [`TAP_BUTTONS`].
+const TAP_FACES: [&str; 2] = ["tap", "1"];
+/// The part of the width its first button takes: that one is hit on every beat.
+const TAP_SHARE: f32 = 0.64;
+
 /// Whether nodes of `kind` carry a control on their body.
 pub fn has_control(kind: &str) -> bool {
-    kind == BUTTON || kind == SLIDER || kind == DROPDOWN
+    kind == BUTTON || kind == SLIDER || kind == DROPDOWN || kind == TAP_TEMPO
 }
 
 /// A control as it stands now.
@@ -58,12 +64,20 @@ pub enum Control {
         value: String,
         bound: bool,
     },
+    /// The two buttons of a `chan.tap_tempo`.
+    Tempo {
+        /// The tempo in use.
+        bpm: f64,
+        /// The button under the pointer, and the one it holds ([`ButtonId::place`]).
+        over: Option<u8>,
+        down: Option<u8>,
+    },
 }
 
 impl Control {
     /// Whether a click or drag on it would be an edit (a toggle, a slider).
     pub fn edits(&self) -> bool {
-        !matches!(self, Control::Button { toggle: false, .. })
+        !matches!(self, Control::Button { toggle: false, .. } | Control::Tempo { .. })
     }
 
     pub fn bound(&self) -> bool {
@@ -71,17 +85,44 @@ impl Control {
             Control::Button { bound, .. }
             | Control::Slider { bound, .. }
             | Control::Dropdown { bound, .. } => *bound,
+            // A press counts beside what is bound.
+            Control::Tempo { .. } => false,
         }
     }
 }
 
+/// The channel a control of `kind` shows, as of the node's last cook: a tempo's `bpm`, else the
+/// first.
+pub fn live_value(kind: &str, chans: &Chans) -> Option<f64> {
+    if kind == TAP_TEMPO {
+        return chans.value(Some("bpm"));
+    }
+    chans.channels().first().map(|c| c.value())
+}
+
+/// The buttons of a control that has several, by name, in its rect `r`.
+pub fn parts(control: &Control, r: Rect) -> Vec<(&'static str, Rect)> {
+    if matches!(control, Control::Tempo { .. }) {
+        TAP_BUTTONS.into_iter().zip(tap_rects(r)).collect()
+    } else {
+        Vec::new()
+    }
+}
+
+/// The two buttons of a `chan.tap_tempo` in the control's rect `r`. They touch, so no press falls
+/// between them.
+fn tap_rects(r: Rect) -> [Rect; 2] {
+    let (tap, one) = r.split_left_right_at_fraction(TAP_SHARE);
+    [tap, one]
+}
+
 /// The control of `node`, if its kind has one. `status` gives the values of bound params,
-/// `held` the value of a momentary button's channel at its last cook.
+/// `live` the value of its channel at the last cook ([`live_value`]).
 pub fn of(
     node: &NodeDef,
     types: &NodeTypes,
     status: Option<&NodeStatus>,
-    held: Option<f64>,
+    live: Option<f64>,
 ) -> Option<Control> {
     let desc = types.desc(&node.kind)?;
     let param = |name: &str| -> Option<&Value> {
@@ -95,7 +136,7 @@ pub fn of(
             let on = if toggle {
                 param("value").and_then(Value::as_bool).unwrap_or(false)
             } else {
-                held.is_some_and(|v| v > 0.5)
+                live.is_some_and(|v| v > 0.5)
             };
             let label = param("label").and_then(Value::as_str).unwrap_or_default().trim().to_string();
             Some(Control::Button { toggle, on, label, bound: toggle && bound })
@@ -111,6 +152,9 @@ pub fn of(
             let value = text("value").trim().to_string();
             let place = dropdown_pick(&entries, &value);
             Some(Control::Dropdown { entries, place, value, bound })
+        }
+        TAP_TEMPO => {
+            Some(Control::Tempo { bpm: live.unwrap_or_else(|| float("bpm", 0.0)), over: None, down: None })
         }
         _ => None,
     }
@@ -219,18 +263,6 @@ pub fn draw(
     let edge = if hovered && active { theme::TEXT } else { Color32::from_gray(90) };
     match control {
         Control::Button { toggle, on, label, .. } => {
-            let lit = *on || pressed;
-            let fill = if lit {
-                if active { chan } else { chan.gamma_multiply(0.55) }
-            } else if hovered && active {
-                Color32::from_gray(70)
-            } else {
-                Color32::from_gray(58)
-            };
-            // Pressed in: one point lower while held.
-            let face = if pressed { r.translate(vec2(0.0, zoom)) } else { r };
-            painter.rect_filled(face, round, fill);
-            painter.rect_stroke(face, round, Stroke::new(1.0, edge), StrokeKind::Inside);
             let text = if !label.is_empty() {
                 label.as_str()
             } else if !*toggle {
@@ -240,14 +272,15 @@ pub fn draw(
             } else {
                 "off"
             };
-            let color = if lit { Color32::from_gray(15) } else { theme::TEXT };
-            painter.text(
-                face.center(),
-                Align2::CENTER_CENTER,
-                text,
-                FontId::proportional(12.0 * zoom),
-                color,
-            );
+            draw_button(painter, r, text, *on || pressed, pressed, hovered, active, zoom);
+        }
+        Control::Tempo { over, down, .. } => {
+            for (place, (text, part)) in (0u8..).zip(TAP_FACES.into_iter().zip(tap_rects(r))) {
+                let held = *down == Some(place);
+                let over = held || (down.is_none() && *over == Some(place));
+                let part = part.shrink2(vec2(zoom, 0.0));
+                draw_button(painter, part, text, held, held, over, active, zoom);
+            }
         }
         Control::Slider { value, min, max, .. } => {
             let span = max - min;
@@ -307,6 +340,36 @@ pub fn draw(
     }
 }
 
+/// Draws one button with `text` on it in `r`; `lit`: down or on.
+#[allow(clippy::too_many_arguments)]
+fn draw_button(
+    painter: &Painter,
+    r: Rect,
+    text: &str,
+    lit: bool,
+    pressed: bool,
+    hovered: bool,
+    active: bool,
+    zoom: f32,
+) {
+    let chan = theme::kind_color(DataKind::Chan);
+    let fill = if lit {
+        if active { chan } else { chan.gamma_multiply(0.55) }
+    } else if hovered && active {
+        Color32::from_gray(70)
+    } else {
+        Color32::from_gray(58)
+    };
+    let edge = if hovered && active { theme::TEXT } else { Color32::from_gray(90) };
+    let round = CornerRadius::same((3.0 * zoom).round().clamp(0.0, 255.0) as u8);
+    // Pressed in: one point lower while held.
+    let face = if pressed { r.translate(vec2(0.0, zoom)) } else { r };
+    painter.rect_filled(face, round, fill);
+    painter.rect_stroke(face, round, Stroke::new(1.0, edge), StrokeKind::Inside);
+    let color = if lit { Color32::from_gray(15) } else { theme::TEXT };
+    painter.text(face.center(), Align2::CENTER_CENTER, text, FontId::proportional(12.0 * zoom), color);
+}
+
 /// What a dropdown's face shows: the entry picked, and whether `value` names one (else the
 /// face shows `value` with a question mark, or that there are no entries).
 fn face_text(control: &Control) -> (String, bool) {
@@ -358,10 +421,19 @@ pub struct Press {
     pub what: Pressed,
 }
 
+impl Press {
+    /// The momentary button it holds in the engine.
+    pub fn button(self) -> Option<ButtonId> {
+        let Pressed::Button { place } = self.what else { return None };
+        Some(ButtonId { node: self.node, place })
+    }
+}
+
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum Pressed {
-    /// A momentary button, held in the engine until the release.
-    Button,
+    /// A momentary button, held in the engine until the release; `place` says which one of the
+    /// node's.
+    Button { place: u8 },
     /// A toggle: it switches on the click.
     Toggle,
     /// A slider being dragged: every edit of the drag joins `group`; `value` is the last one set;
@@ -399,17 +471,29 @@ pub fn interact(
     let primary = ui.input(|i| i.pointer.button_down(PointerButton::Primary) && !i.pointer.secondary_down());
     let down = resp.is_pointer_button_down_on() && primary;
     let mine = press.filter(|p| p.node == node).map(|p| p.what);
+    // A momentary button counts when it goes down, not on the click.
+    let mut momentary = |place: u8, press: &mut Option<Press>| {
+        let button = ButtonId { node, place };
+        if down && mine.is_none() {
+            actions.push(Action::PressButton { button, down: true });
+            *press = Some(Press { node, what: Pressed::Button { place } });
+        } else if resp.clicked() && mine.is_none() {
+            // Pressed and released within one frame: a tap.
+            actions.push(Action::PressButton { button, down: true });
+            actions.push(Action::PressButton { button, down: false });
+        }
+    };
     if active {
         match control {
-            Control::Button { toggle: false, .. } => {
-                if down && mine.is_none() {
-                    actions.push(Action::PressButton { node, down: true });
-                    *press = Some(Press { node, what: Pressed::Button });
-                } else if resp.clicked() && mine.is_none() {
-                    // Pressed and released within one frame: a tap.
-                    actions.push(Action::PressButton { node, down: true });
-                    actions.push(Action::PressButton { node, down: false });
+            Control::Button { toggle: false, .. } => momentary(0, press),
+            Control::Tempo { over, down: held, .. } => {
+                let [tap, _] = tap_rects(rect);
+                let at = |p: egui::Pos2| u8::from(p.x >= tap.max.x);
+                if let Some(p) = resp.interact_pointer_pos() {
+                    momentary(at(p), press);
                 }
+                *over = resp.hover_pos().map(at);
+                *held = press.filter(|p| p.node == node).and_then(Press::button).map(|b| b.place);
             }
             Control::Button { on, .. } => {
                 if down && mine.is_none() {
@@ -451,7 +535,7 @@ pub fn interact(
             Control::Dropdown { .. } => {}
         }
     }
-    let pressed = down || matches!(mine, Some(Pressed::Button | Pressed::Slider { .. }));
+    let pressed = down || matches!(mine, Some(Pressed::Button { .. } | Pressed::Slider { .. }));
     Pointer { down, pressed }
 }
 
@@ -462,8 +546,8 @@ pub fn release(ui: &Ui, press: &mut Option<Press>, actions: &mut Vec<Action>) {
     if ui.input(|i| i.pointer.button_down(PointerButton::Primary)) {
         return;
     }
-    if p.what == Pressed::Button {
-        actions.push(Action::PressButton { node: p.node, down: false });
+    if let Some(button) = p.button() {
+        actions.push(Action::PressButton { button, down: false });
     }
     *press = None;
 }
@@ -475,14 +559,16 @@ pub fn cursor(ui: &Ui, resp: &Response, control: &Control, active: bool) {
         let icon = match (control, active) {
             (_, false) => CursorIcon::NotAllowed,
             (Control::Slider { .. }, true) => CursorIcon::ResizeHorizontal,
-            (Control::Button { .. } | Control::Dropdown { .. }, true) => CursorIcon::PointingHand,
+            (Control::Button { .. } | Control::Dropdown { .. } | Control::Tempo { .. }, true) => {
+                CursorIcon::PointingHand
+            }
         };
         ui.ctx().set_cursor_icon(icon);
     }
 }
 
 /// The value the control's channel shows: 1 or 0 for a button (a momentary one also while
-/// `pressed`), the slider's value.
+/// `pressed`), the slider's value, the tempo in use.
 pub fn shown_value(control: &Control, pressed: bool) -> f64 {
     match control {
         Control::Button { on, toggle, .. } => {
@@ -494,16 +580,18 @@ pub fn shown_value(control: &Control, pressed: bool) -> f64 {
         }
         Control::Slider { value, .. } => *value,
         Control::Dropdown { place, .. } => place.unwrap_or(0) as f64,
+        Control::Tempo { bpm, .. } => *bpm,
     }
 }
 
 /// The value line's text: the channel's name and value (a lone `value` shows just the number).
-/// A button's value is `1` or `0`, a slider's has three decimals.
+/// A button's value is `1` or `0`, a slider's has three decimals, a tempo's one and its unit.
 pub fn line(name: &str, control: &Control, value: f64) -> String {
     let v = match control {
         Control::Button { .. } => if value > 0.5 { "1" } else { "0" }.to_string(),
         Control::Slider { .. } => crate::editor::format_value(value),
         Control::Dropdown { .. } => format!("{value:.0}"),
+        Control::Tempo { .. } => format!("{value:.1} bpm"),
     };
     if name == "value" { v } else { format!("{name} {v}") }
 }
@@ -515,6 +603,9 @@ pub fn tip(control: &Control, can_edit: bool, show: bool) -> String {
     match control {
         _ if control.bound() => "value follows a channel: unbind it to set it here".to_string(),
         _ if control.edits() && !can_edit => "Claude is editing: wait to set it".to_string(),
+        Control::Tempo { .. } => "tap: click it on every beat, the fourth click sets the tempo. \
+                                  1: click it on the first beat of a bar"
+            .to_string(),
         Control::Button { toggle: false, .. } => "1 while the mouse button is held here".to_string(),
         Control::Button { .. } if show => format!("A click switches between on (1) and off (0). {kept}"),
         Control::Button { .. } => "A click switches between on (1) and off (0)".to_string(),

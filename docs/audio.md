@@ -579,10 +579,15 @@ microphone. Its channels are named as on `chan.beat_analysis`: `bpm`, `beat`, `t
 other one. Levels, `onset` and `kick` need sound. `downbeat` is 1 in the frame a bar begins, and
 `beats` counts on from the start.
 
+**Tapping on the node.** Click the button `tap` on the node on every beat. The fourth click sets the
+tempo, and the line above the buttons shows it. Then click `1` on the first beat of a bar. A click
+counts when the mouse button goes down. It makes no undo step. From the control channel,
+`chan.press {path}` taps and `chan.press {path, button: "downbeat"}` presses `1`.
+
 **Tapping with the keyboard.** Add a `chan.keyboard_in` with `keys` at `space enter`. Bind `tap`
 to its `key_space` and `downbeat` to its `key_enter`. Tap the space bar on every beat, then press
 Enter on the first beat of a bar. Keys count while a penumbra window has the focus. A MIDI pad, an
-OSC button or a `chan.button` works the same way.
+OSC button or a `chan.button` works the same way. The buttons on the node keep working beside them.
 
 **How many taps.** The fourth tap sets the tempo and the beat. Each further tap makes both more
 exact, up to 16: after 8 taps the tempo is usually within 2 percent, after 16 within 1 percent. A

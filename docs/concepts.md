@@ -503,6 +503,9 @@ With `show` ticked, the control also appears on the show screen while
 [show mode](getting-started.md#show-mode) is on. There it still works, but a change makes no
 undo step and is saved only after show mode ends. A crash restart in show mode keeps it.
 
+`chan.tap_tempo` has two momentary buttons on its node, `tap` and `1`. See
+[Tempo by hand](audio.md#tempo-by-hand).
+
 ### Keys
 
 `chan.keyboard_in` turns keys into channels: with `keys` at `1 2 3 4` (the default) it has

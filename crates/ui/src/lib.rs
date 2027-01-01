@@ -146,10 +146,10 @@ pub enum Action {
     RestartVideo(NodeId),
     /// Ask for the Python that script nodes use, in a file dialog (`script.choose`).
     ChoosePython,
-    /// A momentary `chan.button` goes down or up, held by the editor (`chan.press`); live
+    /// A momentary `chan.button`, or a button of a `chan.tap_tempo`, goes down or up, held by the editor (`chan.press`); live
     /// state, no edit.
     PressButton {
-        node: NodeId,
+        button: penumbra_ops::chan::controls::ButtonId,
         down: bool,
     },
     /// An `audio.instrument` plays one note on lane 0 at its next frame, an `audio.file` starts

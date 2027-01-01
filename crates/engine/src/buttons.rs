@@ -1,6 +1,7 @@
 //! `chan.press`: presses a `chan.button` as a click on its node body does, for Claude, scripts
 //! and tests. A momentary button is held in the [`Buttons`] hub (live, no history); a toggle's
-//! press flips its `value` as an edit. A slider needs no command of its own: `node.set` sets its
+//! press flips its `value` as an edit. It also presses the two buttons of a `chan.tap_tempo`,
+//! momentary ones in the same hub. A slider needs no command of its own: `node.set` sets its
 //! `value`. `chan.pick` picks an entry of a `chan.dropdown` by its name or its place, as a pick
 //! in its menu does; `node.set` on its `value` picks by name too.
 //!
@@ -15,8 +16,8 @@ use std::sync::Arc;
 use penumbra_core::{Error, Name, NodeId, NodePath, ParamPath, Value};
 use penumbra_graph::{Network, NodeDef, NodeStatus, NodeTypes, Op};
 use penumbra_ops::chan::controls::{
-    BUTTON, Buttons, DROPDOWN, Holder, MOMENTARY, SHOW, SLIDER, TOGGLE, dropdown_entries, dropdown_pick,
-    slider_value,
+    BUTTON, ButtonId, Buttons, DROPDOWN, Holder, MOMENTARY, SHOW, SLIDER, TAP_BUTTONS, TAP_TEMPO, TOGGLE,
+    dropdown_entries, dropdown_pick, slider_value,
 };
 use penumbra_ops::out::audio_file::AUDIO_FILE_OUT;
 use penumbra_ops::out::video::VIDEO_OUT;
@@ -34,7 +35,9 @@ pub fn register(registry: &mut Registry, engine: &Arc<Engine>) {
     let mut add = engine_commands(registry, engine);
     add(
         "chan.press",
-        "Press a chan.button as a click on its node does: {path, down?}. Momentary: without `down` a tap \
+        "Press a chan.button or a button of a chan.tap_tempo as a click on its node does: {path, button?, \
+         down?}. `button` is for chan.tap_tempo only: `tap` (default) or `downbeat` (the button `1`), both \
+         momentary. Momentary: without `down` a tap \
          (1 for one frame), `down: true` holds it until `down: false`; no history entry. Toggle: a press \
          flips `value` (an edit), `down: false` does nothing",
         chan_press,
@@ -147,25 +150,45 @@ fn chan_press(e: &Engine, p: &Json) -> CmdResult<Json> {
     #[serde(deny_unknown_fields)]
     struct A {
         path: NodePath,
+        button: Option<String>,
         down: Option<bool>,
     }
     let a: A = args(p)?;
     let net = e.session().doc().snapshot();
     let id = require(&net, &a.path)?;
     let Some(node) = net.node(id) else { return Err(format!("no node at {}", a.path).into()) };
+    let press = |button: ButtonId| {
+        let hub: &Buttons = e.buttons();
+        match a.down {
+            None => hub.tap(button, Holder::Command),
+            Some(down) => {
+                hub.hold(button, Holder::Command, down);
+            }
+        }
+        hub.view(button)
+    };
+    if node.kind == TAP_TEMPO {
+        let name = a.button.as_deref().unwrap_or(TAP_BUTTONS[0]);
+        let Some((place, _)) = (0u8..).zip(TAP_BUTTONS).find(|(_, b)| *b == name) else {
+            let all = TAP_BUTTONS.join(", ");
+            return Err(
+                format!("{} has no button \"{}\"; its buttons: {all}", a.path, name.escape_debug()).into()
+            );
+        };
+        let view = press(ButtonId { node: id, place });
+        return Ok(
+            json!({"path": a.path.to_string(), "button": name, "held": view.held, "presses": view.presses}),
+        );
+    }
     if node.kind != BUTTON {
-        return Err(format!("{} is a {}, not a {BUTTON}", a.path, node.kind).into());
+        return Err(format!("{} is a {}, not a {BUTTON} or {TAP_TEMPO}", a.path, node.kind).into());
+    }
+    if a.button.is_some() {
+        return Err(format!("{} has one button: leave `button` out", a.path).into());
     }
     let mode = mode_of(e, node);
     if mode == MOMENTARY {
-        let hub: &Buttons = e.buttons();
-        match a.down {
-            None => hub.tap(id, Holder::Command),
-            Some(down) => {
-                hub.hold(id, Holder::Command, down);
-            }
-        }
-        let view = hub.view(id);
+        let view = press(id.into());
         return Ok(
             json!({"path": a.path.to_string(), "mode": mode, "held": view.held, "presses": view.presses}),
         );
@@ -198,8 +221,14 @@ fn chan_press(e: &Engine, p: &Json) -> CmdResult<Json> {
 }
 
 /// What `node.info` adds for a `chan.button`: its mode, and for a momentary one whether it is
-/// held and how often it was pressed.
+/// held and how often it was pressed. For a `chan.tap_tempo` the same of each of its buttons.
 pub fn info(e: &Engine, node: &NodeDef) -> Option<Json> {
+    if node.kind == TAP_TEMPO {
+        let each = (0u8..).zip(TAP_BUTTONS).map(|(place, name)| {
+            (name.to_string(), json!(e.buttons().view(ButtonId { node: node.id, place })))
+        });
+        return Some(Json::Object(each.collect()));
+    }
     if node.kind != BUTTON {
         return None;
     }
