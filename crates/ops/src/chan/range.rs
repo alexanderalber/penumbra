@@ -24,10 +24,11 @@ pub(super) fn register(types: &mut NodeTypes) -> Result<(), Error> {
         ))
         .param(ParamSpec::bool("clamp", false).doc(
             "Keeps the output within `to`. Off: an input past the end of `from` gives an output past the \
-             end of `to`",
+             end of `to`. At an end where `curve` is slow, the output stays at the end",
         ))
         .param(curve_param(
-            "How the output runs from the low to the high end. Past an end it goes straight on",
+            "How the output runs from the low to the high end. Past an end it goes straight on, as steep \
+             as the curve is there",
         ))
         .input("in", DataKind::Chan)
         .describe_input("in", "The channels to convert, all by the same range")

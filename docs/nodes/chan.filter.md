@@ -39,7 +39,7 @@ node keeps; the node then shortens the window and says so in a warning.
 
 `median` gives the middle value of the last `window` seconds. A wrong reading vanishes when it lasts
 less than half of `window`. At 60 frames per second a `window` of 0.05 holds three values and drops a
-single wrong one. A real jump stays a jump and comes half of `window` late. The median looks at up to
+single wrong one, also when its frame comes late. A real jump stays a jump and comes half of `window` late. The median looks at up to
 4096 values: a minute at 60 values per second, less than a tenth of a second of audio.
 
 `max` and `min` give the largest and the smallest value of the last `window` seconds. They follow a

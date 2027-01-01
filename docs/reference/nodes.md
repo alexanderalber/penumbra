@@ -1594,11 +1594,11 @@ Follows the show clock: cooks again whenever time moves. Keeps state from frame 
 
 Inputs:
 
-- `in` (chan): The channels to watch, one count for each
+- `in` (chan): The channels to watch, one count for each. Of a channel with many samples it watches the newest
 
 Outputs:
 
-- `out` (chan): The counts now, with the input's names. It cooks in every frame, shown or not, and so does what it is wired to: a press counts while its scene is not shown. A seek back starts over
+- `out` (chan): The counts now, with the input's names. It cooks in every frame, shown or not, and so does what it is wired to: a press counts while its scene is not shown. A seek back starts over, and a channel that goes away loses its count
 
 | param | type | default | range | meaning |
 |---|---|---|---|---|
@@ -1659,7 +1659,7 @@ Inputs:
 
 Outputs:
 
-- `out` (chan): The input as it was, with all its channels and samples. Until `delay` has passed for the first time (also after a reset or a seek back) it holds the first value the node got
+- `out` (chan): The input as it was, with all its channels and samples. Until `delay` has passed for the first time (also after a reset or a seek back) it holds the first value the node got. It works only while something reads it: what the input did meanwhile is missing, and after a pause longer than `delay` it starts over
 
 | param | type | default | range | meaning |
 |---|---|---|---|---|
@@ -1781,7 +1781,7 @@ Outputs: `out` (chan).
 | `order` | int | `2` | 2 to 4 (soft) | Steepness of critical, bessel and butterworth: a higher order lets less wiggle through and starts slower |
 | `rise` | float | `0.2` | 0 to 5 s (soft, held within 0 to 3600 s) | Time to cover 63 % of a step up (first_order) or of any step (critical, bessel, butterworth); 0 follows at once. For one_euro the smoothing at rest |
 | `fall` | float | `0.2` | 0 to 5 s (soft, held within 0 to 3600 s) | Time to cover 63 % of a step down |
-| `window` | float | `0.5` | 0 to 5 s (soft, held within 0 to 60 s) | How far back gaussian, box, median, max and min look; 0 follows at once. median drops a wrong reading that lasts less than half of it |
+| `window` | float | `0.5` | 0 to 5 s (soft, held within 0 to 60 s) | How far back gaussian, box, median, max and min look; 0 follows at once. median drops a wrong reading that lasts less than half of it. On a sound it sorts thousands of values for each sample, which takes much time |
 | `up` | float | `1` | 0 to 10 (soft, held within 0 to 1000000000) | Fastest rise, in units per second; 0: no limit |
 | `down` | float | `1` | 0 to 10 (soft, held within 0 to 1000000000) | Fastest fall, in units per second; 0: no limit |
 | `beta` | float | `1` | 0 to 10 (soft, held within 0 to 1000000) | How much a fast move loosens the smoothing: 0 smooths like first_order, higher follows fast moves more closely. Depends on the units of the input |
@@ -1923,7 +1923,7 @@ Outputs: `out` (chan).
 | `offset` | float | `0` | -1 to 1 (soft) | The centre the wave swings around; 0.5 with amplitude 0.5 gives 0 to 1 |
 | `phase` *(more)* | float | `0` | 0 to 1 (soft) | Shift along the wave, in waves: 0.25 is a quarter wave ahead. Sets lfos of one rate apart |
 | `hold` | bool | `false` |  | The wave stands still while on, and goes on from there without a jump when it turns off |
-| `reset` | bool | `false` |  | Holds the wave at its start while on; it runs from there when it turns off. Without a reset the wave follows the show clock, and lfos of one rate swing together |
+| `reset` | bool | `false` |  | Holds the wave at its start while on; it runs from there when it turns off. Without a reset the wave follows the show clock, and lfos of one rate swing together. After a `reset` or a `hold` it goes its own way until the show seeks back or the project opens again |
 | `name` | text | `"value"` |  | Name of the channel it makes, as bindings and other nodes see it |
 
 ### chan.math
@@ -2069,8 +2069,8 @@ Outputs:
 |---|---|---|---|---|
 | `from` | vec2 | `[0, 1]` | -1 to 1 (soft) | The range the input runs through: its low end, then its high end. With both ends equal the output jumps there, from the low to the high end of `to` |
 | `to` | vec2 | `[0, 1]` | -1 to 1 (soft) | The range that comes out. With 1, 0 the direction turns round: the lowest input gives the highest output |
-| `clamp` | bool | `false` |  | Keeps the output within `to`. Off: an input past the end of `from` gives an output past the end of `to` |
-| `curve` | linear \| ease_in \| ease_out \| ease_in_out | `"linear"` |  | How the output runs from the low to the high end. Past an end it goes straight on; linear: evenly; ease_in: slow at the low end, fast at the high end; ease_out: fast at the low end, slow at the high end; ease_in_out: slow at both ends, fast in the middle |
+| `clamp` | bool | `false` |  | Keeps the output within `to`. Off: an input past the end of `from` gives an output past the end of `to`. At an end where `curve` is slow, the output stays at the end |
+| `curve` | linear \| ease_in \| ease_out \| ease_in_out | `"linear"` |  | How the output runs from the low to the high end. Past an end it goes straight on, as steep as the curve is there; linear: evenly; ease_in: slow at the low end, fast at the high end; ease_out: fast at the low end, slow at the high end; ease_in_out: slow at both ends, fast in the middle |
 
 ### chan.rename
 

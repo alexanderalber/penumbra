@@ -54,7 +54,9 @@ pub(super) fn register(types: &mut NodeTypes) -> Result<(), Error> {
         .describe_output(
             "out",
             "The input as it was, with all its channels and samples. Until `delay` has passed for the first \
-             time (also after a reset or a seek back) it holds the first value the node got",
+             time (also after a reset or a seek back) it holds the first value the node got. It works \
+             only while something reads it: what the input did meanwhile is missing, and after a pause \
+             longer than `delay` it starts over",
         )
         .time_dependent(),
         || Box::new(Delay::default()) as Box<dyn Operator>,
@@ -154,8 +156,12 @@ impl Operator for Delay {
             *self = Self::default();
             return out(Chans::empty(cx.rate().as_f64())?);
         };
-        // Going back in time (a seek) starts over, like a new node.
-        if self.last.is_some_and(|last| now < last) {
+        // `from_seconds` maps NaN to 0.
+        let delay = Tick::from_seconds(cx.float("delay")?.clamp(0.0, MAX_DELAY));
+        // Going back in time (a seek) starts over, like a new node. So does a rest after which all
+        // that was kept is long over.
+        let rest = delay.max(Tick::from_seconds(PASSED[1]));
+        if self.last.is_some_and(|last| now < last || now.0.saturating_sub(last.0) > rest.0) {
             *self = Self::default();
         }
         if let Some(last) = self.last.replace(now)
@@ -164,8 +170,6 @@ impl Operator for Delay {
             self.since = self.read;
             self.gap = Tick(now.0.saturating_sub(last.0)).seconds();
         }
-        // `from_seconds` maps NaN to 0.
-        let delay = Tick::from_seconds(cx.float("delay")?.clamp(0.0, MAX_DELAY));
         self.longest = self.longest.max(delay);
         self.keep(now, data, size(chans));
         self.tidy(now);

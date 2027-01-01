@@ -3,19 +3,24 @@
 //! It cooks in every frame, shown or not. A press lasts one frame, so a count that rested while
 //! nothing showed it would come back too low.
 //!
-//! A channel with one sample per frame counts by its changes. A channel with many samples is a
-//! stretch of time that ends now, and the next frame's stretch overlaps it (a `chan.trail`): only
-//! the samples since the last cook are looked at, by the channel's rate and the show clock.
+//! Of a channel with many samples it looks at the newest, as bindings do. Which of the others are
+//! new since the last frame, nothing says: a stretch may overlap the one before or stand still.
+//!
+//! In show mode the counts outlast a crash: a show that steps through its pieces by a count goes on
+//! at the piece it was at. A channel that is not there yet after the restart, such as an OSC
+//! address, finds its count when it comes.
 
 use std::collections::BTreeMap;
 
-use penumbra_core::{Channel, Chans, Error, Name, ParamSpec, SampleAxis, Tick};
+use penumbra_core::{Channel, Chans, Error, Name, ParamSpec, Tick};
 use penumbra_graph::{CookContext, CookError, Cooked, DataKind, FnNodeType, NodeDesc, NodeTypes, Operator};
 
 use super::out;
 
 /// Highest `max`.
 const MAX_COUNT: f64 = 1e9;
+/// Most bytes a place in a show has: counts of some hundred channels.
+const MAX_PLACE_BYTES: usize = 1 << 16;
 
 /// Registers `chan.count`.
 pub(super) fn register(types: &mut NodeTypes) -> Result<(), Error> {
@@ -53,12 +58,13 @@ pub(super) fn register(types: &mut NodeTypes) -> Result<(), Error> {
         )
         .param(ParamSpec::bool("reset", false).doc("Holds the count at 0 while on"))
         .input("in", DataKind::Chan)
-        .describe_input("in", "The channels to watch, one count for each")
+        .describe_input("in", "The channels to watch, one count for each. Of a channel with many samples it watches the newest")
         .output("out", DataKind::Chan)
         .describe_output(
             "out",
             "The counts now, with the input's names. It cooks in every frame, shown or not, and so does \
-             what it is wired to: a press counts while its scene is not shown. A seek back starts over",
+             what it is wired to: a press counts while its scene is not shown. A seek back starts over, and a \
+             channel that goes away loses its count",
         )
         .time_dependent()
         .eager(),
@@ -100,44 +106,25 @@ fn limited(count: u64, limit: &str, max: u64) -> u64 {
     }
 }
 
-/// Which samples of a stretch that ends now are new. Counted from one fixed time, so the
-/// fractions of samples that fall into each frame add up.
-#[derive(Clone, Copy)]
-struct Grid {
-    from: Tick,
-    rate: f64,
-    taken: f64,
-}
-
-impl Grid {
-    fn new_samples(&mut self, now: Tick) -> usize {
-        // The little more is for a sample that falls right on the frame.
-        let due = (Tick(now.0.saturating_sub(self.from.0)).seconds() * self.rate + 1e-6).floor();
-        let new = due - self.taken;
-        self.taken = due;
-        // `as` saturates, and maps NaN to 0.
-        new as usize
-    }
-}
-
 #[derive(Default)]
 struct Count {
     channels: BTreeMap<Name, Counter>,
-    grid: Option<Grid>,
     last: Option<Tick>,
+    /// Counts from before a crash restart whose channels have not come yet.
+    resume: BTreeMap<Name, u64>,
 }
 
 impl Operator for Count {
     fn cook(&mut self, cx: &CookContext<'_>) -> Result<Cooked, CookError> {
         let now = cx.time().tick;
         let Some(input) = cx.input_as::<Chans>(0) else {
-            *self = Self::default();
+            *self = Self { resume: std::mem::take(&mut self.resume), ..Self::default() };
             return out(Chans::empty(cx.rate().as_f64())?);
         };
         // What is up when the counting starts (or starts over after a seek back) did not rise. A
         // channel that joins later did: an OSC address appears with its first press.
         let fresh = self.last.is_none_or(|last| now < last);
-        if fresh {
+        if self.last.is_some_and(|last| now < last) {
             *self = Self::default();
         }
         self.last = Some(now);
@@ -147,31 +134,47 @@ impl Operator for Count {
         let limit = cx.text("limit")?;
         let max = u64::try_from(cx.int("max")?).unwrap_or(0);
         let reset = cx.bool("reset")?;
+        if reset {
+            self.resume.clear();
+        }
 
-        let new = if input.len() > 1 && input.axis() == SampleAxis::Time {
-            let rate = input.rate();
-            let grid = self.grid.filter(|g| g.rate == rate);
-            let mut grid = grid.unwrap_or(Grid { from: now, rate, taken: -1.0 });
-            let new = grid.new_samples(now);
-            self.grid = Some(grid);
-            new
-        } else {
-            // The value now. Taking it twice counts nothing twice.
-            self.grid = None;
-            1
-        };
         let mut channels = BTreeMap::new();
         let mut counts = Vec::with_capacity(input.channels().len());
         for ch in input.channels() {
-            let mut c = self.channels.remove(&ch.name).unwrap_or(Counter { count: 0, up: false });
-            for &x in ch.samples.iter().skip(ch.samples.len().saturating_sub(new)) {
-                c.take(x, marks);
-            }
+            // What is up after a restart was no press either.
+            let resumed = self.resume.remove(&ch.name).map(|count| Counter { count, up: true });
+            let fresh = fresh && resumed.is_none();
+            let known = resumed.or(self.channels.remove(&ch.name));
+            let mut c = known.unwrap_or(Counter { count: 0, up: false });
+            // The value now. Taking it twice counts nothing twice.
+            c.take(ch.value(), marks);
             c.count = if reset || fresh { 0 } else { limited(c.count, limit, max) };
             counts.push(Channel { name: ch.name.clone(), samples: vec![c.count as f64] });
             channels.insert(ch.name.clone(), c);
         }
         self.channels = channels;
         out(Chans::new(cx.rate().as_f64(), counts)?)
+    }
+
+    /// The counts above 0, by channel.
+    fn show_place(&self) -> Option<String> {
+        let counted = self.channels.iter().map(|(name, c)| (name.as_str(), c.count));
+        let waiting = self.resume.iter().map(|(name, count)| (name.as_str(), *count));
+        let counts: BTreeMap<&str, u64> = waiting.chain(counted).filter(|(_, n)| *n > 0).collect();
+        if counts.is_empty() {
+            return None;
+        }
+        serde_json::to_string(&counts).ok().filter(|s| s.len() <= MAX_PLACE_BYTES)
+    }
+
+    fn restore_show_place(&mut self, place: &str) -> Result<(), String> {
+        if place.len() > MAX_PLACE_BYTES {
+            return Err(format!("{} bytes are no counts", place.len()));
+        }
+        let counts: BTreeMap<String, u64> =
+            serde_json::from_str(place).map_err(|e| format!("no counts: {e}"))?;
+        let named = counts.into_iter().map(|(name, count)| Ok((Name::new(&name)?, count)));
+        self.resume = named.collect::<Result<_, Error>>().map_err(|e| e.to_string())?;
+        Ok(())
     }
 }
