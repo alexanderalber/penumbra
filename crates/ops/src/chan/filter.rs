@@ -156,7 +156,8 @@ pub(super) fn register(types: &mut NodeTypes) -> Result<(), Error> {
                     .unit(Unit::Seconds)
                     .doc(
                         "How far back gaussian, box, median, max and min look; 0 follows at once. median \
-                         drops a wrong reading that lasts less than half of it",
+                         drops a wrong reading that lasts less than half of it. On a sound it sorts \
+                         thousands of values for each sample, which takes much time",
                     ),
             )
             .param(
@@ -261,8 +262,10 @@ enum Mode {
     },
     Spring(Swing),
     /// `max` is the most history entries for a channel.
+    /// The window keeps at least `least` of them.
     Median {
         window: f64,
+        least: usize,
         max: usize,
     },
     Extreme {
@@ -354,7 +357,7 @@ impl Operator for Filter {
         };
         self.last = Some(now);
         let step = if input.len() > 1 { 1.0 / input.rate() } else { dt };
-        let mode = mode(cx, step, input.channels().len())?;
+        let mode = mode(cx, step, input.len(), input.channels().len())?;
         let mut shortened = None;
         let mut state = BTreeMap::new();
         let mut channels = Vec::with_capacity(input.channels().len());
@@ -388,8 +391,8 @@ impl Operator for Filter {
 }
 
 /// The mode for this cook from the params, with the linear step for `step` seconds, for an input
-/// with `channels` channels.
-fn mode(cx: &CookContext<'_>, step: f64, channels: usize) -> Result<Mode, CookError> {
+/// with `channels` channels of `samples` samples.
+fn mode(cx: &CookContext<'_>, step: f64, samples: usize, channels: usize) -> Result<Mode, CookError> {
     let rise = cx.float("rise")?;
     let share = HISTORY_MAX / channels.max(1);
     Ok(match cx.text("type")? {
@@ -409,12 +412,25 @@ fn mode(cx: &CookContext<'_>, step: f64, channels: usize) -> Result<Mode, CookEr
         "slew" => Mode::Slew { up: cx.float("up")?, down: cx.float("down")? },
         "one_euro" => Mode::OneEuro { rise, beta: cx.float("beta")? },
         "spring" => Mode::Spring(Swing::over(step, cx.float("rate")?, cx.float("damping")?)),
-        "median" => Mode::Median { window: cx.float("window")?, max: share.min(MEDIAN_MAX) },
+        "median" => {
+            // Frames that come late count as the show's frames do.
+            let sample = if samples > 1 { step } else { 1.0 / cx.rate().as_f64() };
+            Mode::median(cx.float("window")?, sample, share.min(MEDIAN_MAX))
+        }
         kind @ ("max" | "min") => {
             Mode::Extreme { largest: kind == "max", window: cx.float("window")?, max: share.min(EXTREME_MAX) }
         }
         _ => Mode::FirstOrder { rise, fall: cx.float("fall")? },
     })
+}
+
+impl Mode {
+    /// A median over `window` seconds of samples that are `sample` seconds apart when they come in
+    /// time. One that holds three or more always keeps three, so a single one never decides.
+    fn median(window: f64, sample: f64, max: usize) -> Mode {
+        let least = if window >= 3.0 * sample * (1.0 - 1e-6) { 3 } else { 1 };
+        Mode::Median { window, least, max }
+    }
 }
 
 impl State {
@@ -479,12 +495,12 @@ impl State {
                 }
             }
             (Mode::Gaussian { window }, Inner::Window(mut w)) => {
-                let y = w.push(x, step, *window, GAUSSIAN_MAX, shortened, |_| {});
+                let y = w.push(x, step, *window, [1, GAUSSIAN_MAX], shortened, |_| {});
                 let y = y.unwrap_or_else(|| w.gaussian(*window));
                 State { y, inner: Inner::Window(w) }
             }
             (Mode::Box { window }, Inner::Window(mut w)) => {
-                let y = w.push(x, step, *window, BOX_MAX, shortened, |_| {});
+                let y = w.push(x, step, *window, [1, BOX_MAX], shortened, |_| {});
                 let y = y.unwrap_or_else(|| w.average(*window));
                 State { y, inner: Inner::Window(w) }
             }
@@ -507,8 +523,8 @@ impl State {
                 let v = if v.is_finite() { v } else { 0.0 };
                 State { y, inner: Inner::Spring { v } }
             }
-            (Mode::Median { window, max }, Inner::Median { window: mut w, mut sorted }) => {
-                let y = w.push(x, step, *window, *max, shortened, |gone| {
+            (Mode::Median { window, least, max }, Inner::Median { window: mut w, mut sorted }) => {
+                let y = w.push(x, step, *window, [*least, *max], shortened, |gone| {
                     if let Ok(i) = sorted.binary_search_by(|e| e.by_value(&gone)) {
                         sorted.remove(i);
                     }
@@ -524,7 +540,7 @@ impl State {
                         {
                             sorted.insert(i, *new);
                         }
-                        w.median(&sorted, *window)
+                        w.median(&sorted, *window, *least)
                     }
                 };
                 State { y, inner: Inner::Median { window: w, sorted } }
@@ -561,15 +577,15 @@ impl Window {
         w
     }
 
-    /// Adds sample `x`, held for `step`, and drops what fell out of `window`; keeps at most `max`
-    /// entries and notes in `shortened` the window that leaves. Each entry dropped goes to `gone`.
+    /// Adds sample `x`, held for `step`, and drops what fell out of `window`; keeps at least `least`
+    /// and at most `max` entries and notes in `shortened` the window that leaves. Each entry dropped goes to `gone`.
     /// Returns `x` itself, with no entry left, when the window is 0.
     fn push(
         &mut self,
         x: f64,
         step: f64,
         window: f64,
-        max: usize,
+        [least, max]: [usize; 2],
         shortened: &mut Option<f64>,
         mut gone: impl FnMut(Entry),
     ) -> Option<f64> {
@@ -586,7 +602,7 @@ impl Window {
         self.sum_w += step;
         let start = self.t - window;
         while let Some(front) = self.entries.front().copied() {
-            if front.t > start && self.entries.len() <= max {
+            if self.entries.len() <= if front.t > start { max } else { least } {
                 break;
             }
             if front.t > start {
@@ -608,15 +624,25 @@ impl Window {
 
     /// The middle value of the last `window` seconds: half of the time lies below it, half above.
     /// `sorted` holds the window's entries by value.
-    fn median(&self, sorted: &[Entry], window: f64) -> f64 {
+    ///
+    /// Of `least` samples or more none decides alone: when one fills half of the window or more,
+    /// because its frame came late, each counts the same, whatever time it held.
+    fn median(&self, sorted: &[Entry], window: f64, least: usize) -> f64 {
         let start = self.t - window;
         let front = self.entries.front();
         // The oldest entry may reach back past the window's start: count only its part inside.
-        let held = |e: &Entry| match front {
+        let inside = |e: &Entry| match front {
             Some(f) if f.t == e.t => e.w.min(e.t - start).max(0.0),
+            // One kept for `least` may end before the window, and the next begin before it.
+            _ if e.t - e.w < start - 1e-6 * e.w => e.w.min(e.t - start).max(0.0),
             _ => e.w,
         };
-        let half = sorted.iter().map(held).sum::<f64>() / 2.0;
+        let half = sorted.iter().map(inside).sum::<f64>() / 2.0;
+        // The entry at time 0 stands for all the samples before the first.
+        let alone = |e: &Entry| e.t > 0.0 && inside(e) >= half * (1.0 - 1e-6);
+        let alike = least > 1 && sorted.len() >= least && sorted.iter().any(alone);
+        let held = |e: &Entry| if alike { 1.0 } else { inside(e) };
+        let half = if alike { sorted.len() as f64 / 2.0 } else { half };
         let slack = half * 1e-9;
         let mut below = 0.0;
         let mut lower = None;
@@ -1005,7 +1031,7 @@ mod tests {
                     w
                 })
                 .collect();
-            let (median, _) = run(&Mode::Median { window, max: MEDIAN_MAX }, 0.01, &samples);
+            let (median, _) = run(&Mode::median(window, 0.01, MEDIAN_MAX), 0.01, &samples);
             let (max, _) = run(&Mode::Extreme { largest: true, window, max: EXTREME_MAX }, 0.01, &samples);
             let (min, _) = run(&Mode::Extreme { largest: false, window, max: EXTREME_MAX }, 0.01, &samples);
             for (i, w) in slices.iter().enumerate() {
@@ -1017,12 +1043,32 @@ mod tests {
     }
 
     #[test]
+    fn median_drops_a_wrong_value_on_a_late_frame() {
+        let frame = 1.0 / 60.0;
+        for (window, late) in [(0.05, 2.0), (0.05, 3.0), (0.05, 30.0), (0.5, 20.0), (0.5, 100.0)] {
+            let mode = Mode::median(window, frame, MEDIAN_MAX);
+            let mut s = State::fresh(1.0, &mode);
+            for i in 0..200 {
+                // Every 50 frames a wrong value that comes late, then right ones.
+                let (x, step) = if i % 50 == 49 { (9.0, late * frame) } else { (1.0, frame) };
+                s = s.advance(x, step, &mode, &mut None);
+                assert_eq!(s.y, 1.0, "window {window}, {late} frames, at {i}");
+            }
+            // A real jump still comes through, and a late frame within it changes nothing.
+            for i in 0..40 {
+                s = s.advance(5.0, if i == 30 { late * frame } else { frame }, &mode, &mut None);
+            }
+            assert_eq!(s.y, 5.0);
+        }
+    }
+
+    #[test]
     fn a_history_that_is_too_long_is_cut_and_says_so() {
         let falling: Vec<f64> = (0..300).map(|i| -f64::from(i)).collect();
         let (max, cut) = run(&Mode::Extreme { largest: true, window: 60.0, max: 100 }, 0.01, &falling);
         assert_eq!(max.last(), Some(&-200.0));
         assert!(cut.is_some_and(|s| (s - 1.0).abs() < 0.02), "{cut:?}");
-        let (median, cut) = run(&Mode::Median { window: 60.0, max: 101 }, 0.01, &falling);
+        let (median, cut) = run(&Mode::median(60.0, 0.01, 101), 0.01, &falling);
         assert_eq!(median.last(), Some(&-249.0));
         assert!(cut.is_some());
         // The largest needs no room for what can no longer be it.
@@ -1035,7 +1081,7 @@ mod tests {
         let samples = digits(60);
         for kind in 0..3 {
             let mode = |window: f64| match kind {
-                0 => Mode::Median { window, max: MEDIAN_MAX },
+                0 => Mode::median(window, 0.01, MEDIAN_MAX),
                 k => Mode::Extreme { largest: k == 1, window, max: EXTREME_MAX },
             };
             let mut s = State::fresh(4.0, &mode(0.0));

@@ -106,28 +106,61 @@ fn count_sees_a_press_while_nothing_shows_it() {
 }
 
 #[test]
-fn count_takes_the_new_samples_of_a_trail_once() {
-    // Three rises in a stretch of a second that comes again and again, four samples of it new in
-    // each frame. Three frames go by without a cook now and then.
-    let mut f = F::new(&[
-        create("/lfo", "chan.lfo"),
-        set("/lfo.shape", "square"),
-        set("/lfo.rate", 3.0),
-        create("/t", "chan.trail"),
-        set("/t.length", 1.0),
-        set("/t.rate", 240.0),
-        create("/n", "chan.count"),
-        connect("/lfo", "/t", 0),
-        connect("/t", "/n", 0),
-    ]);
-    f.value("/n");
-    for k in 0..200 {
-        f.clock.advance(if k % 20 == 19 { 4 } else { 1 });
-        f.value("/n");
+fn count_watches_the_newest_sample_of_a_trail() {
+    // The trail's samples fall differently between the frames in each round.
+    for lead in 0..6 {
+        let mut f = F::new(&[
+            create("/c", "chan.constant"),
+            create("/t", "chan.trail"),
+            set("/t.length", 1.0),
+            set("/t.rate", 100.0),
+            create("/n", "chan.count"),
+            connect("/c", "/t", 0),
+            connect("/t", "/n", 0),
+        ]);
+        for _ in 0..lead {
+            f.frame(0.0, "/n");
+        }
+        assert_eq!([0.0, 1.0, 1.0, 0.0, 0.0, 1.0].map(|x| f.frame(x, "/n")).last(), Some(&2.0), "{lead}");
+        // A trail that stands still brings nothing new, whatever its last samples are.
+        f.edit(&[set("/t.active", false)]);
+        for _ in 0..120 {
+            assert_eq!(f.frame(1.0, "/n"), 2.0, "{lead}");
+        }
+        assert_eq!(f.chans("/n").len(), 1);
     }
-    // 230 frames, 3.83 s at 3 Hz; the wave that is up at the start does not count.
-    assert_eq!(f.value("/n"), 11.0);
-    assert_eq!(f.chans("/n").len(), 1);
+}
+
+#[test]
+fn count_goes_on_after_a_crash_restart() {
+    let mut f = counter(&[set("/n.limit", "loop"), set("/n.max", 4_i64)]);
+    let id = f.net.resolve(&"/n".parse().unwrap()).unwrap();
+    let place = |f: &F| f.cooker.show_places().into_iter().find(|(n, _)| *n == id).map(|(_, p)| p);
+    f.frame(0.0, "/n");
+    assert_eq!(place(&f), None, "nothing counted, nothing to keep");
+    for x in [1.0, 0.0, 1.0, 0.0, 1.0] {
+        f.frame(x, "/n");
+    }
+    let kept = place(&f).unwrap();
+    // A key still down after the restart is no press.
+    let mut g = counter(&[set("/n.limit", "loop"), set("/n.max", 4_i64)]);
+    g.cooker.restore_show_place(id, kept.clone()).unwrap();
+    assert_eq!([1.0, 0.0, 1.0, 0.0, 1.0].map(|x| g.frame(x, "/n")), [3.0, 3.0, 4.0, 4.0, 0.0]);
+    // A channel that comes later (a phone that connects again) finds its count.
+    let mut g = counter(&[set("/c.name0", "other")]);
+    g.cooker.restore_show_place(id, kept.clone()).unwrap();
+    assert_eq!(g.frame(0.0, "/n"), 0.0);
+    assert_eq!(place(&g), Some(kept.clone()), "kept for the next restart");
+    g.edit(&[set("/c.name0", "chan0")]);
+    assert_eq!([0.0, 1.0].map(|x| g.frame(x, "/n")), [3.0, 4.0]);
+    for bad in ["", "[]", "{\"chan0\": -1}", "{\"chan0\": 1.5}", "{\"a b/\": 1}"] {
+        assert!(g.cooker.restore_show_place(id, bad.to_string()).is_err(), "{bad}");
+    }
+    // A reset forgets it.
+    g.cooker.restore_show_place(id, kept).unwrap();
+    g.edit(&[set("/n.reset", true)]);
+    g.frame(0.0, "/n");
+    assert_eq!(place(&g), None);
 }
 
 #[test]
@@ -257,6 +290,26 @@ fn delay_follows_a_time_that_changes_without_jumps() {
         });
         assert!(f.frame(1.0, "/d").is_finite());
     }
+}
+
+#[test]
+fn delay_starts_over_after_a_rest_longer_than_itself() {
+    let mut f = delayed(1.0);
+    for k in 0..120 {
+        f.frame(f64::from(k), "/d");
+    }
+    // Not read for 5 s: what it kept is long over.
+    f.clock.advance(300);
+    for _ in 0..60 {
+        assert_eq!(f.frame(7.0, "/d"), 7.0);
+    }
+    // A shorter rest keeps what is still to come.
+    let mut f = delayed(3.0);
+    for k in 0..240 {
+        f.frame(f64::from(k), "/d");
+    }
+    f.clock.advance(60);
+    assert_eq!(f.frame(500.0, "/d"), 120.0);
 }
 
 #[test]

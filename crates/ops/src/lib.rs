@@ -295,7 +295,7 @@ pub const TAGS: &[(&str, &[&str])] = &[
     ),
     ("chan.http_in", &["web server", "websocket"]),
     ("chan.integrator", &["speed", "ping-pong", "random walk"]),
-    ("chan.lfo", &["wave", "pulse", "pulse width", "duty cycle", "bias"]),
+    ("chan.lfo", &["wave", "wave chop", "pulse", "pulse width", "duty cycle", "bias"]),
     ("chan.noise", &["random", "white noise"]),
     ("chan.math", &["function", "limit", "quantize", "round", "ceil", "floor"]),
     (

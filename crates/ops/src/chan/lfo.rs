@@ -74,7 +74,8 @@ pub(super) fn register(types: &mut NodeTypes) -> Result<(), Error> {
         )
         .param(ParamSpec::bool("reset", false).doc(
             "Holds the wave at its start while on; it runs from there when it turns off. Without a reset \
-             the wave follows the show clock, and lfos of one rate swing together",
+             the wave follows the show clock, and lfos of one rate swing together. After a `reset` or a \
+             `hold` it goes its own way until the show seeks back or the project opens again",
         ))
         .param(name_param())
         .output("out", DataKind::Chan)
@@ -166,8 +167,6 @@ struct Wave {
     rate: f64,
     hold: bool,
     reset: bool,
-    /// Whether the wave ran with the show clock up to here.
-    clocked: bool,
 }
 
 impl Starts {
@@ -180,12 +179,14 @@ impl Starts {
             Some((last, _)) if now == last => {}
             Some((last, before)) if now > last => {
                 let gap = Tick(now.0.saturating_sub(last.0)).seconds();
-                self.from = if self.waiting && !wave.reset && !wave.hold {
+                let runs = !wave.reset && !wave.hold;
+                self.from = if gap > MAX_CYCLES_STEP {
+                    // Cooked again after a rest: only what begins in this very frame.
+                    self.waiting &= !runs;
+                    if runs { at - wave.rate * frame } else { at }
+                } else if self.waiting && runs {
                     self.waiting = false;
                     start
-                } else if wave.clocked && gap > MAX_CYCLES_STEP {
-                    // The wave was picked up from the clock again, whatever its rate was before.
-                    at - wave.rate * gap
                 } else {
                     before
                 };
@@ -235,9 +236,8 @@ impl Operator for Lfo {
         let now = cx.time().tick;
         let (rate, phase) = (cx.float("rate")?, cx.float("phase")?);
         let (hold, reset) = (cx.bool("hold")?, cx.bool("reset")?);
-        let clocked = self.own.is_none();
         let position = self.advance(now, rate, hold, reset);
-        let wave = Wave { position, phase, rate, hold, reset, clocked };
+        let wave = Wave { position, phase, rate, hold, reset };
         let begins = self.starts.step(now, &wave, 1.0 / cx.rate().as_f64());
         let x = (position + phase).rem_euclid(1.0);
         let up = |on: bool| if on { 1.0 } else { -1.0 };
@@ -334,9 +334,8 @@ mod tests {
             .filter(|&f| {
                 let (rate, phase, hold, reset) = at(f);
                 let mut cook = || {
-                    let clocked = lfo.own.is_none();
                     let position = lfo.advance(tick(f), rate, hold, reset);
-                    let wave = Wave { position, phase, rate, hold, reset, clocked };
+                    let wave = Wave { position, phase, rate, hold, reset };
                     lfo.starts.step(tick(f), &wave, 1.0 / 60.0)
                 };
                 let begins = cook();
@@ -376,7 +375,7 @@ mod tests {
             }
         }
         // Many waves in a gap show as one.
-        assert_eq!(starts([0, 10, 400, 401].into_iter(), |_| (1.0, 0.0, false, false)), [0, 400]);
+        assert_eq!(starts([0, 10, 35, 36].into_iter(), |_| (7.0, 0.0, false, false)), [0, 10, 35]);
     }
 
     #[test]
@@ -386,12 +385,8 @@ mod tests {
             let (mut rises, mut was) = (0, true);
             for f in 0..=600 {
                 let position = lfo.advance(tick(f), rate, false, false);
-                let (hold, reset, clocked) = (false, false, true);
-                lfo.starts.step(
-                    tick(f),
-                    &Wave { position, phase: 0.0, rate, hold, reset, clocked },
-                    1.0 / 60.0,
-                );
+                let (hold, reset) = (false, false);
+                lfo.starts.step(tick(f), &Wave { position, phase: 0.0, rate, hold, reset }, 1.0 / 60.0);
                 let on = square(position, lfo.starts.from, width);
                 rises += i32::from(on && !was);
                 was = on;
@@ -414,6 +409,23 @@ mod tests {
         }
         assert!(square(0.29, 0.28, 0.3) && !square(0.3, 0.29, 0.3));
         assert!(!square(0.3, 0.29, 0.0) && square(0.999, 0.99, 1.0));
+    }
+
+    #[test]
+    fn a_pulse_missed_over_a_rest_is_not_made_up_for() {
+        // Cooked again after 1.5 s, in the middle of a wave, on the clock and off it.
+        let at = |_: i64| (1.0, 0.0, false, false);
+        assert_eq!(starts((0..=10).chain(100..=130), at), [0, 120]);
+        let at = |f: i64| (1.0, 0.0, false, f == 5);
+        assert_eq!(starts((0..=10).chain(100..=130), at), [0, 6, 125]);
+        // Right when a wave begins it does come.
+        let at = |_: i64| (1.0, 0.0, false, false);
+        assert_eq!(starts((0..=10).chain(120..=130), at), [0, 120]);
+        // Let go of meanwhile, and still held.
+        let at = |f: i64| (1.0, 0.0, false, (5..=50).contains(&f));
+        assert_eq!(starts((0..=10).chain(95..=110), at), [0]);
+        let at = |f: i64| (1.0, 0.0, f > 4 && f < 110, false);
+        assert_eq!(starts((0..=10).chain(95..=112), at), [0]);
     }
 
     #[test]
