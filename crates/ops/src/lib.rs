@@ -37,6 +37,7 @@ pub mod sequence;
 pub mod shapes;
 mod show;
 pub mod spacemouse;
+pub mod surfaces;
 pub mod table;
 pub mod tex;
 pub mod trace;
