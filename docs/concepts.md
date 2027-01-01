@@ -121,6 +121,7 @@ and switch indices stay the same. Omit `input` in `node.connect` to use the next
 layer. You can adjust levels, blur or transform the image, combine layers and write
 custom shaders. Use `tex.mapper` for projection mapping and `tex.render` for 3D scenes.
 
+- `tex.bloom` makes lamps, neon and bright text glow.
 - `tex.blur` takes a `map` that says how far each part is blurred. For depth of field, make the
   map from the distance in alpha of `tex.render`'s `data` output.
 

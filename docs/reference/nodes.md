@@ -8,7 +8,7 @@ Sections: [tex](#tex), [chan](#chan), [audio](#audio), [table](#table), [pts](#p
 
 ## tex
 
-[tex.blob_track](#texblob_track), [tex.blur](#texblur), [tex.cache](#texcache), [tex.channel_mix](#texchannel_mix), [tex.chroma_key](#texchroma_key), [tex.composite](#texcomposite), [tex.constant](#texconstant), [tex.contour](#texcontour), [tex.crop](#texcrop), [tex.cross](#texcross), [tex.denoise](#texdenoise), [tex.dilate](#texdilate), [tex.displace](#texdisplace), [tex.edge](#texedge), [tex.erode](#texerode), [tex.feedback](#texfeedback), [tex.fit](#texfit), [tex.flip](#texflip), [tex.fluid](#texfluid), [tex.from_chan](#texfrom_chan), [tex.from_pts](#texfrom_pts), [tex.hsv](#texhsv), [tex.image_file](#teximage_file), [tex.layer](#texlayer), [tex.lens_distort](#texlens_distort), [tex.level](#texlevel), [tex.limit](#texlimit), [tex.liquid](#texliquid), [tex.liquid_emitter](#texliquid_emitter), [tex.lookup](#texlookup), [tex.mapper](#texmapper), [tex.matte](#texmatte), [tex.monochrome](#texmonochrome), [tex.noise](#texnoise), [tex.null](#texnull), [tex.optical_flow](#texoptical_flow), [tex.primitive](#texprimitive), [tex.quantize](#texquantize), [tex.ramp](#texramp), [tex.remap](#texremap), [tex.render](#texrender), [tex.render_volume](#texrender_volume), [tex.resolution](#texresolution), [tex.scatter](#texscatter), [tex.select](#texselect), [tex.sequence](#texsequence), [tex.shader](#texshader), [tex.slope](#texslope), [tex.switch](#texswitch), [tex.text](#textext), [tex.threshold](#texthreshold), [tex.tile](#textile), [tex.time_machine](#textime_machine), [tex.transform](#textransform), [tex.video_file](#texvideo_file)
+[tex.blob_track](#texblob_track), [tex.bloom](#texbloom), [tex.blur](#texblur), [tex.cache](#texcache), [tex.channel_mix](#texchannel_mix), [tex.chroma_key](#texchroma_key), [tex.composite](#texcomposite), [tex.constant](#texconstant), [tex.contour](#texcontour), [tex.crop](#texcrop), [tex.cross](#texcross), [tex.denoise](#texdenoise), [tex.dilate](#texdilate), [tex.displace](#texdisplace), [tex.edge](#texedge), [tex.erode](#texerode), [tex.feedback](#texfeedback), [tex.fit](#texfit), [tex.flip](#texflip), [tex.fluid](#texfluid), [tex.from_chan](#texfrom_chan), [tex.from_pts](#texfrom_pts), [tex.hsv](#texhsv), [tex.image_file](#teximage_file), [tex.layer](#texlayer), [tex.lens_distort](#texlens_distort), [tex.level](#texlevel), [tex.limit](#texlimit), [tex.liquid](#texliquid), [tex.liquid_emitter](#texliquid_emitter), [tex.lookup](#texlookup), [tex.mapper](#texmapper), [tex.matte](#texmatte), [tex.monochrome](#texmonochrome), [tex.noise](#texnoise), [tex.null](#texnull), [tex.optical_flow](#texoptical_flow), [tex.primitive](#texprimitive), [tex.quantize](#texquantize), [tex.ramp](#texramp), [tex.remap](#texremap), [tex.render](#texrender), [tex.render_volume](#texrender_volume), [tex.resolution](#texresolution), [tex.scatter](#texscatter), [tex.select](#texselect), [tex.sequence](#texsequence), [tex.shader](#texshader), [tex.slope](#texslope), [tex.switch](#texswitch), [tex.text](#textext), [tex.threshold](#texthreshold), [tex.tile](#textile), [tex.time_machine](#textime_machine), [tex.transform](#textransform), [tex.video_file](#texvideo_file)
 
 *inputs:* [tex.ndi_in](#texndi_in), [tex.screen_in](#texscreen_in), [tex.spout_in](#texspout_in), [tex.video_in](#texvideo_in)
 
@@ -71,6 +71,29 @@ Outputs:
 | `reach` *(more)* | float | `0.15` | 0 to 0.5 (soft, held within 0 to 2) | How far a blob may jump between frames and keep its id, as a share of the width. Measured from where the blob's speed puts it |
 | `hold` *(more)* | float | `0.5` | 0 to 5 s (soft, held within 0 to 60 s) | A blob gone for less keeps its id when it comes back |
 | `slots` *(more)* | int | `4` | 0 to 8 (soft, held within 0 to 32) | Blobs in `chans`, each as id, x, y, area, angle, rect_width, rect_height with the slot's number (id 0: empty) |
+
+### tex.bloom
+
+Makes bright parts of a picture glow beyond their edges, as lamps do in a camera. Use it on lights, neon, text and sparks.
+
+Keeps state from frame to frame. `node.reset`, the reset button or R starts the node over.
+
+Inputs:
+
+- `in` (tex)
+
+Outputs: `out` (tex).
+
+| param | type | default | range | meaning |
+|---|---|---|---|---|
+| `threshold` | float | `0.5` | 0 to 2 (soft) | Brightness from which a pixel begins to glow, by its brightest channel. 1 is white. Lower it for a picture that hardly glows. Raise it above 1 to let only lamps brighter than white glow |
+| `soft` | float | `0.5` | 0 to 1 (soft, held within 0 to 1000) | Width of a soft ramp above the threshold: a pixel this much brighter glows in full. A light that slowly gets brighter then starts to glow without a jump. 0 is a hard threshold |
+| `size` | float | `0.2` | 0 to 1 | How far the glow reaches, as a share of the picture's longer side. It looks the same at any resolution. The smallest glow reaches about 5 pixels |
+| `strength` | float | `1` | 0 to 4 (soft, held within 0 to 1000) | Brightness of the glow. 0 gives the picture back unchanged |
+| `color` | colour | `[1, 1, 1, 1]` |  | Tint of the glow. White keeps the colours of the lights |
+| `smooth` | float | `0` (off) | 0 to 2 s (soft, held within 0 to 60 s) | Time in which the glow covers 63 % of a change. It calms a flickering glow, and moving lights leave a trail of light. A seek starts over; 0: off |
+| `mode` | screen \| add \| glow | `"screen"` |  | How the glow goes onto the picture; screen: it brightens what is darker than white and adds nothing to white, so bright parts keep their drawing and the glow itself never passes 1; add: the light is summed, and bright parts can pass 1. A tex.limit with mode `soft` behind it brings them back; glow: the glow alone on transparent, to lay over something else |
+| `format` *(more)* | 8 \| 16f \| 32f | `"16f"` |  | Number format of the output, TouchDesigner's Pixel Format. 16f suits most pictures. 8 takes half the memory and clips values to 0 to 1. 32f takes twice the memory; 8: 8 bits per channel, sRGB-encoded so dark tones keep fine steps. Values below 0 and above 1 are clipped: brighter than white, negative values and data such as positions or displacement maps get lost; 16f: half floats, about 3 decimal digits, like every other picture; 32f: 32-bit floats, about 7 decimal digits. A GPU that cannot filter 32-bit floats gets 16f and a warning |
 
 ### tex.blur
 
