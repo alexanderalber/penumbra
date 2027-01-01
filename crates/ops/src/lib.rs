@@ -133,6 +133,7 @@ const PBR_TAGS: &[&str] = &[
 /// row.
 pub const TAGS: &[(&str, &[&str])] = &[
     ("tex.blend_weight", &["edge blend", "soft edge", "projection mapping"]),
+    ("tex.blur", &["luma blur", "depth of field", "tilt shift"]),
     ("tex.channel_mix", &["reorder"]),
     (
         "tex.composite",
