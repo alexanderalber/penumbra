@@ -1,6 +1,7 @@
 //! The `map` output of `tex.mapper` on WARP: `tex.remap` driven by it gives the mapper's own picture
-//! for a keystone, a mesh warp and a part of the surface; outside it is black; it keeps a fraction of
-//! a pixel at 4K; nothing is made while nobody reads it, and it stands still while the warp does.
+//! for a keystone, a mesh warp and a part of the surface; outside it is black; content of another size
+//! than the map keeps a clean edge with `resolution` map; it keeps a fraction of a pixel at 4K;
+//! nothing is made while nobody reads it, and it stands still while the warp does.
 
 use penumbra_core::Value;
 use penumbra_gpu::{FLOAT_FORMAT, Gpu, Tex};
@@ -129,6 +130,116 @@ fn the_map_of_a_region_points_into_it_and_leaves_the_bars_out() {
     ] {
         assert!((got - want).abs() < 5e-4, "{first:?} {last:?}");
     }
+}
+
+/// A remap of content two thirds the size of the map, its `resolution` as given, beside the
+/// mapper's own picture: how many pixels are off, and how many are empty.
+fn small_content(gpu: &Gpu, resolution: &str, extend: &str) -> (penumbra_gpu::Pixels, u32, u32) {
+    let dir = scratch(&format!("mapper-map-small-{resolution}-{extend}"));
+    let mut ops = vec![picture(WAVES, &dir, W * 2 / 3, H * 2 / 3)];
+    ops.extend(warped(W, H, &keystone()));
+    ops.extend([set("/r.resolution", resolution.into()), set("/r.extend", extend.into())]);
+    let mut rig = Rig::new(gpu.clone(), Some(&dir), &ops);
+    let remapped = rig.pixels("/r");
+    let own = gpu.read(&rig.tex("/m").unwrap()).unwrap();
+    let (mut off, mut empty) = (0, 0);
+    for y in 0..remapped.height {
+        for x in 0..remapped.width {
+            // The pixel of the mapper's picture under the middle of this one.
+            let at = |v: u32, of: u32, size: u32| (2 * v + 1) * size / (2 * of);
+            let a = own.get(at(x, remapped.width, W), at(y, remapped.height, H)).unwrap();
+            let b = remapped.get(x, y).unwrap();
+            off += u32::from((0..3).any(|c| (a[c] - b[c]).abs() > 2e-3));
+            if a[..3] == [0.0; 3] {
+                empty += u32::from(b == [0.0; 4]);
+            }
+        }
+    }
+    assert_eq!(gpu.errors().count, 0, "{:?}", gpu.errors());
+    (remapped, off, empty)
+}
+
+#[test]
+fn content_of_another_size_keeps_a_clean_edge_with_the_maps_resolution() {
+    let Some(gpu) = gpu() else { return };
+    for extend in ["hold", "zero", "repeat", "mirror"] {
+        let (px, off, empty) = small_content(&gpu, "map", extend);
+        assert_eq!((px.width, px.height), (W, H));
+        // `repeat` and `mirror` also show the other side of the content in its outermost half pixel.
+        if matches!(extend, "hold" | "zero") {
+            assert_eq!(off, 0, "{extend}: every pixel is the mapper's");
+        }
+        assert!(empty > W * H / 10, "{extend}: empty pixels are transparent: {empty}");
+    }
+}
+
+#[test]
+fn a_remap_is_as_large_as_its_content_unless_told_otherwise() {
+    let Some(gpu) = gpu() else { return };
+    let (px, off, _) = small_content(&gpu, "in", "zero");
+    assert_eq!((px.width, px.height), (W * 2 / 3, H * 2 / 3));
+    // The map scaled to the content blends positions with -1 along the edge.
+    assert!(off > 0);
+}
+
+#[test]
+fn a_remap_of_the_maps_resolution_without_a_map_says_so() {
+    let Some(gpu) = gpu() else { return };
+    let mut ops = vec![create("/c", "tex.constant", &[])];
+    ops.extend(warped(64, 32, &keystone()));
+    ops.pop();
+    ops.push(set("/r.resolution", "map".into()));
+    let mut rig = Rig::new(gpu, None, &ops);
+    rig.cook("/r");
+    let status = format!("{:?}", rig.cooker.status(rig.id("/r")).unwrap());
+    assert!(status.contains("connect a map"), "{status}");
+}
+
+/// The projector asks the mapper for its own size through the map, and the remap, which has no size
+/// of its own, follows the mapper.
+#[test]
+fn optimize_sizes_the_mapper_and_the_remap_follows() {
+    let Some(gpu) = gpu() else { return };
+    let small = [("width", Value::Int(640)), ("height", Value::Int(360))];
+    let mut ops = vec![create("/c", "tex.constant", &small)];
+    ops.extend(warped(960, 540, &keystone()));
+    ops.extend([
+        set("/r.resolution", "map".into()),
+        create("/p", crate::out::PROJECTOR, &[]),
+        connect("/r", "/p", 0),
+    ]);
+    let mut rig = Rig::new(gpu, None, &ops);
+    let analyze = |rig: &Rig| {
+        crate::res::analyze(&crate::res::Scene {
+            net: &rig.net,
+            types: &rig.types,
+            cooker: &rig.cooker,
+            board: None,
+            max_side: 16384,
+        })
+    };
+    let of = |report: &crate::res::Report, path: &str| {
+        report.nodes.iter().find(|n| n.path == path).unwrap_or_else(|| panic!("{path}: {report:?}")).clone()
+    };
+    rig.cook_until_new("/r", 0);
+    let before = analyze(&rig);
+    let remap = of(&before, "/r");
+    assert_eq!((remap.size, remap.sets_size, remap.suggested), (Some([960, 540]), false, None));
+    assert_eq!(remap.verdict, crate::res::Verdict::Coarse);
+    assert_eq!(of(&before, "/m").needed, [1920, 1080]);
+    assert_eq!(of(&before, "/m").suggested, Some([1920, 1080]));
+
+    let edits = before.optimize_ops(&rig.net, None);
+    let version = rig.version("/r");
+    rig.edit(&edits);
+    rig.clock.advance(1);
+    rig.cook_until_new("/r", version);
+    let after = analyze(&rig);
+    for path in ["/r", "/m"] {
+        let n = of(&after, path);
+        assert_eq!((n.size, n.verdict), (Some([1920, 1080]), crate::res::Verdict::Ok), "{path}");
+    }
+    assert_ne!(of(&after, "/c").verdict, crate::res::Verdict::Coarse);
 }
 
 #[test]

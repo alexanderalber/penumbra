@@ -4,6 +4,7 @@
 //! declared here; behaviour is ours where TD's differs.
 
 use penumbra_core::{Curve, ParamSpec, Unit, Value};
+use penumbra_gpu::Tex;
 use penumbra_graph::{CookContext, CookError, DataKind, Density, NodeDef, NodeDesc};
 
 use super::{Builtin, MAX_SIDE, Size, Sizes, extend, sampling, side};
@@ -441,14 +442,31 @@ pub(super) fn builtins() -> Vec<Builtin> {
                 ),
             include_str!("hsv.wgsl"),
         ),
-        pass(
-            NodeDesc::new("tex.remap", "Uses a map to choose where each pixel comes from. Red gives the horizontal coordinate and green the vertical one. Use a scan map to align a camera view with a projector.")
-                .param(extend("hold").doc("What shows where the map points outside 0 to 1"))
-                .input("in", DataKind::Tex)
-                .input("map", DataKind::Tex)
-                .output("out", DataKind::Tex),
-            include_str!("remap.wgsl"),
-        ),
+        Builtin {
+            size: Size::Custom(|cx, input| {
+                if cx.text("resolution")? != "map" {
+                    return Ok(input);
+                }
+                if cx.def().inputs.get(1).copied().flatten().is_none() {
+                    return Err(CookError::failed("connect a map: resolution is set to map"));
+                }
+                cx.input_as::<Tex>(1).map(Tex::size).ok_or(CookError::Pending)
+            }),
+            ..pass(
+                NodeDesc::new("tex.remap", "Uses a map to choose where each pixel comes from. Red gives the horizontal coordinate and green the vertical one. Use a scan map to align a camera view with a projector.")
+                    .param(extend("hold").doc("What shows where the map points outside 0 to 1"))
+                    .param(
+                        ParamSpec::choice("resolution", &["in", "map"])
+                            .doc("Where the output's size comes from")
+                            .choice_doc("in", "the size of `in`. The map is scaled to it, which can leave a thin line of wrong colours around empty parts of the map")
+                            .choice_doc("map", "the size of `map`, each pixel read as it is. Pixels the map marks as empty (red and green -1) are transparent, whatever `extend` says. Use it for a scan map or the `map` of tex.mapper"),
+                    )
+                    .input("in", DataKind::Tex)
+                    .input("map", DataKind::Tex)
+                    .output("out", DataKind::Tex),
+                include_str!("remap.wgsl"),
+            )
+        },
         Builtin {
             size: Size::Custom(|cx, (w, h)| {
                 if cx.text("mode")? == "custom" {

@@ -86,8 +86,8 @@ fn desc() -> NodeDesc {
         "The warp as a UV map, at width x height: red and green say which point of `in` a pixel shows, \
          0 to 1 from the top left. Blue is 1 there. Where the mapper leaves the picture black, red and \
          green are -1 and blue is 0. Wire it to `map` of tex.remap to warp another picture the same way. \
-         Set `extend` to zero there and give that picture this node's width and height. Soft edges and \
-         `pattern` are not in the map. 32-bit floats, for positions finer than a pixel",
+         Set `resolution` to map there. Soft edges and `pattern` are not in the map. 32-bit floats, for \
+         positions finer than a pixel",
     )
     .lazy_output("map")
 }

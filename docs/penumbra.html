@@ -1083,11 +1083,12 @@ water      15
 <ol>
 <li>Connect <code>map</code> to the <code>map</code> input of <a class="ref" href="#tex.remap"><code>tex.remap</code></a>.
 </li>
-<li>Connect the other picture to <code>in</code> of <a class="ref" href="#tex.remap"><code>tex.remap</code></a>. Give that picture the mapper's <code>width</code> and <code>height</code>, if necessary with <a class="ref" href="#tex.resolution"><code>tex.resolution</code></a>. <a class="ref" href="#tex.remap"><code>tex.remap</code></a> makes its output as large as <code>in</code>. At another size a thin line of wrong colours can appear along the edge of the image.
+<li>Connect the other picture to <code>in</code> of <a class="ref" href="#tex.remap"><code>tex.remap</code></a>. The picture can have any size.
 </li>
-<li>Set <code>extend</code> on <a class="ref" href="#tex.remap"><code>tex.remap</code></a> to <code>zero</code>. The area outside the warped image then stays black.
+<li>Set <code>resolution</code> on <a class="ref" href="#tex.remap"><code>tex.remap</code></a> to <code>map</code>. The output then has the mapper's <code>width</code> and <code>height</code>, and the area outside the warped image is transparent.
 </li>
 </ol>
+<p>With <code>resolution</code> on <code>in</code>, the default, the output is as large as the picture at <code>in</code>. If that size differs from the mapper's, a thin line of wrong colours can appear along the edge of the image.</p>
 <p>Red and green are -1 where the mapper leaves the picture black, and blue is 0. Everywhere else blue is 1. The maps of a scan mark empty pixels with -1 too. Soft edges and the alignment grid are not in the map. The map changes only when the corners, the mesh, <code>region</code>, <code>fit</code> or a picture size changes.</p>
 <h3 id="mapping-without-camera-two-projectors-side-by-side-the-soft-edge">Two projectors side by side: the soft edge</h3>
 <p>Connect the same content to two mappers. Use <code>region</code> to specify the x position, y position, width and height of each projector's share as fractions of the full image. These settings give the projectors a 10% overlap.</p>
@@ -5024,7 +5025,7 @@ claude mcp add penumbra -- C:\penumbra\penumbra-cli.exe --port 9881 mcp
 <h4>Outputs</h4>
 <ul>
 <li><code>out</code> <span class="kind">tex</span>: The projector's picture, at width x height</li>
-<li><code>map</code> <span class="kind">tex</span>: The warp as a UV map, at width x height: red and green say which point of <code>in</code> a pixel shows, 0 to 1 from the top left. Blue is 1 there. Where the mapper leaves the picture black, red and green are -1 and blue is 0. Wire it to <code>map</code> of tex.remap to warp another picture the same way. Set <code>extend</code> to zero there and give that picture this node's width and height. Soft edges and <code>pattern</code> are not in the map. 32-bit floats, for positions finer than a pixel</li>
+<li><code>map</code> <span class="kind">tex</span>: The warp as a UV map, at width x height: red and green say which point of <code>in</code> a pixel shows, 0 to 1 from the top left. Blue is 1 there. Where the mapper leaves the picture black, red and green are -1 and blue is 0. Wire it to <code>map</code> of tex.remap to warp another picture the same way. Set <code>resolution</code> to map there. Soft edges and <code>pattern</code> are not in the map. 32-bit floats, for positions finer than a pixel</li>
 </ul>
 <h4>Params</h4>
 <table class="params">
@@ -5343,6 +5344,7 @@ claude mcp add penumbra -- C:\penumbra\penumbra-cli.exe --port 9881 mcp
 <thead><tr><th>param</th><th>type</th><th>default</th><th>range</th><th>meaning</th></tr></thead>
 <tbody>
 <tr><td><code>extend</code></td><td>hold | zero | repeat | mirror</td><td><code>&quot;hold&quot;</code></td><td></td><td>What shows where the map points outside 0 to 1<ul><li><code>hold</code>: the edge pixels continue outwards</li><li><code>zero</code>: transparent black</li><li><code>repeat</code>: the input again, tiled</li><li><code>mirror</code>: the input again, mirrored, so the copies meet at the edges</li></ul></td></tr>
+<tr><td><code>resolution</code></td><td>in | map</td><td><code>&quot;in&quot;</code></td><td></td><td>Where the output's size comes from<ul><li><code>in</code>: the size of <code>in</code>. The map is scaled to it, which can leave a thin line of wrong colours around empty parts of the map</li><li><code>map</code>: the size of <code>map</code>, each pixel read as it is. Pixels the map marks as empty (red and green -1) are transparent, whatever <code>extend</code> says. Use it for a scan map or the <code>map</code> of tex.mapper</li></ul></td></tr>
 <tr class="section"><th colspan="5">more</th></tr>
 <tr><td><code>format</code></td><td>8 | 16f | 32f</td><td><code>&quot;16f&quot;</code></td><td></td><td>Number format of the output, TouchDesigner's Pixel Format. 16f suits most pictures. 8 takes half the memory and clips values to 0 to 1. 32f takes twice the memory<ul><li><code>8</code>: 8 bits per channel, sRGB-encoded so dark tones keep fine steps. Values below 0 and above 1 are clipped: brighter than white, negative values and data such as positions or displacement maps get lost</li><li><code>16f</code>: half floats, about 3 decimal digits, like every other picture</li><li><code>32f</code>: 32-bit floats, about 7 decimal digits. A GPU that cannot filter 32-bit floats gets 16f and a warning</li></ul></td></tr>
 </tbody>
@@ -5447,7 +5449,7 @@ claude mcp add penumbra -- C:\penumbra\penumbra-cli.exe --port 9881 mcp
 <tr><td><code>format</code></td><td>8 | 16f | 32f</td><td><code>&quot;16f&quot;</code></td><td></td><td>Number format of the output, TouchDesigner's Pixel Format. 16f suits most pictures. 8 takes half the memory and clips values to 0 to 1. 32f takes twice the memory<ul><li><code>8</code>: 8 bits per channel, sRGB-encoded so dark tones keep fine steps. Values below 0 and above 1 are clipped: brighter than white, negative values and data such as positions or displacement maps get lost</li><li><code>16f</code>: half floats, about 3 decimal digits, like every other picture</li><li><code>32f</code>: 32-bit floats, about 7 decimal digits. A GPU that cannot filter 32-bit floats gets 16f and a warning</li></ul></td></tr>
 </tbody>
 </table>
-<p class="mentions">Mentioned in: <a href="#mapping-without-camera-the-same-warp-for-other-pictures-the-uv-map">Mapping without a camera › The same warp for other pictures: the UV map</a>, <a href="#scripts-pictures-and-meshes">Scripts › Pictures and meshes</a></p>
+<p class="mentions">Mentioned in: <a href="#scripts-pictures-and-meshes">Scripts › Pictures and meshes</a></p>
 </div></details>
 <details class="entry node" id="tex.scan"><summary><code class="name">tex.scan</code><span class="sum">Finds where each projector pixel lands in the camera view. A structured light scan records projected stripes with a camera. The maps stay available until the next scan.</span></summary>
 <div class="body">
