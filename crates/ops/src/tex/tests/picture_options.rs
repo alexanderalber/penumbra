@@ -1,5 +1,6 @@
 //! Options of the picture filters on WARP, each in a graph: the soft limit, the level on the
-//! brightness, the round erode and dilate.
+//! brightness, the overlapping tiles
+//! and the round erode and dilate.
 
 use penumbra_core::Value;
 use penumbra_gpu::{Gpu, Pixels};
@@ -148,6 +149,48 @@ fn a_level_on_the_luminance_keeps_hue_and_saturation() {
         vec4f(bitcast<f32>(0x7f800000u + u32(x * 0.0)), 0.0, 0.0, 1.0), vec4f(0.1, 0.1, 0.1, 1.0))[i32(x)]";
     let px = run("level_odd", odd, &[("contrast", Value::Float(2.0))]);
     assert!(px.data.iter().flatten().all(|c| !c.is_nan() && *c >= 0.0), "{:?}", px.data);
+}
+
+#[test]
+fn overlapping_tiles_fade_into_each_other() {
+    let Some(gpu) = gpu() else { return };
+    let run = |name: &str, body: &str, size: [i64; 2], params: Params| {
+        through(&gpu, name, body, size, "tex.tile", params)
+    };
+    // A ramp does not tile: without overlap it jumps back at every seam.
+    let ramp = "vec4f((x + 0.5) / 128.0, 0.0, 0.0, 1.0)";
+    let row = |px: &Pixels| -> Vec<f32> { (0..px.width).map(|x| px.get(x, 0).unwrap()[0]).collect() };
+    let jump = |row: &[f32]| row.windows(2).map(|p| (p[1] - p[0]).abs()).fold(0.0, f32::max);
+    let hard = row(&run("tile_hard", ramp, [128, 1], &[]));
+    assert!(jump(&hard) > 0.9);
+    for (name, mirror, repeat, offset) in
+        [("tile_soft", false, 2.0, 0.0), ("tile_part", false, 1.7, -0.3), ("tile_mirror", true, 2.0, 0.25)]
+    {
+        let p = [
+            ("overlap", Value::Float(0.4)),
+            ("repeat", Value::Vec2([repeat, 1.0])),
+            ("offset", Value::Vec2([offset, 0.0])),
+            ("mirror", Value::Bool(mirror)),
+        ];
+        let soft = row(&run(name, ramp, [128, 1], &p));
+        assert!(jump(&soft) < 0.08, "{name}: {}", jump(&soft));
+    }
+    // With repeat 1 the output itself tiles: its last column meets its first.
+    let one = [("overlap", Value::Float(0.4)), ("repeat", Value::Vec2([1.0, 1.0]))];
+    let tile = row(&run("tile_one", ramp, [128, 1], &one));
+    assert!((tile[0] - tile[127]).abs() < 0.03, "{} {}", tile[0], tile[127]);
+    // The middle of a copy stays in the middle of its tile.
+    assert!((tile[63] + tile[64] - 1.0).abs() < 0.01);
+
+    // The shares add up to one everywhere: a flat picture stays flat, half transparent and above
+    // 1, also where four copies meet.
+    let flat = "vec4f(2.0, 0.25, -0.5, 0.5)";
+    let p = [("overlap", Value::Float(0.5)), ("repeat", Value::Vec2([3.0, 2.3]))];
+    let px = run("tile_flat", flat, [48, 32], &p);
+    assert!(px.data.iter().all(|p| near(*p, [2.0, 0.25, -0.5, 0.5], 2e-3)));
+    // One pixel, and a transparent picture.
+    assert!(near(run("tile_1", flat, [1, 1], &p).data[0], [2.0, 0.25, -0.5, 0.5], 2e-3));
+    assert!(run("tile_clear", "vec4f(0.0)", [8, 8], &p).data.iter().all(|p| *p == [0.0; 4]));
 }
 
 /// Pixel `i` of `n` under `extend`, `None` for nothing there.

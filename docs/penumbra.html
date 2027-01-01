@@ -5766,9 +5766,9 @@ claude mcp add penumbra -- C:\penumbra\penumbra-cli.exe --port 9881 mcp
 </tbody>
 </table>
 </div></details>
-<details class="entry node" id="tex.tile"><summary><code class="name">tex.tile</code><span class="sum">Repeats a picture as a grid of smaller copies, at the input's size</span></summary>
+<details class="entry node" id="tex.tile"><summary><code class="name">tex.tile</code><span class="sum">Repeats a picture as a grid of smaller copies, at the input's size. <code>overlap</code> hides the seams between them.</span></summary>
 <div class="body">
-<p>Repeats a picture as a grid of smaller copies, at the input's size</p>
+<p>Repeats a picture as a grid of smaller copies, at the input's size. <code>overlap</code> hides the seams between them.</p>
 <h4>Inputs</h4>
 <ul>
 <li><code>in</code> <span class="kind">tex</span></li>
@@ -5783,6 +5783,7 @@ claude mcp add penumbra -- C:\penumbra\penumbra-cli.exe --port 9881 mcp
 <tbody>
 <tr><td><code>repeat</code></td><td>vec2</td><td><code>[2, 2]</code></td><td>1 to 16 (soft)</td><td>Copies across and down, each shrunk to fit; fractions show part of a copy</td></tr>
 <tr><td><code>mirror</code></td><td>bool</td><td><code>false</code></td><td></td><td>Every other copy mirrored, so edges meet</td></tr>
+<tr><td><code>overlap</code></td><td>float</td><td><code>0</code></td><td>0 to 0.5</td><td>How far neighbouring copies lie on each other, as a share of a copy. They fade into each other there, and a picture whose edges do not match shows no hard seam. The copies get larger to make room. With repeat 1, 1 the output is one tile that repeats without a seam. 0 is off</td></tr>
 <tr class="section"><th colspan="5">more</th></tr>
 <tr><td><code>offset</code></td><td>vec2</td><td><code>[0, 0]</code></td><td>-1 to 1 (soft)</td><td>Shifts the pattern, in tiles: 0.5 moves it by half a copy</td></tr>
 <tr><td><code>format</code></td><td>8 | 16f | 32f</td><td><code>&quot;16f&quot;</code></td><td></td><td>Number format of the output, TouchDesigner's Pixel Format. 16f suits most pictures. 8 takes half the memory and clips values to 0 to 1. 32f takes twice the memory<ul><li><code>8</code>: 8 bits per channel, sRGB-encoded so dark tones keep fine steps. Values below 0 and above 1 are clipped: brighter than white, negative values and data such as positions or displacement maps get lost</li><li><code>16f</code>: half floats, about 3 decimal digits, like every other picture</li><li><code>32f</code>: 32-bit floats, about 7 decimal digits. A GPU that cannot filter 32-bit floats gets 16f and a warning</li></ul></td></tr>

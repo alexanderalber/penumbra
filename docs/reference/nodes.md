@@ -1261,7 +1261,7 @@ Outputs: `out` (tex).
 
 ### tex.tile
 
-Repeats a picture as a grid of smaller copies, at the input's size
+Repeats a picture as a grid of smaller copies, at the input's size. `overlap` hides the seams between them.
 
 Inputs:
 
@@ -1273,6 +1273,7 @@ Outputs: `out` (tex).
 |---|---|---|---|---|
 | `repeat` | vec2 | `[2, 2]` | 1 to 16 (soft) | Copies across and down, each shrunk to fit; fractions show part of a copy |
 | `mirror` | bool | `false` |  | Every other copy mirrored, so edges meet |
+| `overlap` | float | `0` | 0 to 0.5 | How far neighbouring copies lie on each other, as a share of a copy. They fade into each other there, and a picture whose edges do not match shows no hard seam. The copies get larger to make room. With repeat 1, 1 the output is one tile that repeats without a seam. 0 is off |
 | `offset` *(more)* | vec2 | `[0, 0]` | -1 to 1 (soft) | Shifts the pattern, in tiles: 0.5 moves it by half a copy |
 | `format` *(more)* | 8 \| 16f \| 32f | `"16f"` |  | Number format of the output, TouchDesigner's Pixel Format. 16f suits most pictures. 8 takes half the memory and clips values to 0 to 1. 32f takes twice the memory; 8: 8 bits per channel, sRGB-encoded so dark tones keep fine steps. Values below 0 and above 1 are clipped: brighter than white, negative values and data such as positions or displacement maps get lost; 16f: half floats, about 3 decimal digits, like every other picture; 32f: 32-bit floats, about 7 decimal digits. A GPU that cannot filter 32-bit floats gets 16f and a warning |
 
