@@ -39,7 +39,9 @@ fn pn_bright(c: vec4f) -> vec3f {
     let rgb = clamp(c.rgb, vec3f(0.0), vec3f(MOST));
     let x = pn_brightest(rgb) / clamp(c.a, 1e-4, 1.0);
     let t = params.threshold;
-    return rgb * select(step(t, x), smoothstep(t, t + params.soft, x), params.soft > 0.0);
+    // A ramp that ends where it starts is a division by 0.
+    let end = t + params.soft;
+    return rgb * select(step(t, x), smoothstep(t, end, x), end > t);
 }
 
 // Halved with the weights 1 5 10 10 5 1 across and down, soft enough that a small light moving on
