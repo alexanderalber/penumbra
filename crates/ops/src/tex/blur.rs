@@ -240,10 +240,12 @@ impl Operator for Blur {
             if map.is_none() && !cx.input_stuck(MAP) {
                 return Err(CookError::Pending);
             }
+            self.last.rest();
             let out = self.cook_mapped(cx, gpu, src, map)?;
             return Ok(Cooked::Outputs(vec![Data::new(DataKind::Tex, out)]));
         }
         self.map_rings().for_each(TexRing::trim);
+        self.mapped_last.rest();
         let format = super::format::asked(cx, gpu)?;
         let last = self.last.get(cx, gpu, KIND, SOURCE, &PARAMS, format)?;
         let inputs = inputs(cx);

@@ -62,11 +62,27 @@ fn through(gpu: &Gpu, name: &str, file: &str, body: &str, size: [i64; 2], space:
     let dir = scratch(name);
     std::fs::write(dir.join("look.cube"), file).unwrap();
     let mut rig = rig(gpu, &dir, body, size, &[("space", space.into())]);
-    let after = rig.pixels("/n");
+    let after = looked(&mut rig);
     let s = rig.cooker.status(rig.id("/n")).unwrap();
     assert!(s.error.is_none() && s.warning.is_none(), "{name}: {s:?}");
     assert_eq!(gpu.errors().count, 0, "{:?}", gpu.errors());
     [rig.pixels("/src"), after]
+}
+
+/// `/n` once its file is there.
+fn looked(rig: &mut Rig) -> Pixels {
+    let deadline = Instant::now() + Duration::from_secs(20);
+    loop {
+        rig.cook("/n");
+        let s = rig.cooker.status(rig.id("/n")).unwrap();
+        if s.job == Some(JobStatus::Done)
+            && let Some(tex) = rig.tex("/n")
+        {
+            return rig.gpu.read(&tex).unwrap();
+        }
+        assert!(Instant::now() < deadline, "{s:?}");
+        std::thread::sleep(Duration::from_millis(5));
+    }
 }
 
 fn near(a: [f32; 4], b: [f32; 4], tolerance: f32) -> bool {
@@ -247,13 +263,49 @@ fn a_bad_file_warns_and_the_picture_goes_on() {
 }
 
 #[test]
+fn the_picture_goes_on_while_the_first_file_loads() {
+    let Some(gpu) = gpu() else { return };
+    let dir = scratch("cube_first");
+    std::fs::write(dir.join("look.cube"), "LUT_1D_SIZE 2\n1 1 1\n0 0 0\n").unwrap();
+    let moving = "vec4f(vec3f(pn_time.seconds), 1.0)";
+    let red = |px: &Pixels| px.get(0, 0).unwrap();
+    for palette in ["", "ff0000 00ff00"] {
+        let mut rig =
+            rig(&gpu, &dir, moving, [2, 2], &[("palette", palette.into()), ("space", "linear".into())]);
+        rig.pixels("/src");
+        // Every cook has the picture of its frame, from the first one on.
+        for frame in 1..=3 {
+            rig.edit(&[set("/n.file", "".into())]);
+            rig.cook("/n");
+            rig.edit(&[set("/n.file", "look.cube".into())]);
+            rig.clock.advance(12);
+            rig.cook("/n");
+            let p = red(&gpu.read(&rig.tex("/n").expect("a picture at once")).unwrap());
+            let s = rig.clock.now().seconds() as f32;
+            let want = if palette.is_empty() { [s, s, s, 1.0] } else { [1.0 - s, s, 0.0, 1.0] };
+            assert!(near(p, want, 2e-3), "{palette:?} {frame}: {p:?}, want {want:?}");
+        }
+        // And then the look.
+        let (p, s) = (red(&looked(&mut rig)), rig.clock.now().seconds() as f32);
+        assert!(near(p, [1.0 - s, 1.0 - s, 1.0 - s, 1.0], 2e-3), "{p:?}");
+    }
+    // Exact frames wait for the file, so the first one of a recording has the look.
+    let mut rig = rig(&gpu, &dir, "vec4f(0.25, 0.25, 0.25, 1.0)", [2, 2], &[("space", "linear".into())]);
+    rig.pixels("/src");
+    rig.cooker.set_exact_frames(true);
+    rig.cook("/n");
+    let p = red(&gpu.read(&rig.tex("/n").unwrap()).unwrap());
+    assert!(near(p, [0.75, 0.75, 0.75, 1.0], 1e-3), "{p:?}");
+}
+
+#[test]
 fn formats_and_a_gpu_that_cannot_filter_floats() {
     let Some(gpu) = gpu() else { return };
     let dir = scratch("cube_formats");
     let look = cube(9, |[r, g, b]| [r * r, (g + b) / 2.0, 1.0 - b]);
     std::fs::write(dir.join("look.cube"), &look).unwrap();
     let body = "vec4f(x / 15.0, y / 15.0, 0.5, 1.0)";
-    let want = rig(&gpu, &dir, body, [16, 16], &[]).pixels("/n");
+    let want = looked(&mut rig(&gpu, &dir, body, [16, 16], &[]));
     // 8 bits, once that pass has compiled.
     let mut eight = rig(&gpu, &dir, body, [16, 16], &[("format", "8".into())]);
     let deadline = Instant::now() + Duration::from_secs(20);
@@ -270,7 +322,7 @@ fn formats_and_a_gpu_that_cannot_filter_floats() {
     }
     let Ok(poor) = Gpu::headless_without_float_filtering(AdapterChoice::Software) else { return };
     let mut rig = rig(&poor, &dir, body, [16, 16], &[]);
-    for (a, b) in rig.pixels("/n").data.iter().zip(&want.data) {
+    for (a, b) in looked(&mut rig).data.iter().zip(&want.data) {
         assert!(near(*a, *b, 1.5e-3), "{a:?}, want {b:?}");
     }
     assert_eq!(poor.errors().count, 0, "{:?}", poor.errors());

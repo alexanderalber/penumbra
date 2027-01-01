@@ -121,6 +121,15 @@ impl FormatPass {
         Ok(current)
     }
 
+    /// For a cook that renders without this pass: forgets a compile that runs or failed, which
+    /// nobody would poll. [`FormatPass::get`] starts it again.
+    pub(crate) fn rest(&mut self) {
+        if self.job_status().is_some() {
+            self.slot = AsyncSlot::default();
+            self.asked = None;
+        }
+    }
+
     /// The compile's state while one runs or failed; `None` while the node needs none.
     pub(crate) fn job_status(&self) -> Option<JobStatus> {
         match self.slot.status() {

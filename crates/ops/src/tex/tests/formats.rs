@@ -253,6 +253,76 @@ fn a_blur_in_8_keeps_16f_between_its_passes() {
 }
 
 /// The frames `path` keeps and their bytes, as the memory panel counts them.
+/// A compile for a pass that the node stopped using does not count: the node is done with what it
+/// shows, and a command that waits for it goes on at once.
+#[test]
+fn a_compile_nobody_needs_any_more_is_not_waited_for() {
+    use penumbra_graph::JobStatus;
+    let Some(gpu) = gpu() else { return };
+    let dir = scratch("format_left");
+    std::fs::write(dir.join("look.cube"), "LUT_1D_SIZE 2\n0 0 0\n1 1 1\n").unwrap();
+    let busy = |rig: &Rig| {
+        let s = rig.cooker.status(rig.id("/n")).unwrap();
+        matches!(s.job, Some(JobStatus::Queued | JobStatus::Running { .. }))
+    };
+    let choose = |name: &str, v: &str| set(&format!("/n.{name}"), v.into());
+    let smooth = |v: f64| set("/n.smooth", Value::Float(v));
+    let map = connect("/map", "/n", 1);
+    let unmap = Op::Disconnect { to: "/n".parse().unwrap(), input: 1 };
+    // What starts the compile, and what then does without its pass.
+    let cases: [(&str, Vec<Op>, Vec<Op>); 7] = [
+        ("tex.dilate", vec![choose("format", "8")], vec![choose("shape", "round"), choose("format", "16f")]),
+        (
+            "tex.erode",
+            vec![choose("shape", "round"), choose("format", "8")],
+            vec![choose("shape", "box"), choose("format", "16f")],
+        ),
+        ("tex.blur", vec![choose("format", "8")], vec![map.clone(), choose("format", "16f")]),
+        ("tex.blur", vec![map, choose("format", "8")], vec![unmap, choose("format", "16f")]),
+        ("tex.bloom", vec![smooth(1.0)], vec![smooth(0.0)]),
+        ("tex.lookup", vec![choose("file", "look.cube"), choose("format", "8")], vec![choose("file", "")]),
+        (
+            "tex.lookup",
+            vec![choose("file", "look.cube"), choose("format", "8")],
+            vec![choose("file", ""), choose("format", "16f"), choose("file", "none.cube")],
+        ),
+    ];
+    for (i, (kind, start, leave)) in cases.into_iter().enumerate() {
+        let grey = [0.5; 3];
+        let ops = [
+            constant("/src", grey, None),
+            constant("/map", grey, None),
+            create("/n", kind, &[]),
+            connect("/src", "/n", 0),
+        ];
+        let mut rig = Rig::new(gpu.clone(), Some(&dir), &ops);
+        rig.cook("/n");
+        rig.edit(&start);
+        // Until the compile runs: a file has to load first, and a smooth glow needs a frame before.
+        let deadline = Instant::now() + Duration::from_secs(20);
+        loop {
+            rig.clock.advance(1);
+            rig.cook("/n");
+            let has_pass = kind != "tex.lookup" || rig.tex("/n").is_some() && i > 0;
+            if has_pass && busy(&rig) {
+                break;
+            }
+            assert!(Instant::now() < deadline, "{i} {kind}: no compile started");
+        }
+        for op in leave {
+            rig.edit(&[op]);
+            rig.cook("/n");
+        }
+        // A file that is still wanted gets its time.
+        let deadline = Instant::now() + Duration::from_secs(3);
+        while busy(&rig) && Instant::now() < deadline {
+            std::thread::sleep(Duration::from_millis(5));
+            rig.cook("/n");
+        }
+        assert!(!busy(&rig), "{i} {kind}: still waits for the pass it left");
+    }
+}
+
 fn cache_bytes(rig: &Rig, path: &str) -> u64 {
     rig.cooker.gpu_bytes(rig.id(path)).unwrap()
 }
