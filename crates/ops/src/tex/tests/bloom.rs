@@ -298,6 +298,20 @@ fn bad_pixels_and_sizes_do_no_harm() {
             assert!(px.data.iter().all(|c| c[0] > 1.0 && c[0] <= 2.001 && c[3] == 1.0), "{size:?} {width}");
         }
     }
+    // A ramp too narrow for the numbers of a shader is a hard threshold, also where a pixel is
+    // exactly that bright.
+    for soft in [1e-9, 1e-300, 0.0] {
+        for smooth in [0.0, 0.5] {
+            let p =
+                [("threshold", 0.5), ("soft", soft), ("smooth", smooth)].map(|(n, v)| (n, Value::Float(v)));
+            let px = bloom(&gpu, "bloom_narrow", "vec4f(0.5, 0.5, 0.5, 1.0)", [9, 9], &p);
+            assert!(
+                px.data.iter().all(|c| c[0] > 0.55 && c[0].is_finite()),
+                "{soft} {smooth}: {:?}",
+                px.data[0]
+            );
+        }
+    }
     // Params that are no numbers.
     let p = ["threshold", "soft", "size", "strength", "smooth"].map(|n| (n, Value::Float(1e300)));
     let px = bloom(&gpu, "bloom_tiny", "vec4f(1.0)", [9, 9], &p);
