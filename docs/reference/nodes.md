@@ -1467,7 +1467,7 @@ Outputs:
 
 | param | type | default | range | meaning |
 |---|---|---|---|---|
-| `channel` | text |  |  | The sound channel to show, e.g. `ch1`. Empty: every channel in layout channels, all mixed in layout line |
+| `channel` | text |  |  | The sound channel to show, e.g. `ch1`. Empty: every channel in layout channels, all mixed in layout line. Does something only with layout channels or line. |
 | `length` | int | `1024` | 128 to 8192 (soft, held within 2 to 16384) | How many samples of the sound it gives. 1024 are 21 ms at 48000 samples per second: about nine waves of a 440 Hz tone |
 | `steady` | bool | `true` |  | Starts at a point where the wave rises through 0, so a steady tone stands still. Off: always the newest samples, and a tone runs through the picture |
 | `layout` | channels \| line \| figure | `"channels"` |  | Which channels come out; channels: one per sound channel, with its name: for tex.from_chan or a graph; line: x from -1 to 1 and z with the wave: for pts.from_chan, a line that stands upright; figure: x with the first sound channel and z with the second: left against right draws a Lissajous figure |
