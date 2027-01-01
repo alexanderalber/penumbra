@@ -5,6 +5,9 @@
 //!   long to draw leaves some out. So a frame only steers: between the readings the beat goes on
 //!   at the tempo, and a difference in phase is made up for by running at most [`STEER`] faster or
 //!   slower ([`Follower`]).
+//! - **The tempo** it goes at is the one the source's beat really moves at ([`crate::pace`]), which a
+//!   sound file at another speed does not say. While the beat crawls through a break, the clock
+//!   goes on alone.
 //! - **Start** goes out right before the clock on the first beat of a bar, and the clocks before
 //!   it already tell the tempo. When the source moves its bar by whole beats (a seek, a tapped
 //!   downbeat), stop and start go out on the first beat of the next bar and the clocks run on
@@ -28,6 +31,7 @@ use serde::Serialize;
 
 use crate::clock::PER_BEAT;
 use crate::hub::{Inner, Output};
+use crate::pace::{Pace, Played};
 
 /// Slowest and fastest tempo it sends, in beats per minute.
 pub const BPM: [f64; 2] = [20.0, 400.0];
@@ -51,7 +55,7 @@ const NAP: Duration = Duration::from_millis(10);
 
 const CLOCK: u8 = 0xF8;
 const START: u8 = 0xFA;
-const STOP: u8 = 0xFC;
+pub(crate) const STOP: u8 = 0xFC;
 
 /// The tempo and the place in the bar at one moment.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -83,6 +87,13 @@ fn seconds(a: Instant, b: Instant) -> f64 {
     }
 }
 
+/// `beat` at the tempo it is really played at, and whether it crawls through a break.
+fn played(pace: &mut Pace, now: Instant, beat: Beat) -> (Beat, bool) {
+    let Some(at) = beat.at else { return (beat, false) };
+    let Played { bpm, crawls } = pace.read(now, beat.bpm, at);
+    (Beat { bpm, ..beat }, crawls)
+}
+
 /// When the clocks are due and which one carries a start. Pure: it is told the time.
 #[derive(Clone, Copy, Debug)]
 pub(crate) struct Follower {
@@ -97,6 +108,8 @@ pub(crate) struct Follower {
     started: bool,
     /// The clock from which on the source's bar lay elsewhere.
     moved: Option<i64>,
+    /// The source's beat crawls through a break: no start until it says where it is.
+    crawls: bool,
     /// When the last clock went out.
     fired: Option<Instant>,
 }
@@ -114,6 +127,7 @@ impl Follower {
             per_bar: i64::from(beat.per_bar.max(1)),
             started: false,
             moved: None,
+            crawls: false,
             fired: None,
         }
     }
@@ -122,12 +136,15 @@ impl Follower {
         self.pos + seconds(self.at, now) * self.rate
     }
 
-    /// Takes in what the source said at `now`.
-    pub(crate) fn read(&mut self, now: Instant, beat: Beat) {
+    /// Takes in what the source said at `now`. While its beat `crawls`, only the tempo counts.
+    pub(crate) fn read(&mut self, now: Instant, beat: Beat, crawls: bool) {
         let mut pos = self.pos(now);
         let mut rate = beat.bpm / 60.0;
         self.per_bar = i64::from(beat.per_bar.max(1));
-        if let Some(at) = beat.at {
+        self.crawls = crawls;
+        if crawls {
+            self.moved = None;
+        } else if let Some(at) = beat.at {
             let bar = self.per_bar as f64;
             let off = at - pos;
             let off = off - bar * (off / bar).round();
@@ -169,7 +186,7 @@ impl Follower {
         self.fired = Some(now);
         let first = self.next.rem_euclid(self.per_bar * i64::from(PER_BEAT)) == 0;
         self.next += 1;
-        let start = first && !self.started;
+        let start = first && !self.started && !self.crawls;
         self.started |= start;
         start
     }
@@ -177,13 +194,17 @@ impl Follower {
 
 #[derive(Default)]
 struct State {
-    /// The last reading and when it was taken; `None` while there is nothing to follow.
-    reading: Option<(Instant, Beat)>,
+    /// The last reading, when it was taken and whether its beat crawls; `None` while there is
+    /// nothing to follow.
+    reading: Option<(Instant, Beat, bool)>,
+    pace: Pace,
     /// The last place in the bar handed in, also after a stop.
     last: Option<f64>,
     /// Passes since the last reading.
     passes: u32,
     quit: bool,
+    /// The thread panicked.
+    lost: bool,
 }
 
 /// What a [`ClockOut`] and its thread share.
@@ -202,6 +223,12 @@ impl Clocked {
     pub(crate) fn quit(&self) {
         lock(&self.state).quit = true;
         self.changed.notify_all();
+    }
+
+    /// The thread panicked.
+    pub(crate) fn lose(&self) {
+        lock(&self.state).lost = true;
+        self.quit();
     }
 
     pub(crate) fn quitting(&self) -> bool {
@@ -230,26 +257,38 @@ impl ClockOut {
         &self.shared.output
     }
 
-    /// Goes along with `beat`, which is what the source says now. A tempo outside [`BPM`], a place
-    /// that is no number and one that stands still count as no reading.
-    pub fn follow(&self, beat: Beat) {
-        let sane = (BPM[0]..=BPM[1]).contains(&beat.bpm) && beat.at.is_none_or(f64::is_finite);
+    /// Its thread broke off: it stays silent, and [`crate::Hub::clock_to`] makes another.
+    pub fn lost(&self) -> bool {
+        lock(&self.shared.state).lost
+    }
+
+    /// Goes along with `beat`, which is what the source says now. Gives the tempo at which its
+    /// beat really moves. One outside [`BPM`], a place that is no number and one that stands still
+    /// count as no reading.
+    pub fn follow(&self, beat: Beat) -> f64 {
+        let sane = beat.bpm.is_finite() && beat.bpm > 0.0 && beat.at.is_none_or(f64::is_finite);
         if !sane || !self.hub.upgrade().is_some_and(|h| h.runs()) {
-            return;
+            return beat.bpm;
         }
         let beat = Beat { at: beat.at.map(|at| at.rem_euclid(f64::from(beat.per_bar.max(1)))), ..beat };
         let mut st = lock(&self.shared.state);
         let stands = beat.at.is_some() && beat.at == st.last;
         st.last = beat.at;
         if stands {
-            return;
+            return st.pace.tempo(beat.bpm);
+        }
+        let now = Instant::now();
+        let (beat, crawls) = played(&mut st.pace, now, beat);
+        if !(BPM[0]..=BPM[1]).contains(&beat.bpm) {
+            return beat.bpm;
         }
         st.passes = 0;
-        let idle = st.reading.replace((Instant::now(), beat)).is_none();
+        let idle = st.reading.replace((now, beat, crawls)).is_none();
         drop(st);
         if idle {
             self.shared.changed.notify_all();
         }
+        beat.bpm
     }
 
     /// The source stopped: the stop goes out now. [`ClockOut::follow`] starts again.
@@ -275,14 +314,20 @@ struct Player {
 }
 
 impl Player {
-    /// Stops the receiver if it plays, and lets go of the output.
+    /// Stops the receiver if it plays, and lets go of the output. A stop that cannot be sent goes
+    /// out when the output is opened again.
     fn halt(&mut self, inner: &Inner, output: &str) {
         (self.follower, self.read) = (None, None);
-        if let Some(sink) = self.sink.take()
-            && std::mem::take(&mut self.sent.playing)
+        self.sent.playing = false;
+        // Also to a device that is about to close.
+        let sink = self.sink.take();
+        if inner.started(output)
+            && let Some(sink) = sink.or_else(|| inner.sink(output))
         {
-            // Also to a device that is about to close or gone. Whether it hears it does not matter.
-            sink.send_first(&[STOP]).ok();
+            match sink.send_first(&[STOP]) {
+                Ok(()) => inner.note_start(output, false),
+                Err(e) => sink.fail(e),
+            }
         }
         inner.clock_status(output, 0, self.sent);
     }
@@ -311,7 +356,7 @@ impl Player {
         let Some(f) = &mut self.follower else { return false };
         let mut messages = Vec::with_capacity(3);
         if f.fire(Instant::now()) {
-            if self.sent.playing {
+            if inner.started(output) {
                 messages.push(STOP);
             }
             messages.push(START);
@@ -319,8 +364,12 @@ impl Player {
         messages.push(CLOCK);
         let mut count = 0;
         for m in messages {
+            if m == START {
+                inner.note_start(output, true);
+            }
             if let Err(e) = sink.send_first(&[m]) {
-                // The next poll opens it anew, and the start comes with the bar after that.
+                // The next poll opens it anew and sends a stop, and the start comes with the bar
+                // after that.
                 sink.fail(e);
                 self.sink = None;
                 self.sent.playing = false;
@@ -330,7 +379,10 @@ impl Player {
             count += 1;
             match m {
                 START => self.sent.playing = true,
-                STOP => self.sent.playing = false,
+                STOP => {
+                    self.sent.playing = false;
+                    inner.note_start(output, false);
+                }
                 _ => self.sent.clocks += 1,
             }
         }
@@ -349,9 +401,9 @@ pub(crate) fn run(hub: &Weak<Inner>, shared: &Clocked) {
     while let Some(inner) = hub.upgrade() {
         let (quit, reading) = {
             let st = lock(&shared.state);
-            (st.quit, st.reading.filter(|(at, _)| at.elapsed() < COAST))
+            (st.quit, st.reading.filter(|(at, ..)| at.elapsed() < COAST))
         };
-        let Some((at, beat)) = reading.filter(|_| !quit) else {
+        let Some((at, beat, crawls)) = reading.filter(|_| !quit) else {
             player.halt(&inner, output);
             if quit {
                 break;
@@ -359,7 +411,7 @@ pub(crate) fn run(hub: &Weak<Inner>, shared: &Clocked) {
             drop(inner);
             let mut st = lock(&shared.state);
             // One too old to follow is taken away, so the wait lasts until there is a new one.
-            if st.reading.is_some_and(|(at, _)| at.elapsed() >= COAST) {
+            if st.reading.is_some_and(|(at, ..)| at.elapsed() >= COAST) {
                 st.reading = None;
             }
             drop(
@@ -374,7 +426,7 @@ pub(crate) fn run(hub: &Weak<Inner>, shared: &Clocked) {
             player.read = Some(at);
             player.sent.bpm = beat.bpm;
             match &mut player.follower {
-                Some(f) => f.read(at, beat),
+                Some(f) => f.read(at, beat, crawls),
                 None => player.follower = Some(Follower::new(at, beat)),
             }
         }
@@ -399,6 +451,7 @@ mod tests {
         start: Instant,
         /// The time now, in seconds.
         t: f64,
+        pace: Pace,
         follower: Option<Follower>,
         /// When each clock went out, and whether a start went before it.
         sent: Vec<(f64, bool)>,
@@ -406,7 +459,7 @@ mod tests {
 
     impl Run {
         fn new() -> Self {
-            Self { start: Instant::now(), t: 0.0, follower: None, sent: Vec::new() }
+            Self { start: Instant::now(), t: 0.0, pace: Pace::default(), follower: None, sent: Vec::new() }
         }
 
         fn at(&self, t: f64) -> Instant {
@@ -421,10 +474,17 @@ mod tests {
                 let frame = (self.t * 60.0 + 1e-6).floor() as u64 + 1;
                 let next = frame as f64 / 60.0;
                 let late = (frame * 7919 % 41) as f64 / 41.0 * 0.004;
+                if (50..53).contains(&(frame % 97)) {
+                    // A picture that took long: no reading for 50 ms.
+                    self.clocks_until(next);
+                    self.t = next;
+                    continue;
+                }
                 let (at, now) = (self.at(self.t), beat(self.t));
                 let read = self.start + Duration::from_secs_f64(self.t + late);
+                let (now, crawls) = played(&mut self.pace, read, now);
                 match &mut self.follower {
-                    Some(f) => f.read(read, now),
+                    Some(f) => f.read(read, now, crawls),
                     None => self.follower = Some(Follower::new(at, now)),
                 }
                 self.clocks_until(next + late);
@@ -565,6 +625,141 @@ mod tests {
         r.go(5.0, |_| Beat { bpm: 120.0, at: None, per_bar: 1 });
         assert_eq!(r.starts(), [0.0]);
         assert!((r.sent.len() as f64 - 240.0).abs() <= 2.0, "{}", r.sent.len());
+    }
+
+    /// The beats of a sound file as `chan.beat_grid` reads them: a place on a frame of 20 ms each,
+    /// four to the bar, and a break without beats is one long beat. The tempo stays the file's own.
+    struct File {
+        beats: Vec<f64>,
+        bpm: f64,
+        speed: f64,
+    }
+
+    impl File {
+        /// 120 bpm but for the breaks, given as the beat they begin on and their length in seconds.
+        fn new(speed: f64, count: usize, breaks: &[(usize, f64)]) -> Self {
+            let (mut at, mut beats) = (0.0, Vec::new());
+            for i in 0..count {
+                beats.push((at * 50.0 + 0.3 * (i % 3) as f64).round() / 50.0);
+                at += breaks.iter().find(|b| b.0 == i).map_or(0.5, |b| b.1);
+            }
+            Self { beats, bpm: 120.0, speed }
+        }
+
+        /// The beat with its fraction at the time `t` in the file.
+        fn beat(&self, t: f64) -> f64 {
+            let i = self.beats.partition_point(|b| *b <= t).clamp(1, self.beats.len() - 1);
+            let (a, b) = (self.beats[i - 1], self.beats[i]);
+            (i - 1) as f64 + (t - a) / (b - a)
+        }
+
+        fn at(&self, t: f64) -> Beat {
+            four(self.bpm, self.beat(t * self.speed))
+        }
+    }
+
+    /// How a clock did: starts, and by how many milliseconds it was off the source, at the starts
+    /// and at any clock from `from` seconds on.
+    fn score(r: &Run, source: impl Fn(f64) -> Beat, from: f64, bpm: f64) -> (usize, f64, f64) {
+        let (mut starts, mut at_start, mut later, mut n) = (0, 0.0f64, 0.0f64, None);
+        for (t, start) in &r.sent {
+            n = if *start { Some(0) } else { n.map(|n: i64| n + 1) };
+            let Some(n) = n else { continue };
+            let off = (n as f64 / 24.0 - source(*t).at.unwrap() + 2.0).rem_euclid(4.0) - 2.0;
+            let off = off.abs() * 60_000.0 / bpm;
+            if *start {
+                starts += 1;
+                at_start = at_start.max(off);
+            }
+            if *t >= from {
+                later = later.max(off);
+            }
+        }
+        (starts, at_start, later)
+    }
+
+    #[test]
+    fn a_file_at_another_speed_is_followed_at_the_speed_it_plays() {
+        for speed in [0.5, 0.95, 1.0, 1.02, 1.05, 1.2, 1.5, 2.0] {
+            for from in [0.0, 1.3] {
+                let f = File::new(speed, 300, &[]);
+                let source = |t: f64| f.at(t + from / speed);
+                let mut r = Run::new();
+                r.go(60.0, source);
+                let (starts, _, later) = score(&r, source, 10.0, 120.0 * speed);
+                assert_eq!(starts, 1, "{speed} {from}: {:?}", r.starts());
+                // The beats in the file lie up to 20 ms off themselves.
+                assert!(later < 25.0, "{speed} {from}: {later} ms off");
+            }
+        }
+        // Changed while it plays, and far too slow for a clock that says 120: a new start once.
+        for (before, after) in [(1.0, 1.5), (1.5, 1.0), (1.0, 0.5), (1.0, 1.05), (1.0, 0.25)] {
+            let f = File::new(1.0, 300, &[]);
+            let source =
+                |t: f64| f.at(if t < 20.0 { t * before } else { 20.0 * before + (t - 20.0) * after });
+            let mut r = Run::new();
+            r.go(60.0, source);
+            let (starts, _, later) = score(&r, source, 40.0, 120.0 * after);
+            assert!(starts <= 2, "{before} {after}: {:?}", r.starts());
+            assert!(later < 40.0, "{before} {after}: {later} ms off");
+        }
+    }
+
+    #[test]
+    fn a_break_is_played_through() {
+        for speed in [1.0, 1.2] {
+            for length in [4.0, 4.25, 16.0, 16.13, 16.37, 40.0, 40.25] {
+                for place in 0..4 {
+                    // With and without one beat found in the middle of it.
+                    for parts in [&[1.0][..], &[0.4, 0.6]] {
+                        let what = format!("{speed} {length} {place} {parts:?}");
+                        let breaks: Vec<_> =
+                            parts.iter().enumerate().map(|(i, p)| (40 + place + i, p * length)).collect();
+                        let f = File::new(speed, 150, &breaks);
+                        let end = f.beats[40 + place + parts.len()] / speed;
+                        let mut r = Run::new();
+                        r.go(end + 20.0, |t| f.at(t));
+                        let (_, _, later) = score(&r, |t| f.at(t), end + 8.0, 120.0 * speed);
+                        let starts = r.starts();
+                        assert!(starts.len() <= 2, "{what}: {starts:?}");
+                        assert!(
+                            starts.iter().skip(1).all(|t| (end..end + 4.5).contains(t)),
+                            "{what}: {starts:?}"
+                        );
+                        assert!(later < 25.0, "{what}: {later} ms off");
+                        let want = 0.5 / 24.0 / speed;
+                        for g in r.gaps(10.0) {
+                            assert!(g > want / 1.2 && g < want * 1.2, "{what}: {g} for {want}");
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn a_seek_or_a_loop_of_the_file_starts_it_anew_once() {
+        for speed in [1.0, 1.5] {
+            for jump in [0.1, 0.3, 1.0, 1.6, 7.25] {
+                let f = File::new(speed, 300, &[]);
+                let source = |t: f64| f.at(if t < 20.0 { t } else { t + jump });
+                let mut r = Run::new();
+                r.go(50.0, source);
+                let (starts, _, later) = score(&r, source, 30.0, 120.0 * speed);
+                assert!(starts <= 2, "{speed} {jump}: {:?}", r.starts());
+                assert!(later < 25.0, "{speed} {jump}: {later} ms off");
+            }
+            // 38 beats and a bit, so the bar lies elsewhere in every pass.
+            let f = File::new(speed, 39, &[(37, 0.7)]);
+            let pass = f.beats[38] / speed;
+            let source = |t: f64| f.at(t.rem_euclid(pass));
+            let mut r = Run::new();
+            // Up to the last beat, which takes longer than the clock says.
+            r.go(pass * 5.0 - 0.8, source);
+            assert_eq!(r.starts().len(), 5, "{speed}: {:?}", r.starts());
+            let (_, _, later) = score(&r, source, pass * 4.0 + 8.0, 120.0 * speed);
+            assert!(later < 25.0, "{speed}: {later} ms off");
+        }
     }
 
     /// Follows 240 beats per minute for `time`, a frame every 5 ms, from the first beat of a bar.

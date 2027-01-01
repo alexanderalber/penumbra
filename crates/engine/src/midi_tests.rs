@@ -385,3 +385,28 @@ fn midi_out_says_why_no_clock_goes_out() {
     eventually("a tempo out of range", || warning("/out1").contains("only from 20 to 400"));
     eventually("its stop", || clock()["playing"] == json!(false));
 }
+
+/// A node that sends no clock any more leaves its device to another one.
+#[test]
+fn an_idle_midi_out_gives_the_clock_away() {
+    for (what, method, params) in [
+        ("the wire pulled", "node.disconnect", json!({"to": "/out1", "input": 0})),
+        ("no device", "node.set", json!({"path": "/out1", "params": {"device": ""}})),
+        ("a device that is not there", "node.set", json!({"path": "/out1", "params": {"device": "nowhere"}})),
+    ] {
+        let f = Fixture::new("midi_clock_given");
+        f.engine.midi().capture("Test Drums");
+        f.call("node.create", json!({"path": "/tempo", "kind": "chan.tap_tempo", "params": {"bpm": 240}}));
+        for path in ["/out1", "/out2"] {
+            let params = json!({"device": "test drums", "clock": true});
+            f.call("node.create", json!({"path": path, "kind": "out.midi", "params": params}));
+        }
+        let playing = || f.call("midi.status", json!({}))["outputs"][0]["clock"]["playing"] == json!(true);
+        f.call("node.connect", json!({"from": "/tempo", "to": "/out1"}));
+        eventually("the first clock", playing);
+        f.call(method, params);
+        eventually("its stop", || !playing());
+        f.call("node.connect", json!({"from": "/tempo", "to": "/out2"}));
+        eventually(what, playing);
+    }
+}

@@ -4010,7 +4010,7 @@ Outputs: none.
 | `device` | text |  |  | Part of the output's name, any case, e.g. `easy control` (the … menu lists them) |
 | `channel` | int | `1` | 1 to 16 | MIDI channel for channels named without one: cc_7, note_36 |
 | `rate` *(more)* | float | `60` | 1 to 120 Hz (soft, held within 1 to 1000 Hz) | Sends per second at most |
-| `clock` | bool | `false` |  | Sends MIDI clock, so that a drum machine, a synth or another program plays in time with the show. Wire in the tempo: chan.tap_tempo, chan.beat_grid, chan.beat_analysis, chan.prolink_in or chan.midi_in. Start goes out on the first beat of a bar. Stop goes out when `playing` of the source falls to 0, when its beat stands still and when the show is paused |
+| `clock` | bool | `false` |  | Sends MIDI clock, so that a drum machine, a synth or another program plays in time with the show. Wire in the tempo: chan.tap_tempo, chan.beat_grid, chan.beat_analysis, chan.prolink_in or chan.midi_in. Start goes out on the first beat of a bar. Stop goes out when `playing` of the source falls to 0, when its beat stands still and when the show is paused. A chan.beat_analysis stops it too when its `locked` and `coasting` are both 0: some seconds after the music ends. A break whose rhythm it still hears plays on for up to 30 s |
 
 ### out.ndi
 

@@ -93,7 +93,7 @@ pub fn register(types: &mut NodeTypes) -> Result<(), Error> {
                 .doc("Sends per second at most"),
         )
         .param(ParamSpec::bool("clock", false).doc(
-            "Sends MIDI clock, so that a drum machine, a synth or another program plays in time with the show. Wire in the tempo: chan.tap_tempo, chan.beat_grid, chan.beat_analysis, chan.prolink_in or chan.midi_in. Start goes out on the first beat of a bar. Stop goes out when `playing` of the source falls to 0, when its beat stands still and when the show is paused",
+            "Sends MIDI clock, so that a drum machine, a synth or another program plays in time with the show. Wire in the tempo: chan.tap_tempo, chan.beat_grid, chan.beat_analysis, chan.prolink_in or chan.midi_in. Start goes out on the first beat of a bar. Stop goes out when `playing` of the source falls to 0, when its beat stands still and when the show is paused. A chan.beat_analysis stops it too when its `locked` and `coasting` are both 0: some seconds after the music ends. A break whose rhythm it still hears plays on for up to 30 s",
         ))
         .input("chans", DataKind::Chan)
         .describe_input(
@@ -441,7 +441,7 @@ fn meant_for_midi(name: &str) -> bool {
 enum Heard {
     /// There is no `bpm`.
     Nothing,
-    /// `playing` is 0, or the source hears no beats.
+    /// `playing` is 0, or the source hears no beat any more.
     Stopped,
     Beat(Beat),
 }
@@ -453,6 +453,13 @@ fn beat_of(chans: &Chans, per_bar: &mut u32) -> Heard {
     let v = |name: &str| chans.value(Some(name));
     let Some(bpm) = v("bpm") else { return Heard::Nothing };
     if ["playing", "linked"].iter().any(|n| v(n).is_some_and(|on| on < 0.5)) {
+        return Heard::Stopped;
+    }
+    // The beat of a chan.beat_analysis runs on by itself when the music stops.
+    if let (Some(locked), Some(coasting)) = (v("locked"), v("coasting"))
+        && locked < 0.5
+        && coasting < 0.5
+    {
         return Heard::Stopped;
     }
     let (at, beats) = match (v("beat"), v("bar_beat"), v("bar")) {
@@ -511,7 +518,7 @@ impl MidiOut {
     /// Hands the beat among `chans` to the MIDI clock of the output `name`. What keeps the clock
     /// from running, as a warning.
     fn send_clock(&mut self, hub: &Hub, name: &str, chans: &Chans) -> Option<String> {
-        if self.clock.as_ref().is_some_and(|c| c.output() != name) {
+        if self.clock.as_ref().is_some_and(|c| c.lost()) {
             self.clock = None;
         }
         if self.clock.is_none() {
@@ -534,12 +541,11 @@ impl MidiOut {
                 None
             }
             Heard::Beat(beat) => {
-                clock.follow(beat);
+                let bpm = clock.follow(beat);
                 let [slowest, fastest] = clock_out::BPM;
                 // 0 is a source that has no tempo yet.
-                (beat.bpm != 0.0 && !(slowest..=fastest).contains(&beat.bpm)).then(|| {
-                    format!("no clock goes out at {} bpm, only from {slowest} to {fastest}", beat.bpm)
-                })
+                (bpm != 0.0 && !(slowest..=fastest).contains(&bpm))
+                    .then(|| format!("no clock goes out at {bpm:.1} bpm, only from {slowest} to {fastest}"))
             }
         }
     }
@@ -554,10 +560,17 @@ impl Operator for MidiOut {
     fn cook(&mut self, cx: &CookContext<'_>) -> Result<Cooked, CookError> {
         let hub = hub_of(cx)?;
         let pattern = cx.text("device")?.trim().to_string();
+        let name = hub.output_for(&pattern);
+        // A clock it does not send keeps no other node from sending one.
+        let clock = cx.bool("clock")?;
+        let wired = cx.def().inputs.first().is_some_and(Option::is_some);
+        if !clock || !wired || self.clock.as_ref().is_some_and(|c| Some(c.output()) != name.as_deref()) {
+            self.clock = None;
+        }
         if pattern.is_empty() {
             return Err(CookError::failed("name the device in `device` (the … menu lists them)"));
         }
-        let Some(name) = hub.output_for(&pattern) else { return Err(missing(hub, &pattern, true)) };
+        let Some(name) = name else { return Err(missing(hub, &pattern, true)) };
         let status = hub.output(&name);
         let Some(status) = status.filter(|s| s.connected) else {
             return Err(match hub.output(&name).and_then(|s| s.error) {
@@ -576,17 +589,14 @@ impl Operator for MidiOut {
             self.sent.clear();
         }
         let Some(chans) = cx.input_as::<Chans>(0) else {
-            if !cx.def().inputs.first().is_some_and(Option::is_some) {
+            if !wired {
                 // The wire was pulled. A wire that brings nothing yet keeps the notes.
                 self.let_go(hub, &BTreeSet::new());
             }
             return Err(crate::waiting(cx));
         };
         // In every frame, whatever `rate` says.
-        let clock = cx.bool("clock")?;
-        if !clock {
-            self.clock = None;
-        } else if let Some(warning) = self.send_clock(hub, &name, chans) {
+        if clock && let Some(warning) = self.send_clock(hub, &name, chans) {
             cx.warn(warning);
         }
         let now = cx.time().seconds();
@@ -739,6 +749,12 @@ mod tests {
         assert_eq!(beat(&[("bpm", 90.0), ("beat", 0.25), ("playing", 0.0)]), None);
         assert_eq!(beat(&[("bpm", 90.0), ("beat", 0.0), ("playing", 1.0), ("linked", 0.0)]), None);
         assert_eq!(beat(&[("beat", 0.25)]), None);
+        // Music that stopped: the beat of a chan.beat_analysis runs on by itself.
+        let heard =
+            |locked, coasting| [("bpm", 90.0), ("beat", 0.25), ("locked", locked), ("coasting", coasting)];
+        assert_eq!(beat(&heard(0.0, 0.0)), None);
+        assert!(beat(&heard(0.0, 1.0)).is_some() && beat(&heard(1.0, 0.0)).is_some());
+        assert!(beat(&[("bpm", 90.0), ("beat", 0.25), ("locked", 0.0)]).is_some());
         let huge =
             [("bpm", 1e300), ("beat", 1e300), ("bar_beat", -1e300), ("bar", 0.02), ("beats_per_bar", 1e300)];
         assert_eq!(beat(&huge).map(|b| b.2), Some(64));

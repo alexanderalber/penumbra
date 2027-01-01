@@ -588,9 +588,11 @@ plays in time with the show. Wire in the node that makes the tempo: `chan.tap_te
 the same node, put a `chan.merge` in between. MIDI clock goes out 24 times per beat, and start on the
 first beat of a bar. Until then the other device waits, up to a bar. Set it to follow an external
 clock. When the source corrects its beat, the clock runs up to 10 % faster or slower until it is right
-again. When the source moves the first beat of its bar, stop and start go out on the next one. Stop
+again. When the source moves the first beat of its bar, stop and start go out on the next one. A
+sound file played at another `speed` is followed at the tempo you hear. Through a break without beats
+the clock goes on at the tempo from before. Stop
 goes out when the source stops or the show is paused, when the node or its wire goes, and when penumbra
-closes. After a pause the start waits for the first beat of a bar again. One device takes the clock of
+closes. A `chan.beat_analysis` stops it some seconds after the music ends. After a pause the start waits for the first beat of a bar again. One device takes the clock of
 one `out.midi`.
 
 From the control channel: `midi.status` (the devices, what is open, recent messages, the
