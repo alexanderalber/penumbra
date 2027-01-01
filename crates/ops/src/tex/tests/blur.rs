@@ -93,8 +93,10 @@ fn an_even_map_gives_the_blur_without_one() {
     // Black without a black_size: the picture, untouched.
     let size = [("size", Value::Float(200.0))];
     let sharp = blurred(&gpu, "blur_even", picture, Some(("vec4f(0.0, 0.0, 0.0, 1.0)", [97, 61])), &size);
-    let input = blurred(&gpu, "blur_even", picture, None, &[("size", Value::Float(0.0))]);
-    // `input` came through a sampler, which on some GPUs is off the pixel's centre by a hair.
+    // Against the source itself: a blur of 0 without a map reads through a sampler, and the software
+    // GPU on Linux mixes up to 1/256 of the next pixel in.
+    let dir = scratch("blur_even_source");
+    let input = Rig::new(gpu, Some(&dir), &[source(&dir, "/src", picture.0, picture.1)]).pixels("/src");
     let worst = apart(&sharp, &input);
     assert!(worst < 1e-3, "off by {worst}");
 }
