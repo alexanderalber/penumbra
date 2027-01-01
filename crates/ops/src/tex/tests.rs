@@ -3378,6 +3378,7 @@ mod shader_iterations;
 mod shader_outputs;
 mod shader_warnings;
 mod smoke;
+mod surface_mapper;
 mod text;
 
 /// A grey camera frame of 32 x 16 pixels, luma `y` give or take `noise` codes at random. One

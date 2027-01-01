@@ -44,6 +44,7 @@ mod shader;
 mod shape_content;
 pub mod shapes;
 pub mod spout_in;
+pub mod surface_mapper;
 mod text;
 mod time_machine;
 pub mod video_file;
@@ -599,6 +600,7 @@ pub fn register(types: &mut NodeTypes) -> Result<(), Error> {
     shader::register(types)?;
     shapes::register(types)?;
     spout_in::register(types)?;
+    surface_mapper::register(types)?;
     text::register(types)?;
     time_machine::register(types)?;
     video_file::register(types)?;
