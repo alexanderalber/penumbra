@@ -82,20 +82,20 @@ pub struct Inputs<'a> {
 /// field that merely loses the focus does not write back a value changed meanwhile elsewhere
 /// (undo, Claude, the viewer's editors).
 #[derive(Clone, Debug, Default, PartialEq)]
-struct Typed {
-    text: String,
-    start: String,
+pub(crate) struct Typed {
+    pub(crate) text: String,
+    pub(crate) start: String,
 }
 
 impl Typed {
-    fn new(current: &str) -> Self {
+    pub(crate) fn new(current: &str) -> Self {
         Self { text: current.to_string(), start: current.to_string() }
     }
 
     /// After the field `r` was drawn with `current` as the param's value: the text to commit when
     /// the focus left with something typed. Without the focus the buffer follows the value; with
     /// it, too, while nothing has been typed yet.
-    fn settle(&mut self, r: &egui::Response, current: &str) -> Option<String> {
+    pub(crate) fn settle(&mut self, r: &egui::Response, current: &str) -> Option<String> {
         self.follow(r.has_focus(), r.lost_focus(), current)
     }
 

@@ -19,7 +19,7 @@ const PROJECT: &str = r#"(
     },
 )"#;
 
-fn reply<'a>(replies: &'a [(String, Json)], method: &str, nth: usize) -> &'a Json {
+pub(crate) fn reply<'a>(replies: &'a [(String, Json)], method: &str, nth: usize) -> &'a Json {
     let (_, r) =
         replies.iter().filter(|(m, _)| m == method).nth(nth).unwrap_or_else(|| panic!("no {method} #{nth}"));
     assert_eq!(r["ok"], true, "{method}: {r}");
@@ -1517,7 +1517,7 @@ door poly 0.5,0.5 0.7,0.5 0.7,0.9
 }
 
 /// Runs `script` with the right column 420 points wide.
-fn run_framed(engine: &Arc<Engine>, script: &[Json]) -> Vec<(String, Json)> {
+pub(crate) fn run_framed(engine: &Arc<Engine>, script: &[Json]) -> Vec<(String, Json)> {
     let script: Vec<String> = script.iter().map(Json::to_string).collect();
     let options = headless::Options { size: [1400.0, 900.0], pixels_per_point: 1.0, software: true };
     let replies = headless::run(engine.clone(), &script.join("\n"), &options).unwrap();
@@ -1528,12 +1528,12 @@ fn run_framed(engine: &Arc<Engine>, script: &[Json]) -> Vec<(String, Json)> {
 }
 
 /// The element `id` in the `nth` `ui.elements` reply.
-fn element(replies: &[(String, Json)], nth: usize, id: &str) -> Option<Json> {
+pub(crate) fn element(replies: &[(String, Json)], nth: usize, id: &str) -> Option<Json> {
     let all = reply(replies, "ui.elements", nth)["elements"].as_array().unwrap();
     all.iter().find(|e| e["id"] == id).cloned()
 }
 
-fn rect_of(replies: &[(String, Json)], nth: usize, id: &str) -> egui::Rect {
+pub(crate) fn rect_of(replies: &[(String, Json)], nth: usize, id: &str) -> egui::Rect {
     let e = element(replies, nth, id).unwrap_or_else(|| panic!("no {id} in reply {nth}"));
     let [x, y, w, h] = [0, 1, 2, 3].map(|i| e["rect"][i].as_f64().unwrap() as f32);
     egui::Rect::from_min_size(egui::pos2(x, y), egui::vec2(w, h))

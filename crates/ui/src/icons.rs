@@ -57,10 +57,17 @@ pub enum Icon {
     Split,
     Eye,
     EyeOff,
+    Quad,
+    Path,
+    Forward,
+    Backward,
+    Duplicate,
+    Crop,
+    Group,
 }
 
 impl Icon {
-    pub const ALL: [Icon; 41] = [
+    pub const ALL: [Icon; 48] = [
         Icon::Play,
         Icon::Pause,
         Icon::Remove,
@@ -102,6 +109,13 @@ impl Icon {
         Icon::Split,
         Icon::Eye,
         Icon::EyeOff,
+        Icon::Quad,
+        Icon::Path,
+        Icon::Forward,
+        Icon::Backward,
+        Icon::Duplicate,
+        Icon::Crop,
+        Icon::Group,
     ];
 
     /// The `d` attributes of the icon's paths.
@@ -218,6 +232,18 @@ impl Icon {
                 &["M2 12A11 11 0 0 1 22 12A11 11 0 0 1 2 12z", "M9.5 12a2.5 2.5 0 1 0 5 0a2.5 2.5 0 1 0-5 0"]
             }
             Icon::EyeOff => &["M2 12A11 11 0 0 1 22 12A11 11 0 0 1 2 12z", "M4 4l16 16"],
+            // A face seen at an angle: four corners.
+            Icon::Quad => &["M4 6l16-2-1 15-14 1z"],
+            // An outline with a curved edge.
+            Icon::Path => &["M4 20A16 16 0 0 1 20 4V20z"],
+            Icon::Forward => &["M12 20V5", "M6 11l6-6 6 6"],
+            Icon::Backward => &["M12 4v15", "M6 13l6 6 6-6"],
+            // Two sheets, one over the other.
+            Icon::Duplicate => &["M8 8h12v12H8z", "M4 16V4h12"],
+            // Crop marks: a part of a picture.
+            Icon::Crop => &["M7 2v15h15", "M2 7h15v15"],
+            // Four tiles: all that belong together.
+            Icon::Group => &["M3 3h8v8H3z", "M13 3h8v8h-8z", "M3 13h8v8H3z", "M13 13h8v8h-8z"],
         }
     }
 }

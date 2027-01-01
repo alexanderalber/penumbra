@@ -27,6 +27,7 @@ use crate::overview::{BeatSources, GridNode, OverviewView};
 use crate::plot::{self, Scale, Series, XAxis};
 use crate::regions::{RegionEditor, RegionInputs};
 use crate::shapes::{ShapeEditor, ShapeInputs};
+use crate::surfaces::{SurfaceEditor, SurfaceInputs};
 use crate::textures::Textures;
 use crate::{Action, theme};
 
@@ -52,6 +53,7 @@ pub struct Viewer {
     last_frame: Option<i64>,
     pub map: MapEditor,
     pub shapes: ShapeEditor,
+    pub surfaces: SurfaceEditor,
     pub regions: RegionEditor,
     /// The node shown in the viewer's window of its own, if one is open (the main viewer's).
     pub window: Option<NodeId>,
@@ -77,6 +79,8 @@ pub struct Viewer {
     /// The beat grid shown, as the header found it.
     grid: Option<GridNode>,
     overview: OverviewView,
+    /// The picture and the parts of the frame around it.
+    framed: Option<Rect>,
     /// The recent blocks of a sound shown.
     scope: crate::scope::Scope,
 }
@@ -290,6 +294,7 @@ impl Viewer {
         textures: &mut Textures,
         map: Option<&MapInputs<'_>>,
         shapes: Option<&ShapeInputs<'_>>,
+        surfaces: Option<&SurfaceInputs<'_>>,
         regions: Option<&RegionInputs>,
         nav: Option<&NavInputs<'_>>,
         auto: &mut automation::Registry,
@@ -303,6 +308,9 @@ impl Viewer {
         if regions.is_none() {
             self.regions.close();
         }
+        if surfaces.is_none() {
+            self.surfaces.close();
+        }
         let mode = nav.map(|n| self.nav.mode(n.scene));
         let render = nav.filter(|n| n.scene.render);
         // No wider than what is visible: a header line too long for a narrow column widens the
@@ -312,13 +320,14 @@ impl Viewer {
         let (area, _) = ui.allocate_exact_size(size, Sense::hover());
         let parts = if regions.is_some() {
             Parts { strip: false, row: true, block: true }
-        } else if map.is_some() || shapes.is_some() {
+        } else if map.is_some() || shapes.is_some() || surfaces.is_some() {
             Parts { strip: true, row: true, block: true }
         } else {
             Parts { strip: render.is_some(), ..Parts::default() }
         };
         let area = if parts == Parts::default() { area } else { area.shrink2(vec2(self.margin, 0.0)) };
         let places = frame::places(area, parts);
+        self.framed = Some(area);
         if let Some(nav) = render {
             self.mode_strip(ui, places.strip, nav.net, nav.scene, auto, actions);
         }
@@ -327,8 +336,8 @@ impl Viewer {
             if mode.is_some_and(|m| m != Mode::Picture) { Sense::click_and_drag() } else { Sense::hover() };
         let response = ui.interact(rect, ui.scope_id().with("viewer_canvas"), sense);
         self.canvas(
-            ui, rect, &response, target, outputs, time, background, textures, map, shapes, regions, nav,
-            auto, actions,
+            ui, rect, &response, target, outputs, time, background, textures, map, shapes, surfaces, regions,
+            nav, auto, actions,
         );
         // After the picture, so they speak of what was selected there in this frame.
         if let Some(input) = regions {
@@ -337,6 +346,8 @@ impl Viewer {
             self.map.controls(ui, &places, map, auto, actions);
         } else if let Some(input) = shapes {
             self.shapes.controls(ui, &places, raster, input, auto, actions);
+        } else if let Some(input) = surfaces {
+            self.surfaces.controls(ui, &places, input, auto, actions);
         }
     }
 
@@ -354,6 +365,7 @@ impl Viewer {
         textures: &mut Textures,
         map: Option<&MapInputs<'_>>,
         shapes: Option<&ShapeInputs<'_>>,
+        surfaces: Option<&SurfaceInputs<'_>>,
         regions: Option<&RegionInputs>,
         nav: Option<&NavInputs<'_>>,
         auto: &mut automation::Registry,
@@ -396,6 +408,15 @@ impl Viewer {
             }
         }
         let data = outputs.and_then(|o| o.get(self.output as usize).or_else(|| o.first()));
+        if let Some(input) = surfaces {
+            // Also without a picture: a text that never parsed is put right with the editor's help.
+            let tex = data.and_then(|d| d.get::<penumbra_gpu::Tex>());
+            let shown = tex.and_then(|t| textures.show((id, self.output), t));
+            let size = tex.map_or((1920, 1080), penumbra_gpu::Tex::size);
+            let rect = (rect, self.framed.unwrap_or(rect));
+            self.surfaces.canvas(ui, rect, shown, size, input, textures, auto, actions);
+            return;
+        }
         let Some(data) = data else {
             painter.text(
                 rect.center(),

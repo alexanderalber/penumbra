@@ -1243,7 +1243,7 @@ impl PenumbraApp {
                     let outputs = target.and_then(|id| view.outputs.get(&id));
                     let doc = session.doc();
                     let new_group = || doc.new_group();
-                    let (map, shapes, output_names) =
+                    let (map, shapes, surfaces, output_names) =
                         node_editors(&net, session.types(), &view, target, can_edit, &new_group);
                     let regions = region_inputs(&net, session.types(), target, session.dir(), can_edit);
                     let viewer = &mut self.viewer;
@@ -1280,6 +1280,7 @@ impl PenumbraApp {
                             &mut self.textures,
                             map.as_ref(),
                             shapes.as_ref(),
+                            surfaces.as_ref(),
                             regions.as_ref(),
                             nav.as_ref(),
                             &mut self.auto,
@@ -1457,10 +1458,19 @@ impl PenumbraApp {
         let main = self.viewer.target(&net, self.selected());
         let mut viewers: Vec<NodeId> = main.into_iter().collect();
         viewers.extend(self.viewer.window.filter(|id| !viewers.contains(id)));
+        // The input whose part is being chosen in the surface mapper's editor cooks for its picture.
+        let in_window = self.viewer.window.and(self.window_viewer.surfaces.wants());
+        let inputs = [self.viewer.surfaces.wants().filter(|_| self.layout.sections.viewer), in_window];
+        for port in inputs.iter().flatten() {
+            if !viewers.contains(&port.node) {
+                viewers.push(port.node);
+            }
+        }
         let shown: Vec<Port> = main
             .map(|node| Port { node, output: self.viewer.output })
             .into_iter()
             .chain(self.viewer.window.map(|node| Port { node, output: self.window_viewer.output }))
+            .chain(inputs.into_iter().flatten())
             .collect();
         let mut free = Vec::new();
         let types = session.types();
@@ -1493,8 +1503,8 @@ impl PenumbraApp {
     }
 
     /// The viewer's window (`viewer.window`): a node's output in a window of its own, larger
-    /// than the viewer, with the mapper's or the shapes' editor where the node has one. Stays on
-    /// the node it was opened for; closes when that node goes away.
+    /// than the viewer, with the mapper's, the shapes' or the surfaces' editor where the
+    /// node has one. Stays on the node it was opened for; closes when that node goes away.
     fn viewer_window(
         &mut self,
         ctx: &egui::Context,
@@ -1532,7 +1542,7 @@ impl PenumbraApp {
             if !session.locked() && !ui.ctx().text_edit_focused() && !window.regions.has_pointer(ui.ctx()) {
                 undo_keys(ui.ctx(), actions);
             }
-            let (map, shapes, names) =
+            let (map, shapes, surfaces, names) =
                 node_editors(net, session.types(), view, Some(id), can_edit, &new_group);
             let regions = region_inputs(net, session.types(), Some(id), session.dir(), can_edit);
             let outputs = view.outputs.get(&id);
@@ -1557,6 +1567,7 @@ impl PenumbraApp {
                 textures,
                 map.as_ref(),
                 shapes.as_ref(),
+                surfaces.as_ref(),
                 regions.as_ref(),
                 nav.as_ref(),
                 auto,
@@ -2135,8 +2146,8 @@ fn region_inputs(
     Some(crate::regions::RegionInputs { node, dir: dir.to_path_buf(), scene, can_edit })
 }
 
-/// What the viewer edits for node `target`: a mapper's handles, a `tex.shapes`' shapes; and the
-/// names of its outputs.
+/// What the viewer edits for node `target`: a mapper's handles, a `tex.shapes`' shapes, a
+/// `tex.surface_mapper`'s surfaces; and the names of its outputs.
 fn node_editors<'a>(
     net: &'a penumbra_graph::Network,
     types: &'a penumbra_graph::NodeTypes,
@@ -2144,7 +2155,12 @@ fn node_editors<'a>(
     target: Option<NodeId>,
     can_edit: bool,
     new_group: &'a dyn Fn() -> penumbra_core::GroupId,
-) -> (Option<crate::mapping::MapInputs<'a>>, Option<crate::shapes::ShapeInputs<'a>>, Vec<String>) {
+) -> (
+    Option<crate::mapping::MapInputs<'a>>,
+    Option<crate::shapes::ShapeInputs<'a>>,
+    Option<crate::surfaces::SurfaceInputs<'a>>,
+    Vec<String>,
+) {
     let map = target.and_then(|id| {
         Some(crate::mapping::MapInputs {
             net,
@@ -2158,6 +2174,10 @@ fn node_editors<'a>(
     let shapes = target
         .filter(|id| crate::shapes::is_shapes(net, *id))
         .map(|id| crate::shapes::ShapeInputs { net, types, node: id, can_edit, new_group });
+    let outputs = &view.outputs;
+    let surfaces = target
+        .filter(|id| crate::surfaces::is_surface_mapper(net, *id))
+        .map(|id| crate::surfaces::SurfaceInputs { net, types, node: id, outputs, can_edit, new_group });
     // Of a run of outputs, those the node makes and those wired: the viewer offers no switch to
     // the others.
     let names = target
@@ -2172,5 +2192,5 @@ fn node_editors<'a>(
             d.outputs.iter().take(last).map(|o| o.name.clone()).collect()
         })
         .unwrap_or_default();
-    (map, shapes, names)
+    (map, shapes, surfaces, names)
 }
