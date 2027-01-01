@@ -5,7 +5,7 @@
 use std::sync::{Arc, LazyLock};
 
 use half::f16;
-use penumbra_core::{Error, ParamSpec};
+use penumbra_core::{Error, ParamSpec, Value};
 use penumbra_gpu::{Gpu, Pass, PassInput, Tex, TexRing};
 use penumbra_graph::{
     CookContext, CookError, Cooked, Data, DataKind, FnNodeType, JobStatus, NodeDef, NodeDesc, NodeTypes,
@@ -22,6 +22,8 @@ const SOURCE: &str = include_str!("ramp.wgsl");
 const LUT: usize = 1024;
 /// Most keys; a ramp with more is a picture, better made as one.
 const MAX_KEYS: usize = 256;
+/// Most repeats: several to a pixel on any picture.
+const MAX_REPEAT: f64 = 16384.0;
 
 fn desc() -> NodeDesc {
     NodeDesc::new(
@@ -49,6 +51,28 @@ fn desc() -> NodeDesc {
             .choice_doc("vertical", "bottom (0) to top (1)")
             .choice_doc("radial", "the centre (0) out to the middle of the top edge (1), in rings")
             .choice_doc("circular", "once around the centre, counter-clockwise from the right (0)"),
+    )
+    .param(
+        ParamSpec::float("repeat", 1.0)
+            .range(1.0, 20.0)
+            .clamp(0.0, MAX_REPEAT)
+            .doc("How many times the ramp fits on that way. Above 1 it is shorter, and `extend` fills the rest. With circular, a whole number closes without an extra edge (an even one with mirror). Repeats finer than a pixel turn into their average colour"),
+    )
+    .param(ParamSpec::float("phase", 0.0).range(0.0, 1.0).doc(
+        "Moves the colours along, 1 by the length of one ramp: to the right, up, outwards or counter-clockwise. With extend repeat, 1 looks like 0 again, with mirror 2 does. Bind a channel that keeps rising for a steady flow",
+    ))
+    .param(
+        ParamSpec::choice("extend", &["hold", "repeat", "mirror"])
+            .doc("What follows past the ends of the ramp")
+            .choice_doc("hold", "the first and the last colour continue")
+            .choice_doc("repeat", "the ramp again. Where its end meets the next start there is an edge, unless both have the same colour")
+            .choice_doc("mirror", "the ramp backwards, then forwards again, without an edge"),
+    )
+    .param(
+        ParamSpec::vec2("center", [0.5, 0.5])
+            .range(0.0, 1.0)
+            .doc("The middle of the rings or of the sweep, in picture sizes: 0, 0 is the top left, 0.5, 0.5 the centre")
+            .applies_when("shape", &["radial", "circular"]),
     )
     .output("out", DataKind::Tex)
 }
@@ -157,6 +181,20 @@ fn row(colour: impl Fn(f64) -> [f64; 4]) -> Vec<u8> {
     bytes
 }
 
+/// `phase` as the shader takes it, brought into a small range where the picture repeats, so a
+/// phase that has run for days still moves smoothly in the shader's 32-bit numbers. Around the
+/// centre it is the part of a turn that the picture is rotated by.
+fn phase(phase: f64, repeat: f64, shape: &str, extend: &str) -> f64 {
+    let p = match (shape, extend) {
+        ("circular", _) if repeat > 0.0 => (phase / repeat).rem_euclid(1.0),
+        ("circular", _) => 0.0,
+        // Further than every repeat is off the picture either way.
+        (_, "hold") => phase.clamp(-2.0 * MAX_REPEAT, 2.0 * MAX_REPEAT),
+        _ => phase.rem_euclid(2.0),
+    };
+    if p.is_finite() { p } else { 0.0 }
+}
+
 struct Ramp {
     pass: FormatPass,
     /// What the row last uploaded was made from (the keys text, or the palette), and the row.
@@ -209,7 +247,11 @@ impl Operator for Ramp {
         let format = super::format::asked(cx, gpu)?;
         let pass = self.pass.get(cx, gpu, KIND, SOURCE, &PARAMS, format)?;
         let target = self.out.next_in(gpu, w, h, pass.format(), KIND)?;
-        let param = |name: &str| cx.param(name).cloned();
+        let moved = phase(cx.float("phase")?, cx.float("repeat")?, cx.text("shape")?, cx.text("extend")?);
+        let param = |name: &str| match name {
+            "phase" => Some(Value::Float(moved)),
+            _ => cx.param(name).cloned(),
+        };
         let input = PassInput { inputs: &[Some(&lut)], seconds: 0.0, frame: 0, param: &param };
         pass.render(gpu, &target, &input)?;
         Ok(Cooked::Outputs(vec![Data::new(DataKind::Tex, target)]))
@@ -226,7 +268,26 @@ impl Operator for Ramp {
 
 #[cfg(test)]
 mod tests {
-    use super::{at, keys};
+    use super::{at, keys, phase};
+
+    #[test]
+    fn a_phase_stays_small_however_long_it_ran() {
+        for extend in ["repeat", "mirror"] {
+            let p = phase(1e9 + 0.25, 3.0, "horizontal", extend);
+            assert!((p - 0.25).abs() < 1e-6, "{p}");
+        }
+        assert_eq!(phase(-0.25, 3.0, "radial", "mirror"), 1.75);
+        assert_eq!(phase(-7.5, 3.0, "vertical", "hold"), -7.5);
+        // A quarter turn is one of four repeats.
+        assert_eq!(phase(9.0, 4.0, "circular", "hold"), 0.25);
+        for shape in ["horizontal", "circular"] {
+            for extend in ["hold", "repeat", "mirror"] {
+                for (v, repeat) in [(f64::NAN, 1.0), (f64::INFINITY, 1.0), (1e308, 1e-300), (1.0, 0.0)] {
+                    assert!(phase(v, repeat, shape, extend).is_finite(), "{v} {repeat} {shape} {extend}");
+                }
+            }
+        }
+    }
 
     #[test]
     fn keys_parse_sort_and_blend() {
