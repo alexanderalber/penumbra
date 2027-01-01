@@ -434,4 +434,56 @@ mod tests {
         assert!(e("1.0 + pn_resample(1)").contains("character 7: an expression cannot use `pn_resample`"));
         assert!(e("uv.x; discard").contains("`;` has no place"));
     }
+
+    /// The deepest expressions the check lets through, compiled on a thread with half the stack of
+    /// a job's. Too deep a one ends the test process, as it would end the app.
+    #[test]
+    fn no_expression_overflows_the_stack() {
+        let Some(gpu) = crate::tex::tests::gpu() else { return };
+        // What goes before, what is repeated, what is in the middle, and what closes it.
+        let shapes = [
+            ("", "!", "(a > 0.0)", ""),
+            ("", "- ", "a", ""),
+            ("", "*", "a", ""),
+            ("", "& ", "a", ""),
+            ("", "-*", "a", ""),
+            ("", "-& ~!*", "a", ""),
+            ("", "- /* - */\n", "a", ""),
+            ("", "a+", "a", ""),
+            ("", "a*", "a", ""),
+            ("", "a<b||", "a<b", ""),
+            ("", "1u^", "1u", ""),
+            ("uv", ".xy", "", ""),
+            ("uv", "[0]", "", ""),
+            ("", "abs(", "a", ")"),
+            ("", "abs(- - - - -", "a", ")"),
+            ("", "max(a,- - - - -", "a", ")"),
+            ("", "(a+a+a+a+a+", "a", ")"),
+            ("", "in0[", "0", "]"),
+            ("", "vec2<", "f32", ">"),
+            ("", "vec2<f32,- - - - -", "a", ">"),
+            ("", "vec2<f32>(- - -", "a", ")"),
+        ];
+        for (head, unit, middle, close) in shapes {
+            let text = |n: usize| format!("{head}{}{middle}{}", unit.repeat(n), close.repeat(n));
+            let (mut passes, mut fails) = (0, 4096);
+            while fails - passes > 1 {
+                let n = (passes + fails) / 2;
+                if check(&text(n)).is_ok() { passes = n } else { fails = n }
+            }
+            assert!(passes > 20, "{unit}: {passes}");
+            let (gpu, text) = (gpu.clone(), text(passes));
+            std::thread::Builder::new()
+                .stack_size(penumbra_graph::JOB_STACK / 2)
+                .spawn(move || {
+                    if let Ok(p) = prepare(&text, penumbra_gpu::FORMAT) {
+                        // Whether it compiles is the compiler's to say.
+                        let _ = p.compile(&gpu, &text, penumbra_gpu::FORMAT);
+                    }
+                })
+                .unwrap()
+                .join()
+                .unwrap();
+        }
+    }
 }
