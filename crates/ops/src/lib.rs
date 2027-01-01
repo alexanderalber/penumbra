@@ -164,6 +164,7 @@ pub const TAGS: &[(&str, &[&str])] = &[
             "lighter color",
         ],
     ),
+    ("tex.crop", &["cut out", "trim", "region"]),
     ("tex.dilate", &["grow", "expand", "thicken", "maximum", "morphology"]),
     ("tex.erode", &["shrink", "thin", "minimum", "morphology"]),
     ("tex.face_content", &["projection mapping"]),

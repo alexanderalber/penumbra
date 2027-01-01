@@ -8,7 +8,7 @@ read positions from a table or bind the output channels directly to parameters.
 
 1. Connect `tex.video_in` (Tab > tex > video_in) to `tex.blob_track` (Tab > tex > blob_track).
    See [Camera](camera.md) for capture settings. Any `tex` input works, so you can test
-   with a video file or crop or mask the image before tracking.
+   with a video file, or mask the image or cut out a part of it (`tex.crop`) before tracking.
 2. **Capture the empty scene.** By default, `detect` is set to `background`. The tracker
    compares each frame to the first one. If someone was in view at the start, clear the
    scene and press **learn background** in the parameter panel. Press **in 5 s** if you

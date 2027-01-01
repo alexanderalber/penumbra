@@ -1,9 +1,10 @@
 //! Options of the picture filters on WARP, each in a graph: the soft limit, the level on the
-//! brightness, the overlapping tiles
+//! brightness, the overlapping tiles, the crop
 //! and the round erode and dilate.
 
 use penumbra_core::Value;
 use penumbra_gpu::{Gpu, Pixels};
+use penumbra_graph::Density;
 
 use super::{Rig, connect, create, gpu, scratch, set};
 
@@ -191,6 +192,65 @@ fn overlapping_tiles_fade_into_each_other() {
     // One pixel, and a transparent picture.
     assert!(near(run("tile_1", flat, [1, 1], &p).data[0], [2.0, 0.25, -0.5, 0.5], 2e-3));
     assert!(run("tile_clear", "vec4f(0.0)", [8, 8], &p).data.iter().all(|p| *p == [0.0; 4]));
+}
+
+#[test]
+fn a_crop_copies_the_pixels_of_the_cut_and_has_its_size() {
+    let Some(gpu) = gpu() else { return };
+    // Every pixel says where it lies.
+    let place = "vec4f(x, y, -2.0, 0.5)";
+    let run = |name: &str, size: [i64; 2], center: [f64; 2], cut: [f64; 2]| {
+        let p = [("center", Value::Vec2(center)), ("size", Value::Vec2(cut))];
+        through(&gpu, name, place, size, "tex.crop", &p)
+    };
+    let corner = |px: &Pixels| (px.data[0][0], px.data[0][1]);
+    for (name, center, cut, size, from) in [
+        ("crop_all", [0.5, 0.5], [1.0, 1.0], (40, 20), (0.0, 0.0)),
+        ("crop_mid", [0.5, 0.5], [0.5, 0.5], (20, 10), (10.0, 5.0)),
+        // Between pixels: no blend, the nearest whole one.
+        ("crop_between", [0.507, 0.51], [0.5, 0.5], (20, 10), (10.0, 5.0)),
+        // Over the edge: moved in, the size stays.
+        ("crop_edge", [0.0, 7.0], [0.25, 0.25], (10, 5), (0.0, 15.0)),
+        // Nothing and less than nothing: one pixel. Far too much: all there is.
+        ("crop_none", [0.5, 0.5], [0.0, -3.0], (1, 1), (20.0, 10.0)),
+        ("crop_huge", [-1e300, 1e300], [1e-300, 1e300], (1, 20), (0.0, 0.0)),
+    ] {
+        let px = run(name, [40, 20], center, cut);
+        assert_eq!((px.width, px.height), size, "{name}");
+        if name == "crop_none" {
+            let (x, y) = corner(&px);
+            assert!((x - from.0).abs() <= 1.0 && (y - from.1).abs() <= 1.0, "{name}: {x} {y}");
+            continue;
+        }
+        assert_eq!(corner(&px), from, "{name}");
+        for (i, p) in px.data.iter().enumerate() {
+            let (x, y) = (i as u32 % px.width, i as u32 / px.width);
+            assert_eq!(*p, [from.0 + x as f32, from.1 + y as f32, -2.0, 0.5], "{name} at {x} {y}");
+        }
+    }
+    assert_eq!(run("crop_1", [1, 1], [0.2, 0.9], [0.1, 0.1]).data, [[0.0, 0.0, -2.0, 0.5]]);
+}
+
+#[test]
+fn a_crop_passes_its_need_on_to_the_whole_picture() {
+    let Some(gpu) = gpu() else { return };
+    let ops = [
+        create("/c", "tex.constant", &[("width", Value::Int(64)), ("height", Value::Int(32))]),
+        create("/crop", "tex.crop", &[("size", Value::Vec2([0.25, 0.5]))]),
+        connect("/c", "/crop", 0),
+    ];
+    let mut rig = Rig::new(gpu, None, &ops);
+    assert_eq!(rig.cook_until_new("/crop", 0).size(), (16, 16));
+    let d = rig.cooker.density(rig.id("/crop"), 0);
+    assert_eq!(d, Some(Density::Linear([[0.25, 0.0], [0.0, 0.5]])));
+    assert_eq!(d.unwrap().demand([16.0, 16.0]), Some([64.0, 32.0]));
+    // Its size follows the input: res.optimize changes the source.
+    assert!(!rig.cooker.sets_size(rig.id("/crop")));
+    // The input at another size: the same part of it.
+    rig.edit(&[set("/c.width", Value::Int(128))]);
+    rig.cook("/c");
+    let after = rig.version("/crop");
+    assert_eq!(rig.cook_until_new("/crop", after).size(), (32, 16));
 }
 
 /// Pixel `i` of `n` under `extend`, `None` for nothing there.
