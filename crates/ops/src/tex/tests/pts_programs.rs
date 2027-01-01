@@ -328,6 +328,11 @@ fn math_computes_attributes_from_an_expression() {
     let (s, p) = settled(&mut rig, "/m", |s| s.warning.is_some());
     assert!(s.warning.unwrap().contains("last expression that compiled"));
     assert_eq!(p.unwrap().attr("scale").unwrap().buffer().read::<f32>(&rig.gpu).unwrap()[0], 0.0);
+    // Text that would end the expression's place and go on with code of its own.
+    rig.edit(&[set("/m.expression", "1.0); } fn more() { loop { } } fn x() { let y = (1.0".into())]);
+    let (s, _) =
+        settled(&mut rig, "/m", |s| s.warning.as_deref().is_some_and(|w| w.contains("closes no bracket")));
+    assert!(s.error.is_none());
     // A result that cannot be is a warning too.
     rig.edit(&[set("/m.expression", "1.0".into()), set("/m.result", "scale.y".into())]);
     let (s, _) =

@@ -6,6 +6,7 @@ pub mod chan;
 pub mod comp;
 pub mod data_io;
 pub mod dmx;
+mod expression;
 mod file_place;
 pub mod freeview;
 pub mod geo;

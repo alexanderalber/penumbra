@@ -21,9 +21,6 @@ pub const KIND: &str = "pts.math";
 /// The values an expression can name besides attributes.
 const VALUES: [&str; 4] = ["a", "b", "c", "d"];
 
-/// Longest expression.
-const MAX_EXPRESSION: usize = 4096;
-
 pub fn register(types: &mut NodeTypes) -> Result<(), Error> {
     let mut desc = NodeDesc::new(
         KIND,
@@ -182,17 +179,12 @@ fn spec(cx: &CookContext<'_>, points: &Points) -> Result<Result<Spec, Error>, Co
 }
 
 fn make(expression: &str, result: &str, chosen: &str, points: &Points) -> Result<Spec, Error> {
-    if expression.trim().is_empty() {
-        return Err(Error::new("the expression is empty"));
-    }
-    if expression.len() > MAX_EXPRESSION {
-        return Err(Error::new(format!("the expression is longer than {MAX_EXPRESSION} characters")));
-    }
+    let expression = crate::expression::check(expression)?;
     let (name, picks) = split_result(result)?;
     program::check_name(name).map_err(|e| Error::new(format!("result: {}", e.0)))?;
     let ty = attr_type(points, name, chosen);
     let is_attr = |n: &str| points.attr(n).is_some() || default_of(n).is_some();
-    let (expression, reads) = scan(expression, is_attr);
+    let (expression, reads) = scan(&expression, is_attr);
     let mut decls: Vec<Decl> = reads.iter().map(|n| Decl::read(n)).collect();
     decls.push(Decl::write(name).ty(ty));
     Ok(Spec {

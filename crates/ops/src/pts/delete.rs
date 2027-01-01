@@ -30,9 +30,6 @@ pub(crate) const KEEP: &str = "pts_keep";
 /// The expression a new node has: the empty texels of pts.from_tex go.
 const DEFAULT_EXPRESSION: &str = "weight <= 0.0";
 
-/// Longest expression.
-const MAX_EXPRESSION: usize = 4096;
-
 pub fn register(types: &mut NodeTypes) -> Result<(), Error> {
     types.register(
         FnNodeType::new(
@@ -187,14 +184,9 @@ fn flag_main(hit: &str) -> String {
 
 /// The program for a typed expression over `points`.
 fn typed(expression: &str, points: &Points) -> Result<Spec, Error> {
-    if expression.trim().is_empty() {
-        return Err(Error::new("the expression is empty"));
-    }
-    if expression.len() > MAX_EXPRESSION {
-        return Err(Error::new(format!("the expression is longer than {MAX_EXPRESSION} characters")));
-    }
+    let expression = crate::expression::check(expression)?;
     let is_attr = |n: &str| n != KEEP && (points.attr(n).is_some() || default_of(n).is_some());
-    let (expression, reads) = super::math::scan(expression, is_attr);
+    let (expression, reads) = super::math::scan(&expression, is_attr);
     let mut decls: Vec<Decl> = reads.iter().map(|n| Decl::read(n)).collect();
     decls.push(Decl::set(KEEP).ty(AttrType::U32));
     Ok(Spec {
