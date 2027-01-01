@@ -558,7 +558,7 @@ Outputs: `out` (tex).
 
 ### tex.limit
 
-Keeps pixel values within a range. Clip values at the limits or wrap or mirror them back into range to turn a gradient into stripes.
+Keeps pixel values within a range. Clip values at the limits, or bend highlights softly towards the upper one. Wrap or mirror values back into range to turn a gradient into stripes.
 
 Inputs:
 
@@ -568,10 +568,11 @@ Outputs: `out` (tex).
 
 | param | type | default | range | meaning |
 |---|---|---|---|---|
-| `min` | float | `0` | -1 to 2 (soft) | Lowest value kept, per channel of the straight colour |
+| `min` | float | `0` | -1 to 2 (soft) | Lowest value kept, per channel of the straight colour. Below it a value stops hard in the modes `clamp` and `soft` |
 | `max` | float | `1` | -1 to 2 (soft) | Highest value kept; at or below min everything becomes min |
-| `mode` | clamp \| wrap \| mirror | `"clamp"` |  | What happens to values outside min to max; clamp: they stop at min or max; wrap: they start again from min: a ramp becomes a sawtooth; mirror: they turn back: a ramp becomes a triangle wave |
-| `alpha` | bool | `false` |  | Limit alpha the same way; off keeps the input's alpha |
+| `mode` | clamp \| wrap \| mirror \| soft | `"clamp"` |  | What happens to values outside min to max; clamp: they stop at min or max; wrap: they start again from min: a ramp becomes a sawtooth; mirror: they turn back: a ramp becomes a triangle wave; soft: bright values bend towards max and never pass it. Highlights keep their shading, and very bright colours go towards white |
+| `soft` | float | `0.5` | 0 to 1 | Share of the range below max that bends. With min 0 and max 1, 0.5 leaves values up to 0.5 as they are. Higher keeps more shading in the highlights and darkens more of the picture. 0 is the same as clamp. Does something only with mode soft. |
+| `alpha` | bool | `false` |  | Limit alpha the same way; off keeps the input's alpha. In mode `soft`, alpha stops at max without a bend |
 | `format` *(more)* | 8 \| 16f \| 32f | `"16f"` |  | Number format of the output, TouchDesigner's Pixel Format. 16f suits most pictures. 8 takes half the memory and clips values to 0 to 1. 32f takes twice the memory. A range beyond 0 to 1 survives only in 16f and 32f; 8: 8 bits per channel, sRGB-encoded so dark tones keep fine steps. Values below 0 and above 1 are clipped: brighter than white, negative values and data such as positions or displacement maps get lost; 16f: half floats, about 3 decimal digits, like every other picture; 32f: 32-bit floats, about 7 decimal digits. A GPU that cannot filter 32-bit floats gets 16f and a warning |
 
 ### tex.liquid

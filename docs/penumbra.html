@@ -4633,9 +4633,9 @@ claude mcp add penumbra -- C:\penumbra\penumbra-cli.exe --port 9881 mcp
 </table>
 <p class="mentions">Mentioned in: <a href="#glossary">Glossary</a>, <a href="#shaders-precision-8-16f-or-32f">Shaders › Precision: 8, 16f or 32f</a>, <a href="#shaders-from-a-snippet-to-a-loop-that-moves-with-the-music">Shaders › From a snippet to a loop that moves with the music</a></p>
 </div></details>
-<details class="entry node" id="tex.limit"><summary><code class="name">tex.limit</code><span class="sum">Keeps pixel values within a range. Clip values at the limits or wrap or mirror them back into range to turn a gradient into stripes.</span></summary>
+<details class="entry node" id="tex.limit"><summary><code class="name">tex.limit</code><span class="sum">Keeps pixel values within a range. Clip values at the limits, or bend highlights softly towards the upper one. Wrap or mirror values back into range to turn a gradient into stripes.</span></summary>
 <div class="body">
-<p>Keeps pixel values within a range. Clip values at the limits or wrap or mirror them back into range to turn a gradient into stripes.</p>
+<p>Keeps pixel values within a range. Clip values at the limits, or bend highlights softly towards the upper one. Wrap or mirror values back into range to turn a gradient into stripes.</p>
 <h4>Inputs</h4>
 <ul>
 <li><code>in</code> <span class="kind">tex</span></li>
@@ -4648,10 +4648,11 @@ claude mcp add penumbra -- C:\penumbra\penumbra-cli.exe --port 9881 mcp
 <table class="params">
 <thead><tr><th>param</th><th>type</th><th>default</th><th>range</th><th>meaning</th></tr></thead>
 <tbody>
-<tr><td><code>min</code></td><td>float</td><td><code>0</code></td><td>-1 to 2 (soft)</td><td>Lowest value kept, per channel of the straight colour</td></tr>
+<tr><td><code>min</code></td><td>float</td><td><code>0</code></td><td>-1 to 2 (soft)</td><td>Lowest value kept, per channel of the straight colour. Below it a value stops hard in the modes <code>clamp</code> and <code>soft</code></td></tr>
 <tr><td><code>max</code></td><td>float</td><td><code>1</code></td><td>-1 to 2 (soft)</td><td>Highest value kept; at or below min everything becomes min</td></tr>
-<tr><td><code>mode</code></td><td>clamp | wrap | mirror</td><td><code>&quot;clamp&quot;</code></td><td></td><td>What happens to values outside min to max<ul><li><code>clamp</code>: they stop at min or max</li><li><code>wrap</code>: they start again from min: a ramp becomes a sawtooth</li><li><code>mirror</code>: they turn back: a ramp becomes a triangle wave</li></ul></td></tr>
-<tr><td><code>alpha</code></td><td>bool</td><td><code>false</code></td><td></td><td>Limit alpha the same way; off keeps the input's alpha</td></tr>
+<tr><td><code>mode</code></td><td>clamp | wrap | mirror | soft</td><td><code>&quot;clamp&quot;</code></td><td></td><td>What happens to values outside min to max<ul><li><code>clamp</code>: they stop at min or max</li><li><code>wrap</code>: they start again from min: a ramp becomes a sawtooth</li><li><code>mirror</code>: they turn back: a ramp becomes a triangle wave</li><li><code>soft</code>: bright values bend towards max and never pass it. Highlights keep their shading, and very bright colours go towards white</li></ul></td></tr>
+<tr><td><code>soft</code></td><td>float</td><td><code>0.5</code></td><td>0 to 1</td><td>Share of the range below max that bends. With min 0 and max 1, 0.5 leaves values up to 0.5 as they are. Higher keeps more shading in the highlights and darkens more of the picture. 0 is the same as clamp</td></tr>
+<tr><td><code>alpha</code></td><td>bool</td><td><code>false</code></td><td></td><td>Limit alpha the same way; off keeps the input's alpha. In mode <code>soft</code>, alpha stops at max without a bend</td></tr>
 <tr class="section"><th colspan="5">more</th></tr>
 <tr><td><code>format</code></td><td>8 | 16f | 32f</td><td><code>&quot;16f&quot;</code></td><td></td><td>Number format of the output, TouchDesigner's Pixel Format. 16f suits most pictures. 8 takes half the memory and clips values to 0 to 1. 32f takes twice the memory. A range beyond 0 to 1 survives only in 16f and 32f<ul><li><code>8</code>: 8 bits per channel, sRGB-encoded so dark tones keep fine steps. Values below 0 and above 1 are clipped: brighter than white, negative values and data such as positions or displacement maps get lost</li><li><code>16f</code>: half floats, about 3 decimal digits, like every other picture</li><li><code>32f</code>: 32-bit floats, about 7 decimal digits. A GPU that cannot filter 32-bit floats gets 16f and a warning</li></ul></td></tr>
 </tbody>
