@@ -17,6 +17,8 @@ use penumbra_ops::view::{Lens, Viewpoint};
 
 use crate::automation;
 use crate::editor::format_value;
+use crate::frame::{self, Act, Parts};
+use crate::icons::Icon;
 use crate::layout::{AudioView, ChanScale};
 use crate::mapping::{MapEditor, MapInputs};
 use crate::meters::{AudioMeters, AudioNode};
@@ -32,6 +34,8 @@ use crate::{Action, theme};
 const HISTORY: usize = 240;
 /// Channels drawn as curves and listed; more are counted.
 const MAX_CURVES: usize = 16;
+/// The widest name the output dropdown shows in full, in points.
+const OUTPUT_TEXT: f32 = 110.0;
 /// Table rows drawn.
 const MAX_ROWS: usize = 200;
 
@@ -57,7 +61,7 @@ pub struct Viewer {
     pub chan_scale: ChanScale,
     /// What `ChanScale::Auto` decided last, for its hysteresis.
     auto_lanes: bool,
-    /// The picture area drawn last, below the header rows.
+    /// The picture area drawn last, without the parts of the frame around it.
     pub picture: Option<Rect>,
     /// What an audio analysis shows; kept in the layout, set by the app before drawing.
     pub audio_view: AudioView,
@@ -119,9 +123,9 @@ impl Viewer {
         }
     }
 
-    /// The header line: what is shown, pin, window, output switch (by the outputs' `names`),
-    /// size. Drawn into the section header; in the viewer's window (`in_window`) without pin and
-    /// window button.
+    /// The title row: what is shown, its output (a dropdown when it has several, by the outputs'
+    /// `names`) and size; at the right the icons that change how it is shown, pin and window (not
+    /// in the viewer's window, `in_window`). Always one row: what does not fit is cut short.
     #[allow(clippy::too_many_arguments)]
     pub fn header(
         &mut self,
@@ -135,158 +139,139 @@ impl Viewer {
         auto: &mut automation::Registry,
         actions: &mut Vec<Action>,
     ) {
-        {
-            let title = target
-                .and_then(|id| net.path_of(id))
-                .map_or("nothing selected".to_string(), |p| p.to_string());
-            ui.label(RichText::new(title).color(theme::TEXT_WEAK));
-            if !in_window {
-                let mut pinned = self.pinned.is_some();
-                let r = ui.toggle_value(&mut pinned, "pin");
-                auto.add("viewer.pin", r.rect, "pin");
-                if r.changed() {
-                    actions.push(Action::Pin(if pinned { target } else { None }));
-                }
-                if self.window.is_none()
-                    && let Some(id) = target
-                {
-                    let r = ui.button("window").on_hover_text("Show this node in a window of its own");
-                    auto.add("viewer.window", r.rect, "window");
-                    if r.clicked() {
-                        self.window = Some(id);
-                    }
-                }
+        const SPACE: f32 = 2.0;
+        self.audio = target.and_then(|id| AudioNode::of(net, id));
+        self.grid = target.and_then(|id| GridNode::of(net, id));
+        let data = outputs.and_then(|o| o.get(self.output as usize));
+        let acts = self.title_acts(data, target, in_window);
+
+        // No wider than what is visible: the panel's content may reach past the column.
+        let all = ui.available_rect_before_wrap();
+        let right = all.max.x.min(ui.clip_rect().max.x).max(all.min.x);
+        let row = Rect::from_min_size(all.min, vec2(right - all.min.x, frame::TITLE_BUTTON.y));
+        ui.allocate_rect(row, Sense::hover());
+        let icons = (acts.len() as f32 * (frame::TITLE_BUTTON.x + SPACE) - SPACE).max(0.0);
+        let split = (row.max.x - icons).max(row.min.x);
+        let part = |ui: &mut Ui, salt: &str, rect: Rect| {
+            let layout = egui::Layout::left_to_right(egui::Align::Center);
+            let mut ui = ui.new_child(egui::UiBuilder::new().id_salt(salt).max_rect(rect).layout(layout));
+            ui.shrink_clip_rect(rect.expand(1.0));
+            ui
+        };
+        let mut right = part(ui, "title_icons", row.with_min_x(split));
+        right.spacing_mut().item_spacing.x = SPACE;
+        for act in &acts {
+            if !frame::icon_button(&mut right, frame::TITLE_BUTTON, act, auto) {
+                continue;
             }
-            self.audio = target.and_then(|id| AudioNode::of(net, id));
-            self.grid = target.and_then(|id| GridNode::of(net, id));
-            let data = outputs.and_then(|o| o.get(self.output as usize));
-            // The meters view stands for the analysis' channel outputs; its `meters` output is
-            // a texture and shows as one. A beat grid's overview likewise.
-            let on_chan = data.is_none_or(|d| d.kind() == DataKind::Chan);
-            let pictured = self.audio.is_some() || self.grid.is_some();
-            let meters = pictured && self.audio_view == AudioView::Meters && on_chan;
-            if pictured && on_chan {
-                let short = ui.available_width() < 150.0;
-                let picture = if self.grid.is_some() { "overview" } else { "meters" };
-                let text = match (self.audio_view, short) {
-                    (AudioView::Meters, false) => format!("view: {picture}"),
-                    (AudioView::Plot, false) => "view: plot".to_string(),
-                    (AudioView::Meters, true) => picture.to_string(),
-                    (AudioView::Plot, true) => "plot".to_string(),
-                };
-                let tip = if self.grid.is_some() {
-                    "Click to switch. overview: the whole sound file with its level, bars and sections, \
-                     and the time around the playhead below; click in it to play from there. plot: the \
-                     grid's channels as curves"
-                } else {
-                    "Click to switch. meters: levels, beat and bar, tempo, hits and spectrum at a \
-                     glance. plot: the analysis channels as curves"
-                };
-                let r = ui.button(text.as_str()).on_hover_text(tip);
-                auto.add("viewer.audio_view", r.rect, text);
-                if r.clicked() {
-                    self.audio_view = self.audio_view.next();
+            match act.what {
+                Title::AudioView => self.audio_view = self.audio_view.next(),
+                Title::Scale => self.chan_scale = self.chan_scale.next(),
+                Title::Pin => {
+                    actions.push(Action::Pin(if self.pinned.is_some() { None } else { target }));
                 }
-            }
-            // A node with a run of outputs names only those it shows (and the one picked).
-            let all = outputs.map_or(0, Vec::len);
-            let count =
-                if names.is_empty() { all } else { names.len().max(self.output as usize + 1).min(all) };
-            if count > 1 && !scene.is_some_and(|sc| self.nav.mode(sc) == Mode::Free) {
-                for o in 0..count {
-                    let name = names.get(o).cloned().unwrap_or_else(|| format!("out {o}"));
-                    let o = o as u32;
-                    let r = ui.selectable_label(self.output == o, name);
-                    auto.add(format!("viewer.output.{o}"), r.rect, "output");
-                    if r.clicked() {
-                        self.output = o;
-                    }
-                }
-            }
-            if data.is_some_and(|d| d.kind() == DataKind::Chan) && !meters {
-                // Short words where the header is about to run out of room (a narrow column).
-                let short = ui.available_width() < 150.0;
-                let text = match (self.chan_scale, short) {
-                    (ChanScale::Auto, false) => "scale: auto",
-                    (ChanScale::Shared, false) => "scale: shared",
-                    (ChanScale::PerChannel, false) => "scale: per channel",
-                    (ChanScale::Auto, true) => "auto",
-                    (ChanScale::Shared, true) => "shared",
-                    (ChanScale::PerChannel, true) => "lanes",
-                };
-                let r = ui.button(text).on_hover_text(
-                    "Click to switch. shared: one scale for all channels, to compare them. lanes: a \
-                     lane per channel, each with its own scale. auto: lanes when a moving channel \
-                     would look flat on the shared scale",
-                );
-                auto.add("viewer.scale", r.rect, text);
-                if r.clicked() {
-                    self.chan_scale = self.chan_scale.next();
-                }
-            }
-            let size = match data {
-                Some(d) if d.kind() == DataKind::Tex => {
-                    d.get::<penumbra_gpu::Tex>().map(|t| format!("{} x {}", t.width(), t.height()))
-                }
-                Some(d) if d.kind() == DataKind::Chan => d.get::<Chans>().map(|c| {
-                    let n = c.channels().len();
-                    let rate = c.rate();
-                    // Audio comes in blocks whose length changes from frame to frame (one or two
-                    // device callbacks); the count would flicker and says nothing.
-                    if c.len() > 1 && rate < penumbra_audio::analysis::MIN_RATE {
-                        format!("{n} ch x {} @ {rate} Hz", c.len())
-                    } else {
-                        format!("{n} ch @ {rate} Hz")
-                    }
-                }),
-                Some(d) if d.kind() == DataKind::Audio => {
-                    d.get::<Chans>().map(|c| format!("{} ch @ {} Hz", c.channels().len(), c.rate()))
-                }
-                Some(d) if d.kind() == DataKind::Table => {
-                    d.get::<Table>().map(|t| format!("{} x {}", t.num_rows(), t.num_cols()))
-                }
-                Some(d) if d.kind() == DataKind::Mat => {
-                    d.get::<penumbra_gpu::Mat>().map(|m| match m.material.shading {
-                        _ if m.material.wire.is_some() => "wireframe".to_string(),
-                        penumbra_gpu::geo::Shading::Constant => "constant".to_string(),
-                        penumbra_gpu::geo::Shading::Phong => "phong".to_string(),
-                        penumbra_gpu::geo::Shading::Pbr => "pbr".to_string(),
-                        penumbra_gpu::geo::Shading::Occluder => "occluder".to_string(),
-                    })
-                }
-                Some(d) if d.kind() == DataKind::Light => d.get::<penumbra_gpu::Lights>().map(|l| {
-                    let n = l.0.len();
-                    format!("{n} light{}", if n == 1 { "" } else { "s" })
-                }),
-                Some(d) if d.kind() == DataKind::View => d.get::<Viewpoint>().map(|v| match v.lens {
-                    Lens::Fov { .. } => "camera".to_string(),
-                    Lens::Calibrated(_) => "calibrated camera".to_string(),
-                    Lens::Ortho { .. } => "orthographic camera".to_string(),
-                }),
-                Some(d) if d.kind() == DataKind::Geo => d.get::<penumbra_gpu::Geo>().map(|g| {
-                    let parts = g.shown_parts();
-                    let line = format!(
-                        "{parts} part{}, {} triangles",
-                        if parts == 1 { "" } else { "s" },
-                        g.triangle_count()
-                    );
-                    // Points without exact bounds: their box was read back late, so say "about".
-                    let late = g.items.iter().filter_map(|i| i.instances.as_deref()).filter(|i| i.late);
-                    match late.map(|i| i.extent).reduce(f32::max) {
-                        Some(e) => format!("{line}, within about {} m", format_value(f64::from(e))),
-                        None => line,
-                    }
-                }),
-                Some(d) if d.kind() == DataKind::Pts => {
-                    d.get::<penumbra_gpu::Points>().and_then(|p| pts_lines(p).into_iter().next())
-                }
-                _ => None,
-            };
-            if let Some(size) = size {
-                // Cut short rather than widen the column's content past the column.
-                ui.add(egui::Label::new(RichText::new(size).color(theme::TEXT_WEAK)).truncate());
+                Title::Window => self.window = target,
             }
         }
+
+        let mut left = part(ui, "title", row.with_max_x((split - 6.0).max(row.min.x)));
+        let ui = &mut left;
+        // A node with a run of outputs names only those it shows (and the one picked).
+        let all = outputs.map_or(0, Vec::len);
+        let count = if names.is_empty() { all } else { names.len().max(self.output as usize + 1).min(all) };
+        let choose = count > 1 && !scene.is_some_and(|sc| self.nav.mode(sc) == Mode::Free);
+        let names: Vec<String> =
+            (0..count).map(|o| names.get(o).cloned().unwrap_or_else(|| format!("out {o}"))).collect();
+        let font = egui::TextStyle::Button.resolve(ui.style());
+        let width_of = |ui: &Ui, text: &str| {
+            ui.painter().layout_no_wrap(text.to_string(), font.clone(), theme::TEXT).size().x
+        };
+        // As wide as the longest name, so the size beside it stays put from output to output.
+        let pick = if choose {
+            let text = names.iter().map(|n| width_of(ui, n)).fold(0.0, f32::max).min(OUTPUT_TEXT);
+            let space = ui.spacing();
+            text + space.icon_width + 2.0 * space.button_padding.x + space.icon_spacing + 2.0
+        } else {
+            0.0
+        };
+        let title =
+            target.and_then(|id| net.path_of(id)).map_or("nothing selected".to_string(), |p| p.to_string());
+        let room = (ui.available_width() - pick - ui.spacing().item_spacing.x).max(0.0);
+        let short = shorten_path(&title, |t| width_of(ui, t) <= room);
+        let r = ui.add(egui::Label::new(RichText::new(&short).color(theme::TEXT_WEAK)).truncate());
+        if short != title {
+            r.on_hover_text(&title);
+        }
+        if choose {
+            let now = Some(self.output as usize);
+            let tip = "The output shown";
+            if let Some(o) = frame::pick(ui, "output", pick, now, "", &names, tip, auto) {
+                self.output = o as u32;
+            }
+        }
+        let mut size = data.and_then(size_line);
+        if !self.nav.horizon_locked && scene.is_some_and(|sc| self.nav.mode(sc) != Mode::Picture) {
+            let told = "3D mouse: horizon unlocked";
+            size = Some(size.map_or(told.to_string(), |s| format!("{told}, {s}")));
+        }
+        if let Some(size) = size
+            && ui.available_width() > 24.0
+        {
+            ui.add(egui::Label::new(RichText::new(size).color(theme::TEXT_WEAK)).truncate());
+        }
+    }
+
+    /// The icons at the right of the title row.
+    fn title_acts(
+        &self,
+        data: Option<&Data>,
+        target: Option<NodeId>,
+        in_window: bool,
+    ) -> Vec<Act<'static, Title>> {
+        let mut acts = Vec::new();
+        // The meters view stands for the analysis' channel outputs; its `meters` output is
+        // a texture and shows as one. A beat grid's overview likewise.
+        let on_chan = data.is_none_or(|d| d.kind() == DataKind::Chan);
+        let pictured = self.audio.is_some() || self.grid.is_some();
+        let meters = pictured && self.audio_view == AudioView::Meters && on_chan;
+        if pictured && on_chan {
+            let (now, icon) = match (self.audio_view, self.grid.is_some()) {
+                (AudioView::Meters, true) => ("view: overview", Icon::Meters),
+                (AudioView::Meters, false) => ("view: meters", Icon::Meters),
+                (AudioView::Plot, _) => ("view: plot", Icon::Plot),
+            };
+            let tip = if self.grid.is_some() {
+                "Click to switch. overview: the whole sound file with its level, bars and sections, \
+                 and the time around the playhead below; click in it to play from there. plot: the \
+                 grid's channels as curves"
+            } else {
+                "Click to switch. meters: levels, beat and bar, tempo, hits and spectrum at a \
+                 glance. plot: the analysis channels as curves"
+            };
+            acts.push(Act::new(Title::AudioView, "audio_view", icon, now, format!("Now {now}. {tip}")));
+        }
+        if data.is_some_and(|d| d.kind() == DataKind::Chan) && !meters {
+            let (now, icon) = match self.chan_scale {
+                ChanScale::Auto => ("scale: auto", Icon::ScaleAuto),
+                ChanScale::Shared => ("scale: shared", Icon::ScaleShared),
+                ChanScale::PerChannel => ("scale: per channel", Icon::ScaleLanes),
+            };
+            let tip = "Click to switch. shared: one scale for all channels, to compare them. per \
+                       channel: a lane each, with its own scale. auto: lanes when a moving channel \
+                       would look flat on the shared scale";
+            acts.push(Act::new(Title::Scale, "scale", icon, now, format!("Now {now}. {tip}")));
+        }
+        if !in_window {
+            let pinned = self.pinned.is_some();
+            let tip = if pinned { "Follow the selection again" } else { "Keep showing this node" };
+            let pin = Act::new(Title::Pin, "pin", Icon::Pin, "pin", tip);
+            acts.push(pin.on(pinned).enabled(pinned || target.is_some()));
+            if self.window.is_none() && target.is_some() {
+                let tip = "Show this node in a window of its own";
+                acts.push(Act::new(Title::Window, "window", Icon::Window, "window", tip));
+            }
+        }
+        acts
     }
 
     /// The picture (or the channel's curve), filling the rest of `ui`.
@@ -317,18 +302,22 @@ impl Viewer {
             Some(input) => self.regions.header(ui, input, auto),
             None => self.regions.close(),
         }
-        if let Some(nav) = nav.filter(|n| n.scene.render) {
-            // A line of its own, as the mapping controls: the header is full already.
-            ui.horizontal(|ui| self.mode_switch(ui, nav.net, nav.scene, auto, actions));
-        }
         let mode = nav.map(|n| self.nav.mode(n.scene));
-        let sense =
-            if mode.is_some_and(|m| m != Mode::Picture) { Sense::click_and_drag() } else { Sense::hover() };
+        let render = nav.filter(|n| n.scene.render);
         // No wider than what is visible: a header line too long for a narrow column widens the
         // space below it, and the picture would run out of sight on the right.
         let visible = (ui.clip_rect().max.x - ui.cursor().min.x).max(0.0);
         let size = vec2(ui.available_width().min(visible), ui.available_height());
-        let (rect, response) = ui.allocate_exact_size(size, sense);
+        let (area, _) = ui.allocate_exact_size(size, Sense::hover());
+        let parts = Parts { strip: render.is_some(), ..Parts::default() };
+        let places = frame::places(area, parts);
+        if let Some(nav) = render {
+            self.mode_strip(ui, places.strip, nav.net, nav.scene, auto, actions);
+        }
+        let rect = places.canvas;
+        let sense =
+            if mode.is_some_and(|m| m != Mode::Picture) { Sense::click_and_drag() } else { Sense::hover() };
+        let response = ui.interact(rect, ui.scope_id().with("viewer_canvas"), sense);
         self.picture = Some(rect);
         auto.add("viewer", rect, "viewer");
         let painter = ui.painter_at(rect);
@@ -359,15 +348,6 @@ impl Viewer {
                 actions.push(Action::Message(e));
             }
             self.nav.settle(now, response.dragged() || !m.is_none());
-            if !self.nav.horizon_locked {
-                painter.text(
-                    rect.left_bottom() + vec2(8.0, -6.0),
-                    egui::Align2::LEFT_BOTTOM,
-                    "3D mouse: horizon unlocked",
-                    egui::FontId::proportional(11.0),
-                    theme::TEXT_WEAK,
-                );
-            }
             if mode == Mode::Free {
                 self.free_picture(&painter, rect, id, nav, textures);
                 return;
@@ -581,49 +561,61 @@ impl Viewer {
         r
     }
 
-    /// Picture, free view, steer; and taking the free view into the camera node.
-    fn mode_switch(
+    /// A render's strip: picture, free view or steer, then taking the free view into the camera
+    /// node.
+    fn mode_strip(
         &mut self,
         ui: &mut Ui,
+        rect: Rect,
         net: &Network,
         scene: &Scene,
         auto: &mut automation::Registry,
         actions: &mut Vec<Action>,
     ) {
+        #[derive(Clone, Copy)]
+        enum Do {
+            Mode(Mode),
+            TakeView,
+        }
         let current = self.nav.mode(scene);
-        let free_tip = "Look around with a camera of the viewer's own: drag to turn, middle-drag to move, \
-                        right-drag or the wheel to come closer, double-click to start over";
-        let mut modes = vec![(Mode::Free, free_tip)];
-        if scene.render {
-            modes.insert(0, (Mode::Picture, "The render's own picture"));
-            modes.push((Mode::Steer, "Navigating moves the render's camera; each movement is one undo step"));
-        }
-        for (mode, tip) in modes {
-            let tip = match (&scene.steer, mode) {
-                (Err(why), Mode::Steer) => why.as_str(),
-                _ => tip,
-            };
-            let enabled = mode != Mode::Steer || scene.steer.is_ok();
-            let r = ui
-                .add_enabled(enabled, egui::Button::selectable(current == mode, mode.name()))
-                .on_hover_text(tip)
-                .on_disabled_hover_text(tip);
-            auto.add(format!("viewer.mode.{}", mode.name()), r.rect, "mode");
-            if r.clicked() {
-                self.nav.set_mode(scene.node, mode);
-            }
-        }
-        if current == Mode::Free && scene.render {
-            let r = ui
-                .add_enabled(scene.steer.is_ok(), egui::Button::new("take view"))
-                .on_hover_text("Move the render's camera to where the free view looks from (one undo step)");
-            auto.add("viewer.take_view", r.rect, "take view");
-            if r.clicked() {
-                match self.nav.take_view(scene, net) {
-                    Ok(ops) => actions.push(Action::Edit { ops, label: "take the view".into(), group: None }),
-                    Err(e) => actions.push(Action::Message(e)),
-                }
-            }
+        let why = scene.steer.as_ref().err().map(String::as_str);
+        let mode = |mode: Mode, id, icon, tip| {
+            Act::new(Do::Mode(mode), id, icon, mode.name(), tip).on(current == mode)
+        };
+        let modes = [
+            mode(Mode::Picture, "mode.picture", Icon::Picture, "Picture: the render's own"),
+            mode(
+                Mode::Free,
+                "mode.free",
+                Icon::Cube,
+                "Free view: look around with a camera of the viewer's own. Drag to turn, middle-drag to \
+                 move, right-drag or the wheel to come closer, double-click to start over",
+            ),
+            mode(
+                Mode::Steer,
+                "mode.steer",
+                Icon::Camera,
+                why.unwrap_or("Steer: navigating moves the render's camera; each movement is one undo step"),
+            )
+            .enabled(why.is_none()),
+        ];
+        let take = [Act::new(
+            Do::TakeView,
+            "take_view",
+            Icon::CameraHere,
+            "take view",
+            why.unwrap_or(
+                "Take view: moves the render's camera to where the free view looks from (one undo step)",
+            ),
+        )
+        .enabled(why.is_none() && current == Mode::Free)];
+        match frame::strip(ui, rect, &[&modes, &take], auto) {
+            Some(Do::Mode(mode)) => self.nav.set_mode(scene.node, mode),
+            Some(Do::TakeView) => match self.nav.take_view(scene, net) {
+                Ok(ops) => actions.push(Action::Edit { ops, label: "take the view".into(), group: None }),
+                Err(e) => actions.push(Action::Message(e)),
+            },
+            None => {}
         }
     }
 
@@ -723,6 +715,83 @@ impl Viewer {
                 theme::TEXT_WEAK,
             );
         }
+    }
+}
+
+/// What the title row does when one of its icons is clicked.
+#[derive(Clone, Copy)]
+enum Title {
+    AudioView,
+    Scale,
+    Pin,
+    Window,
+}
+
+/// `path` with `…` for its first levels until it `fits`: the node's own name matters most.
+fn shorten_path(path: &str, fits: impl Fn(&str) -> bool) -> String {
+    let mut shown = path.to_string();
+    let mut rest = path;
+    while !fits(&shown) {
+        let Some(next) = rest.get(1..).and_then(|r| r.find('/')).and_then(|i| rest.get(i + 1..)) else {
+            break;
+        };
+        rest = next;
+        shown = format!("…{rest}");
+    }
+    shown
+}
+
+/// What an output holds, in a few words: a picture's size, a channel count, triangles.
+fn size_line(data: &Data) -> Option<String> {
+    match data.kind() {
+        DataKind::Tex => data.get::<penumbra_gpu::Tex>().map(|t| format!("{} x {}", t.width(), t.height())),
+        DataKind::Chan => data.get::<Chans>().map(|c| {
+            let n = c.channels().len();
+            let rate = c.rate();
+            // Audio comes in blocks whose length changes from frame to frame (one or two
+            // device callbacks); the count would flicker and says nothing.
+            if c.len() > 1 && rate < penumbra_audio::analysis::MIN_RATE {
+                format!("{n} ch x {} @ {rate} Hz", c.len())
+            } else {
+                format!("{n} ch @ {rate} Hz")
+            }
+        }),
+        DataKind::Audio => {
+            data.get::<Chans>().map(|c| format!("{} ch @ {} Hz", c.channels().len(), c.rate()))
+        }
+        DataKind::Table => data.get::<Table>().map(|t| format!("{} x {}", t.num_rows(), t.num_cols())),
+        DataKind::Mat => data.get::<penumbra_gpu::Mat>().map(|m| match m.material.shading {
+            _ if m.material.wire.is_some() => "wireframe".to_string(),
+            penumbra_gpu::geo::Shading::Constant => "constant".to_string(),
+            penumbra_gpu::geo::Shading::Phong => "phong".to_string(),
+            penumbra_gpu::geo::Shading::Pbr => "pbr".to_string(),
+            penumbra_gpu::geo::Shading::Occluder => "occluder".to_string(),
+        }),
+        DataKind::Light => data.get::<penumbra_gpu::Lights>().map(|l| {
+            let n = l.0.len();
+            format!("{n} light{}", if n == 1 { "" } else { "s" })
+        }),
+        DataKind::View => data.get::<Viewpoint>().map(|v| match v.lens {
+            Lens::Fov { .. } => "camera".to_string(),
+            Lens::Calibrated(_) => "calibrated camera".to_string(),
+            Lens::Ortho { .. } => "orthographic camera".to_string(),
+        }),
+        DataKind::Geo => data.get::<penumbra_gpu::Geo>().map(|g| {
+            let parts = g.shown_parts();
+            let line = format!(
+                "{parts} part{}, {} triangles",
+                if parts == 1 { "" } else { "s" },
+                g.triangle_count()
+            );
+            // Points without exact bounds: their box was read back late, so say "about".
+            let late = g.items.iter().filter_map(|i| i.instances.as_deref()).filter(|i| i.late);
+            match late.map(|i| i.extent).reduce(f32::max) {
+                Some(e) => format!("{line}, within about {} m", format_value(f64::from(e))),
+                None => line,
+            }
+        }),
+        DataKind::Pts => data.get::<penumbra_gpu::Points>().and_then(|p| pts_lines(p).into_iter().next()),
+        _ => None,
     }
 }
 

@@ -1,10 +1,13 @@
 //! Icons for action buttons, after the website's convention (`alexanderalber.github.io`,
 //! `assets/js/icons.js`): 24x24 path data, no fill, stroke 2 with round caps, stroked in the
-//! button's text colour. Only buttons that perform an action get one; choices, toggles and tabs
-//! stay bare, removal is an X. The path data is the website's where it has the icon (`play`,
+//! button's text colour. In the viewer's frame ([`crate::frame`]) icons stand alone, for tools,
+//! toggles and actions alike: each has a tooltip that says what it does and names its key, and
+//! an action on what is selected is in the right-click menu too, as a word. Elsewhere (params,
+//! dialogs, the status bar) only buttons that perform an action get an icon, beside their word;
+//! choices, toggles and tabs there stay words. Removal is an X everywhere. The path data is the website's where it has the icon (`play`,
 //! `pause`, `remove`, `reset`), so both read as one family; `undo`, `redo` and `take_over` are
 //! drawn here in the same style, `bind` is Feather's `link` (MIT), which the website's set
-//! lacks, and `info` is Feather's `info` (MIT), a circled "i".
+//! lacks, and `info` is Feather's `info` (MIT), a circled "i". The viewer's icons are drawn here.
 //!
 //! The painter understands the SVG path subset the icons use (`M L H V Q C Z A`, absolute and
 //! relative); anything else ends the path, it never panics.
@@ -32,10 +35,28 @@ pub enum Icon {
     Agent,
     File,
     Osc,
+    Select,
+    Rect,
+    Ellipse,
+    Poly,
+    Grid,
+    Explode,
+    Pin,
+    Window,
+    Fit,
+    Picture,
+    Cube,
+    Camera,
+    CameraHere,
+    ScaleAuto,
+    ScaleShared,
+    ScaleLanes,
+    Meters,
+    Plot,
 }
 
 impl Icon {
-    pub const ALL: [Icon; 19] = [
+    pub const ALL: [Icon; 37] = [
         Icon::Play,
         Icon::Pause,
         Icon::Remove,
@@ -55,6 +76,24 @@ impl Icon {
         Icon::Agent,
         Icon::File,
         Icon::Osc,
+        Icon::Select,
+        Icon::Rect,
+        Icon::Ellipse,
+        Icon::Poly,
+        Icon::Grid,
+        Icon::Explode,
+        Icon::Pin,
+        Icon::Window,
+        Icon::Fit,
+        Icon::Picture,
+        Icon::Cube,
+        Icon::Camera,
+        Icon::CameraHere,
+        Icon::ScaleAuto,
+        Icon::ScaleShared,
+        Icon::ScaleLanes,
+        Icon::Meters,
+        Icon::Plot,
     ];
 
     /// The `d` attributes of the icon's paths.
@@ -122,6 +161,39 @@ impl Icon {
                 "M5.5 5.5a9 9 0 0 0 0 13",
                 "M18.5 5.5a9 9 0 0 1 0 13",
             ],
+            // An arrow pointer.
+            Icon::Select => &["M5 3l14 8-6 2-3 6z"],
+            Icon::Rect => &["M4 6h16v12H4z"],
+            Icon::Ellipse => &["M3 12a9 6 0 1 0 18 0a9 6 0 1 0-18 0"],
+            Icon::Poly => &["M12 3l9 7-4 10H7L3 10z"],
+            // A window of four panes: the alignment grid.
+            Icon::Grid => &["M4 4h16v16H4z", "M4 12h16", "M12 4v16"],
+            // Four strokes out of the middle: copies become shapes of their own.
+            Icon::Explode => &["M9 9L4 4", "M15 9l5-5", "M9 15l-5 5", "M15 15l5 5"],
+            // A drawing pin.
+            Icon::Pin => &["M12 21v-7", "M6 14h12l-3-4V4H9v6z"],
+            // An arrow leaving a frame: a window of its own.
+            Icon::Window => &["M14 4h6v6", "M20 4l-9 9", "M18 14v6H4V6h6"],
+            // Four corners: the whole picture.
+            Icon::Fit => &["M4 9V4h5", "M15 4h5v5", "M20 15v5h-5", "M9 20H4v-5"],
+            // A framed landscape: the render's own picture.
+            Icon::Picture => &["M3 5h18v14H3z", "M3 16l5-5 4 4 3-3 6 5"],
+            // A cube: look around in the scene.
+            Icon::Cube => &["M12 3l8 4.5v9L12 21l-8-4.5v-9z", "M4 7.5l8 4.5 8-4.5", "M12 12v9"],
+            // A film camera: move the render's camera.
+            Icon::Camera => &["M3 7h11v10H3z", "M14 11l7-4v10l-7-4"],
+            // A film camera with an arrow into it: bring the camera here.
+            Icon::CameraHere => &["M3 12h11v8H3z", "M14 15l7-3v8l-7-3", "M8.5 2v6", "M5.5 5.5l3 3 3-3"],
+            // An "A": the scale chosen by itself.
+            Icon::ScaleAuto => &["M5 20L12 4l7 16", "M8 14h8"],
+            // Two curves on one pair of axes.
+            Icon::ScaleShared => &["M4 4v16h16", "M7 15l4-5 4 3 5-7", "M7 8l5 2 8 6"],
+            // Three curves, a lane each.
+            Icon::ScaleLanes => &["M4 6l4-2 4 3 4-3 4 2", "M4 13l4-2 4 3 4-3 4 2", "M4 20l4-2 4 3 4-3 4 2"],
+            // Level bars.
+            Icon::Meters => &["M6 20v-9", "M12 20V4", "M18 20v-6"],
+            // A curve on its axes.
+            Icon::Plot => &["M4 4v16h16", "M7 15l4-6 4 4 5-7"],
         }
     }
 }

@@ -1,0 +1,611 @@
+//! The viewer's frame: where its controls sit, the same for every node, so nothing lies over the
+//! picture but handles and the right-click menu.
+//!
+//! - The **title row** (drawn by the viewer): node, output, size; icons at the right.
+//! - The **strip** ([`strip`]) left of the picture: tools, a line, then what shows on the
+//!   projector (the grid).
+//! - The **row** ([`View::row`]) under the picture: coordinates or a hint, then zoom and fit.
+//!   Nothing in it changes the project.
+//! - The **block** ([`Block`]) under that: the selected thing. Its first line has the kind, a
+//!   dropdown of everything that can be selected and the actions; below come labels and fields
+//!   in four fixed columns, two rows.
+//!
+//! [`places`] divides the viewer by what a node needs ([`Parts`]). The sizes are constants, so
+//! the picture stays where it is whatever is selected or said in the row.
+//!
+//! An editor describes what can be done once, as a list of [`Act`]s: the strip and the block
+//! draw them as icons, the right-click menu ([`View::menu`]) as words.
+
+// The mapper, the shapes and the regions move onto it one after the other.
+#![allow(dead_code)]
+
+use std::borrow::Cow;
+
+use egui::{Color32, CornerRadius, Pos2, Rect, Response, RichText, Sense, Ui, Vec2, pos2, vec2};
+use penumbra_core::GroupId;
+
+use crate::icons::{self, Icon};
+use crate::{automation, theme};
+
+/// Width of the strip, the gap to the picture included.
+const STRIP: f32 = 28.0;
+/// Height of the row under the picture.
+const ROW: f32 = 24.0;
+/// Height of the block, the gap above it included.
+const BLOCK: f32 = 88.0;
+/// Lowest picture area an editor is usable with: the viewer does not get lower than this and
+/// the parts around it.
+pub const CANVAS_MIN: f32 = 60.0;
+/// An icon button.
+const BUTTON: Vec2 = vec2(24.0, 22.0);
+/// An icon button in the title row, which is no taller than the other sections' headers.
+pub const TITLE_BUTTON: Vec2 = vec2(24.0, 20.0);
+/// The block's columns: the labels' widths and the widest the whole grid gets.
+const LABELS: [f32; 2] = [54.0, 56.0];
+const GRID_MAX: f32 = 560.0;
+/// Height of a field in the block.
+const FIELD: f32 = 20.0;
+/// How far the right button may move between press and release and still be a click.
+const CLICK: f32 = 4.0;
+/// Zoom range of the canvas, relative to the picture fitting it.
+const ZOOM: (f32, f32) = (0.1, 8.0);
+
+/// The parts around the picture a node needs. What it does not need takes no room.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct Parts {
+    pub strip: bool,
+    pub row: bool,
+    pub block: bool,
+}
+
+/// Where the parts lie; one that is not needed is empty.
+#[derive(Clone, Copy, Debug)]
+pub struct Places {
+    pub strip: Rect,
+    pub canvas: Rect,
+    pub row: Rect,
+    pub block: Rect,
+}
+
+/// Divides the viewer (below its title row).
+pub fn places(area: Rect, parts: Parts) -> Places {
+    let want = |on: bool, size: f32| if on { size } else { 0.0 };
+    let left = (area.min.x + want(parts.strip, STRIP)).min(area.max.x);
+    let block = (area.max.y - want(parts.block, BLOCK)).max(area.min.y);
+    let row = (block - want(parts.row, ROW)).max(area.min.y);
+    Places {
+        strip: Rect::from_min_max(area.min, pos2(left, row)),
+        canvas: Rect::from_min_max(pos2(left, area.min.y), pos2(area.max.x, row)),
+        row: Rect::from_min_max(pos2(left, row), pos2(area.max.x, block)),
+        block: Rect::from_min_max(pos2(area.min.x, block), area.max),
+    }
+}
+
+/// Something the user can do: an icon in the strip, the block or the title row, a word in the
+/// right-click menu. `what` is the editor's own name for it, handed back when it is chosen.
+#[derive(Clone, Debug)]
+pub struct Act<'a, T> {
+    pub what: T,
+    /// The automation id after `viewer.` (`viewer.menu.` in the menu).
+    id: &'static str,
+    icon: Icon,
+    word: &'a str,
+    tip: Cow<'a, str>,
+    key: &'a str,
+    enabled: bool,
+    on: bool,
+}
+
+impl<'a, T: Copy> Act<'a, T> {
+    pub fn new(what: T, id: &'static str, icon: Icon, word: &'a str, tip: impl Into<Cow<'a, str>>) -> Self {
+        Self { what, id, icon, word, tip: tip.into(), key: "", enabled: true, on: false }
+    }
+
+    /// The key that does the same; named in the tooltip and the menu.
+    pub fn key(mut self, key: &'a str) -> Self {
+        self.key = key;
+        self
+    }
+
+    /// Whether it can be done now. The icon stays in its place, the menu leaves it out.
+    pub fn enabled(mut self, enabled: bool) -> Self {
+        self.enabled = enabled;
+        self
+    }
+
+    /// Whether it is switched on: the tool in hand, the grid showing.
+    pub fn on(mut self, on: bool) -> Self {
+        self.on = on;
+        self
+    }
+
+    fn tooltip(&self) -> String {
+        if self.key.is_empty() { self.tip.to_string() } else { format!("{} ({})", self.tip, self.key) }
+    }
+}
+
+/// `act` as an icon button of `size`; whether it was clicked.
+pub fn icon_button<T: Copy>(
+    ui: &mut Ui,
+    size: Vec2,
+    act: &Act<'_, T>,
+    auto: &mut automation::Registry,
+) -> bool {
+    let enabled = act.enabled && ui.is_enabled();
+    let sense = if enabled { Sense::click() } else { Sense::hover() };
+    let (rect, r) = ui.allocate_exact_size(size, sense);
+    auto.add(format!("viewer.{}", act.id), rect, act.word);
+    r.widget_info(|| egui::WidgetInfo::selected(egui::Role::Button, enabled, act.on, act.word));
+    if ui.is_rect_visible(rect) {
+        let v = ui.visuals();
+        let fill = match (act.on, enabled && r.hovered()) {
+            (true, _) => v.selection.bg_fill,
+            (false, true) => v.widgets.hovered.weak_bg_fill,
+            (false, false) => Color32::TRANSPARENT,
+        };
+        let color = if !enabled {
+            v.widgets.noninteractive.fg_stroke.color.gamma_multiply(0.45)
+        } else if act.on {
+            v.selection.stroke.color
+        } else if r.hovered() {
+            v.strong_text_color()
+        } else {
+            v.text_color()
+        };
+        ui.painter().rect_filled(rect, CornerRadius::same(4), fill);
+        icons::paint(ui.painter(), Rect::from_center_size(rect.center(), Vec2::splat(15.0)), act.icon, color);
+    }
+    let clicked = r.clicked();
+    r.on_hover_text(act.tooltip());
+    clicked
+}
+
+/// The strip left of the picture: `groups` from the top, a line between them.
+pub fn strip<T: Copy>(
+    ui: &mut Ui,
+    rect: Rect,
+    groups: &[&[Act<'_, T>]],
+    auto: &mut automation::Registry,
+) -> Option<T> {
+    let mut ui = ui.new_child(egui::UiBuilder::new().id_salt("strip").max_rect(rect));
+    ui.shrink_clip_rect(rect);
+    ui.spacing_mut().item_spacing = vec2(0.0, 2.0);
+    let mut chosen = None;
+    for (k, group) in groups.iter().filter(|g| !g.is_empty()).enumerate() {
+        if k > 0 {
+            let (line, _) = ui.allocate_exact_size(vec2(BUTTON.x, 7.0), Sense::hover());
+            let stroke = ui.visuals().widgets.noninteractive.bg_stroke;
+            ui.painter().hline(line.shrink2(vec2(2.0, 0.0)).x_range(), line.center().y, stroke);
+        }
+        for act in *group {
+            if icon_button(&mut ui, BUTTON, act, auto) {
+                chosen = Some(act.what);
+            }
+        }
+    }
+    chosen
+}
+
+/// What the row under the picture says.
+#[derive(Clone, Debug, PartialEq)]
+pub enum Line {
+    /// Where the selected thing is: digits under digits.
+    Coords(String),
+    Hint(String),
+    Warning(String),
+    Error(String),
+}
+
+/// The right button while it is down on the canvas.
+#[derive(Clone, Copy, Debug)]
+struct Right {
+    from: Pos2,
+    /// It went beyond [`CLICK`]: this is a pan, also when it comes back.
+    moved: bool,
+}
+
+/// Canvas zoom (1: the picture fits) and pan in points, and the right-click menu. Each editor
+/// has one.
+#[derive(Clone, Copy, Debug)]
+pub struct View {
+    zoom: f32,
+    pan: Vec2,
+    right: Option<Right>,
+    /// Where the menu opened last.
+    menu_at: Pos2,
+    /// The menu opens in this frame.
+    opens: bool,
+}
+
+impl Default for View {
+    fn default() -> Self {
+        Self { zoom: 1.0, pan: Vec2::ZERO, right: None, menu_at: Pos2::ZERO, opens: false }
+    }
+}
+
+impl View {
+    /// Where the picture (`aspect` wide per high) lies in `area` at this zoom and pan.
+    pub fn picture(&self, area: Rect, aspect: f32) -> Rect {
+        let inner = area.shrink(crate::viewer::INSET);
+        let w = inner.width().min(inner.height() * aspect).max(0.0);
+        let fitted = vec2(w, w / aspect.max(1e-6));
+        Rect::from_center_size(inner.center() + self.pan, fitted * self.zoom)
+    }
+
+    fn fit(&mut self) {
+        self.zoom = 1.0;
+        self.pan = Vec2::ZERO;
+    }
+
+    /// The wheel zooms around the pointer, the right or middle button pans. A right click (the
+    /// button released within 4 points of where it went down) opens the menu: its place comes
+    /// back, for the editor to select what lies there before it calls [`View::menu`].
+    pub fn steer(&mut self, ui: &Ui, response: &Response, area: Rect) -> Option<Pos2> {
+        use egui::PointerButton::{Middle, Secondary};
+        if response.hovered() {
+            let scroll = ui.input(|i| i.smooth_scroll_delta.y);
+            if scroll != 0.0
+                && let Some(at) = response.hover_pos()
+            {
+                let zoom = (self.zoom * (scroll * 0.002).exp()).clamp(ZOOM.0, ZOOM.1);
+                let centre = area.shrink(crate::viewer::INSET).center();
+                let picture_centre = centre + self.pan;
+                let moved = at + (picture_centre - at) * (zoom / self.zoom);
+                self.pan = moved - centre;
+                self.zoom = zoom;
+            }
+        }
+        if response.dragged_by(Middle) {
+            self.pan += response.drag_delta();
+        }
+        // The right button is followed here: egui tells clicks from drags by 6 points and by
+        // time, so a slow click would open nothing.
+        let (pressed, released, down, at, delta) = ui.input(|i| {
+            let p = &i.pointer;
+            (
+                p.button_pressed(Secondary),
+                p.button_released(Secondary),
+                p.button_down(Secondary),
+                p.latest_pos(),
+                p.delta(),
+            )
+        });
+        if pressed && response.contains_pointer() {
+            let from = ui.input(|i| i.pointer.press_origin()).or(at);
+            self.right = from.map(|from| Right { from, moved: false });
+        }
+        let mut clicked = None;
+        if let (Some(right), Some(at)) = (&mut self.right, at) {
+            if right.moved {
+                self.pan += delta;
+            } else if right.from.distance(at) > CLICK {
+                right.moved = true;
+                self.pan += at - right.from;
+            } else if released {
+                clicked = Some(right.from);
+            }
+        }
+        if released || !down {
+            self.right = None;
+        }
+        if let Some(at) = clicked {
+            self.menu_at = at;
+            self.opens = true;
+        }
+        clicked
+    }
+
+    /// The right-click menu of the canvas `response`: those of `acts` that can be done now, as
+    /// words with their keys, then fit.
+    pub fn menu<T: Copy>(
+        &mut self,
+        response: &Response,
+        acts: &[Act<'_, T>],
+        auto: &mut automation::Registry,
+    ) -> Option<T> {
+        let open = if std::mem::take(&mut self.opens) {
+            Some(egui::SetOpenCommand::Bool(true))
+        } else {
+            response.clicked().then_some(egui::SetOpenCommand::Bool(false))
+        };
+        let (mut chosen, mut fit) = (None, false);
+        egui::Popup::menu(response)
+            .id(response.id.with("menu"))
+            .open_memory(open)
+            .at_position(self.menu_at)
+            .show(|ui| {
+                ui.set_min_width(180.0);
+                let mut item = |ui: &mut Ui, id: &str, word: &str, tip: &str, key: &str, on: bool| {
+                    let r = ui.add(egui::Button::new(word).shortcut_text(key).selected(on));
+                    auto.add(format!("viewer.menu.{id}"), r.rect, word);
+                    let clicked = r.clicked();
+                    r.on_hover_text(tip);
+                    clicked
+                };
+                let mut any = false;
+                for a in acts.iter().filter(|a| a.enabled) {
+                    any = true;
+                    if item(ui, a.id, a.word, &a.tip, a.key, a.on) {
+                        chosen = Some(a.what);
+                    }
+                }
+                if any {
+                    ui.separator();
+                }
+                fit = item(ui, "fit", "Fit the picture", "Zoom 100 %, centred", "", false);
+            });
+        if fit {
+            self.fit();
+        }
+        chosen
+    }
+
+    /// The row under the picture: `line` at the left, zoom and fit at the right.
+    pub fn row(&mut self, ui: &mut Ui, rect: Rect, line: Option<&Line>, auto: &mut automation::Registry) {
+        let bar = Rect::from_center_size(rect.center(), vec2(rect.width(), BUTTON.y));
+        let layout = egui::Layout::right_to_left(egui::Align::Center);
+        let mut ui = ui.new_child(egui::UiBuilder::new().id_salt("row").max_rect(bar).layout(layout));
+        ui.shrink_clip_rect(rect);
+        ui.spacing_mut().item_spacing.x = 4.0;
+        let fit = Act::new((), "fit", Icon::Fit, "Fit", "Zoom 100 %, centred");
+        if icon_button(&mut ui, BUTTON, &fit, auto) {
+            self.fit();
+        }
+        let mut percent = self.zoom * 100.0;
+        let r = ui.add_sized(
+            vec2(56.0, FIELD),
+            egui::DragValue::new(&mut percent)
+                .range(ZOOM.0 * 100.0..=ZOOM.1 * 100.0)
+                .speed(1.0)
+                .suffix(" %")
+                .fixed_decimals(0),
+        );
+        auto.add("viewer.zoom", r.rect, "zoom");
+        if r.changed() {
+            self.zoom = (percent / 100.0).clamp(ZOOM.0, ZOOM.1);
+        }
+        r.on_hover_text("Zoom. Mouse wheel over the picture; the right button drags the picture");
+        let Some(line) = line else { return };
+        let (text, color, mono) = match line {
+            Line::Coords(t) => (t, theme::TEXT_WEAK, true),
+            Line::Hint(t) => (t, theme::TEXT_WEAK, false),
+            Line::Warning(t) => (t, theme::WARNING, false),
+            Line::Error(t) => (t, theme::ERROR, false),
+        };
+        let mut text = RichText::new(text).color(color).size(12.0);
+        if mono {
+            text = text.monospace();
+        }
+        ui.with_layout(egui::Layout::left_to_right(egui::Align::Center), |ui| {
+            ui.add_space(crate::viewer::INSET);
+            ui.add(egui::Label::new(text).truncate());
+        });
+    }
+}
+
+/// The block under the picture: the selected thing.
+pub struct Block {
+    /// The first line and the two rows of fields.
+    head: Rect,
+    grid: Rect,
+}
+
+impl Block {
+    /// Its background and its title.
+    pub fn new(ui: &mut Ui, rect: Rect, title: &str) -> Self {
+        let plate = rect.with_min_y(rect.min.y + 2.0);
+        ui.painter().rect_filled(plate, CornerRadius::same(5), Color32::from_white_alpha(9));
+        let inner = plate.shrink2(vec2(8.0, 5.0));
+        let head = inner.with_max_y(inner.min.y + BUTTON.y);
+        let grid = Rect::from_min_max(
+            pos2(inner.min.x, head.max.y + 4.0),
+            pos2(inner.max.x.min(inner.min.x + GRID_MAX), inner.max.y),
+        );
+        let font = egui::TextStyle::Body.resolve(ui.style());
+        let color = ui.visuals().strong_text_color();
+        ui.painter().with_clip_rect(rect.intersect(ui.clip_rect())).text(
+            head.left_center(),
+            egui::Align2::LEFT_CENTER,
+            title,
+            font,
+            color,
+        );
+        Self { head, grid }
+    }
+
+    /// The width of a field.
+    fn field_width(&self) -> f32 {
+        ((self.grid.width() - LABELS[0] - LABELS[1]) / 2.0).max(0.0)
+    }
+
+    fn cell(&self, ui: &mut Ui, rect: Rect, salt: impl std::hash::Hash + std::fmt::Debug) -> Ui {
+        let layout = egui::Layout::left_to_right(egui::Align::Center);
+        let mut ui = ui.new_child(egui::UiBuilder::new().id_salt(salt).max_rect(rect).layout(layout));
+        ui.shrink_clip_rect(rect.expand(1.0));
+        ui.spacing_mut().item_spacing.x = 4.0;
+        ui
+    }
+
+    /// The dropdown after the title, above the first column of fields.
+    pub fn head<R>(&self, ui: &mut Ui, add: impl FnOnce(&mut Ui) -> R) -> R {
+        let min = pos2(self.head.min.x + LABELS[0], self.head.min.y);
+        let rect = Rect::from_min_size(min, vec2(self.field_width(), self.head.height()));
+        add(&mut self.cell(ui, rect, "head"))
+    }
+
+    /// The actions as icons at the right of the first line, in reading order.
+    pub fn actions<T: Copy>(
+        &self,
+        ui: &mut Ui,
+        acts: &[Act<'_, T>],
+        auto: &mut automation::Registry,
+    ) -> Option<T> {
+        const SPACE: f32 = 2.0;
+        let width = acts.len() as f32 * (BUTTON.x + SPACE) - SPACE;
+        // The icons' strokes, not their buttons, end where the fields do.
+        let right = self.head.max.x + 4.0;
+        let rect = Rect::from_min_max(pos2(right - width, self.head.min.y), pos2(right, self.head.max.y));
+        let mut ui = self.cell(ui, rect, "actions");
+        ui.spacing_mut().item_spacing.x = SPACE;
+        let mut chosen = None;
+        for act in acts {
+            if icon_button(&mut ui, BUTTON, act, auto) {
+                chosen = Some(act.what);
+            }
+        }
+        chosen
+    }
+
+    fn row(&self, row: usize) -> Rect {
+        let y = self.grid.min.y + row as f32 * (FIELD + 5.0);
+        Rect::from_min_max(pos2(self.grid.min.x, y), pos2(self.grid.max.x, y + FIELD))
+    }
+
+    /// A label and its field in `row` and `col` (0 or 1 each).
+    pub fn field<R>(
+        &self,
+        ui: &mut Ui,
+        (row, col): (usize, usize),
+        label: &str,
+        add: impl FnOnce(&mut Ui) -> R,
+    ) -> R {
+        let (line, width) = (self.row(row), self.field_width());
+        let x = if col == 0 { line.min.x } else { line.min.x + LABELS[0] + width + 10.0 };
+        let at = pos2(x, line.center().y);
+        let font = egui::TextStyle::Body.resolve(ui.style());
+        ui.painter().with_clip_rect(self.grid.expand(2.0).intersect(ui.clip_rect())).text(
+            at,
+            egui::Align2::LEFT_CENTER,
+            label,
+            font,
+            theme::TEXT_WEAK,
+        );
+        let x = line.min.x + LABELS[0] + if col == 0 { 0.0 } else { width + LABELS[1] };
+        let rect = Rect::from_min_size(pos2(x, line.min.y), vec2(width, FIELD));
+        add(&mut self.cell(ui, rect, ("field", row, col)))
+    }
+
+    /// A hint in place of the fields of `row`, from column `col` on.
+    pub fn hint(&self, ui: &mut Ui, (row, col): (usize, usize), text: &str) {
+        let mut rect = self.row(row);
+        if col > 0 {
+            rect.min.x += LABELS[0] + self.field_width() + 10.0;
+        }
+        rect.max.x = self.head.max.x.max(rect.min.x);
+        let text = RichText::new(text).color(theme::TEXT_WEAK);
+        self.cell(ui, rect, ("hint", row, col)).add(egui::Label::new(text).truncate());
+    }
+}
+
+/// A dropdown with the id `viewer.<id>` and its entries `viewer.<id>.<n>` while it is open;
+/// `none` shows while nothing is chosen. Returns the entry clicked, also the current one.
+#[allow(clippy::too_many_arguments)]
+pub fn pick(
+    ui: &mut Ui,
+    id: &str,
+    width: f32,
+    current: Option<usize>,
+    none: &str,
+    names: &[String],
+    tip: &str,
+    auto: &mut automation::Registry,
+) -> Option<usize> {
+    let mut chosen = None;
+    let text = current.and_then(|i| names.get(i)).map_or(none, String::as_str);
+    let r = egui::ComboBox::from_id_salt(("viewer", id))
+        .selected_text(text)
+        .width(width)
+        .height(400.0)
+        .truncate()
+        .show_ui(ui, |ui| {
+            for (i, name) in names.iter().enumerate() {
+                let r = ui.selectable_label(current == Some(i), name.as_str());
+                auto.add(format!("viewer.{id}.{i}"), r.rect, name.as_str());
+                if r.clicked() {
+                    chosen = Some(i);
+                }
+            }
+        });
+    auto.add(format!("viewer.{id}"), r.response.rect, text);
+    r.response.on_hover_text(tip);
+    chosen
+}
+
+/// A number in the block, with the id `viewer.<id>`.
+pub struct Number<'a> {
+    pub id: &'a str,
+    /// None: there is nothing to show, the field is empty and disabled.
+    pub value: Option<f64>,
+    pub suffix: &'a str,
+    pub decimals: usize,
+    /// Change per point dragged.
+    pub speed: f64,
+    pub range: (f64, f64),
+    pub tip: &'a str,
+}
+
+impl Number<'_> {
+    /// Draws it `width` wide. A change comes with the history group of the drag it belongs to
+    /// (kept in `drag`), or with none when it was typed: one drag, one undo step.
+    pub fn show(
+        &self,
+        ui: &mut Ui,
+        width: f32,
+        drag: &mut Option<GroupId>,
+        new_group: &dyn Fn() -> GroupId,
+        auto: &mut automation::Registry,
+    ) -> Option<(f64, Option<GroupId>)> {
+        let size = vec2(width, FIELD);
+        let name = format!("viewer.{}", self.id);
+        let Some(before) = self.value else {
+            let r = ui.add_enabled(false, egui::Button::new("").min_size(size));
+            auto.add(name, r.rect, self.id);
+            r.on_disabled_hover_text(self.tip);
+            return None;
+        };
+        let mut value = before;
+        let r = ui.add_sized(
+            size,
+            egui::DragValue::new(&mut value)
+                .range(self.range.0..=self.range.1)
+                .clamp_existing_to_range(false)
+                .speed(self.speed)
+                .suffix(self.suffix)
+                .fixed_decimals(self.decimals)
+                .update_while_editing(false),
+        );
+        auto.add(name, r.rect, self.id);
+        if r.drag_started() {
+            *drag = Some(new_group());
+        }
+        // A field left without a change hands back its rounded text: not an edit.
+        let step = 0.5 * 10f64.powi(-(self.decimals as i32));
+        let changed =
+            r.changed() && value.is_finite() && (r.dragged() || (value - before).abs() > step * 1.001);
+        let out = changed.then_some((value, if r.dragged() { *drag } else { None }));
+        if r.drag_stopped() {
+            *drag = None;
+        }
+        r.on_hover_text(self.tip);
+        out
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_parts_tile_the_viewer_and_take_no_room_when_unneeded() {
+        let area = Rect::from_min_size(pos2(10.0, 20.0), vec2(400.0, 400.0));
+        assert_eq!(places(area, Parts::default()).canvas, area, "a plain picture has all of it");
+        let p = places(area, Parts { strip: true, row: true, block: true });
+        assert_eq!(p.canvas.min, pos2(10.0 + STRIP, 20.0));
+        assert_eq!(p.canvas.max.y, p.row.min.y);
+        assert_eq!(p.row.max.y, p.block.min.y);
+        assert_eq!(p.block.max, area.max);
+        // Too low for its parts: nothing negative.
+        let low = places(area.with_max_y(60.0), Parts { strip: true, row: true, block: true });
+        assert!(low.canvas.height() >= 0.0 && low.row.height() >= 0.0, "{low:?}");
+    }
+}

@@ -17,6 +17,7 @@ pub mod control;
 mod cook_meter;
 pub mod editor;
 mod egui_buffers;
+mod frame;
 pub mod headless;
 pub mod help;
 pub mod helpers;

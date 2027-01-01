@@ -48,7 +48,7 @@ const RESIZE_HOLD: Duration = Duration::from_millis(250);
 const RESIZE_SETTLE: Duration = Duration::from_millis(500);
 /// Height of a collapsed section of the right column, header only.
 const SECTION_HEADER: f32 = 30.0;
-/// The viewer's header row and frame (width, height) around its picture area, until the first
+/// The viewer's title row and margins (width, height) around its picture area, until the first
 /// frame has measured them.
 const VIEWER_OVERHEAD: Vec2 = vec2(12.0, 28.0);
 
@@ -1193,10 +1193,10 @@ impl PenumbraApp {
                 });
 
                 // The viewer is as tall as its picture area needs to be 16:9 at the column's
-                // width (or the aspect its edge was dragged to), below header rows that come and
-                // go with the node shown. egui would keep the height in points it had on the
+                // width (or the aspect its edge was dragged to), with the title row above it and the
+                // parts of the frame that come and go with the node shown around it. egui would keep the height in points it had on the
                 // first frame, when the window was still small, so the stored height is set every
-                // frame, as for the column; header rows and frame are measured the frame before.
+                // frame, as for the column; what is around the picture is measured the frame before.
                 // A drag of the edge keeps its aspect, a double-click on the edge (or
                 // `ui.options {viewer_aspect: "auto"}`) goes back to 16:9. The parameters above
                 // keep a minimum: in a low window the viewer is shorter instead.
@@ -1243,8 +1243,8 @@ impl PenumbraApp {
                     egui::Panel::bottom("viewer")
                         .resizable(true)
                         .default_size(viewer_height)
-                        .min_size(crate::layout::VIEWER_MIN)
-                        .max_size(crate::layout::viewer_max(room.height()))
+                        .min_size(crate::layout::viewer_min(overhead.y))
+                        .max_size(crate::layout::viewer_max(room.height(), overhead.y))
                 } else {
                     egui::Panel::bottom("viewer_closed").resizable(false).exact_size(SECTION_HEADER)
                 };
@@ -1258,29 +1258,19 @@ impl PenumbraApp {
                     let viewer = &mut self.viewer;
                     let scene =
                         target.and_then(|id| navigate::scene(&net, session.types(), id, viewer.output));
-                    // Wrapping: in a narrow column the buttons go on in a second row rather than
-                    // out of sight.
-                    section_row(
-                        ui,
-                        true,
-                        &mut self.auto,
-                        "viewer",
-                        "Viewer",
-                        &mut sections.viewer,
-                        |ui, auto| {
-                            viewer.header(
-                                ui,
-                                &net,
-                                target,
-                                outputs,
-                                &output_names,
-                                false,
-                                scene.as_ref(),
-                                auto,
-                                &mut actions,
-                            );
-                        },
-                    );
+                    section(ui, &mut self.auto, "viewer", "Viewer", &mut sections.viewer, |ui, auto| {
+                        viewer.header(
+                            ui,
+                            &net,
+                            target,
+                            outputs,
+                            &output_names,
+                            false,
+                            scene.as_ref(),
+                            auto,
+                            &mut actions,
+                        );
+                    });
                     if viewer_open {
                         let nav = scene.as_ref().map(|scene| crate::viewer::NavInputs {
                             scene,
@@ -1964,20 +1954,7 @@ fn section(
     open: &mut bool,
     extra: impl FnOnce(&mut Ui, &mut automation::Registry),
 ) {
-    section_row(ui, false, auto, id, title, open, extra);
-}
-
-/// A section header whose `extra` widgets go on in further rows when `wrap` and the row is full.
-fn section_row(
-    ui: &mut Ui,
-    wrap: bool,
-    auto: &mut automation::Registry,
-    id: &str,
-    title: &str,
-    open: &mut bool,
-    extra: impl FnOnce(&mut Ui, &mut automation::Registry),
-) {
-    let row = |ui: &mut Ui| {
+    ui.horizontal(|ui| {
         let (rect, tri) = ui.allocate_exact_size(vec2(12.0, 16.0), Sense::click());
         let label = ui.add(egui::Label::new(RichText::new(title).strong()).sense(Sense::click()));
         let hovered = tri.hovered() || label.hovered();
@@ -1994,12 +1971,7 @@ fn section_row(
             *open = !*open;
         }
         extra(ui, auto);
-    };
-    if wrap {
-        ui.horizontal_wrapped(row);
-    } else {
-        ui.horizontal(row);
-    }
+    });
 }
 
 enum Outcome {
