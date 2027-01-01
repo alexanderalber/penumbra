@@ -536,20 +536,27 @@ pub(super) fn builtins() -> Vec<Builtin> {
         ),
         Builtin {
             // Repeated twice, each copy is half the size: the input needs half the resolution.
+            // Overlapping copies are larger, by the part that lies on the neighbour.
             density: |def, desc, _, _| match def.param(desc, "repeat").and_then(|v| v.components()) {
                 Some(&[x, y]) if x.abs() > 1e-6 && y.abs() > 1e-6 => {
-                    Density::Linear([[x.abs(), 0.0], [0.0, y.abs()]])
+                    let shown = 1.0 - float_of(def, desc, "overlap").unwrap_or(0.0).clamp(0.0, 0.5);
+                    Density::Linear([[x.abs() * shown, 0.0], [0.0, y.abs() * shown]])
                 }
                 _ => Density::SAME,
             },
             ..pass(
-                filter("tex.tile", "Repeats a picture as a grid of smaller copies, at the input's size")
+                filter("tex.tile", "Repeats a picture as a grid of smaller copies, at the input's size. `overlap` hides the seams between them.")
                     .param(
                         ParamSpec::vec2("repeat", [2.0, 2.0])
                             .range(1.0, 16.0)
                             .doc("Copies across and down, each shrunk to fit; fractions show part of a copy"),
                     )
                     .param(ParamSpec::bool("mirror", false).doc("Every other copy mirrored, so edges meet"))
+                    .param(
+                        ParamSpec::float("overlap", 0.0)
+                            .clamp(0.0, 0.5)
+                            .doc("How far neighbouring copies lie on each other, as a share of a copy. They fade into each other there, and a picture whose edges do not match shows no hard seam. The copies get larger to make room. With repeat 1, 1 the output is one tile that repeats without a seam. 0 is off"),
+                    )
                     .param(
                         ParamSpec::vec2("offset", [0.0, 0.0])
                             .range(-1.0, 1.0)
