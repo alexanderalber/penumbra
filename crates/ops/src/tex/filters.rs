@@ -319,11 +319,11 @@ pub(super) fn builtins() -> Vec<Builtin> {
             include_str!("lens_distort.wgsl"),
         ),
         pass(
-            filter("tex.limit", "Keeps pixel values within a range. Clip values at the limits or wrap or mirror them back into range to turn a gradient into stripes.")
+            filter("tex.limit", "Keeps pixel values within a range. Clip values at the limits, or bend highlights softly towards the upper one. Wrap or mirror values back into range to turn a gradient into stripes.")
                 .param(
                     ParamSpec::float("min", 0.0)
                         .range(-1.0, 2.0)
-                        .doc("Lowest value kept, per channel of the straight colour"),
+                        .doc("Lowest value kept, per channel of the straight colour. Below it a value stops hard in the modes `clamp` and `soft`"),
                 )
                 .param(
                     ParamSpec::float("max", 1.0)
@@ -331,17 +331,27 @@ pub(super) fn builtins() -> Vec<Builtin> {
                         .doc("Highest value kept; at or below min everything becomes min"),
                 )
                 .param(
-                    ParamSpec::choice("mode", &["clamp", "wrap", "mirror"])
+                    ParamSpec::choice("mode", &["clamp", "wrap", "mirror", "soft"])
                         .doc("What happens to values outside min to max")
                         .choice_doc("clamp", "they stop at min or max")
                         .choice_doc("wrap", "they start again from min: a ramp becomes a sawtooth")
-                        .choice_doc("mirror", "they turn back: a ramp becomes a triangle wave"),
+                        .choice_doc("mirror", "they turn back: a ramp becomes a triangle wave")
+                        .choice_doc(
+                            "soft",
+                            "bright values bend towards max and never pass it. Highlights keep their shading, and very bright colours go towards white",
+                        ),
+                )
+                .param(
+                    ParamSpec::float("soft", 0.5)
+                        .clamp(0.0, 1.0)
+                        .applies_when("mode", &["soft"])
+                        .doc("Share of the range below max that bends. With min 0 and max 1, 0.5 leaves values up to 0.5 as they are. Higher keeps more shading in the highlights and darkens more of the picture. 0 is the same as clamp"),
                 )
                 .param(
                     ParamSpec::bool("alpha", false)
-                        .doc("Limit alpha the same way; off keeps the input's alpha"),
+                        .doc("Limit alpha the same way; off keeps the input's alpha. In mode `soft`, alpha stops at max without a bend"),
                 ),
-            include_str!("limit.wgsl"),
+            concat!(include_str!("limit.wgsl"), include_str!("soft_limit.wgsl")),
         ),
         Builtin {
             // The lookup texture is read along a row by value, not shown.

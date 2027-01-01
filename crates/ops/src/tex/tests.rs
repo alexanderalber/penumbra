@@ -3350,6 +3350,7 @@ mod mat_shader;
 mod mesh_out;
 mod palettes;
 mod parts;
+mod picture_options;
 mod pts;
 mod pts_bridges;
 mod pts_count;
