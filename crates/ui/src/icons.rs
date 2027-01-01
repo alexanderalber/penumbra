@@ -53,10 +53,14 @@ pub enum Icon {
     ScaleLanes,
     Meters,
     Plot,
+    Merge,
+    Split,
+    Eye,
+    EyeOff,
 }
 
 impl Icon {
-    pub const ALL: [Icon; 37] = [
+    pub const ALL: [Icon; 41] = [
         Icon::Play,
         Icon::Pause,
         Icon::Remove,
@@ -94,6 +98,10 @@ impl Icon {
         Icon::ScaleLanes,
         Icon::Meters,
         Icon::Plot,
+        Icon::Merge,
+        Icon::Split,
+        Icon::Eye,
+        Icon::EyeOff,
     ];
 
     /// The `d` attributes of the icon's paths.
@@ -194,6 +202,22 @@ impl Icon {
             Icon::Meters => &["M6 20v-9", "M12 20V4", "M18 20v-6"],
             // A curve on its axes.
             Icon::Plot => &["M4 4v16h16", "M7 15l4-6 4 4 5-7"],
+            // Two arrows towards each other: regions become one.
+            Icon::Merge => &["M3 12h6", "M6 9l3 3-3 3", "M21 12h-6", "M18 9l-3 3 3 3", "M12 4v16"],
+            // Two arrows away from each other.
+            Icon::Split => &[
+                "M9 12H3",
+                "M6 9l-3 3 3 3",
+                "M15 12h6",
+                "M18 9l3 3-3 3",
+                "M12 4v3",
+                "M12 10.5v3",
+                "M12 17v3",
+            ],
+            Icon::Eye => {
+                &["M2 12A11 11 0 0 1 22 12A11 11 0 0 1 2 12z", "M9.5 12a2.5 2.5 0 1 0 5 0a2.5 2.5 0 1 0-5 0"]
+            }
+            Icon::EyeOff => &["M2 12A11 11 0 0 1 22 12A11 11 0 0 1 2 12z", "M4 4l16 16"],
         }
     }
 }

@@ -8,7 +8,8 @@
 //! the selected faces' regions into one, **S** splits the selected faces out of their regions,
 //! **D** switches their regions off (or on again), **A** gives them back their default (on, unless
 //! on the floor), Escape forgets the selection, Ctrl+Z and Ctrl+Y undo and redo (while the pointer
-//! is over the picture). The same in the header, with a name field for the selected region.
+//! is over the picture). The block under the picture has the same as icons, a dropdown of the
+//! regions and a field for the selected region's name; a right click has them as words.
 //!
 //! Every change is one `scan.regions` call with an `edit` list of camera pixels (a pixel inside
 //! each face), run off the UI thread; the grouping file next to the scene is rewritten, and so
@@ -31,7 +32,8 @@ use penumbra_graph::{Network, NodeTypes};
 use serde::Deserialize;
 use serde_json::Value as Json;
 
-use crate::mapping::View;
+use crate::frame::{self, Act, Block, Line, Places, View};
+use crate::icons::Icon;
 use crate::{automation, theme};
 
 /// The node kind the editor opens on.
@@ -237,6 +239,17 @@ impl Reply {
     }
 }
 
+/// What the block and the menu offer besides the name.
+#[derive(Clone, Copy)]
+enum Do {
+    Merge,
+    Split,
+    Toggle,
+    Default,
+    Undo,
+    Redo,
+}
+
 /// What a finished call means for the undo stacks.
 enum After {
     /// Opening: nothing to remember.
@@ -279,7 +292,9 @@ pub struct RegionEditor {
     photo: Option<egui::TextureHandle>,
     dirty: bool,
     /// The last call's outcome, or what went wrong.
-    status: Option<(String, Color32)>,
+    status: Option<Line>,
+    /// The face under the pointer in this frame.
+    hovered: Option<u16>,
     name: String,
     /// The region the name field was filled from (`None`: not filled since the last reply).
     name_for: Option<Option<usize>>,
@@ -337,7 +352,7 @@ impl RegionEditor {
         });
         match spawned {
             Ok(_) => self.job = Some(Job { rx, after, label }),
-            Err(e) => self.status = Some((format!("could not start: {e}"), theme::ERROR)),
+            Err(e) => self.status = Some(Line::Error(format!("could not start: {e}"))),
         }
     }
 
@@ -376,8 +391,8 @@ impl RegionEditor {
                 if let Some(w) = reply.warnings.first() {
                     text.push_str(&format!("; {w}"));
                 }
-                let colour = if reply.warnings.is_empty() { theme::TEXT_WEAK } else { theme::WARNING };
-                self.status = Some((text, colour));
+                let quiet = reply.warnings.is_empty();
+                self.status = Some(if quiet { Line::Hint(text) } else { Line::Warning(text) });
                 // Faces that are gone (a rescan under the editor) leave the selection.
                 self.selected.retain(|f| reply.faces.get(usize::from(*f)).is_some_and(Option::is_some));
                 self.reply = Some(reply);
@@ -391,7 +406,7 @@ impl RegionEditor {
                     After::Redo(_, target) => self.redo.push(target),
                     After::Open | After::Edit(_) => {}
                 }
-                self.status = Some((format!("{}: {e}", job.label), theme::ERROR));
+                self.status = Some(Line::Error(format!("{}: {e}", job.label)));
             }
         }
         if !self.queued.is_empty() {
@@ -487,85 +502,111 @@ impl RegionEditor {
             .collect()
     }
 
-    /// The header: what can be done with the selection, undo and redo, then the view.
-    pub fn header(&mut self, ui: &mut Ui, input: &RegionInputs, auto: &mut automation::Registry) {
-        self.follow(input);
-        self.poll(input);
+    fn acts(&self, input: &RegionInputs) -> [Act<'static, Do>; 6] {
         let editable = input.can_edit && self.reply.is_some();
         let picked = self.selected.len();
+        let (toggle, icon, tip) = if self.any_selected_on() || picked == 0 {
+            ("Switch off", Icon::EyeOff, "Off: nothing is projected on the selected faces' regions")
+        } else {
+            ("Switch on", Icon::Eye, "On: projects on the selected faces' regions again")
+        };
+        let idle = editable && self.job.is_none();
+        let merge = "Merge: the selected faces' regions become one";
+        let split = "Split: the selected faces leave their regions";
+        [
+            Act::new(Do::Merge, "regions.merge", Icon::Merge, "Merge", merge).key("M").enabled(picked >= 2),
+            Act::new(Do::Split, "regions.split", Icon::Split, "Split", split).key("S").enabled(picked >= 1),
+            Act::new(Do::Toggle, "regions.toggle", icon, toggle, tip).key("D").enabled(picked >= 1),
+            Act::new(
+                Do::Default,
+                "regions.default",
+                Icon::Reset,
+                "Default",
+                "Default: on, unless the region lies on the floor",
+            )
+            .key("A")
+            .enabled(picked >= 1),
+            Act::new(
+                Do::Undo,
+                "regions.undo",
+                Icon::Undo,
+                "Undo",
+                "Undo the last change of the regions; the key works over the picture",
+            )
+            .key("Ctrl+Z")
+            .enabled(idle && !self.undo.is_empty()),
+            Act::new(
+                Do::Redo,
+                "regions.redo",
+                Icon::Redo,
+                "Redo",
+                "Redo the change of the regions; the key works over the picture",
+            )
+            .key("Ctrl+Y")
+            .enabled(idle && !self.redo.is_empty()),
+        ]
+        .map(|act| if editable { act } else { act.enabled(false) })
+    }
+
+    fn run(&mut self, what: Do, input: &RegionInputs) {
+        match what {
+            Do::Merge => self.merge(input),
+            Do::Split => self.split(input),
+            Do::Toggle => self.toggle(input),
+            Do::Default => self.auto(input),
+            Do::Undo => self.step_back(input, false),
+            Do::Redo => self.step_back(input, true),
+        }
+    }
+
+    /// Everything around the picture. After [`RegionEditor::canvas`], so it speaks of what was
+    /// selected there in this frame.
+    pub fn controls(
+        &mut self,
+        ui: &mut Ui,
+        places: &Places,
+        input: &RegionInputs,
+        auto: &mut automation::Registry,
+    ) {
+        let line = self.line(self.hovered);
+        self.view.row(ui, places.row, line.as_ref(), auto);
+
+        let block = Block::new(ui, places.block, "Region");
+        let chosen = block.actions(ui, &self.acts(input), auto);
         let groups = self.selected_groups();
-        ui.horizontal(|ui| {
-            ui.add_enabled_ui(editable, |ui| {
-                let button = |ui: &mut Ui,
-                              auto: &mut automation::Registry,
-                              id: &str,
-                              text: &str,
-                              tip: &str,
-                              on: bool| {
-                    let r = ui.add_enabled(on, egui::Button::new(text)).on_hover_text(tip);
-                    auto.add(format!("viewer.regions.{id}"), r.rect, text.to_string());
-                    r.clicked()
-                };
-                if button(
-                    ui,
-                    auto,
-                    "merge",
-                    "merge",
-                    "The selected faces' regions become one (M)",
-                    picked >= 2,
-                ) {
-                    self.merge(input);
-                }
-                if button(
-                    ui,
-                    auto,
-                    "split",
-                    "split",
-                    "The selected faces leave their regions (S)",
-                    picked >= 1,
-                ) {
-                    self.split(input);
-                }
-                let any_on = self.any_selected_on();
-                let (text, tip) = if any_on || picked == 0 {
-                    ("off", "Switch the selected faces' regions off: nothing is projected there (D)")
-                } else {
-                    ("on", "Switch the selected faces' regions on again (D)")
-                };
-                if button(ui, auto, "toggle", text, tip, picked >= 1) {
-                    self.toggle(input);
-                }
-                if button(
-                    ui,
-                    auto,
-                    "default",
-                    "default",
-                    "On, unless the region lies on the floor (A)",
-                    picked >= 1,
-                ) {
-                    self.auto(input);
-                }
-                self.name_field(ui, input, &groups, auto);
-                ui.add_space(6.0);
-                let undo = !self.undo.is_empty() && self.job.is_none();
-                if button(
-                    ui,
-                    auto,
-                    "undo",
-                    "undo",
-                    "Undo the last change of the regions (Ctrl+Z over the picture)",
-                    undo,
-                ) {
-                    self.step_back(input, false);
-                }
-                let redo = !self.redo.is_empty() && self.job.is_none();
-                if button(ui, auto, "redo", "redo", "Redo (Ctrl+Y over the picture)", redo) {
-                    self.step_back(input, true);
-                }
-            });
-            ui.add_space(6.0);
-            self.view.controls(ui, auto);
+        let now = groups.first().copied().filter(|_| groups.len() == 1);
+        let names: Vec<String> = self.reply.iter().flat_map(|r| &r.groups).map(group_name).collect();
+        let none = if groups.len() > 1 { "several" } else { "none" };
+        let tip = "The selected region; choosing one selects all its faces";
+        let picked = block.head(ui, |ui| {
+            let width = ui.available_width();
+            frame::pick(ui, "pick", width, now, none, &names, tip, auto)
         });
+        if let Some(group) = picked.and_then(|k| self.reply.as_ref()?.groups.get(k)) {
+            self.selected = group.faces.iter().copied().collect();
+            self.dirty = true;
+        }
+        if self.selected.is_empty() {
+            block.hint(ui, (0, 0), "Click a face to select it, Shift+click for more.");
+            block.hint(ui, (1, 0), "A + on a dashed line joins the two faces.");
+        } else {
+            ui.scope(|ui| {
+                if !input.can_edit || self.reply.is_none() {
+                    ui.disable();
+                }
+                block.field(ui, (0, 0), "name", |ui| self.name_field(ui, input, &groups, auto));
+            });
+            let kind = now.and_then(|k| self.reply.as_ref()?.groups.get(k)).map(|g| g.note.clone());
+            let weak =
+                |text: String| egui::Label::new(egui::RichText::new(text).color(theme::TEXT)).truncate();
+            block.field(ui, (0, 1), "kind", |ui| ui.add(weak(kind.unwrap_or_default())));
+            block.field(ui, (1, 0), "faces", |ui| {
+                ui.add(weak(format!("{} selected", self.selected.len())));
+            });
+        }
+        if let Some(what) = chosen {
+            self.run(what, input);
+        }
     }
 
     /// The name of the one region the selection is in.
@@ -584,9 +625,10 @@ impl RegionEditor {
         }
         let r = ui.add_enabled(
             one.is_some(),
-            egui::TextEdit::singleline(&mut self.name).desired_width(140.0).hint_text("region name"),
+            egui::TextEdit::singleline(&mut self.name).desired_width(f32::INFINITY).hint_text("region name"),
         );
         auto.add("viewer.regions.name", r.rect, "region name");
+        let r = r.on_hover_text("Name of the region the selected faces are in; Enter sets it");
         let entered = r.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter));
         if entered
             && let Some(k) = one
@@ -610,10 +652,15 @@ impl RegionEditor {
         }
         let painter = ui.painter_at(area);
         let response = ui.interact(area, ui.scope_id().with("region_editor"), Sense::click_and_drag());
-        self.view.steer(ui, &response, area);
+        let menu_at = self.view.steer(ui, &response, area);
+        self.hovered = None;
         let Some(pictures) = self.pictures.clone() else {
             let text = match &self.status {
-                Some((s, _)) if self.job.is_none() => s.clone(),
+                Some(Line::Coords(s) | Line::Hint(s) | Line::Warning(s) | Line::Error(s))
+                    if self.job.is_none() =>
+                {
+                    s.clone()
+                }
                 _ => "reading the scene...".to_string(),
             };
             painter.text(
@@ -659,12 +706,7 @@ impl RegionEditor {
         if let Some(t) = &self.overlay {
             painter.image(t.id(), picture, uv, Color32::WHITE);
         }
-        painter.rect_stroke(
-            picture,
-            egui::CornerRadius::ZERO,
-            Stroke::new(1.0, Color32::from_white_alpha(60)),
-            egui::StrokeKind::Outside,
-        );
+        frame::picture_edge(&painter, picture);
         let to_screen = |p: [f64; 2]| {
             pos2(
                 picture.min.x + p[0] as f32 / w as f32 * picture.width(),
@@ -681,6 +723,16 @@ impl RegionEditor {
         };
         let pointer = response.hover_pos();
         let hovered = pointer.and_then(face_at);
+        self.hovered = hovered;
+        if let Some(face) = menu_at.and_then(face_at)
+            && !self.selected.contains(&face)
+        {
+            self.selected = BTreeSet::from([face]);
+            self.dirty = true;
+        }
+        if let Some(what) = self.view.menu(&response, &self.acts(input), auto) {
+            self.run(what, input);
+        }
 
         // Labels: names, and which regions are off.
         if let Some(reply) = &self.reply {
@@ -759,15 +811,6 @@ impl RegionEditor {
             }
             self.keys(ui, &response, input);
         }
-
-        let status = self.status_line(hovered);
-        if let Some((text, c)) = status {
-            let galley = painter.layout_no_wrap(text, egui::FontId::monospace(12.0), c);
-            let at = area.left_bottom() + vec2(6.0, -6.0 - galley.size().y);
-            let back = Rect::from_min_size(at, galley.size()).expand(3.0);
-            painter.rect_filled(back, egui::CornerRadius::same(3), Color32::from_black_alpha(170));
-            painter.galley(at, galley, c);
-        }
     }
 
     /// Keys while the pointer is over the picture and nothing takes text.
@@ -813,9 +856,10 @@ impl RegionEditor {
         }
     }
 
-    fn status_line(&self, hovered: Option<u16>) -> Option<(String, Color32)> {
+    /// What runs, the face under the pointer, or how the last call went.
+    fn line(&self, hovered: Option<u16>) -> Option<Line> {
         if let Some(job) = &self.job {
-            return Some((format!("{}: working...", job.label), theme::TEXT_WEAK));
+            return Some(Line::Hint(format!("{}: working...", job.label)));
         }
         let reply = self.reply.as_ref()?;
         let describe = |f: u16| -> String {
@@ -833,28 +877,20 @@ impl RegionEditor {
             }
         };
         if let Some(f) = hovered {
-            let picked = if self.selected.is_empty() {
-                String::new()
-            } else {
-                format!("   [{} selected]", self.selected.len())
-            };
-            return Some((format!("{}{picked}", describe(f)), theme::TEXT_WEAK));
+            return Some(Line::Hint(describe(f)));
         }
-        if !self.selected.is_empty() {
-            let text = format!(
-                "{} face(s) selected: M merge, S split, D off/on, A default, Esc none",
-                self.selected.len()
-            );
-            return Some((text, theme::TEXT_WEAK));
-        }
-        if let Some(s) = &self.status {
-            return Some(s.clone());
-        }
-        Some((
-            "click a face, Shift+click for more; M merge, S split, D off/on, Ctrl+Z undo".into(),
-            theme::TEXT_WEAK,
-        ))
+        self.status.clone()
     }
+}
+
+/// A region as the dropdown names it: an unnamed one by its first face.
+fn group_name(g: &Group) -> String {
+    let name = match (&g.name, g.faces.as_slice()) {
+        (Some(n), _) => n.clone(),
+        (None, [only]) => format!("face {only}"),
+        (None, _) => format!("faces {}...", g.hue),
+    };
+    if g.enabled { name } else { format!("{name} (off)") }
 }
 
 /// What a call does.

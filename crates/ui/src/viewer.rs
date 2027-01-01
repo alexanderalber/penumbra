@@ -300,9 +300,8 @@ impl Viewer {
         // An editor works on a picture: a table output shows alone, as from any other node.
         let pictured = shown.is_none_or(|d| d.kind() == DataKind::Tex);
         let (map, shapes) = (map.filter(|_| pictured), shapes.filter(|_| pictured));
-        match regions {
-            Some(input) => self.regions.header(ui, input, auto),
-            None => self.regions.close(),
+        if regions.is_none() {
+            self.regions.close();
         }
         let mode = nav.map(|n| self.nav.mode(n.scene));
         let render = nav.filter(|n| n.scene.render);
@@ -311,7 +310,9 @@ impl Viewer {
         let visible = (ui.clip_rect().max.x - ui.cursor().min.x).max(0.0);
         let size = vec2(ui.available_width().min(visible), ui.available_height());
         let (area, _) = ui.allocate_exact_size(size, Sense::hover());
-        let parts = if map.is_some() || shapes.is_some() {
+        let parts = if regions.is_some() {
+            Parts { strip: false, row: true, block: true }
+        } else if map.is_some() || shapes.is_some() {
             Parts { strip: true, row: true, block: true }
         } else {
             Parts { strip: render.is_some(), ..Parts::default() }
@@ -330,7 +331,9 @@ impl Viewer {
             auto, actions,
         );
         // After the picture, so they speak of what was selected there in this frame.
-        if let Some(map) = map {
+        if let Some(input) = regions {
+            self.regions.controls(ui, &places, input, auto);
+        } else if let Some(map) = map {
             self.map.controls(ui, &places, map, auto, actions);
         } else if let Some(input) = shapes {
             self.shapes.controls(ui, &places, raster, input, auto, actions);
