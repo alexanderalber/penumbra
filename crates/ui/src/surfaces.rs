@@ -259,6 +259,8 @@ pub struct SurfaceEditor {
     placing: bool,
     /// The edge the menu was opened on and the place along it.
     spot: Option<(usize, f64)>,
+    /// Whether the last double click did something: a third click belongs to it.
+    doubled: bool,
     /// The name being typed, with the surface it is for.
     name: Option<(String, Typed)>,
     scene: Arc<Scene>,
@@ -292,6 +294,7 @@ impl Default for SurfaceEditor {
             drawing: Vec::new(),
             placing: false,
             spot: None,
+            doubled: false,
             name: None,
             scene: Arc::default(),
             edited: None,

@@ -301,7 +301,14 @@ impl SurfaceEditor {
         }
         let Some(at) = response.interact_pointer_pos().filter(|_| response.clicked()) else { return };
         let handle = self.hit_handle(handles, scene, screen, at);
-        if response.double_clicked() && self.double_click(at, handle, input, scene, screen, actions) {
+        // A double click soon after a click elsewhere is egui's third click, without a second one.
+        // After a double click that did something the third belongs to it and does nothing.
+        if response.triple_clicked() && self.doubled {
+            return;
+        }
+        let double = response.double_clicked() || response.triple_clicked();
+        self.doubled = double && self.double_click(at, handle, input, scene, screen, actions);
+        if self.doubled {
             return;
         }
         if handle.is_some() {
