@@ -252,7 +252,6 @@ impl Mapper {
             self.maps.trim();
             return Ok(map.clone());
         }
-        self.map = None;
         let format = if gpu.float_targets() { FLOAT_FORMAT } else { FORMAT };
         let (w, h) = mapping.raster;
         let target = self.maps.next_in(gpu, w, h, format, MAPPER)?;
@@ -262,6 +261,20 @@ impl Mapper {
         self.map = Some((mapping.id, map.clone()));
         Ok(map)
     }
+}
+
+/// The map that was `made`, or when that failed the `last` one, or none, with a warning.
+fn map_or_last(made: Result<Data, CookError>, last: Option<&Data>) -> (Data, Option<String>) {
+    let why = match made {
+        Ok(map) => return (map, None),
+        Err(CookError::Failed(why)) => why,
+        Err(CookError::Pending) => "it is not ready".to_string(),
+    };
+    let (map, shown) = match last {
+        Some(map) => (map.clone(), "stays as it was"),
+        None => (Data::skipped(DataKind::Tex), "is empty"),
+    };
+    (map, Some(format!("the output `map` {shown}: {why}")))
 }
 
 impl Operator for Mapper {
@@ -318,12 +331,38 @@ impl Operator for Mapper {
         item.look.overlay = cx.resource::<Mappers>().and_then(|m| m.overlay(cx.node()));
         projection.render(gpu, &target, &[item])?;
         let map = if cx.output_wanted(MAP) {
-            self.map(gpu, &mapping)?
+            // The picture is on the projector: it does not go because of the map.
+            let made = self.map(gpu, &mapping);
+            let (map, warning) = map_or_last(made, self.map.as_ref().map(|(_, map)| map));
+            if let Some(w) = warning {
+                cx.warn(w);
+            }
+            map
         } else {
             self.map = None;
             self.maps = TexRing::new();
             Data::skipped(DataKind::Tex)
         };
         Ok(Cooked::Outputs(vec![Data::new(DataKind::Tex, target), map]))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// A device near its memory limit may refuse the map, which takes twice the picture's memory.
+    #[test]
+    fn a_map_that_fails_leaves_the_picture_and_the_last_map() {
+        let refused = || Err(CookError::failed("out of memory"));
+        let good = Data::new(DataKind::Tex, 1u32);
+        let (map, warning) = map_or_last(Ok(good.clone()), None);
+        assert!(map.same(&good) && warning.is_none());
+        let (map, warning) = map_or_last(refused(), Some(&good));
+        assert!(map.same(&good));
+        assert_eq!(warning.unwrap(), "the output `map` stays as it was: out of memory");
+        let (map, warning) = map_or_last(refused(), None);
+        assert!(map.is_skipped());
+        assert_eq!(warning.unwrap(), "the output `map` is empty: out of memory");
     }
 }
