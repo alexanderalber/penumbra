@@ -31,6 +31,7 @@ mod pulse;
 pub mod readback;
 pub mod res;
 pub mod rigid;
+pub mod screen_mapper;
 pub mod script;
 pub mod seek;
 pub mod sequence;
@@ -82,6 +83,7 @@ pub fn register(types: &mut NodeTypes) -> Result<(), Error> {
     table::register(types)?;
     tex::register(types)?;
     view::register(types)?;
+    screen_mapper::register(types)?;
     vol::register(types)?;
     web::register(types)?;
     for (old, new) in RENAMED_KINDS {
@@ -647,6 +649,23 @@ pub const TAGS: &[(&str, &[&str])] = &[
         &["trail pop", "trails", "motion trail", "history", "ribbon", "line strip", "streak", "tail"],
     ),
     ("pts.transform", &["transform pop", "move", "rotate", "scale"]),
+    (
+        "view.screen_mapper",
+        &[
+            "quadreproject",
+            "quad reproject",
+            "reproject",
+            "off-axis",
+            "off axis",
+            "window",
+            "tv",
+            "television",
+            "monitor",
+            "projection mapping",
+            "mapping",
+            "head tracking",
+        ],
+    ),
     ("vol.emitter", &["nvidia flow emitter", "simulation"]),
     ("vol.obstacle", &["simulation", "collision"]),
     ("vol.smoke", &["nvidia flow", "simulation", "physics", "fire", "fluid 3d"]),

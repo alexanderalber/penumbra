@@ -968,7 +968,7 @@ Inputs:
 - `geo` (geo): What to render
 - `texture` (tex): Put on the geometry when `surface` is texture or auto
 - `lights` (light): Without lights, phong materials are black
-- `camera` (view): A view.camera; needed
+- `camera` (view): A view.camera, or a view.screen_mapper for a screen in the room; needed
 
 Outputs:
 
@@ -3686,7 +3686,9 @@ Outputs: `out` (light).
 
 ## view
 
-[view.camera](#viewcamera), [view.null](#viewnull)
+[view.camera](#viewcamera), [view.null](#viewnull), [view.screen_mapper](#viewscreen_mapper)
+
+*in the add dialog's `mapping` tab:* [view.screen_mapper](#viewscreen_mapper)
 
 ### view.camera
 
@@ -3719,6 +3721,28 @@ Inputs:
 - `in` (view)
 
 Outputs: `out` (view).
+
+### view.screen_mapper
+
+Turns a screen in the room into a window onto a 3D scene, seen from one viewer's position. Use one node and one tex.render per screen. Lines of the scene then continue from screen to screen, at any distance and angle.
+
+Inputs: none.
+
+Outputs:
+
+- `out` (view): The camera for `camera` of tex.render. Its picture fills the screen from corner to corner. Give tex.render the screen's aspect ratio
+- `screen` (geo): The screen as a rectangle in the room, with the picture upright on it. Collect the screens of a room with geo.merge to check the measurements, or give each one its picture to try the installation out
+
+| param | type | default | range | meaning |
+|---|---|---|---|---|
+| `viewer` | vec3 | `[0, -3, 0]` | -10 to 10 (soft) | Where the viewer's eyes are, in metres (z up). The pictures are right from this place. Bind it to a tracker to follow a person |
+| `top_left` | vec3 | `[-0.8, 0, 0.45]` | -10 to 10 (soft) | Where the top left corner of the screen's picture is in the room, in metres, from the same origin as `viewer`. Measure the lit area without the frame. On a screen that lies on its side, take the corner where the picture's top left is |
+| `top_right` | vec3 | `[0.8, 0, 0.45]` | -10 to 10 (soft) | The top right corner of the screen's picture, in metres |
+| `bottom_right` | vec3 | `[0.8, 0, -0.45]` | -10 to 10 (soft) | The bottom right corner of the screen's picture, in metres |
+| `bottom_left` | vec3 | `[-0.8, 0, -0.45]` | -10 to 10 (soft) | The bottom left corner of the screen's picture, in metres |
+| `in_front` | show \| cut | `"show"` |  | What happens to parts of the scene between the viewer and the screen; show: they are drawn, and continue on the screens around; cut: they are left out: the scene begins behind the glass |
+| `near` *(more)* | float | `0.05` | 0.0001 to 10000 | Nearest distance drawn, in metres from the viewer, measured at a right angle to the screen |
+| `far` *(more)* | float | `100` | 0.001 to 1000000 | Farthest distance drawn, in metres from the viewer, measured at a right angle to the screen |
 
 ## vol
 

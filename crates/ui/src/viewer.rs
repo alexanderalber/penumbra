@@ -844,6 +844,7 @@ fn size_line(data: &Data) -> Option<String> {
             Lens::Fov { .. } => "camera".to_string(),
             Lens::Calibrated(_) => "calibrated camera".to_string(),
             Lens::Ortho { .. } => "orthographic camera".to_string(),
+            Lens::Screen { .. } => "screen camera".to_string(),
         }),
         DataKind::Geo => data.get::<penumbra_gpu::Geo>().map(|g| {
             let parts = g.shown_parts();
@@ -1045,6 +1046,8 @@ pub(crate) fn view_lines(v: &Viewpoint) -> [String; 3] {
         Lens::Fov { degrees, .. } => format!("fov {}°", format_value(degrees)),
         Lens::Calibrated(_) => format!("calibrated, fov {}°", format_value(v.fov().unwrap_or(0.0))),
         Lens::Ortho { height, .. } => format!("orthographic, {} high", format_value(height)),
+        // The size to compare with the screen's own, when its corners were measured.
+        Lens::Screen { size: [w, h], .. } => format!("screen of {w:.2} x {h:.2} m"),
     };
     [
         format!("at ({}, {}, {})", format_value(p[0]), format_value(p[1]), format_value(p[2])),
