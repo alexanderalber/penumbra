@@ -87,7 +87,21 @@ surface, on the projector too. Neighbours in the list have different colours.
 
 **The block under the picture** belongs to the selected surface. Choose its `picture` there and
 give it a `name`. The icons hide the surface, move it in front of others or behind them, copy it
-and delete it. The dropdown lists every surface, the front one first.
+and delete it. The dropdown lists every surface, the front one first. Escape in a number field
+takes back what you typed.
+
+**Delete** works while the pointer is over the picture. What it removes depends on what is selected:
+
+| selected | Delete or Backspace |
+|---|---|
+| the surface, or the middle of a straight edge | removes the surface |
+| a corner or point | removes that point and selects the next one |
+| a corner or point of a shape with three points | removes the surface |
+| a handle of a bent edge | makes the edge straight |
+
+A quad without one corner becomes a path. Its picture then fills the box around the shape. Each
+press is one undo step. Holding the key removes only one thing. The delete icon always removes the
+whole surface.
 
 ### Shapes, parts and soft edges
 

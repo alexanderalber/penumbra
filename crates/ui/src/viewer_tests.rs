@@ -123,6 +123,16 @@ impl Live {
         self.frame(vec![Event::Text(text.into())]);
     }
 
+    pub fn undo(&mut self) {
+        self.engine.session().undo(penumbra_project::Actor::User, Instant::now()).unwrap();
+        self.rest();
+    }
+
+    pub fn redo(&mut self) {
+        self.engine.session().redo(penumbra_project::Actor::User, Instant::now()).unwrap();
+        self.rest();
+    }
+
     /// Claude takes the turn, as if the user had paused.
     pub fn claim(&mut self) {
         self.engine.session().begin(None, "test", Instant::now() + Duration::from_secs(10)).unwrap();
