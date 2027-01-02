@@ -4,6 +4,8 @@ Use `tex.mapper` to align an image with a surface by eye. Watch the projection a
 drag corners and mesh points in the viewer. The projected image updates immediately.
 For an object with several faces, such as boxes or a facade, use
 [`tex.surface_mapper`](#many-surfaces-a-picture-for-each-face).
+For screens that stand in a room at any angle and show one 3D scene, use
+[`view.screen_mapper`](#screens-in-a-room-a-window-for-each).
 If you have a camera, [scanning](scanning.md) can align the projection pixel by pixel.
 
 ![A tex.mapper selected: its corners moved, a 5 x 5 mesh bent, the alignment grid on. A second mapper beside it shares the content, with a soft edge on its left](../assets/mapper.png)
@@ -67,6 +69,7 @@ object: a wall, a window, the side of a box. All of them lie in one projector's 
 | one picture on one flat or bent surface | `tex.mapper` |
 | one picture shared by several projectors | a `tex.mapper` for each projector |
 | several faces, each with a picture of its own | `tex.surface_mapper` |
+| screens at any distance and angle, all showing one 3D scene | a [`view.screen_mapper`](#screens-in-a-room-a-window-for-each) for each screen |
 
 The [projection-boxes example](../examples/projection-boxes/README.md) simulates a projector and a
 stack of boxes. You can practise there without a projector.
@@ -213,6 +216,92 @@ black level outside the overlap to match it
 
 **Stacked projectors.** To double the light over the same area, give both projectors
 the full `region` and turn `blend` off.
+
+## Screens in a room: a window for each
+
+`view.screen_mapper` turns a screen into a window onto a 3D scene. The screens can stand anywhere in
+the room, near or far, turned, tilted or on their side: twenty old television sets, for example. Seen
+from one position, the scene continues from screen to screen. TouchDesigner calls this *quad
+reproject*.
+
+![Eight television sets hanging at odd angles. Seen from the viewer's position on the left, a striped ring and two beams continue from set to set. Seen from the side on the right, the parts do not meet](../assets/screens-in-a-room.jpg)
+
+The pictures are right from the viewer's position only. People elsewhere see lines break between the
+screens. To follow one person, bind `viewer` to a tracker.
+
+The [screens-in-a-room example](../examples/screens-in-a-room/README.md) simulates a room with eight
+sets.
+
+### Connect a screen
+
+1. Add `view.screen_mapper` from the add dialog's `mapping` tab.
+2. Connect it to the `camera` input of a `tex.render`. Connect the 3D scene to `geo`.
+3. Set `width` and `height` of `tex.render` to the aspect ratio of the screen, such as 640 x 480 for
+   a 4:3 set. The picture always fills the screen from corner to corner.
+4. Connect `tex.render` to an `out.projector` and choose the display.
+5. Repeat this for every screen, with the same scene and the same `viewer`.
+
+Place the scene in the same metres as the room. What lies behind a screen in the room appears
+behind its glass.
+
+### Measure the screens
+
+1. Choose an origin, for example a mark on the floor under the middle screen. Seen from the viewer,
+   x goes to the right, y goes away from the viewer and z goes up.
+2. Measure x, y and z of all four corners of each screen. Measure the lit picture without the frame.
+   A plumb line from the corner to the floor makes x and y easy to read.
+3. Enter them in metres as `top_left`, `top_right`, `bottom_right` and `bottom_left`. These are the
+   corners of the picture. On a set that lies on its side, `top_left` is where the picture's top
+   left corner is now.
+4. Measure where the viewer's eyes are and enter that as `viewer`.
+
+**Check.** The node shows the width and height that follow from your corners. Compare them with the
+real screen. If a corner is more than 1 % of the diagonal off a flat rectangle, the node warns and
+uses the nearest rectangle. To see all screens in the room, connect their `screen` outputs to a
+`geo.merge` and look at it in the viewer.
+
+**Hidden edges.** Many old sets hide the edge of the picture behind the frame. Put a `tex.mapper`
+between `tex.render` and `out.projector`, turn on its `pattern` and pull the corners in until the
+whole grid is visible. Then measure the corners of the grid.
+
+**Projected screens.** A projector's picture on a flat wall works as a screen, too. Align it with a
+`tex.mapper` to four marks on the wall, and enter the marks as the corners.
+
+### In front of the glass
+
+Parts of the scene can stand between the viewer and a screen. With `in_front` on `show`, the
+default, they are drawn. They continue on the neighbouring screens, which matters when the
+screens stand at different distances. With `cut`, each picture starts at its glass.
+
+### Connect many screens
+
+Each screen needs a video signal of its own.
+
+- **One output per screen.** Use one `out.projector` for each display. Most graphics cards have up
+  to four outputs.
+- **A video wall controller** cuts one signal into parts, for example 4K into four times Full HD.
+  Use one `out.projector` per screen, all with the same `display`. Set `viewport` to the part:
+  `0, 0, 0.5, 0.5` is the top left quarter, `0.5, 0, 0.5, 0.5` the top right one. Four outputs with
+  such a controller each drive 16 screens.
+- **A plain splitter** repeats the same picture on all its outputs. All screens behind it show the
+  same part of the scene.
+
+A 4:3 set behind a converter often gets a 16:9 signal and squeezes it. Keep `tex.render` at 4:3 and
+set `fit` on `out.projector` to `stretch`. The set then squeezes the picture back into shape.
+
+Each screen is a render of its own. Keep `width` and `height` at what the screen can show: 640 x 480
+is enough for an old set.
+
+### A flat picture or video across the screens
+
+- **All screens in one plane,** as on one wall: you don't need the 3D scene. Give each screen a
+  `tex.mapper` with the same input, and set `region` to the part of the picture the screen covers.
+  Turn `blend` off. The picture is then right from every position. `region` is always upright, so
+  for a screen that hangs crooked use the next way.
+- **Screens at different distances or angles:** put the picture into the 3D scene. Connect it to a
+  `mat.constant`, put that on a `geo.primitive` with `shape` `plane` and render it through the
+  `view.screen_mapper` nodes. Choose the plane's distance and size so that it fills the screens as
+  seen from the viewer.
 
 ## Masks: light only part of the surface
 

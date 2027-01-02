@@ -135,6 +135,10 @@ projector in a dark room. See [Scanning](scanning.md).
 In scanning, the folder where `scan.scene` stores detected faces and objects. Both
 `scan.regions` and `scan.face_template` use those files, as do the content components.
 
+**Screen mapper.** A `view.screen_mapper` is the camera of a screen that stands in the room. The
+screen then shows a 3D scene like a window, right from one viewer's position. See
+[Screens in a room](mapping-without-camera.md#screens-in-a-room-a-window-for-each).
+
 **Show clock.** The shared time source for animations. It counts 60 frames per second
 from zero when a project opens. Pause or resume it in the status bar. See [Time](concepts.md#time).
 
