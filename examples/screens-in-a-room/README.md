@@ -21,7 +21,7 @@ The room is simulated. You can try an installation here before you carry the set
 
 Try:
 
-- Change `value0` of `/viewer`, which is left and right. The left picture stays whole, because its
+- Change `x` of `/viewer`, which is left and right. The left picture stays whole, because its
   camera moves along.
 - Change a corner of a set by 20 cm. The node `screen` inside warns that the corners are no
   rectangle.
