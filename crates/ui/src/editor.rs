@@ -11,7 +11,8 @@
 //! in place. Drag from an output to an input
 //! connects; dragging a connected input picks its wire up (drop on nothing to disconnect).
 //! Ports are named beside them on nodes with several, and a tooltip says what each holds.
-//! Keys: Tab adds a node, Delete deletes, F frames, L arranges ([`crate::arrange`]).
+//! Keys: Tab adds a node, Delete deletes and bridges the gap, Shift+Delete leaves it open, F
+//! frames, L arranges ([`crate::arrange`]).
 
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::time::Instant;
@@ -1637,9 +1638,23 @@ impl Editor {
                             ui.close();
                         }
                     }
-                    if ui.button("Delete").clicked() {
-                        actions.push(Action::edit(vec![Op::Delete { path }]));
+                    let tip = "With exactly one wired input, the nodes that read this one read its source instead";
+                    let r = ui.button("Delete");
+                    auto.add("menu.delete", r.rect, "Delete");
+                    let r = if is_note { r } else { r.on_hover_text(tip) };
+                    if r.clicked() {
+                        actions.push(Action::Delete { nodes: vec![id], heal: true });
                         ui.close();
+                    }
+                    if !is_note {
+                        let r = ui
+                            .button("Delete and disconnect (Shift+Delete)")
+                            .on_hover_text("The inputs that read this node stay empty");
+                        auto.add("menu.delete_disconnect", r.rect, "Delete and disconnect");
+                        if r.clicked() {
+                            actions.push(Action::Delete { nodes: vec![id], heal: false });
+                            ui.close();
+                        }
                     }
                 }
                 ui.separator();
@@ -2263,6 +2278,8 @@ impl Editor {
         let Some(pointer) = ui.input(|i| i.pointer.hover_pos()).filter(|p| canvas.contains(*p)) else {
             return;
         };
+        // Before plain Delete: a pattern without modifiers also matches a key pressed with Shift.
+        let disconnect = ui.input_mut(disconnect_pressed);
         let (delete, frame, add, all, arrange) = ui.input_mut(|i| {
             (
                 i.consume_key(Modifiers::NONE, Key::Delete) || i.consume_key(Modifiers::NONE, Key::Backspace),
@@ -2342,14 +2359,9 @@ impl Editor {
             // Coming out, the component just left is selected.
             self.select([level]);
         }
-        if delete && input.can_edit && !self.selection.is_empty() {
-            let ops: Vec<Op> = self
-                .selection
-                .iter()
-                .filter_map(|id| input.net.path_of(*id))
-                .map(|path| Op::Delete { path })
-                .collect();
-            actions.push(Action::edit(ops));
+        if (delete || disconnect) && input.can_edit && !self.selection.is_empty() {
+            let nodes = self.selection.iter().copied().collect();
+            actions.push(Action::Delete { nodes, heal: !disconnect });
         }
         if frame {
             self.frame_all();
@@ -2503,6 +2515,17 @@ fn fit_rect(area: Rect, aspect: f32) -> Rect {
     let w = area.width().min(area.height() * aspect);
     let h = w / aspect;
     Rect::from_center_size(area.center(), vec2(w, h))
+}
+
+/// Whether Shift+Delete (or Shift+Backspace) was pressed; takes it out of the input. On Windows
+/// egui turns Shift+Delete into a cut event, the old shortcut for cutting.
+pub(crate) fn disconnect_pressed(i: &mut egui::InputState) -> bool {
+    let keys = [Key::Delete, Key::Backspace].map(|key| i.consume_key(Modifiers::SHIFT, key));
+    let cut = i.modifiers.shift && !i.modifiers.command && i.events.contains(&egui::Event::Cut);
+    if cut {
+        i.events.retain(|e| *e != egui::Event::Cut);
+    }
+    cut || keys.contains(&true)
 }
 
 /// What a right-click on a wire offers: deleting the connection; on a binding line, removing

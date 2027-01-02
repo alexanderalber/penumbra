@@ -89,7 +89,11 @@ pub fn register(registry: &mut Registry, engine: &Arc<Engine>) {
         node_info,
     );
     add("node.create", "Create a node; {path, kind, params?}", node_create);
-    add("node.delete", "Delete a node and everything inside it; {path}", node_delete);
+    add(
+        "node.delete",
+        "Delete a node and everything inside it; {path, heal?}. With `heal: true`, and when exactly one of its inputs is wired, the nodes that read it read its source instead. `healed` in the reply lists these wires",
+        node_delete,
+    );
     add(
         "node.replace",
         "Replace a node with one of another kind under the same name (one undo step). Keeps the params, wires and bindings that fit and lists what was not kept; {path, kind}",
@@ -865,8 +869,24 @@ fn node_create(e: &Engine, p: &Json) -> Result<Json> {
 }
 
 fn node_delete(e: &Engine, p: &Json) -> Result<Json> {
-    let a: PathArg = args(p)?;
-    Ok(outcome(&edit(e, &[Op::Delete { path: a.path }], "")?))
+    #[derive(Deserialize)]
+    #[serde(deny_unknown_fields)]
+    struct A {
+        path: NodePath,
+        #[serde(default)]
+        heal: bool,
+    }
+    let a: A = args(p)?;
+    let session = e.session();
+    let net = session.doc().snapshot();
+    let d = penumbra_graph::delete(&net, e.types(), &[a.path], a.heal)?;
+    let mut out = outcome(&edit_in(&session, &d.ops, &d.label)?);
+    if a.heal
+        && let Some(map) = out.as_object_mut()
+    {
+        map.insert("healed".into(), json!(d.healed));
+    }
+    Ok(out)
 }
 
 fn node_replace(e: &Engine, p: &Json) -> Result<Json> {

@@ -186,6 +186,27 @@ fn replace_a_node_keeping_what_fits() {
 }
 
 #[test]
+fn delete_a_node_and_heal_its_wires() {
+    let f = Fixture::new("delete-heal");
+    for (path, kind) in [("/noise", "tex.noise"), ("/level", "tex.level"), ("/out", "tex.null")] {
+        f.call("node.create", json!({"path": path, "kind": kind}));
+    }
+    f.call("node.connect", json!({"from": "/noise", "to": "/level"}));
+    f.call("node.connect", json!({"from": "/level", "to": "/out"}));
+    let source = || f.call("node.info", json!({"path": "/out"}))["inputs"][0]["from"].clone();
+    let r = f.call("node.delete", json!({"path": "/level", "heal": true}));
+    assert_eq!(r["healed"], json!(["/noise to /out:in"]));
+    assert_eq!(source(), "/noise");
+    // One undo step for the node and the wire.
+    assert_eq!(f.call("history.undo", json!({}))["undone"], "delete /level");
+    assert_eq!(source(), "/level");
+    // Without `heal` the input stays empty.
+    let r = f.call("node.delete", json!({"path": "/level"}));
+    assert!(r.get("healed").is_none(), "{r}");
+    assert_eq!(source(), Json::Null);
+}
+
+#[test]
 fn a_run_of_inputs_grows_as_wires_come_in() {
     let f = Fixture::new("runs");
     for p in ["/a", "/b", "/c"] {

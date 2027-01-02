@@ -251,13 +251,14 @@ mark { background: var(--mark); color: inherit; }
 <tr><td>left-drag on empty canvas</td><td>select by box; Shift or Ctrl adds to the selection</td></tr>
 <tr><td>right- or middle-drag</td><td>pan</td></tr>
 <tr><td>mouse wheel</td><td>zoom around the pointer</td></tr>
-<tr><td>right-click a node</td><td>its menu: view (pin), pause thumbnail, lock, replace (another kind under the same name, keeping the params, wires and bindings that fit), delete, cut, copy, group</td></tr>
+<tr><td>right-click a node</td><td>its menu: view (pin), pause thumbnail, lock, replace (another kind under the same name, keeping the params, wires and bindings that fit), delete, delete and disconnect, cut, copy, group</td></tr>
 <tr><td>right-click a wire</td><td>delete the connection; on a binding line, remove the binding</td></tr>
 <tr><td>point at a port</td><td>its name, data kind and what it holds</td></tr>
 <tr><td>right-click empty canvas</td><td>the editor's options: arrange, channel bars, the viewer as background, all binding lines, Helpers, Show mode, thumbnails and their rate</td></tr>
 <tr><td>double-click a note</td><td>write in it; Escape or a click outside ends writing</td></tr>
 <tr><td>Tab, double-click on canvas</td><td>add a node</td></tr>
-<tr><td>Delete or Backspace</td><td>delete the selection</td></tr>
+<tr><td>Delete or Backspace</td><td>delete the selection. When exactly one input of a deleted node is wired, the nodes that read it read its source instead</td></tr>
+<tr><td>Shift+Delete</td><td>delete the selection and leave the inputs that read it empty</td></tr>
 <tr><td>F</td><td>zoom to fit all nodes</td></tr>
 <tr><td>L</td><td>arrange nodes automatically. Select two or more to arrange just those nodes</td></tr>
 <tr><td>R</td><td>reset the selected nodes (feedback loops, caches, time machines, trackers start over), or every stateful node of this level when nothing is selected</td></tr>
@@ -11453,7 +11454,7 @@ node.bind {param: &quot;/sim.reset&quot;, from: &quot;/keys&quot;, channel: &quo
 </div></details>
 <details class="entry command" id="node.delete"><summary><code class="name">node.delete</code><span class="sum">Delete a node and everything inside it</span></summary>
 <div class="body">
-<p>Delete a node and everything inside it; {path}</p>
+<p>Delete a node and everything inside it; {path, heal?}. With <code>heal: true</code>, and when exactly one of its inputs is wired, the nodes that read it read its source instead. <code>healed</code> in the reply lists these wires</p>
 </div></details>
 <details class="entry command" id="node.disconnect"><summary><code class="name">node.disconnect</code><span class="sum">Clear an input</span></summary>
 <div class="body">
