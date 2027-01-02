@@ -611,6 +611,42 @@ fn a_drag_ends_when_the_editing_rights_go() {
     engine.shutdown();
 }
 
+/// A double click counts once: right after a click elsewhere, where egui calls it the third click, and
+/// with a third click behind it.
+#[test]
+fn a_double_click_on_an_edge_adds_one_point() {
+    let (_dir, engine) = engine("ui-surfaces-double", SCENE);
+    let mut live = live(&engine);
+    let points = |live: &Live| -> Vec<usize> {
+        surfaces::parse(&live.text()).unwrap().iter().map(|s| s.points.len()).collect()
+    };
+    let clicks = |live: &mut Live, n: usize| {
+        for _ in 0..n {
+            live.button(true);
+            live.button(false);
+        }
+        live.rest();
+    };
+    live.click("viewer.surface.c");
+    let edge = live.center("viewer.edge.1");
+    for (elsewhere, n) in [(true, 2), (false, 3)] {
+        if elsewhere {
+            live.click_at(live.place([0.7, 0.8]));
+        }
+        live.move_to(edge);
+        clicks(&mut live, n);
+        assert_eq!(points(&live), [4, 4, 5], "{n} clicks");
+        live.key(egui::Key::Delete);
+        live.rest();
+        assert_eq!(points(&live), [4, 4, 4], "the new point goes, not the surface");
+        for _ in 0..30 {
+            live.rest();
+        }
+    }
+    drop(live);
+    engine.shutdown();
+}
+
 /// With nothing selected Escape is not the editor's, also with the pointer over the picture.
 #[test]
 fn escape_with_nothing_to_take_back_closes_about() {
