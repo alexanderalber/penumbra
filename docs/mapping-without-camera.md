@@ -119,6 +119,18 @@ second `tex.level` to the next free input, and choose that input as the surface'
 To fade with the music, click the link button beside `brightness` and choose a channel, for example
 `low` of a `chan.beat_analysis`.
 
+### When the projector was bumped
+
+You can move all surfaces at once. You don't need to touch each one.
+
+1. Put a `tex.mapper` between the surface mapper and `out.projector`, with the same `width` and
+   `height`.
+2. Turn on `pattern` on the surface mapper.
+3. Select the `tex.mapper` and drag its corners until the grids lie on the faces again.
+
+If the projector now stands in another place, faces at different distances can stay a little off.
+Correct those on the surface mapper.
+
 ### Several projectors
 
 - **A flat wall or facade.** Draw the surfaces once. Connect the surface mapper to one `tex.mapper`
