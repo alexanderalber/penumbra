@@ -730,7 +730,8 @@ impl SurfaceEditor {
         if self.tool() == Tool::Path && editable {
             return;
         }
-        if pressed(Modifiers::NONE, Key::Escape) {
+        // Left alone when there is nothing to take back, so that a window over the editor can close.
+        if self.can_escape() && pressed(Modifiers::NONE, Key::Escape) {
             self.escape(scene);
             return;
         }
@@ -781,6 +782,15 @@ impl SurfaceEditor {
         if dx != 0.0 || dy != 0.0 {
             self.nudge(input, scene, [dx * px[0], dy * px[1]], actions);
         }
+    }
+
+    /// Whether [`Self::escape`] has something to take back.
+    fn can_escape(&self) -> bool {
+        !self.drawing.is_empty()
+            || self.tool != Tool::Select
+            || self.part
+            || self.handle.is_some()
+            || self.index().is_some()
     }
 
     /// Escape takes back one thing: the points of a path being drawn, a tool, the part, the handle, the
