@@ -10,11 +10,11 @@ use serde_json::{Value as Json, json};
 
 use crate::tests::{element, rect_of, reply, run_framed};
 
-/// Three pictures, `b` in front of `a`, and a path of their own group.
-const SCENE: &str = "a quad in0 0.1,0.1 0.5,0.1 0.5,0.5 0.1,0.5 group walls  # the big one
+/// Three pictures, `b` in front of `a`, and a path.
+const SCENE: &str = "a quad in0 0.1,0.1 0.5,0.1 0.5,0.5 0.1,0.5  # the big one
 b quad in1 0.2,0.2 0.4,0.2 0.4,0.4 0.2,0.4
 # between
-c path in2 0.6,0.5 0.9,0.5 0.9,0.9 0.6,0.9 group walls
+c path in2 0.6,0.5 0.9,0.5 0.9,0.9 0.6,0.9
 ";
 
 fn engine(name: &str, text: &str) -> (ScratchDir, Arc<Engine>) {
@@ -263,7 +263,6 @@ fn the_block_changes_the_selected_surface() {
         .pick(1)
         .typed("viewer.name", "window")
         .typed("viewer.soft", "27")
-        .typed("viewer.group", "glass")
         .click("viewer.picture")
         .look() // 0
         .click("viewer.picture.3")
@@ -282,7 +281,7 @@ fn the_block_changes_the_selected_surface() {
     assert_eq!(looks.label(0, "viewer.picture.1"), "in1 green");
     assert_eq!(looks.label(0, "viewer.picture.3"), "in3 (free)");
     let b = looks.named(1, "window");
-    assert_eq!((b.input, b.group.as_deref()), (3, Some("glass")));
+    assert_eq!(b.input, 3);
     assert!((b.soft - 0.1).abs() < 1e-6, "27 of 270 pixels");
     assert_eq!(looks.names(2), ["a", "window", "c"], "a name that is taken changes nothing");
     assert_eq!(looks.names(3), ["a", "pane", "c"]);
@@ -331,45 +330,6 @@ fn surfaces_hide_change_order_duplicate_and_go() {
         (vec!["a".into(), "b".into()], "none".into())
     );
     assert_eq!(looks.names(7), ["a", "b", "c"]);
-}
-
-#[test]
-fn a_whole_group_moves_and_changes_together() {
-    let (_dir, engine) = engine("ui-surfaces-group", SCENE);
-    let looks = Script::new()
-        .double("viewer.surface.c")
-        .look() // 0
-        .drag("viewer.surface.c", "viewer.surface.b")
-        .look() // 1
-        .undo()
-        .look() // 2
-        .typed("viewer.soft", "27")
-        .click("viewer.picture")
-        .click("viewer.picture.1")
-        .key("H")
-        .look() // 3
-        .call("ui.key", json!({"key": "D", "ctrl": true}))
-        .look() // 4
-        .typed("viewer.group", "yard")
-        .look() // 5
-        .key("Delete")
-        .look() // 6
-        .run(&engine);
-    assert!(!looks.shows(0, "viewer.point.0") && !looks.shows(0, "viewer.name"), "no single corners");
-    let first = |nth, name: &str| looks.named(nth, name).points[0].at;
-    assert!(near(first(1, "c"), [0.15, 0.1]) && near(first(1, "a"), [-0.35, -0.3]), "{}", looks.text(1));
-    assert_eq!(looks.text(2), SCENE);
-    for name in ["a", "c"] {
-        let s = looks.named(3, name);
-        assert!(s.off && s.input == 1 && (s.soft - 0.1).abs() < 1e-6, "{}", looks.text(3));
-    }
-    assert!(!looks.named(3, "b").off);
-    assert_eq!(looks.names(4), ["a", "b", "c", "a_2", "c_2"]);
-    assert_eq!(looks.named(4, "a_2").group.as_deref(), Some("walls_2"), "a group of its own");
-    assert_eq!(looks.named(5, "c_2").group.as_deref(), Some("yard"));
-    assert_eq!(looks.named(5, "a_2").group.as_deref(), Some("yard"));
-    assert_eq!(looks.named(5, "a").group.as_deref(), Some("walls"));
-    assert_eq!(looks.names(6), ["a", "b", "c"]);
 }
 
 #[test]

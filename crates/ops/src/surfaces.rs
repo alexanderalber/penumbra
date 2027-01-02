@@ -7,8 +7,8 @@
 //! One surface per line, back to front; `#` starts a comment:
 //!
 //! ```text
-//! # NAME quad|path inN  x,y[~dx,dy~dx,dy] ...  [part x,y w,h] [soft s] [group g] [off]
-//! wall quad in0 0.5,0.15 0.9,0.27 0.9,0.85 0.5,0.93 part 0.3,0 0.7,1 soft 0.012 group walls
+//! # NAME quad|path inN  x,y[~dx,dy~dx,dy] ...  [part x,y w,h] [soft s] [off]
+//! wall quad in0 0.5,0.15 0.9,0.27 0.9,0.85 0.5,0.93 part 0.3,0 0.7,1 soft 0.012
 //! sign quad in3 0.1,0.6~0,0.03~0,0.03 0.4,0.6 0.4,0.8 0.1,0.8 off
 //! ```
 //!
@@ -18,22 +18,21 @@
 //!   two handles are given as offsets from the points at 1/3 and 2/3 of the straight edge, so a
 //!   bend goes along when a corner moves, and no suffix is a straight edge.
 //! - `part` is the part of the input shown (x, y, width, height in input sizes), `soft` the width
-//!   of the soft edge inwards in picture heights, `group` a name shared with other surfaces, `off`
-//!   hides the surface.
+//!   of the soft edge inwards in picture heights, `off` hides the surface.
 //!
-//! **Reading:** [`parse`] the text into [`Surface`]s; [`brief`] reads only names and inputs.
+//! **Reading:** [`parse`] the text into [`Surface`]s; [`visible_inputs`] reads only which
+//! inputs they show.
 //!
 //! **Editing:** one surface is changed through its methods ([`Surface::set_point`],
 //! [`Surface::bend_through`], [`Surface::insert_point`], ...) or its fields (`input`, `part`,
-//! `soft`, `group`, `off`, `name`) inside [`edit`], which writes the changed surfaces back and
-//! leaves every other line as it was typed. [`add`], [`duplicate`], [`delete`] and [`reorder`]
-//! change which lines there are; [`rename_group`] a group. They take the text and give the new one,
-//! and an error leaves the caller with the text it had. Surfaces are named by their index in
-//! [`parse`]'s list. [`members`] gives the indices of a group.
+//! `soft`, `off`, `name`) inside [`edit`], which writes the surface back and leaves every other
+//! line as it was typed. [`add`], [`duplicate`], [`delete`] and [`reorder`] change which lines
+//! there are. They take the text and give the new one, and an error leaves the caller with the text
+//! it had. Surfaces are named by their index in [`parse`]'s list.
 //!
 //! **On screen:** [`Surface::outline`] is the line to draw, [`Surface::controls`] an edge's Bezier
 //! points (handles included), [`Surface::nearest_edge`] finds where to insert a point, [`hit`] the
-//! surface under the pointer, [`color`] its colour, and [`Placement`] where a point of its picture
+//! surface under the pointer, [`colors`] gives each its colour, and [`Placement`] where a point of its picture
 //! lands.
 
 mod mesh;
@@ -43,8 +42,7 @@ mod text;
 pub use mesh::{Placement, Problem, SurfaceMesh, demand, extent, mesh};
 pub use near::Near;
 pub use text::{
-    Brief, Order, add, brief, delete, duplicate, edit, line, members, parse, rename_group, reorder, to_text,
-    unique_name,
+    Order, add, delete, duplicate, edit, line, parse, reorder, to_text, unique_name, visible_inputs,
 };
 
 use crate::shapes::PALETTE;
@@ -59,8 +57,6 @@ pub const MAX_ALL_POINTS: usize = 8192;
 pub const MAX_COORD: f64 = 4.0;
 /// Inputs a surface can show (`in0` to `in63`).
 pub const MAX_INPUTS: usize = penumbra_graph::MAX_RUN;
-/// The colour of a surface without a group (sRGB).
-pub const PLAIN: [f32; 3] = [0.85, 0.85, 0.85];
 /// Smallest width and height of a `part`, in input sizes.
 const MIN_PART: f64 = 1e-4;
 /// A bend whose handles are off the straight edge by less than this is none: the text keeps five
@@ -109,7 +105,6 @@ pub struct Surface {
     pub part: [f64; 4],
     /// Width of the soft edge, inwards, in picture heights.
     pub soft: f64,
-    pub group: Option<String>,
     pub off: bool,
 }
 
@@ -174,7 +169,6 @@ impl Surface {
             points: points.iter().map(|p| Point::new(clamp2(*p))).collect(),
             part: [0.0, 0.0, 1.0, 1.0],
             soft: 0.0,
-            group: None,
             off: false,
         }
     }
@@ -387,28 +381,24 @@ pub fn hit(surfaces: &[Surface], p: [f64; 2], size: (u32, u32)) -> Option<usize>
     })
 }
 
-/// The groups, in the order they first appear.
-pub fn groups(surfaces: &[Surface]) -> Vec<&str> {
-    let mut out: Vec<&str> = Vec::new();
-    for g in surfaces.iter().filter_map(|s| s.group.as_deref()) {
-        if !out.contains(&g) {
-            out.push(g);
-        }
-    }
-    out
-}
-
-/// The colour `surface` has in the pattern and in the editor (sRGB): its group's among
-/// [`groups`], [`PLAIN`] without one.
-pub fn color(groups: &[&str], surface: &Surface) -> [f32; 3] {
-    let of = |g: &str| groups.iter().position(|o| *o == g);
-    surface
-        .group
-        .as_deref()
-        .and_then(of)
-        .and_then(|i| PALETTE.get(i % PALETTE.len()))
-        .copied()
-        .unwrap_or(PLAIN)
+/// The colour of each surface in the grid and in the editor (sRGB). It follows from the name: a word
+/// picks a place in the palette and a number at its end counts on from there, so `window_1`,
+/// `window_2`, ... all differ, and a surface keeps its colour when others come, go or change places.
+/// Only one that would look like the surface before it in the list takes the next colour.
+pub fn colors(surfaces: &[Surface]) -> Vec<[f32; 3]> {
+    let mut before = None;
+    let color = |s: &Surface| {
+        let (stem, number) = text::numbered(&s.name);
+        // FNV-1a: the same in every run, as a hasher of the standard library need not be.
+        let hash = stem.bytes().fold(0x811c_9dc5u32, |h, b| (h ^ u32::from(b)).wrapping_mul(0x0100_0193));
+        let place = |more: u32| {
+            (hash ^ (hash >> 16)).wrapping_add(number).wrapping_add(more) as usize % PALETTE.len()
+        };
+        let i = if before == Some(place(0)) { place(1) } else { place(0) };
+        before = Some(i);
+        PALETTE.get(i).copied().unwrap_or([1.0; 3])
+    };
+    surfaces.iter().map(color).collect()
 }
 
 fn bounds(points: &[[f64; 2]]) -> [f64; 4] {

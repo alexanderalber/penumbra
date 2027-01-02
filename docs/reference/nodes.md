@@ -1284,7 +1284,6 @@ Maps many pictures onto many surfaces in one projector's picture. A surface here
 Inputs:
 
 - `in0 .. in63` (tex): The pictures. Each surface names the one it shows, and several may show the same. An input that no visible surface shows does not cook. A surface whose input has no picture yet, or whose source failed, keeps the picture it showed last. Any number, up to 64: each one wired adds a free slot below it
-- `level` (chan): Brightness by name. A channel named like a surface or a group fades that surface or group: 1 shows it as it is, 0 or below leaves it out. Above 1 counts as 1. A surface with a channel of its own in a group with one gets both multiplied. Without a channel it is 1
 
 Outputs:
 
@@ -1295,8 +1294,8 @@ Outputs:
 | `width` | int | `1920` | 1 to 16384 px | Width of the picture made, in pixels; res.optimize may change it to what the projectors need, unless keep_size is on |
 | `height` | int | `1080` | 1 to 16384 px | Height of the picture made, in pixels; res.optimize may change it to what the projectors need, unless keep_size is on |
 | `keep_size` *(more)* | bool | `false` |  | res.optimize leaves width and height alone. For a deliberate resolution: a simulation, a pixel look |
-| `pattern` | bool | `false` |  | A grid with its name on every surface instead of the pictures, to line the surfaces up. Each group has its own colour. Hidden surfaces stay hidden, `level` and soft edges do not count |
-| `surfaces` | text |  |  | One surface per line, the last one in front: `NAME quad in0 x,y x,y x,y x,y` with the corners top left, top right, bottom right, bottom left, or `NAME path in0 x,y x,y x,y ...` with 3 points or more. Positions run from 0,0 top left to 1,1 bottom right of the picture. `~dx,dy~dx,dy` behind a point bends the edge that starts there. After the points, each optional: `part x,y w,h` shows a part of the input, `soft 0.02` fades the edge inwards (in picture heights), `group NAME`, `off` hides the surface. `#` starts a comment |
+| `pattern` | bool | `false` |  | A grid with its name on every surface instead of the pictures, to line the surfaces up. Neighbours in the list have different colours. Hidden surfaces stay hidden, soft edges do not count |
+| `surfaces` | text |  |  | One surface per line, the last one in front: `NAME quad in0 x,y x,y x,y x,y` with the corners top left, top right, bottom right, bottom left, or `NAME path in0 x,y x,y x,y ...` with 3 points or more. Positions run from 0,0 top left to 1,1 bottom right of the picture. `~dx,dy~dx,dy` behind a point bends the edge that starts there. After the points, each optional: `part x,y w,h` shows a part of the input, `soft 0.02` fades the edge inwards (in picture heights), `off` hides the surface. `#` starts a comment |
 | `format` *(more)* | 8 \| 16f \| 32f | `"16f"` |  | Number format of the output, TouchDesigner's Pixel Format. 16f suits most pictures. 8 takes half the memory and clips values to 0 to 1. 32f takes twice the memory; 8: 8 bits per channel, sRGB-encoded so dark tones keep fine steps. Values below 0 and above 1 are clipped: brighter than white, negative values and data such as positions or displacement maps get lost; 16f: half floats, about 3 decimal digits, like every other picture; 32f: 32-bit floats, about 7 decimal digits. A GPU that cannot filter 32-bit floats gets 16f and a warning |
 
 ### tex.switch

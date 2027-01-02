@@ -1,7 +1,7 @@
 //! Draws the surfaces of `tex.surface_mapper`: many pictures in one, each in a mesh of its own, one
 //! over the other. The meshes come from the CPU (`ops::surfaces`) and stay on the GPU, each in buffers
-//! of its own, so a surface that changes leaves the others alone. What may change per frame (the
-//! picture, the brightness) goes with each draw.
+//! of its own, so a surface that changes leaves the others alone. The picture, which
+//! may change per frame, goes with each draw.
 //!
 //! Every surface covers a pixel once, however its triangles lie: the stencil holds the number of
 //! the surface drawn there last. So a surface that is half transparent or has a soft edge does not
@@ -134,8 +134,6 @@ pub struct Grid<'a> {
 pub struct Draw<'a> {
     pub mesh: &'a Uploaded,
     pub content: Content<'a>,
-    /// Multiplies colour and alpha.
-    pub level: f32,
     /// Width of the soft edge inwards, in target pixels.
     pub soft: f32,
 }
@@ -387,11 +385,11 @@ impl Surfaces {
             let words = part
                 .into_iter()
                 .chain(color)
-                .chain([draw.level])
+                .chain([line])
                 .chain(em)
                 .chain([width * 0.5, draw.soft.max(0.0)])
                 .map(f32::to_bits)
-                .chain([(letters.len() / 8) as u32, name.len() as u32, line.to_bits(), 0]);
+                .chain([(letters.len() / 8) as u32, name.len() as u32, 0, 0]);
             records.extend(words.flat_map(u32::to_le_bytes));
             letters.extend(name.iter().flatten().flat_map(|v| v.to_le_bytes()));
         }
@@ -516,10 +514,10 @@ mod tests {
         let (size, members) = wgsl_struct(SOURCE, "Surface");
         assert_eq!(size as usize, RECORD);
         // In the order `render` writes them.
-        let names = ["part", "color", "level", "em", "half_name", "soft", "letter", "letters", "line", "_p"];
+        let names = ["part", "color", "line", "em", "half_name", "soft", "letter", "letters", "_p"];
         assert!(members.iter().map(|m| m.name.as_str()).eq(names));
         let at: Vec<u32> = members.iter().map(|m| m.offset).collect();
-        assert_eq!(at, [0, 16, 28, 32, 40, 44, 48, 52, 56, 60]);
+        assert_eq!(at, [0, 16, 28, 32, 40, 44, 48, 52, 56]);
         let (_, members) = wgsl_struct(SOURCE, "Near");
         let at: Vec<_> = members.iter().map(|m| (m.name.as_str(), m.offset)).collect();
         assert_eq!(at, [("origin", 0), ("side", 8), ("_p", 12), ("nodes", NEAR_HEAD as u32)]);
@@ -544,16 +542,16 @@ mod tests {
             edge: &[0, 1, 2, 0, 2, 3, 0, 1, 2, 0, 2, 3],
             near: near(),
         };
-        let white = Tex::new(&gpu, 4, 4, "white").unwrap();
-        let mut encoder = gpu.encoder("white");
+        let half = Tex::new(&gpu, 4, 4, "half white").unwrap();
+        let mut encoder = gpu.encoder("half white");
         encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
             label: None,
             color_attachments: &[Some(wgpu::RenderPassColorAttachment {
-                view: white.writing().view(),
+                view: half.writing().view(),
                 depth_slice: None,
                 resolve_target: None,
                 ops: wgpu::Operations {
-                    load: wgpu::LoadOp::Clear(wgpu::Color::WHITE),
+                    load: wgpu::LoadOp::Clear(wgpu::Color { r: 0.5, g: 0.5, b: 0.5, a: 0.5 }),
                     store: wgpu::StoreOp::Store,
                 },
             })],
@@ -562,8 +560,7 @@ mod tests {
         gpu.submit([encoder.finish()]);
         let draw = |mesh| Draw {
             mesh,
-            content: Content::Picture { tex: &white, part: [0.0, 0.0, 1.0, 1.0] },
-            level: 0.5,
+            content: Content::Picture { tex: &half, part: [0.0, 0.0, 1.0, 1.0] },
             soft: 0.0,
         };
         let mut s = Surfaces::new();

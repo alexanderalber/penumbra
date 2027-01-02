@@ -5,11 +5,11 @@ use super::*;
 const HD: (u32, u32) = (1920, 1080);
 const SCENE: &str = "\
 # the walls
-wall_left quad in0 0.09,0.3 0.5,0.15 0.5,0.93 0.09,0.83 soft 0.012 group walls
-wall_right quad in0 0.5,0.15 0.9,0.27 0.9,0.85 0.5,0.93 part 0.3,0 0.7,1 soft 0.012 group walls
+wall_left quad in0 0.09,0.3 0.5,0.15 0.5,0.93 0.09,0.83 soft 0.012
+wall_right quad in0 0.5,0.15 0.9,0.27 0.9,0.85 0.5,0.93 part 0.3,0 0.7,1 soft 0.012
 
-win_1 quad in1 0.1308,0.396~-0.0135,-0.0532~0.011,-0.0624 0.2178,0.3748 0.2178,0.545 0.1308,0.555 group windows  # the small one
-oculus path in2 0.7,0.3~0.01,-0.02~0.02,-0.01 0.78,0.4 0.72,0.5 0.65,0.4 soft 0.02 group windows off
+win_1 quad in1 0.1308,0.396~-0.0135,-0.0532~0.011,-0.0624 0.2178,0.3748 0.2178,0.545 0.1308,0.555  # the small one
+oculus path in2 0.7,0.3~0.01,-0.02~0.02,-0.01 0.78,0.4 0.72,0.5 0.65,0.4 soft 0.02 off
 sign quad in3 0.12,0.618~0,0.03~0,0.03 0.43,0.618 0.43,0.76~0,0.03~0,0.03 0.12,0.76
 ";
 
@@ -48,21 +48,21 @@ fn the_text_round_trips() {
     assert_eq!(to_text(&parse(&to_text(&list)).unwrap()), to_text(&list));
     assert_eq!(list[1].part, [0.3, 0.0, 0.7, 1.0]);
     assert_eq!(list[2].points[0].bend, Some([[-0.0135, -0.0532], [0.011, -0.0624]]));
-    assert!(list[3].off && list[3].group.as_deref() == Some("windows") && list[3].soft == 0.02);
+    assert!(list[3].off && list[3].soft == 0.02);
     assert_eq!(line(&list[4]), SCENE.lines().last().unwrap());
     assert!(parse("").unwrap().is_empty() && parse("\n # nothing\n").unwrap().is_empty());
-    // A group may be called like a word of the format.
-    let s = parse("a path in0 0,0 1,0 1,1 group off off").unwrap();
-    assert!(s[0].off && s[0].group.as_deref() == Some("off"));
+    // A surface may be called like a word of the format.
+    assert!(!parse("off path in0 0,0 1,0 1,1").unwrap()[0].off);
 }
 
 #[test]
-fn brief_reads_what_parse_reads() {
-    let text = format!("{SCENE}a path in63 0,0 1,0 1,1 group off\nb path in7 0,0 1,0 1,1 group part off\n");
+fn visible_inputs_are_those_parse_reads() {
+    let text =
+        format!("{SCENE}off path in63 0,0 1,0 1,1 soft 0.1 # off\nb path in7 0,0 1,0 1,1 part 0,0 1,1 off\n");
     let all = parse(&text).unwrap();
-    let short: Vec<_> = brief(&text).map(|b| (b.name, b.input, b.group.map(str::to_string), b.off)).collect();
-    let full: Vec<_> = all.iter().map(|s| (s.name.as_str(), s.input, s.group.clone(), s.off)).collect();
-    assert_eq!(short, full);
+    let full: Vec<_> = all.iter().filter(|s| !s.off).map(|s| s.input).collect();
+    assert_eq!(visible_inputs(&text).collect::<Vec<_>>(), full);
+    assert_eq!(full, [0, 0, 1, 3, 63]);
 }
 
 #[test]
@@ -87,8 +87,7 @@ fn a_broken_line_is_named() {
         ("b path in0 0,0 1,0 1,1 part 0,0 0,1", "above 0"),
         ("b path in0 0,0 1,0 1,1 soft", "`soft`"),
         ("b path in0 0,0 1,0 1,1 soft nan", "`soft`"),
-        ("b path in0 0,0 1,0 1,1 group", "`group`"),
-        ("b path in0 0,0 1,0 1,1 group 1,1", "group"),
+        ("b path in0 0,0 1,0 1,1 group walls", "`group` is not one of"),
         ("b path in0 0,0 1,0 1,1 off 1,1", "not one of"),
     ] {
         let e = parse(&format!("{good}# c\n{bad}\n")).unwrap_err();
@@ -138,7 +137,7 @@ fn a_part_at_the_border_is_read_and_stays_in_the_input() {
     // Every start near the border, and what an edit may write.
     for i in 0..=3000 {
         let at = 0.9985 + f64::from(i) * 1e-6;
-        let text = edit("a quad in0 0,0 1,0 1,1 0,1", &[0], |s| s.part = [at, at, 1.0, 1.0]).unwrap();
+        let text = edit("a quad in0 0,0 1,0 1,1 0,1", 0, |s| s.part = [at, at, 1.0, 1.0]).unwrap();
         let [x, y, w, h] = parse(&text).unwrap()[0].part;
         assert!(w >= MIN_PART && h >= MIN_PART && x + w < 1.0 + 1e-5 && y + h < 1.0 + 1e-5, "{text}");
     }
@@ -298,40 +297,34 @@ fn hits_take_the_topmost_visible_one_first() {
 
 #[test]
 fn an_edit_rewrites_only_its_own_line() {
-    let moved = edit(SCENE, &[2], |s| s.move_by([0.01, 0.0])).unwrap();
+    let moved = edit(SCENE, 2, |s| s.move_by([0.01, 0.0])).unwrap();
     let new = changed(SCENE, &moved);
     assert!(new.len() == 1 && new[0].starts_with("win_1 quad in1 0.1408,0.396~-0.0135,-0.0532~"), "{new:?}");
-    assert!(new[0].ends_with("group windows  # the small one"), "{new:?}");
+    assert!(new[0].ends_with("0.555  # the small one"), "{new:?}");
     assert_eq!(moved.lines().count(), SCENE.lines().count());
-    // A group, and nothing at all.
-    let walls = members(&parse(SCENE).unwrap(), "walls");
-    assert_eq!(walls, [0, 1]);
-    assert_eq!(changed(SCENE, &edit(SCENE, &walls, |s| s.move_by([0.01, 0.0])).unwrap()).len(), 2);
-    assert_eq!(edit(SCENE, &[0, 1, 2], |_| {}).unwrap(), SCENE);
+    assert_eq!(edit(SCENE, 2, |_| {}).unwrap(), SCENE);
     // What was typed in another form stays as long as it is not touched, line ends too.
     let typed = "a  quad  in0  0,0  1.0,0  1,1  0,1\r\nb path in1 0,0 1,0 1,1\r\n";
-    let edited = edit(typed, &[1], |s| s.off = true).unwrap();
+    let edited = edit(typed, 1, |s| s.off = true).unwrap();
     assert_eq!(edited, "a  quad  in0  0,0  1.0,0  1,1  0,1\r\nb path in1 0,0 1,0 1,1 off\r\n");
     // The fields.
-    let edited = edit(typed, &[0], |s| {
+    let edited = edit(typed, 0, |s| {
         s.input = 99;
         s.part = [0.5, f64::NAN, 9.0, 0.5];
         s.soft = 0.25;
-        s.group = Some("g".into());
         s.name = "wall".into();
     })
     .unwrap();
     assert!(
-        edited.starts_with("wall quad in63 0,0 1,0 1,1 0,1 part 0.5,0 0.5,0.5 soft 0.25 group g\r\n"),
+        edited.starts_with("wall quad in63 0,0 1,0 1,1 0,1 part 0.5,0 0.5,0.5 soft 0.25\r\n"),
         "{edited}"
     );
     for (name, says) in [("b", "taken"), ("no name", "invalid"), ("", "empty")] {
-        let e = edit(typed, &[0], |s| s.name = name.into()).unwrap_err();
+        let e = edit(typed, 0, |s| s.name = name.into()).unwrap_err();
         assert!(e.contains(says), "{e}");
     }
-    assert!(edit(typed, &[0], |s| s.group = Some("a b".into())).is_err());
-    assert!(edit(typed, &[7], |_| {}).is_err());
-    assert!(edit("broken", &[0], |_| {}).is_err());
+    assert!(edit(typed, 7, |_| {}).is_err());
+    assert!(edit("broken", 0, |_| {}).is_err());
 }
 
 #[test]
@@ -342,53 +335,72 @@ fn surfaces_come_go_and_change_places() {
     assert_eq!(add("", &quad).unwrap(), ("sign quad in2 0.1,0.1 0.3,0.1 0.3,0.3 0.1,0.3\n".into(), 0));
     assert!(add("a path in0 0,0 1,0 1,1", &quad).unwrap().0.starts_with("a path in0 0,0 1,0 1,1\nsign "));
 
-    // One surface stays in its group, a whole group becomes another one.
-    let (text, at) = duplicate(SCENE, &[2], [0.02, 0.02], false).unwrap();
+    let (text, at) = duplicate(SCENE, 2, [0.02, 0.02]).unwrap();
     let list = parse(&text).unwrap();
-    assert_eq!((at, list[3].name.as_str(), list[3].group.as_deref()), (vec![3], "win_2", Some("windows")));
+    assert_eq!((at, list[3].name.as_str()), (3, "win_2"));
+    assert!(
+        close(list[3].points[0].at, [0.1508, 0.416], 1e-9)
+            && list[3].points[0].bend == list[2].points[0].bend
+    );
     assert_eq!(text.lines().count(), SCENE.lines().count() + 1);
-    let (text, at) = duplicate(SCENE, &[0, 1], [0.0, 0.0], true).unwrap();
-    let list = parse(&text).unwrap();
-    assert_eq!(at, [2, 3]);
-    let names: Vec<_> = list.iter().map(|s| (s.name.as_str(), s.group.as_deref().unwrap_or(""))).collect();
-    assert_eq!(names[2..4], [("wall_left_2", "walls_2"), ("wall_right_2", "walls_2")]);
-    assert!(duplicate("a path in0 0,0 1,0 1,1", &[0], [0.0; 2], true).unwrap().0.ends_with("\n"));
-    assert!(duplicate(SCENE, &[99], [0.0; 2], false).is_err());
+    assert!(duplicate("a path in0 0,0 1,0 1,1", 0, [0.0; 2]).unwrap().0.ends_with("\n"));
+    assert!(duplicate(SCENE, 99, [0.0; 2]).is_err());
 
-    let text = delete(SCENE, &[2, 4, 99]).unwrap();
+    let text = delete(SCENE, 2).unwrap();
     assert_eq!(
         parse(&text).unwrap().iter().map(|s| s.name.as_str()).collect::<Vec<_>>(),
-        ["wall_left", "wall_right", "oculus"]
+        ["wall_left", "wall_right", "oculus", "sign"]
     );
     assert!(text.starts_with("# the walls\n") && !text.contains("small one"));
+    assert!(delete(SCENE, 99).is_err());
 
-    let order = |which: &[usize], o: Order| {
-        let (text, at) = reorder("# c\na path in0 0,0 1,0 1,1 # first\n\nb path in0 0,0 1,0 1,1\nc path in0 0,0 1,0 1,1\nd path in0 0,0 1,0 1,1", which, o).unwrap();
+    let order = |i: usize, o: Order| {
+        let text = reorder("# c\na path in0 0,0 1,0 1,1 # first\n\nb path in0 0,0 1,0 1,1\nc path in0 0,0 1,0 1,1\nd path in0 0,0 1,0 1,1", i, o).unwrap();
         assert!(text.starts_with("# c\n") && text.lines().nth(2) == Some(""), "{text}");
         assert!(text.contains("a path in0 0,0 1,0 1,1 # first"));
-        (parse(&text).unwrap().iter().map(|s| s.name.clone()).collect::<String>(), at)
+        parse(&text).unwrap().iter().map(|s| s.name.clone()).collect::<String>()
     };
-    assert_eq!(order(&[0], Order::Forward), ("bacd".into(), vec![1]));
-    assert_eq!(order(&[0, 1], Order::Forward), ("cabd".into(), vec![1, 2]));
-    assert_eq!(order(&[0, 2], Order::Front), ("bdac".into(), vec![2, 3]));
-    assert_eq!(order(&[1, 3], Order::Back), ("bdac".into(), vec![0, 1]));
-    assert_eq!(order(&[2, 3], Order::Backward), ("acdb".into(), vec![1, 2]));
-    assert_eq!(order(&[3], Order::Forward), ("abcd".into(), vec![3]));
-    assert_eq!(order(&[0], Order::Backward), ("abcd".into(), vec![0]));
+    assert_eq!(order(0, Order::Forward), "bacd");
+    assert_eq!(order(0, Order::Front), "bcda");
+    assert_eq!(order(3, Order::Back), "dabc");
+    assert_eq!(order(3, Order::Backward), "abdc");
+    assert_eq!(order(3, Order::Forward), "abcd");
+    assert_eq!(order(0, Order::Backward), "abcd");
+    assert!(reorder(SCENE, 99, Order::Front).is_err());
 }
 
 #[test]
-fn groups_are_renamed_and_coloured() {
-    let text = rename_group(SCENE, "walls", "facade").unwrap();
-    assert_eq!(changed(SCENE, &text).len(), 2);
-    let list = parse(&text).unwrap();
-    let all = groups(&list);
-    assert_eq!(all, ["facade", "windows"]);
-    assert!(rename_group(SCENE, "walls", "windows").is_err());
-    assert!(rename_group(SCENE, "walls", "a b").is_err());
-    assert_eq!(rename_group(SCENE, "walls", "walls").unwrap(), SCENE);
-    assert_eq!((color(&all, &list[0]), color(&all, &list[2])), (PALETTE[0], PALETTE[1]));
-    assert_eq!(color(&all, &list[4]), PLAIN);
+fn colours_stay_with_their_surfaces_and_neighbours_differ() {
+    let named = |names: &[&str]| -> Vec<Surface> {
+        names.iter().map(|n| Surface::quad(n, 0, [0.0, 0.0, 1.0, 1.0])).collect()
+    };
+    let of = |list: &[Surface]| -> Vec<(String, [f32; 3])> {
+        list.iter().zip(colors(list)).map(|(s, c)| (s.name.clone(), c)).collect()
+    };
+    // Counted names run through the whole palette.
+    let windows: Vec<String> = (1..=8).map(|i| format!("window_{i}")).collect();
+    let windows = named(&windows.iter().map(String::as_str).collect::<Vec<_>>());
+    let all = colors(&windows);
+    assert!((0..8).all(|i| (0..i).all(|j| all[i] != all[j])), "{all:?}");
+    // In any order, without some, with more: neighbours differ, and few colours change.
+    let names =
+        ["wall_left", "wall_right", "door", "roof", "sign", "oculus", "column", "ball", "arch", "gable"];
+    let list = named(&names);
+    let first = of(&list);
+    let (mut kept, mut seen) = (0, 0);
+    for k in 1..names.len() {
+        let mut other = list.clone();
+        match k % 3 {
+            0 => other.rotate_left(k),
+            1 => drop(other.remove(k)),
+            _ => other.insert(k, Surface::quad("surface_1", 0, [0.0, 0.0, 1.0, 1.0])),
+        }
+        let now = of(&other);
+        assert!(now.windows(2).all(|w| w[0].1 != w[1].1), "{now:?}");
+        seen += first.len();
+        kept += first.iter().filter(|f| now.contains(f)).count();
+    }
+    assert!(kept * 10 >= seen * 8, "{kept} of {seen}");
 }
 
 #[test]

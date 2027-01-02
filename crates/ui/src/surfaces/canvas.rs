@@ -220,7 +220,7 @@ impl SurfaceEditor {
     }
 
     fn handles(&self, scene: &Scene, screen: OnScreen) -> Option<Handles> {
-        let i = self.index().filter(|_| !self.whole && scene.error.is_none())?;
+        let i = self.index().filter(|_| scene.error.is_none())?;
         if self.tool() != Tool::Select {
             return None;
         }
@@ -241,7 +241,7 @@ impl SurfaceEditor {
 
     /// The edge of the selected surface at `at` and the place along it.
     fn hit_edge(&self, scene: &Scene, screen: OnScreen, at: Pos2) -> Option<(usize, f64)> {
-        let s = self.index().filter(|_| !self.whole).and_then(|i| scene.list.get(i))?;
+        let s = self.index().and_then(|i| scene.list.get(i))?;
         // Measured on screen, so the distance is in points.
         let size = screen.0.size().round().max(vec2(1.0, 1.0));
         let on = s.nearest_edge(screen.from(at), (size.x as u32, size.y as u32))?;
@@ -281,10 +281,10 @@ impl SurfaceEditor {
             let p = screen.from(at);
             if self.tool() == Tool::Quad {
                 let input_shown = input.next_input(&scene.list, self.index());
-                self.start(Grab::Create { input: input_shown }, Vec::new(), at, input);
+                self.start(Grab::Create { input: input_shown }, None, at, input);
             } else if let Some(handle) = self.hit_handle(handles, scene, screen, at) {
                 self.handle = Some(handle);
-                self.start(Grab::Handle(handle), self.which(&scene.list), at, input);
+                self.start(Grab::Handle(handle), self.index(), at, input);
             } else {
                 let held = self
                     .index()
@@ -295,7 +295,7 @@ impl SurfaceEditor {
                 }
                 self.handle = None;
                 if hit.is_some() {
-                    self.start(Grab::Body, self.which(&scene.list), at, input);
+                    self.start(Grab::Body, hit, at, input);
                 }
             }
         }
@@ -316,8 +316,7 @@ impl SurfaceEditor {
     }
 
     /// A double click on the middle of a bent edge straightens it, on an edge of a path adds a
-    /// point, on a surface takes its whole group (and the surface alone again). Whether it was one
-    /// of these.
+    /// point. Whether it was one of these.
     fn double_click(
         &mut self,
         at: Pos2,
@@ -344,13 +343,6 @@ impl SurfaceEditor {
             self.run(Do::AddPoint, input, scene, actions);
             return true;
         }
-        if handle.is_none()
-            && surface.is_some_and(|s| s.group.is_some())
-            && self.index() == scene.hit(screen.from(at))
-        {
-            self.run(Do::Whole, input, scene, actions);
-            return true;
-        }
         false
     }
 
@@ -363,11 +355,17 @@ impl SurfaceEditor {
         ui.input(|i| i.pointer.press_origin()).or_else(|| response.interact_pointer_pos())
     }
 
-    pub(super) fn start(&mut self, grab: Grab, which: Vec<usize>, from: Pos2, input: &SurfaceInputs<'_>) {
+    pub(super) fn start(
+        &mut self,
+        grab: Grab,
+        surface: Option<usize>,
+        from: Pos2,
+        input: &SurfaceInputs<'_>,
+    ) {
         let original = input.text().to_string();
         let (group, expect) = ((input.new_group)(), original.clone());
         self.nudge = None;
-        self.drag = Some(Drag { grab, group, which, original, expect, from, last: from, moved: [0.0; 2] });
+        self.drag = Some(Drag { grab, group, surface, original, expect, from, last: from, moved: [0.0; 2] });
     }
 
     /// Follows the pointer with what is being dragged, until the button is released or the text
@@ -415,7 +413,8 @@ impl SurfaceEditor {
                         Grab::Part(_) => "part",
                         _ => "reshape surface",
                     };
-                    (surfaces::edit(&drag.original, &drag.which, |s| shift(s, grab, moved)), label)
+                    let Some(i) = drag.surface else { return };
+                    (surfaces::edit(&drag.original, i, |s| shift(s, grab, moved)), label)
                 }
             };
             match text {
@@ -423,7 +422,6 @@ impl SurfaceEditor {
                     drag.expect.clone_from(&text);
                     self.write(input, actions, label, Some(drag.group), text);
                     if let Some(index) = new {
-                        self.whole = false;
                         self.select_new(input, index);
                     }
                 }
@@ -509,7 +507,7 @@ impl SurfaceEditor {
         screen: OnScreen,
         auto: &mut automation::Registry,
     ) {
-        let which = self.which(&scene.list);
+        let chosen = self.index();
         let pointer = response.hover_pos().filter(|_| self.drag.is_none() && scene.error.is_none());
         let handles = self.handles(scene, screen);
         let hovered = pointer.and_then(|p| self.hit_handle(handles.as_ref(), scene, screen, p));
@@ -518,8 +516,8 @@ impl SurfaceEditor {
             .and_then(|p| scene.hit(screen.from(p)));
         let dim = if scene.error.is_some() { 0.4 } else { 1.0 };
         let pattern = input.pattern();
-        // The selected ones last, so that no neighbour's edge covers theirs.
-        let order = (0..scene.list.len()).filter(|i| !which.contains(i)).chain(which.iter().copied());
+        // The selected one last, so that no neighbour's edge covers its own.
+        let order = (0..scene.list.len()).filter(|i| chosen != Some(*i)).chain(chosen);
         for i in order {
             let (Some(s), Some(shown)) = (scene.list.get(i), scene.shown.get(i)) else { continue };
             let [x, y, w, h] = shown.bounds;
@@ -532,7 +530,7 @@ impl SurfaceEditor {
             if !bounds.expand(LINE_SELECTED).intersects(area) {
                 continue;
             }
-            let selected = which.contains(&i);
+            let selected = chosen == Some(i);
             let alpha = if selected || under == Some(i) { 255 } else { 153 };
             let line = if shown.crossed { theme::ERROR } else { color(shown.color, alpha) };
             let line = Stroke::new(if selected { LINE_SELECTED } else { LINE }, line.gamma_multiply(dim));

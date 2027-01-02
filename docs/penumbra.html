@@ -1103,7 +1103,7 @@ water      15
 <li>For the next face, take the quad tool left of the picture again. Ctrl+D copies the selected surface.
 </li>
 </ol>
-<p><strong>Grid.</strong> The grid icon left of the picture (<code>pattern</code>) shows a grid with its name on every surface, on the projector too.</p>
+<p><strong>Grid.</strong> The grid icon left of the picture (<code>pattern</code>) shows a grid with its name on every surface, on the projector too. Neighbours in the list have different colours.</p>
 <p><strong>The block under the picture</strong> belongs to the selected surface. Choose its <code>picture</code> there and give it a <code>name</code>. The icons hide the surface, move it in front of others or behind them, copy it and delete it. The dropdown lists every surface, the front one first.</p>
 <h4 id="mapping-without-camera-shapes-parts-and-soft-edges">Shapes, parts and soft edges</h4>
 <ul>
@@ -1116,9 +1116,16 @@ water      15
 <li><strong>Soft edge.</strong> <code>soft</code> is the width of the fade in pixels. The fade starts at the outline and goes inwards.
 </li>
 </ul>
-<h4 id="mapping-without-camera-groups-and-brightness">Groups and brightness</h4>
-<p>Surfaces with the same name in <code>group</code> belong together and share a colour in the grid. Double-click one of them or press G to move, hide and change the whole group at once.</p>
-<p>The input <code>level</code> sets the brightness of surfaces by name. Connect channels to it: a channel named <code>windows</code> fades the group <code>windows</code>, a channel named <code>door</code> fades the surface <code>door</code>. At 1 the surface is fully lit, at 0 it is off. For example, name a <a class="ref" href="#chan.lfo"><code>chan.lfo</code></a> <code>windows</code> or rename a channel of <a class="ref" href="#chan.beat_analysis"><code>chan.beat_analysis</code></a> with <a class="ref" href="#chan.rename"><code>chan.rename</code></a>.</p>
+<h4 id="mapping-without-camera-fading-a-surface">Fading a surface</h4>
+<p>To fade a surface, put a <a class="ref" href="#tex.level"><code>tex.level</code></a> between its picture and the surface mapper.</p>
+<ul>
+<li><strong><code>brightness</code></strong> makes the surface dark. At 0 it is black and still covers what lies behind it.
+</li>
+<li><strong><code>opacity</code></strong> makes the surface transparent. At 0 what lies behind it shows through.
+</li>
+</ul>
+<p>Surfaces that show the same input fade together. To fade one alone, connect the picture through a second <a class="ref" href="#tex.level"><code>tex.level</code></a> to the next free input, and choose that input as the surface's <code>picture</code>.</p>
+<p>To fade with the music, click the link icon beside <code>brightness</code> and choose a channel, for example <code>low</code> of a <a class="ref" href="#chan.beat_analysis"><code>chan.beat_analysis</code></a>.</p>
 <h4 id="mapping-without-camera-several-projectors">Several projectors</h4>
 <ul>
 <li><strong>A flat wall or facade.</strong> Draw the surfaces once. Connect the surface mapper to one <a class="ref" href="#tex.mapper"><code>tex.mapper</code></a> for each projector and <a href="#mapping-without-camera-two-projectors-side-by-side-the-soft-edge">overlap them</a>.
@@ -1129,8 +1136,6 @@ water      15
 <h4 id="mapping-without-camera-limits">Limits</h4>
 <ul>
 <li>Two soft surfaces that share an edge leave a dark seam, because both fade inwards. Set <code>soft</code> to 0 on both, or let the surface behind reach under the one in front.
-</li>
-<li>A surface that fades shows what lies behind it. To keep the back one dark, put a surface with a black picture between them.
 </li>
 <li>A surface whose corners cross keeps its last shape and the node shows a warning. Move one corner back.
 </li>
@@ -4790,7 +4795,7 @@ claude mcp add penumbra -- C:\penumbra\penumbra-cli.exe --port 9881 mcp
 <tr><td><code>format</code></td><td>8 | 16f | 32f</td><td><code>&quot;16f&quot;</code></td><td></td><td>Number format of the output, TouchDesigner's Pixel Format. 16f suits most pictures. 8 takes half the memory and clips values to 0 to 1. 32f takes twice the memory<ul><li><code>8</code>: 8 bits per channel, sRGB-encoded so dark tones keep fine steps. Values below 0 and above 1 are clipped: brighter than white, negative values and data such as positions or displacement maps get lost</li><li><code>16f</code>: half floats, about 3 decimal digits, like every other picture</li><li><code>32f</code>: 32-bit floats, about 7 decimal digits. A GPU that cannot filter 32-bit floats gets 16f and a warning</li></ul></td></tr>
 </tbody>
 </table>
-<p class="mentions">Mentioned in: <a href="#glossary">Glossary</a>, <a href="#shaders-precision-8-16f-or-32f">Shaders › Precision: 8, 16f or 32f</a>, <a href="#shaders-from-a-snippet-to-a-loop-that-moves-with-the-music">Shaders › From a snippet to a loop that moves with the music</a></p>
+<p class="mentions">Mentioned in: <a href="#glossary">Glossary</a>, <a href="#mapping-without-camera-fading-a-surface">Mapping without a camera › Fading a surface</a>, <a href="#shaders-precision-8-16f-or-32f">Shaders › Precision: 8, 16f or 32f</a>, <a href="#shaders-from-a-snippet-to-a-loop-that-moves-with-the-music">Shaders › From a snippet to a loop that moves with the music</a></p>
 </div></details>
 <details class="entry node" id="tex.limit"><summary><code class="name">tex.limit</code><span class="sum">Keeps pixel values within a range. Clip values at the limits, or bend highlights softly towards the upper one. Wrap or mirror values back into range to turn a gradient into stripes.</span></summary>
 <div class="body">
@@ -5874,7 +5879,6 @@ claude mcp add penumbra -- C:\penumbra\penumbra-cli.exe --port 9881 mcp
 <h4>Inputs</h4>
 <ul>
 <li><code>in0 .. in63</code> <span class="kind">tex</span>: The pictures. Each surface names the one it shows, and several may show the same. An input that no visible surface shows does not cook. A surface whose input has no picture yet, or whose source failed, keeps the picture it showed last Any number, up to 64: each one wired adds a free slot below it.</li>
-<li><code>level</code> <span class="kind">chan</span>: Brightness by name. A channel named like a surface or a group fades that surface or group: 1 shows it as it is, 0 or below leaves it out. Above 1 counts as 1. A surface with a channel of its own in a group with one gets both multiplied. Without a channel it is 1</li>
 </ul>
 <h4>Outputs</h4>
 <ul>
@@ -5886,8 +5890,8 @@ claude mcp add penumbra -- C:\penumbra\penumbra-cli.exe --port 9881 mcp
 <tbody>
 <tr><td><code>width</code></td><td>int</td><td><code>1920</code></td><td>1 to 16384 px</td><td>Width of the picture made, in pixels; res.optimize may change it to what the projectors need, unless keep_size is on</td></tr>
 <tr><td><code>height</code></td><td>int</td><td><code>1080</code></td><td>1 to 16384 px</td><td>Height of the picture made, in pixels; res.optimize may change it to what the projectors need, unless keep_size is on</td></tr>
-<tr><td><code>pattern</code></td><td>bool</td><td><code>false</code></td><td></td><td>A grid with its name on every surface instead of the pictures, to line the surfaces up. Each group has its own colour. Hidden surfaces stay hidden, <code>level</code> and soft edges do not count</td></tr>
-<tr><td><code>surfaces</code></td><td>text</td><td></td><td></td><td>One surface per line, the last one in front: <code>NAME quad in0 x,y x,y x,y x,y</code> with the corners top left, top right, bottom right, bottom left, or <code>NAME path in0 x,y x,y x,y ...</code> with 3 points or more. Positions run from 0,0 top left to 1,1 bottom right of the picture. <code>~dx,dy~dx,dy</code> behind a point bends the edge that starts there. After the points, each optional: <code>part x,y w,h</code> shows a part of the input, <code>soft 0.02</code> fades the edge inwards (in picture heights), <code>group NAME</code>, <code>off</code> hides the surface. <code>#</code> starts a comment</td></tr>
+<tr><td><code>pattern</code></td><td>bool</td><td><code>false</code></td><td></td><td>A grid with its name on every surface instead of the pictures, to line the surfaces up. Neighbours in the list have different colours. Hidden surfaces stay hidden, soft edges do not count</td></tr>
+<tr><td><code>surfaces</code></td><td>text</td><td></td><td></td><td>One surface per line, the last one in front: <code>NAME quad in0 x,y x,y x,y x,y</code> with the corners top left, top right, bottom right, bottom left, or <code>NAME path in0 x,y x,y x,y ...</code> with 3 points or more. Positions run from 0,0 top left to 1,1 bottom right of the picture. <code>~dx,dy~dx,dy</code> behind a point bends the edge that starts there. After the points, each optional: <code>part x,y w,h</code> shows a part of the input, <code>soft 0.02</code> fades the edge inwards (in picture heights), <code>off</code> hides the surface. <code>#</code> starts a comment</td></tr>
 <tr class="section"><th colspan="5">more</th></tr>
 <tr><td><code>keep_size</code></td><td>bool</td><td><code>false</code></td><td></td><td>res.optimize leaves width and height alone. For a deliberate resolution: a simulation, a pixel look</td></tr>
 <tr><td><code>format</code></td><td>8 | 16f | 32f</td><td><code>&quot;16f&quot;</code></td><td></td><td>Number format of the output, TouchDesigner's Pixel Format. 16f suits most pictures. 8 takes half the memory and clips values to 0 to 1. 32f takes twice the memory<ul><li><code>8</code>: 8 bits per channel, sRGB-encoded so dark tones keep fine steps. Values below 0 and above 1 are clipped: brighter than white, negative values and data such as positions or displacement maps get lost</li><li><code>16f</code>: half floats, about 3 decimal digits, like every other picture</li><li><code>32f</code>: 32-bit floats, about 7 decimal digits. A GPU that cannot filter 32-bit floats gets 16f and a warning</li></ul></td></tr>
@@ -6294,7 +6298,7 @@ claude mcp add penumbra -- C:\penumbra\penumbra-cli.exe --port 9881 mcp
 <tr><td><code>keep_size</code></td><td>bool</td><td><code>false</code></td><td></td><td>res.optimize leaves the width and height of the meters output alone</td></tr>
 </tbody>
 </table>
-<p class="mentions">Mentioned in: <a href="#getting-started-the-viewer">Getting started › The viewer</a>, <a href="#concepts-inputs-and-nodes-that-cook-differently">Concepts › Inputs and nodes that cook differently</a>, <a href="#concepts-nodes-families-and-data-kinds">Concepts › Nodes, families and data kinds</a>, <a href="#concepts-midi-controllers">Concepts › MIDI controllers</a>, <a href="#mapping-without-camera-groups-and-brightness">Mapping without a camera › Groups and brightness</a>, <a href="#audio">Audio</a>, <a href="#audio-setting-up">Audio › Setting up</a>, <a href="#audio-tempo-by-hand">Audio › Tempo by hand</a>, <a href="#audio-beats-of-a-sound-file">Audio › Beats of a sound file</a>, <a href="#dj-link">DJ gear</a>, <a href="#ndi-receiving-texndi_in">NDI › Receiving: tex.ndi_in</a>, <a href="#shaders-from-a-snippet-to-a-loop-that-moves-with-the-music">Shaders › From a snippet to a loop that moves with the music</a></p>
+<p class="mentions">Mentioned in: <a href="#getting-started-the-viewer">Getting started › The viewer</a>, <a href="#concepts-inputs-and-nodes-that-cook-differently">Concepts › Inputs and nodes that cook differently</a>, <a href="#concepts-nodes-families-and-data-kinds">Concepts › Nodes, families and data kinds</a>, <a href="#concepts-midi-controllers">Concepts › MIDI controllers</a>, <a href="#mapping-without-camera-fading-a-surface">Mapping without a camera › Fading a surface</a>, <a href="#audio">Audio</a>, <a href="#audio-setting-up">Audio › Setting up</a>, <a href="#audio-tempo-by-hand">Audio › Tempo by hand</a>, <a href="#audio-beats-of-a-sound-file">Audio › Beats of a sound file</a>, <a href="#dj-link">DJ gear</a>, <a href="#ndi-receiving-texndi_in">NDI › Receiving: tex.ndi_in</a>, <a href="#shaders-from-a-snippet-to-a-loop-that-moves-with-the-music">Shaders › From a snippet to a loop that moves with the music</a></p>
 </div></details>
 <details class="entry node" id="chan.beat_grid"><summary><code class="name">chan.beat_grid</code><span class="sum">Finds beats, bars and sections in an audio file. Connect audio.file directly to analyse the track in the background. Use <code>tick</code> for each beat and <code>downbeat</code> for the first beat of each bar.</span></summary>
 <div class="body">
@@ -6975,7 +6979,7 @@ claude mcp add penumbra -- C:\penumbra\penumbra-cli.exe --port 9881 mcp
 <tr><td><code>phase</code></td><td>float</td><td><code>0</code></td><td>0 to 1 (soft)</td><td>Shift along the wave, in waves: 0.25 is a quarter wave ahead. Sets lfos of one rate apart</td></tr>
 </tbody>
 </table>
-<p class="mentions">Mentioned in: <a href="#concepts-nodes-families-and-data-kinds">Concepts › Nodes, families and data kinds</a>, <a href="#concepts-scrubbing-a-clip">Concepts › Scrubbing a clip</a>, <a href="#mapping-without-camera-groups-and-brightness">Mapping without a camera › Groups and brightness</a>, <a href="#points-emit-from-a-model-or-a-text">Points › Emit from a model or a text</a>, <a href="#shaders-from-a-snippet-to-a-loop-that-moves-with-the-music">Shaders › From a snippet to a loop that moves with the music</a></p>
+<p class="mentions">Mentioned in: <a href="#concepts-nodes-families-and-data-kinds">Concepts › Nodes, families and data kinds</a>, <a href="#concepts-scrubbing-a-clip">Concepts › Scrubbing a clip</a>, <a href="#points-emit-from-a-model-or-a-text">Points › Emit from a model or a text</a>, <a href="#shaders-from-a-snippet-to-a-loop-that-moves-with-the-music">Shaders › From a snippet to a loop that moves with the music</a></p>
 </div></details>
 <details class="entry node" id="chan.math"><summary><code class="name">chan.math</code><span class="sum">Calculates with channel values sample by sample. Add, multiply or compare two inputs, or leave <code>b</code> disconnected to use a fixed number.</span></summary>
 <div class="body">
@@ -7214,7 +7218,7 @@ claude mcp add penumbra -- C:\penumbra\penumbra-cli.exe --port 9881 mcp
 <tr><td><code>names</code></td><td>text</td><td></td><td></td><td>Space-separated <code>from=to</code> pairs, the first match wins: <code>tx=x ty=y</code>. With one <code>*</code> on each side the matched part carries over: <code>pos*=p*</code> makes pos_a into p_a</td></tr>
 </tbody>
 </table>
-<p class="mentions">Mentioned in: <a href="#mapping-without-camera-groups-and-brightness">Mapping without a camera › Groups and brightness</a>, <a href="#dmx-setting-up">DMX › Setting up</a></p>
+<p class="mentions">Mentioned in: <a href="#dmx-setting-up">DMX › Setting up</a></p>
 </div></details>
 <details class="entry node" id="chan.select"><summary><code class="name">chan.select</code><span class="sum">Picks some of the input's channels by name or pattern, in the order given</span></summary>
 <div class="body">

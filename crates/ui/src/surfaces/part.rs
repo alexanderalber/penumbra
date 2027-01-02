@@ -111,7 +111,7 @@ impl SurfaceEditor {
                     None => shown.contains(p).then_some(Grab::Part(None)),
                 };
                 if let Some(grab) = grab {
-                    self.start(grab, vec![index], p, input);
+                    self.start(grab, Some(index), p, input);
                 }
             }
             self.go_on(ui, &response, picture, input, actions);
