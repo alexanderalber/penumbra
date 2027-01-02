@@ -31,6 +31,8 @@ use crate::{Action, automation, theme};
 const GRAB: f32 = 8.0;
 /// Smallest box a drag creates, in points (a click is not a shape).
 const MIN_DRAG: f32 = 3.0;
+/// The groups of the strip: the tools.
+pub const STRIP: &[usize] = &[Tool::ALL.len()];
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Tool {
@@ -265,8 +267,8 @@ impl ShapeEditor {
         self.view.row(ui, places.row, Some(&line), auto);
 
         let list = parsed.unwrap_or_default();
-        let block = Block::new(ui, places.block, "Shape");
         let acts = self.shape_acts(input, &list);
+        let block = Block::new(ui, places.block, "Shape", acts.len());
         chosen = block.actions(ui, &acts, auto).or(chosen);
         let names: Vec<String> =
             list.iter().enumerate().map(|(i, s)| format!("{} {} {}", i + 1, s.tag, s.geom.kind())).collect();

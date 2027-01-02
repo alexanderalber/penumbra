@@ -67,8 +67,8 @@ impl SurfaceEditor {
         let view = if self.part { &mut self.part_view } else { &mut self.view };
         view.row(ui, places.row, Some(&line), auto);
 
-        let block = Block::new(ui, places.block, "Surface");
         let (beside, acts) = self.acts(input, scene);
+        let block = Block::new(ui, places.block, "Surface", acts.len());
         chosen = block.actions(ui, &acts, auto).or(chosen);
         // The front one first, as a list of layers reads.
         let n = scene.list.len();
@@ -283,9 +283,11 @@ impl SurfaceEditor {
         self.name_field(ui, block, input, list, s, auto, actions);
         let mut chosen = None;
         block.field(ui, (0, 1), "picture", |ui| {
-            let width = ui.available_width() - frame::BUTTON.x - frame::FIELD_GAP;
-            self.picture_field(ui, width, input, (i, s), auto, actions);
-            if frame::icon_button(ui, frame::BUTTON, part, auto) {
+            let room = ui.available_width() - frame::FIELD_GAP;
+            // Narrower as the icons beside `turn`, for the sake of the name.
+            let button = (room / 3.0).clamp(frame::BUTTON_MIN, frame::BUTTON.x);
+            self.picture_field(ui, room - button, input, (i, s), auto, actions);
+            if frame::icon_button(ui, vec2(button, frame::BUTTON.y), part, auto) {
                 chosen = Some(part.what);
             }
         });
@@ -306,11 +308,15 @@ impl SurfaceEditor {
             self.change(input, actions, "soft edge", group, |t| surfaces::edit(t, i, |s| s.soft = px / high));
         }
         block.field(ui, (1, 1), "turn", |ui| {
-            let icons = turns.len() as f32 * (frame::BUTTON.x + frame::BUTTON_GAP);
-            turn_state(ui, ui.available_width() - icons, s.turn, auto);
+            // In a narrow viewer the icons get narrower, and then the letter goes.
+            let (room, n) = (ui.available_width(), turns.len() as f32);
+            let button = (room - STATE_MIN) / n - frame::BUTTON_GAP;
+            let size = vec2(button.clamp(frame::BUTTON_MIN, frame::BUTTON.x), frame::BUTTON.y);
+            ui.spacing_mut().item_spacing.x = 0.0;
+            turn_state(ui, room - n * (size.x + frame::BUTTON_GAP), s.turn, auto);
             ui.spacing_mut().item_spacing.x = frame::BUTTON_GAP;
             for act in turns {
-                if frame::icon_button(ui, frame::BUTTON, act, auto) {
+                if frame::icon_button(ui, size, act, auto) {
                     chosen = Some(act.what);
                 }
             }
@@ -399,9 +405,15 @@ const LETTER: [[[f64; 2]; 2]; 3] =
     [[[0.25, 0.05], [0.25, 0.95]], [[0.25, 0.05], [0.8, 0.05]], [[0.25, 0.48], [0.65, 0.48]]];
 /// Its height.
 const LETTER_SIZE: f32 = 13.0;
+/// The room the letter takes, and the room it takes with the degrees beside it.
+const STATE_MIN: f32 = 21.0;
+const STATE: f32 = 50.0;
 
-/// How the picture lies: an F turned and mirrored like it, and the degrees, in `width`.
+/// How the picture lies: an F turned and mirrored like it, and the degrees, as far as `width` has room.
 fn turn_state(ui: &mut Ui, width: f32, turn: Turn, auto: &mut automation::Registry) {
+    if width < STATE_MIN {
+        return;
+    }
     let size = vec2(width, ui.available_height());
     let (rect, r) = ui.allocate_exact_size(size, Sense::hover());
     let color = ui.visuals().text_color();
@@ -417,7 +429,9 @@ fn turn_state(ui: &mut Ui, width: f32, turn: Turn, auto: &mut automation::Regist
     let degrees = format!("{}\u{b0}", turn.degrees());
     let font = egui::TextStyle::Body.resolve(ui.style());
     let text = rect.left_center() + vec2(LETTER_SIZE + 10.0, 0.0);
-    painter.text(text, egui::Align2::LEFT_CENTER, &degrees, font, color);
+    if width >= STATE {
+        painter.text(text, egui::Align2::LEFT_CENTER, &degrees, font, color);
+    }
     let says = match (turn.is_mirrored(), turn.degrees()) {
         (false, 0) => "as it is".to_string(),
         (false, _) => format!("turned clockwise by {degrees}"),

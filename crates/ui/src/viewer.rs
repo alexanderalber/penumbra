@@ -42,6 +42,8 @@ const MAX_ROWS: usize = 200;
 
 /// The margin between the picture area and the picture fitted into it.
 pub const INSET: f32 = 4.0;
+/// The groups of a render's strip: its three modes, and taking the view.
+const MODE_STRIP: &[usize] = &[3, 1];
 
 #[derive(Default)]
 pub struct Viewer {
@@ -319,11 +321,15 @@ impl Viewer {
         let size = vec2(ui.available_width().min(visible), ui.available_height());
         let (area, _) = ui.allocate_exact_size(size, Sense::hover());
         let parts = if regions.is_some() {
-            Parts { strip: false, row: true, block: true }
-        } else if map.is_some() || shapes.is_some() || surfaces.is_some() {
-            Parts { strip: true, row: true, block: true }
+            Parts { strip: &[], row: true, block: true }
+        } else if map.is_some() {
+            Parts { strip: crate::mapping::STRIP, row: true, block: true }
+        } else if shapes.is_some() {
+            Parts { strip: crate::shapes::STRIP, row: true, block: true }
+        } else if surfaces.is_some() {
+            Parts { strip: crate::surfaces::STRIP, row: true, block: true }
         } else {
-            Parts { strip: render.is_some(), ..Parts::default() }
+            Parts { strip: if render.is_some() { MODE_STRIP } else { &[] }, ..Parts::default() }
         };
         let area = if parts == Parts::default() { area } else { area.shrink2(vec2(self.margin, 0.0)) };
         let places = frame::places(area, parts);
