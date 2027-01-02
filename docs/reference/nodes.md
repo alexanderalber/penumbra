@@ -1283,7 +1283,7 @@ Maps many pictures onto many surfaces in one projector's picture. A surface here
 
 Inputs:
 
-- `in0 .. in63` (tex): The pictures. Each surface names the one it shows, and several may show the same. An input that no visible surface shows does not cook. Any number, up to 64: each one wired adds a free slot below it
+- `in0 .. in63` (tex): The pictures. Each surface names the one it shows, and several may show the same. An input that no visible surface shows does not cook. A surface whose input has no picture yet, or whose source failed, keeps the picture it showed last. Any number, up to 64: each one wired adds a free slot below it
 - `level` (chan): Brightness by name. A channel named like a surface or a group fades that surface or group: 1 shows it as it is, 0 or below leaves it out. Above 1 counts as 1. A surface with a channel of its own in a group with one gets both multiplied. Without a channel it is 1
 
 Outputs:

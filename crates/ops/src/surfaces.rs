@@ -37,9 +37,11 @@
 //! lands.
 
 mod mesh;
+mod near;
 mod text;
 
 pub use mesh::{Placement, Problem, SurfaceMesh, demand, extent, mesh};
+pub use near::Near;
 pub use text::{
     Brief, Order, add, brief, delete, duplicate, edit, line, members, parse, rename_group, reorder, to_text,
     unique_name,
@@ -439,4 +441,4 @@ pub(crate) fn to_segment(p: [f64; 2], a: [f64; 2], b: [f64; 2]) -> (f64, f64) {
 }
 
 #[cfg(test)]
-mod tests;
+pub(crate) mod tests;

@@ -414,3 +414,112 @@ fn the_input_needs_the_pixels_the_surface_covers() {
     assert!(close(need(&list[1]).unwrap(), [480.0, 540.0], 0.01));
     assert_eq!(need(&list[2]), None);
 }
+
+/// Numbers from 0 to 1, always the same ones.
+pub(crate) fn random() -> impl FnMut() -> f64 {
+    let mut r = 777u64;
+    move || {
+        r = r.wrapping_mul(6364136223846793005).wrapping_add(1442695040888963407);
+        (r >> 11) as f64 / (1u64 << 53) as f64
+    }
+}
+
+/// How far `p` is inside the whole outline, piece by piece in the shader's numbers.
+pub(crate) fn depth(outline: &[[f32; 2]], p: [f32; 2]) -> f32 {
+    let (mut d2, mut inside) = (1e18f32, false);
+    for (a, b) in outline.iter().zip(outline.iter().cycle().skip(1)) {
+        let (e, q) = ([b[0] - a[0], b[1] - a[1]], [p[0] - a[0], p[1] - a[1]]);
+        let t = ((q[0] * e[0] + q[1] * e[1]) / (e[0] * e[0] + e[1] * e[1]).max(1e-12)).clamp(0.0, 1.0);
+        let r = [q[0] - e[0] * t, q[1] - e[1] * t];
+        d2 = d2.min(r[0] * r[0] + r[1] * r[1]);
+        if (a[1] > p[1]) != (b[1] > p[1]) && p[0] < a[0] + (p[1] - a[1]) / (b[1] - a[1]) * (b[0] - a[0]) {
+            inside = !inside;
+        }
+    }
+    if inside { d2.sqrt() } else { -d2.sqrt() }
+}
+
+#[test]
+fn the_squares_give_the_distance_of_the_whole_outline() {
+    let mut rnd = random();
+    let size = (160, 90);
+    let mut cut = 0;
+    for i in 0..120 {
+        // Triangles to stars of 300 points, in and out of the picture, straight and bent, some of them
+        // with corners on whole and half pixels.
+        let n = [3, 4, 9, 30, 300][i % 5];
+        let snap = |v: f64, by: f64| if i % 3 == 0 { (v * by * 2.0).round() / (by * 2.0) } else { v };
+        let wide = [1.0, 1.6, 5.0][i % 3];
+        let points: Vec<[f64; 2]> = (0..n)
+            .map(|_| [(rnd() - 0.5) * wide + 0.5, (rnd() - 0.5) * wide + 0.5])
+            .map(|p| [snap(p[0], f64::from(size.0)), snap(p[1], f64::from(size.1))])
+            .collect();
+        let mut s = Surface::path("p", 0, &points);
+        if i % 2 == 0 {
+            for k in 0..n {
+                let c = s.controls(k).unwrap();
+                s.set_handle(k, 0, [c[1][0] + rnd() * 0.1, c[1][1] - rnd() * 0.1]);
+            }
+        }
+        let reach = [1.5, 12.0, 300.0][i % 3];
+        let outline: Vec<[f32; 2]> =
+            s.outline(size).iter().map(|p| [(p[0] * 160.0) as f32, (p[1] * 90.0) as f32]).collect();
+        let near = Near::new(&outline, size, reach);
+        cut += usize::from(near.nodes.len() > 1);
+        for y in 0..size.1 {
+            for x in 0..size.0 {
+                let p = [x as f32 + 0.5, y as f32 + 0.5];
+                let (want, got) = (depth(&outline, p), near.depth(p).0);
+                // Outside, only the smooth edge counts.
+                let reach = if want < 0.0 { 1.5 } else { reach };
+                if f64::from(want.abs()) <= reach {
+                    assert_eq!(got, want, "outline {i} at {x}, {y}");
+                } else {
+                    // Too far to matter: on the same side, and not nearer than the reach.
+                    assert!(got.signum() == want.signum() && f64::from(got.abs()) >= reach, "{i} {x} {y}");
+                }
+            }
+        }
+    }
+    assert!(cut > 40, "{cut}");
+}
+
+/// The pieces a pixel measures on average, over the whole picture, and the most of any pixel.
+fn pieces_per_pixel(near: &Near, size: (u32, u32)) -> (f64, usize) {
+    let (mut sum, mut most, mut n) = (0, 0, 0);
+    for y in (0..size.1).step_by(7) {
+        for x in (0..size.0).step_by(7) {
+            let found = near.depth([x as f32 + 0.5, y as f32 + 0.5]).1;
+            (sum, most, n) = (sum + found, most.max(found), n + 1);
+        }
+    }
+    (sum as f64 / f64::from(n), most)
+}
+
+#[test]
+fn a_pixel_measures_few_pieces_of_a_long_outline() {
+    let size = (3840, 2160);
+    let ring = |n: usize, r: &dyn Fn(usize) -> f64, bend: f64| {
+        let at = |i: usize| {
+            let a = i as f64 / n as f64 * std::f64::consts::TAU;
+            [0.5 + r(i) * a.cos(), 0.5 + r(i) * a.sin()]
+        };
+        let mut s = Surface::path("p", 0, &(0..n).map(at).collect::<Vec<_>>());
+        for k in 0..n {
+            let m = s.edge_point(k, 0.5).unwrap();
+            s.bend_through(k, add2(m, [bend, bend]));
+        }
+        s
+    };
+    let star = |i: usize| if i.is_multiple_of(2) { 0.45 } else { 0.05 };
+    for (s, soft, average) in [
+        (ring(300, &|_| 0.45, 0.002), 0.02, 5.0),
+        (ring(MAX_POINTS, &star, 0.02), 0.0, 12.0),
+        (ring(MAX_POINTS, &star, 0.02), 1.0, 30.0),
+    ] {
+        let m = mesh(&s, size, soft * f64::from(size.1)).unwrap();
+        let (mean, most) = pieces_per_pixel(&m.near, size);
+        assert!(mean < average, "{mean} of {} pieces, at most {most}", m.outline.len());
+        assert!(m.near.pieces.len() <= (1 << 18) + 4096);
+    }
+}

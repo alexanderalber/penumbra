@@ -4,7 +4,8 @@
 use penumbra_calib::Homography;
 use penumbra_gpu::MeshVertex;
 
-use super::{Kind, Surface, bend_at, bounds, inside, sub, to_segment};
+use super::near::Near;
+use super::{Kind, Surface, bend_at, bounds, inside, sub};
 use crate::mapping;
 
 /// Cells across and down a quad with a bent edge, at least: between the edges its picture is only
@@ -134,6 +135,8 @@ pub struct SurfaceMesh {
     pub edge: Vec<u32>,
     /// The outline in pixels, closed.
     pub outline: Vec<[f32; 2]>,
+    /// The same by the squares a pixel finds its nearest pieces in.
+    pub near: Near,
 }
 
 /// The triangles of `s` in a picture of `size` pixels, with an edge that reaches `band` pixels
@@ -190,6 +193,7 @@ pub fn mesh(s: &Surface, size: (u32, u32), band: f64) -> Result<SurfaceMesh, Pro
     }
     out.vertices = grid.iter().map(|(p, w, uv)| vertex(*p, *w, *uv)).collect();
     let stride = cols + 1;
+    let mut sides = Sides::new(&outline, cols);
     for j in 0..rows {
         for i in 0..cols {
             let a = j * stride + i;
@@ -203,12 +207,11 @@ pub fn mesh(s: &Surface, size: (u32, u32), band: f64) -> Result<SurfaceMesh, Pro
             let at: Vec<[f64; 2]> = corners.iter().filter_map(|i| grid.get(*i).map(|g| g.0)).collect();
             let middle = at.iter().fold([0.0; 2], |m, p| [m[0] + p[0] / 4.0, m[1] + p[1] / 4.0]);
             let radius = at.iter().map(|p| sub(*p, middle)).map(|d| d[0].hypot(d[1])).fold(0.0, f64::max);
-            let free = distance(&outline, middle) - radius;
-            match inside(&outline, middle) {
-                true if free > band.max(0.0) + 1.0 => out.core.extend(triangles),
+            match sides.of(i, middle, radius + 1.0, radius + band.max(0.0) + 1.0) {
+                Side::Inside => out.core.extend(triangles),
                 // Nothing shows there.
-                false if free > 1.0 => {}
-                _ => out.edge.extend(triangles),
+                Side::Outside => {}
+                Side::Edge => out.edge.extend(triangles),
             }
         }
     }
@@ -216,7 +219,104 @@ pub fn mesh(s: &Surface, size: (u32, u32), band: f64) -> Result<SurfaceMesh, Pro
         seam(&mut out, &grid, cols, rows, vertex);
     }
     out.outline = outline.iter().map(|p| p.map(|v| v as f32)).collect();
+    // The smooth edge needs half a pixel around the outline.
+    out.near = Near::new(&out.outline, size, band.max(0.0) + MARGIN);
     Ok(out)
+}
+
+/// Where a cell lies.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Side {
+    /// Inside, out of the edge's reach.
+    Inside,
+    /// Outside, where not even the smooth edge reaches.
+    Outside,
+    Edge,
+}
+
+/// A place whose distance to the outline is known.
+#[derive(Clone, Copy)]
+struct Known {
+    at: [f64; 2],
+    distance: f64,
+    inside: bool,
+}
+
+/// Tells on which side of an outline the cells of a grid lie, asked row by row. Most cells follow
+/// from a neighbour: whoever is 50 pixels from the outline is still 30 from it after 20 pixels.
+struct Sides<'a> {
+    outline: &'a [[f64; 2]],
+    /// Per piece its start, its way to the next and 1 / length², so that a cell needs no division.
+    pieces: Vec<([f64; 2], [f64; 2], f64)>,
+    /// Per column, the last place measured there or taken over from the left.
+    known: Vec<Option<Known>>,
+    /// The piece that made the last edge cell one. The next one is probably near it too.
+    hit: usize,
+}
+
+impl<'a> Sides<'a> {
+    fn new(outline: &'a [[f64; 2]], cols: usize) -> Self {
+        let pieces = outline.iter().zip(outline.iter().cycle().skip(1));
+        let pieces = pieces.map(|(a, b)| {
+            let e = sub(*b, *a);
+            let length2 = e[0] * e[0] + e[1] * e[1];
+            (*a, e, if length2 > 0.0 { 1.0 / length2 } else { 0.0 })
+        });
+        Self { outline, pieces: pieces.collect(), known: vec![None; cols], hit: 0 }
+    }
+
+    /// The cell around `p` in column `col`: inside when it is farther than `inner` from the outline,
+    /// outside when farther than `outer`, which is not more than `inner`.
+    fn of(&mut self, col: usize, p: [f64; 2], outer: f64, inner: f64) -> Side {
+        let side = |distance: f64, inside: bool| match inside {
+            true if distance > inner => Some(Side::Inside),
+            false if distance > outer => Some(Side::Outside),
+            _ => None,
+        };
+        let left = col.checked_sub(1).and_then(|c| self.known.get(c)).copied().flatten();
+        for known in [self.known.get(col).copied().flatten(), left].into_iter().flatten() {
+            let d = sub(p, known.at);
+            // At least this far, and on the same side while that is above 0.
+            let least = known.distance - d[0].hypot(d[1]);
+            if least > 0.0
+                && let Some(side) = side(least, known.inside)
+            {
+                self.keep(col, known);
+                return side;
+            }
+        }
+        let mut nearest = f64::INFINITY;
+        let (before, from) = self.pieces.split_at_checked(self.hit).unwrap_or((&[], &self.pieces));
+        for (k, (a, e, per_length2)) in (self.hit..).zip(from).chain((0..).zip(before)) {
+            let q = sub(p, *a);
+            let t = ((q[0] * e[0] + q[1] * e[1]) * per_length2).clamp(0.0, 1.0);
+            let r = [q[0] - e[0] * t, q[1] - e[1] * t];
+            let d2 = r[0] * r[0] + r[1] * r[1];
+            if d2 <= outer * outer {
+                self.hit = k;
+                return Side::Edge;
+            }
+            nearest = nearest.min(d2);
+        }
+        let known = Known { at: p, distance: nearest.sqrt(), inside: inside(self.outline, p) };
+        self.keep(col, known);
+        side(known.distance, known.inside).unwrap_or(Side::Edge)
+    }
+
+    fn keep(&mut self, col: usize, known: Known) {
+        if let Some(k) = self.known.get_mut(col) {
+            *k = Some(known);
+        }
+    }
+}
+
+/// The squared distance from `p` to the line from `a` to `b`.
+pub(super) fn distance2(p: [f64; 2], a: [f64; 2], b: [f64; 2]) -> f64 {
+    let (e, q) = (sub(b, a), sub(p, a));
+    let length2 = e[0] * e[0] + e[1] * e[1];
+    let t = if length2 > 0.0 { ((q[0] * e[0] + q[1] * e[1]) / length2).clamp(0.0, 1.0) } else { 0.0 };
+    let r = [q[0] - e[0] * t, q[1] - e[1] * t];
+    r[0] * r[0] + r[1] * r[1]
 }
 
 /// The columns and rows of cells `s` is divided into.
@@ -250,7 +350,9 @@ fn rim(cols: usize, rows: usize) -> impl Iterator<Item = usize> {
 }
 
 /// Strips of [`MARGIN`] pixels around a quad, whose pixels show its rim: the outer half of the
-/// smooth edge. They come last, so where a hollow bend lays them over the quad, the quad wins.
+/// smooth edge. They come last, so where a hollow bend lays them over the quad, the quad wins. A
+/// strong bend can turn a piece of the rim round, so that its strip lies inwards: of a bent quad
+/// strips to the other side follow, which show only where nothing else does.
 fn seam(
     out: &mut SurfaceMesh,
     grid: &[([f64; 2], f64, [f64; 2])],
@@ -264,39 +366,34 @@ fn seam(
     // Mirrored quads run the other way round.
     let turn = if area(&corners) < 0.0 { -1.0 } else { 1.0 };
     let rim: Vec<usize> = rim(cols, rows).collect();
-    for (i, j) in rim.iter().zip(rim.iter().cycle().skip(1)) {
-        let (Some(&(a, wa, ua)), Some(&(b, wb, ub))) = (grid.get(*i), grid.get(*j)) else { continue };
-        let d = sub(b, a);
-        let length = d[0].hypot(d[1]);
-        if length < 1e-9 {
-            continue;
+    let bent = cols > 1 || rows > 1;
+    for turn in [turn, -turn].into_iter().take(if bent { 2 } else { 1 }) {
+        for (i, j) in rim.iter().zip(rim.iter().cycle().skip(1)) {
+            let (Some(&(a, wa, ua)), Some(&(b, wb, ub))) = (grid.get(*i), grid.get(*j)) else { continue };
+            let d = sub(b, a);
+            let length = d[0].hypot(d[1]);
+            if length < 1e-9 {
+                continue;
+            }
+            let d = d.map(|v| v / length * MARGIN);
+            let n = [d[1] * turn, -d[0] * turn];
+            let first = out.vertices.len() as u32;
+            // A little longer than its piece, so the corners are covered too.
+            let (a, b) = (sub(a, d), [b[0] + d[0], b[1] + d[1]]);
+            out.vertices.extend([
+                vertex(a, wa, ua),
+                vertex(b, wb, ub),
+                vertex([b[0] + n[0], b[1] + n[1]], wb, ub),
+                vertex([a[0] + n[0], a[1] + n[1]], wa, ua),
+            ]);
+            out.edge.extend([0, 1, 2, 0, 2, 3].map(|k| first + k));
         }
-        let d = d.map(|v| v / length * MARGIN);
-        let n = [d[1] * turn, -d[0] * turn];
-        let first = out.vertices.len() as u32;
-        // A little longer than its piece, so the corners are covered too.
-        let (a, b) = (sub(a, d), [b[0] + d[0], b[1] + d[1]]);
-        out.vertices.extend([
-            vertex(a, wa, ua),
-            vertex(b, wb, ub),
-            vertex([b[0] + n[0], b[1] + n[1]], wb, ub),
-            vertex([a[0] + n[0], a[1] + n[1]], wa, ua),
-        ]);
-        out.edge.extend([0, 1, 2, 0, 2, 3].map(|k| first + k));
     }
 }
 
 /// Twice the signed area; positive is clockwise with y down.
 fn area(points: &[[f64; 2]]) -> f64 {
     points.iter().zip(points.iter().cycle().skip(1)).map(|(a, b)| a[0] * b[1] - b[0] * a[1]).sum()
-}
-
-fn distance(outline: &[[f64; 2]], p: [f64; 2]) -> f64 {
-    outline
-        .iter()
-        .zip(outline.iter().cycle().skip(1))
-        .map(|(a, b)| to_segment(p, *a, *b).0)
-        .fold(f64::INFINITY, f64::min)
 }
 
 /// The resolution (across, down) the input of `s` needs so that one of its pixels covers about one
