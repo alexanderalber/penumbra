@@ -66,7 +66,8 @@ without using the render camera.
 beside other geometry. Its `mode` chooses what stands at each point:
 
 - **`sprites`**: a flat disc or square that faces the camera, `size` metres wide times the
-  point's `scale`. `softness` 1 fades each sprite from its centre: a soft glowing dot.
+  point's `scale`. With a `view.screen_mapper` it faces the viewer's eyes, and looks the same
+  on every screen. `softness` 1 fades each sprite from its centre: a soft glowing dot.
 - **`copies`**: a copy of the geometry on the `model` input at every point (instancing).
 - **`lines`**: a ribbon along the points' lines, `width` metres wide times the point's `width`.
 
