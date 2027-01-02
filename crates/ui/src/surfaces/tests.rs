@@ -611,6 +611,23 @@ fn a_drag_ends_when_the_editing_rights_go() {
     engine.shutdown();
 }
 
+/// With nothing selected Escape is not the editor's, also with the pointer over the picture.
+#[test]
+fn escape_with_nothing_to_take_back_closes_about() {
+    let (_dir, engine) = engine("ui-surfaces-escape-about", SCENE);
+    let mut live = live(&engine);
+    live.click("button.project");
+    live.click("project.about");
+    live.rest();
+    assert!(live.shows("about"));
+    live.move_to(live.place([0.05, 0.95]));
+    live.key(egui::Key::Escape);
+    live.rest();
+    assert!(!live.shows("about"));
+    drop(live);
+    engine.shutdown();
+}
+
 #[test]
 fn escape_in_a_field_leaves_the_selection() {
     let (_dir, engine) = engine("ui-surfaces-escape-field", SCENE);
