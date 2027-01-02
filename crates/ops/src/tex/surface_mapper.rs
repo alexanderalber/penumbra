@@ -16,7 +16,7 @@ use std::sync::Arc;
 
 use penumbra_core::{Error, ParamSpec};
 use penumbra_gpu::readback::srgb_to_linear;
-use penumbra_gpu::surfaces::{Content, Draw, Grid, Mesh, Near, Surfaces as Drawer, Uploaded};
+use penumbra_gpu::surfaces::{Content, Draw, Grid, Mesh, Near, Section, Surfaces as Drawer, Uploaded};
 use penumbra_gpu::{FLOAT_FORMAT, FORMAT, Gpu, Tex, TexRing, TextureFormat};
 use penumbra_graph::{
     AsyncSlot, CookContext, CookError, Cooked, Data, DataKind, Density, FnNodeType, InputChoice, JobStatus,
@@ -39,10 +39,10 @@ fn desc() -> NodeDesc {
         "Maps many pictures onto many surfaces in one projector's picture. A surface here is one face of the object, such as a wall, a window or a sign",
     ))
     .param(ParamSpec::bool("pattern", false).doc(
-        "A grid with its name on every surface instead of the pictures, to line the surfaces up. Neighbours in the list have different colours. Hidden surfaces stay hidden, soft edges do not count",
+        "A grid with its name on every surface instead of the pictures, to line the surfaces up. The name lies as the picture does: turned or mirrored where that is. Neighbours in the list have different colours. Hidden surfaces stay hidden, soft edges do not count",
     ))
     .param(ParamSpec::text(SURFACES, "").multiline().doc(
-        "One surface per line, the last one in front: `NAME quad in0 x,y x,y x,y x,y` with the corners top left, top right, bottom right, bottom left, or `NAME path in0 x,y x,y x,y ...` with 3 points or more. Positions run from 0,0 top left to 1,1 bottom right of the picture. `~dx,dy~dx,dy` behind a point bends the edge that starts there. After the points, each optional: `part x,y w,h` shows a part of the input, `soft 0.02` fades the edge inwards (in picture heights), `off` hides the surface. `#` starts a comment",
+        "One surface per line, the last one in front: `NAME quad in0 x,y x,y x,y x,y` with the corners top left, top right, bottom right, bottom left, or `NAME path in0 x,y x,y x,y ...` with 3 points or more. Positions run from 0,0 top left to 1,1 bottom right of the picture. `~dx,dy~dx,dy` behind a point bends the edge that starts there. After the points, each optional: `part x,y w,h` shows a part of the input, `mirror` mirrors it left to right, `turn 90` turns it clockwise (or 180, 270; both in the order written), `soft 0.02` fades the edge inwards (in picture heights), `off` hides the surface. `#` starts a comment",
     ))
     .param(super::format::param(super::format::DOC))
     .input_run(
@@ -119,7 +119,7 @@ impl Made {
                 Err(problem) => return Ok(Err(problem)),
             },
         };
-        let need = match last.filter(|m| m.surface.part == s.part) {
+        let need = match last.filter(|m| (m.surface.part, m.surface.turn) == (s.part, s.turn)) {
             Some(m) => m.need,
             None => surfaces::demand(s, size)
                 .map(|n| [n[0] / f64::from(size.0.max(1)), n[1] / f64::from(size.1.max(1))]),
@@ -135,7 +135,7 @@ fn upload(gpu: &Gpu, m: &SurfaceMesh) -> Result<Uploaded, Error> {
 }
 
 /// A picture and the part of it on a surface.
-type Shown = (Tex, [f32; 4]);
+type Shown = (Tex, Section);
 
 /// A surface that can be drawn, by its index in the list.
 struct Ready {
@@ -178,6 +178,11 @@ struct SurfaceMapper {
 /// The width of the grid's lines in pixels: two at 1080p.
 fn grid_line(size: (u32, u32)) -> f32 {
     (size.1 as f32 / 540.0).max(1.0)
+}
+
+/// The whole picture as it lies on `s`.
+fn whole(s: &Surface) -> Section {
+    s.turn.section([0.0, 0.0, 1.0, 1.0])
 }
 
 impl SurfaceMapper {
@@ -248,6 +253,7 @@ impl SurfaceMapper {
             let name = if key.pattern {
                 let (letters, width) = letters::place(&s.name);
                 let [w, h] = surfaces::extent(shape, size).map(|v| (v as f32).max(1.0));
+                let (w, h) = if whole(s).swap { (h, w) } else { (w, h) };
                 // A fifth of the surface high, or as wide as fits.
                 let em = (h * 0.22).min(w * 0.8 / (width + 0.5)).max(0.1);
                 (letters, width, [w / em, h / em])
@@ -354,6 +360,7 @@ impl Operator for SurfaceMapper {
             if let Some(sheet) = &self.sheet {
                 let (letters, width, em) = &ready.name;
                 let content = Content::Grid(Grid {
+                    section: whole(s),
                     color: ready.color,
                     line: grid_line(size),
                     em: *em,
@@ -370,7 +377,7 @@ impl Operator for SurfaceMapper {
                 continue;
             }
             if let Some(tex) = cx.input_as::<Tex>(s.input) {
-                ready.shown = Some((tex.clone(), s.part.map(|v| v as f32)));
+                ready.shown = Some((tex.clone(), s.turn.section(s.part)));
             } else {
                 // Wired without a picture: one comes later, or its source failed.
                 let stuck = cx.input_stuck(s.input);
@@ -380,10 +387,10 @@ impl Operator for SurfaceMapper {
                 let then = if ready.shown.is_some() { "keeps the last one it had" } else { "does not show" };
                 problems.push(format!("in{} {why}, so `{}` {then}", s.input, s.name));
             }
-            let Some((tex, part)) = &ready.shown else { continue };
+            let Some((tex, section)) = &ready.shown else { continue };
             draws.push(Draw {
                 mesh,
-                content: Content::Picture { tex, part: *part },
+                content: Content::Picture { tex, section: *section },
                 soft: (s.soft * f64::from(size.1)) as f32,
             });
         }

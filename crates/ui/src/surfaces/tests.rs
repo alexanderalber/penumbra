@@ -332,6 +332,54 @@ fn surfaces_hide_change_order_duplicate_and_go() {
     assert_eq!(looks.names(7), ["a", "b", "c"]);
 }
 
+/// The icons, keys and menu words act on what one sees, one undo step each.
+#[test]
+fn the_picture_turns_and_mirrors() {
+    let text = SCENE.replace("0.2,0.4\n", "0.2,0.4 turn 90\n");
+    let (_dir, engine) = engine("ui-surfaces-turn", &text);
+    let looks = Script::new()
+        .pick(1)
+        .look() // 0
+        .click("viewer.turn")
+        .look() // 1
+        .click("viewer.mirror.left_right")
+        .look() // 2
+        .undo()
+        .undo()
+        .look() // 3
+        .click("viewer.mirror.left_right")
+        .look() // 4
+        .undo()
+        .click("viewer.mirror.top_bottom")
+        .look() // 5
+        .undo()
+        .key("T")
+        .key("T")
+        .key("T")
+        .look() // 6
+        .call("ui.key", json!({"key": "M", "shift": true}))
+        .look() // 7
+        .key("M")
+        .right("viewer.surface.b")
+        .click("viewer.menu.turn")
+        .look() // 8
+        .run(&engine);
+    let words = |nth| {
+        let b = surfaces::line(&looks.named(nth, "b"));
+        b.split_once("0.2,0.4").unwrap().1.trim().to_string()
+    };
+    assert_eq!(words(0), "turn 90");
+    assert_eq!(looks.label(0, "viewer.turn.state"), "turned clockwise by 90\u{b0}");
+    assert_eq!(words(1), "turn 180");
+    assert_eq!(words(2), "mirror turn 180");
+    assert_eq!(looks.text(3), text, "a step each");
+    assert_eq!(words(4), "mirror turn 270", "left to right as it lies on the surface");
+    assert_eq!(words(5), "mirror turn 90");
+    assert_eq!((words(6).as_str(), words(7).as_str()), ("", "mirror turn 180"));
+    assert_eq!(looks.label(6, "viewer.turn.state"), "as it is");
+    assert_eq!(words(8), "turn 270");
+}
+
 #[test]
 fn the_part_is_a_box_over_the_input() {
     let (_dir, engine) = engine("ui-surfaces-part", SCENE);

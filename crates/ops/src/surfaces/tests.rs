@@ -56,6 +56,74 @@ fn the_text_round_trips() {
 }
 
 #[test]
+fn each_way_a_picture_lies_has_one_spelling() {
+    let read = |words: &str| parse(&format!("a quad in0 0,0 1,0 1,1 0,1 {words}")).unwrap().remove(0);
+    let mut spellings = BTreeSet::new();
+    for way in turn::all() {
+        let mut s = read("part 0.25,0 0.5,1 soft 0.1 off");
+        s.turn = way;
+        let text = line(&s);
+        assert_eq!(parse(&text).unwrap(), [s]);
+        assert_eq!(line(&parse(&text).unwrap()[0]), text);
+        spellings.insert(text);
+    }
+    assert_eq!(spellings.len(), 8);
+    assert!(spellings.contains("a quad in0 0,0 1,0 1,1 0,1 part 0.25,0 0.5,1 mirror turn 90 soft 0.1 off"));
+    // Typed in another order they apply in that order.
+    for (typed, means) in [
+        ("turn 90 mirror", "mirror turn 270"),
+        ("turn 180 mirror", "mirror turn 180"),
+        ("turn 90 soft 0 turn 180", "turn 270"),
+        ("mirror mirror", ""),
+        ("turn 0", ""),
+    ] {
+        assert_eq!(read(typed).turn, read(means).turn, "{typed}");
+    }
+}
+
+#[test]
+fn turning_follows_what_one_sees() {
+    let corners = [[0.2, 0.1], [0.8, 0.2], [0.7, 0.9], [0.1, 0.8]];
+    let quad = |order: [usize; 4]| {
+        let mut s = Surface::path("a", 0, &order.map(|i| corners[i]));
+        s.kind = Kind::Quad;
+        s
+    };
+    // Where the point `p` of the picture is seen.
+    let seen = |s: &Surface, p: [f64; 2]| Placement::new(s, HD).unwrap().at(s.turn.place(p)).unwrap();
+    let ends = [[0.0, 0.0], [1.0, 0.0], [1.0, 1.0], [0.0, 1.0]];
+    // The corners typed in every order round the face, one way and the other.
+    for order in [
+        [0, 1, 2, 3],
+        [1, 2, 3, 0],
+        [2, 3, 0, 1],
+        [3, 0, 1, 2],
+        [1, 0, 3, 2],
+        [0, 3, 2, 1],
+        [3, 2, 1, 0],
+        [2, 1, 0, 3],
+    ] {
+        for way in turn::all() {
+            let mut s = quad(order);
+            s.turn = way;
+            // Where a corner of the picture is seen, then where it goes: clockwise one on.
+            for (by, to) in [
+                (Turn::CLOCKWISE, [1, 2, 3, 0]),
+                (Turn::MIRROR_LEFT_RIGHT, [1, 0, 3, 2]),
+                (Turn::MIRROR_TOP_BOTTOM, [3, 2, 1, 0]),
+            ] {
+                let mut after = s.clone();
+                after.turn_picture(by, HD);
+                for p in ends {
+                    let from = corners.iter().position(|c| close(*c, seen(&s, p), 1e-9)).unwrap();
+                    assert!(close(seen(&after, p), corners[to[from]], 1e-9), "{order:?} {way:?} {by:?}");
+                }
+            }
+        }
+    }
+}
+
+#[test]
 fn visible_inputs_are_those_parse_reads() {
     let text =
         format!("{SCENE}off path in63 0,0 1,0 1,1 soft 0.1 # off\nb path in7 0,0 1,0 1,1 part 0,0 1,1 off\n");
@@ -87,6 +155,9 @@ fn a_broken_line_is_named() {
         ("b path in0 0,0 1,0 1,1 part 0,0 0,1", "above 0"),
         ("b path in0 0,0 1,0 1,1 soft", "`soft`"),
         ("b path in0 0,0 1,0 1,1 soft nan", "`soft`"),
+        ("b path in0 0,0 1,0 1,1 turn", "`turn` takes 90"),
+        ("b path in0 0,0 1,0 1,1 turn 45", "`turn` takes 90"),
+        ("b path in0 0,0 1,0 1,1 turn -90", "`turn` takes 90"),
         ("b path in0 0,0 1,0 1,1 group walls", "`group` is not one of"),
         ("b path in0 0,0 1,0 1,1 off 1,1", "not one of"),
     ] {
@@ -425,6 +496,12 @@ fn the_input_needs_the_pixels_the_surface_covers() {
     assert!(close(need(&list[0]).unwrap(), [1920.0, 1080.0], 0.01));
     assert!(close(need(&list[1]).unwrap(), [480.0, 540.0], 0.01));
     assert_eq!(need(&list[2]), None);
+    // On its side, the input's width runs down the surface; mirrored it runs as before.
+    let mut s = list[0].clone();
+    for (way, want) in [(Turn::CLOCKWISE, [2160.0, 960.0]), (Turn::MIRROR_TOP_BOTTOM, [1920.0, 1080.0])] {
+        s.turn = way;
+        assert!(close(need(&s).unwrap(), want, 0.01), "{way:?}: {:?}", need(&s));
+    }
 }
 
 /// Numbers from 0 to 1, always the same ones.

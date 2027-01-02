@@ -297,6 +297,112 @@ fn a_part_of_the_input_fills_the_surface() {
         &mut rig,
         "a path in0 0.25,0.25 0.7,0.25 0.75,0.3 0.75,0.75 0.25,0.75 part 0.5,0.25 0.25,0.5",
     ));
+    // Turned it is the same part: its lower left corner lies at the top left.
+    let px = show(&mut rig, &format!("a quad in0 {MIDDLE} part 0.5,0.25 0.25,0.5 turn 90"));
+    let [r, g, ..] = at(&px, 96, 54);
+    assert!((r - 0.625).abs() < 0.01 && (g - 0.5).abs() < 0.01, "the middle: {r} {g}");
+    let [r, g, ..] = at(&px, 49, 28);
+    assert!((r - 0.505).abs() < 0.01 && (g - 0.745).abs() < 0.01, "the top left: {r} {g}");
+}
+
+/// A rig with a picture of `w` x `h` blocks in colours that all differ, on in0.
+fn rig_of_blocks(gpu: Gpu, dir: &std::path::Path, (w, h): (u32, u32), surfaces: &str) -> Rig {
+    let blocks = "@fragment fn main(v: PnVertex) -> @location(0) vec4f { \
+        let b = floor(v.pos.xy / 4.0); \
+        return vec4f(fract(b * vec2f(0.17, 0.23) + b.yx * 0.31), fract((b.x + b.y * 3.0) * 0.13), 1.0); }";
+    std::fs::write(dir.join("blocks.wgsl"), blocks).unwrap();
+    let params = [
+        ("file", "blocks.wgsl".into()),
+        ("resolution", "custom".into()),
+        ("width", Value::Int(i64::from(w))),
+        ("height", Value::Int(i64::from(h))),
+    ];
+    let ops = vec![create("/c", "tex.shader", &params), mapper(surfaces), connect("/c", NODE, 0)];
+    Rig::new(gpu, Some(dir), &ops)
+}
+
+/// The pixels of a square picture of side `n`, mirrored left to right first, if at all, and then turned
+/// clockwise `quarters` times, one pixel after the other.
+fn turned(px: &Pixels, n: u32, way: crate::surfaces::Turn) -> Vec<Vec<[f32; 4]>> {
+    let mut rows: Vec<Vec<_>> = (0..n).map(|y| (0..n).map(|x| at(px, x, y)).collect()).collect();
+    if way.is_mirrored() {
+        rows.iter_mut().for_each(|r| r.reverse());
+    }
+    for _ in 0..way.degrees() / 90 {
+        // The lowest row becomes the left column.
+        rows = (0..n as usize).map(|i| rows.iter().rev().map(|r| r[i]).collect()).collect();
+    }
+    rows
+}
+
+#[test]
+fn a_picture_is_turned_and_mirrored_pixel_by_pixel() {
+    let Some(gpu) = gpu() else { return };
+    // A square of 48 pixels at 72, 30, as a quad and as a path.
+    let (n, left, top) = (48, 72, 30);
+    let to = |x: u32, y: u32| [f64::from(x) / f64::from(W), f64::from(y) / f64::from(H)];
+    let points = [to(left, top), to(left + n, top), to(left + n, top + n), to(left, top + n)];
+    let dir = scratch("surface-mapper-turn");
+    let mut rig = rig_of_blocks(gpu, &dir, (n, n), "");
+    let source = rig.pixels("/c");
+    rig.pixels(NODE);
+    for kind in [crate::surfaces::Kind::Quad, crate::surfaces::Kind::Path] {
+        for way in crate::surfaces::turn::all() {
+            let mut s = Surface::path("a", 0, &points);
+            (s.kind, s.turn) = (kind, way);
+            let text = line(&s);
+            let px = show(&mut rig, &text);
+            let want = turned(&source, n, way);
+            for (y, row) in want.iter().enumerate().take(n as usize - 1).skip(1) {
+                for (x, want) in row.iter().enumerate().take(n as usize - 1).skip(1) {
+                    let got = at(&px, left + x as u32, top + y as u32);
+                    assert!(
+                        got.iter().zip(want).all(|(a, b)| (a - b).abs() < 0.01),
+                        "{text}: {x} {y}: {got:?} {want:?}"
+                    );
+                }
+            }
+        }
+    }
+    assert_eq!(rig.gpu.errors().count, 0, "{:?}", rig.gpu.errors());
+}
+
+/// On a bent quad a turned picture is the picture on the same outline whose corners are counted
+/// from elsewhere.
+#[test]
+fn a_turned_picture_bends_with_its_quad() {
+    let Some(gpu) = gpu() else { return };
+    let mut bent = Surface::path("a", 0, &[[0.2, 0.15], [0.8, 0.25], [0.7, 0.9], [0.15, 0.75]]);
+    bent.kind = crate::surfaces::Kind::Quad;
+    bent.bend_through(0, [0.5, 0.05]);
+    bent.set_handle(1, 0, [0.95, 0.4]);
+    let dir = scratch("surface-mapper-turn-bent");
+    let mut rig = rig_of_blocks(gpu, &dir, (64, 48), "");
+    rig.pixels("/c");
+    rig.pixels(NODE);
+    for way in crate::surfaces::turn::all().skip(1) {
+        let mut s = bent.clone();
+        (s.turn, s.part) = (way, [0.25, 0.0, 0.5, 0.75]);
+        let mut same = Surface { turn: crate::surfaces::Turn::default(), ..s.clone() };
+        // The picture's top left corner goes one corner on with each turn, and its top edge with it.
+        same.points.rotate_left(way.degrees() as usize / 90);
+        if way.is_mirrored() {
+            // Round the other way: the corners swap in pairs, and each edge runs backwards.
+            let p = same.points.clone();
+            let edge = |from: usize, edge: usize| crate::surfaces::Point {
+                at: p[from].at,
+                bend: p[edge].bend.map(|[a, b]| [b, a]),
+            };
+            same.points = vec![edge(1, 0), edge(0, 3), edge(3, 2), edge(2, 1)];
+        }
+        let (a, b) = (show(&mut rig, &line(&s)), show(&mut rig, &line(&same)));
+        let drawn = a.data.iter().filter(|p| p[3] == 1.0).count();
+        // Two triangles of a cell cut it the other way: a little off inside a cell.
+        let off: f32 =
+            a.data.iter().zip(&b.data).map(|(a, b)| (0..4).map(|c| (a[c] - b[c]).abs()).sum::<f32>()).sum();
+        let whole: f32 = a.data.iter().flatten().sum();
+        assert!(drawn > 5000 && off < whole * 0.01, "{way:?}: {off} of {whole}, {drawn}");
+    }
 }
 
 #[test]
@@ -546,6 +652,18 @@ fn the_grid_has_the_surfaces_colour_and_covers_what_lies_behind() {
     if let Some(dir) = std::env::var_os("PENUMBRA_LOOK") {
         std::fs::write(std::path::Path::new(&dir).join("grid.png"), px.to_png().unwrap()).unwrap();
     }
+    // Turned, the name runs down.
+    let mut extent = |words: &str| {
+        let px = show(&mut rig, &format!("window quad in0 0.2,0.2 0.8,0.2 0.8,0.8 0.2,0.8 {words}"));
+        let ink: Vec<(u32, u32)> = (0..540)
+            .flat_map(|y| (0..960).map(move |x| (x, y)))
+            .filter(|(x, y)| at(&px, *x, *y) == [1.0; 4])
+            .collect();
+        let size = |v: Vec<u32>| v.iter().max().unwrap() - v.iter().min().unwrap();
+        (size(ink.iter().map(|p| p.0).collect()), size(ink.iter().map(|p| p.1).collect()))
+    };
+    let ((w, h), (tw, th)) = (extent(""), extent("turn 90"));
+    assert!(w > 3 * h && th > 3 * tw, "{w} {h}, turned {tw} {th}");
     assert_eq!(rig.gpu.errors().count, 0, "{:?}", rig.gpu.errors());
 }
 
@@ -554,7 +672,7 @@ fn the_inputs_get_the_size_their_surfaces_need() {
     let Some(gpu) = gpu() else { return };
     let size = [("width", Value::Int(1920)), ("height", Value::Int(1080))];
     let mut ops: Vec<Op> =
-        ["/big", "/part", "/idle"].iter().map(|p| create(p, "tex.constant", &size)).collect();
+        ["/big", "/part", "/idle", "/side"].iter().map(|p| create(p, "tex.constant", &size)).collect();
     ops.push(create(
         NODE,
         "tex.surface_mapper",
@@ -565,13 +683,18 @@ fn the_inputs_get_the_size_their_surfaces_need() {
             // the same input small elsewhere.
             (
                 "surfaces",
-                "a quad in0 0,0 0.3333,0 0.3333,0.3333 0,0.3333\nb quad in1 0.5,0 1,0 1,0.5 0.5,0.5 part 0,0 0.25,0.25\nc path in1 0,0.9 0.1,0.9 0.1,1 0,1"
+                "a quad in0 0,0 0.3333,0 0.3333,0.3333 0,0.3333\nb quad in1 0.5,0 1,0 1,0.5 0.5,0.5 part 0,0 0.25,0.25\nc path in1 0,0.9 0.1,0.9 0.1,1 0,1\nd quad in3 0,0.5 0.3333,0.5 0.3333,0.8333 0,0.8333 mirror turn 90"
                     .into(),
             ),
         ],
     ));
     ops.push(create("/p", "out.projector", &[("fit", "stretch".into())]));
-    ops.extend([connect("/big", NODE, 0), connect("/part", NODE, 1), connect("/idle", NODE, 2)]);
+    ops.extend([
+        connect("/big", NODE, 0),
+        connect("/part", NODE, 1),
+        connect("/idle", NODE, 2),
+        connect("/side", NODE, 3),
+    ]);
     ops.push(connect(NODE, "/p", 0));
     let mut rig = Rig::new(gpu, None, &ops);
     rig.pixels(NODE);
@@ -588,5 +711,6 @@ fn the_inputs_get_the_size_their_surfaces_need() {
     assert_eq!(node("/big").unwrap().suggested, Some([640, 360]));
     assert!(near(node("/part").unwrap().needed, [3840, 2160]), "{:?}", node("/part"));
     assert!(node(NODE).unwrap().sets_size);
+    assert!(near(node("/side").unwrap().needed, [360, 640]), "on its side: {:?}", node("/side"));
     assert!(node("/idle").is_none(), "no surface shows it");
 }

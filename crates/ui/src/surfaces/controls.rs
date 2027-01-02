@@ -1,10 +1,10 @@
 //! Everything around the picture: the tools and the grid in the strip, what is wrong or where the
 //! selected surface is in the row, and the selected surface itself in the block.
 
-use egui::{TextEdit, Ui};
+use egui::{Sense, TextEdit, Ui, vec2};
 use penumbra_core::Name;
 use penumbra_gpu::Tex;
-use penumbra_ops::surfaces::{self, Kind, MAX_INPUTS, Surface};
+use penumbra_ops::surfaces::{self, Kind, MAX_INPUTS, Surface, Turn};
 
 use super::{Do, Handle, Scene, SurfaceEditor, SurfaceInputs, Tool};
 use crate::frame::{self, Act, Block, Line, Number, Places};
@@ -68,7 +68,7 @@ impl SurfaceEditor {
         view.row(ui, places.row, Some(&line), auto);
 
         let block = Block::new(ui, places.block, "Surface");
-        let (part, acts) = self.acts(input, scene);
+        let (beside, acts) = self.acts(input, scene);
         chosen = block.actions(ui, &acts, auto).or(chosen);
         // The front one first, as a list of layers reads.
         let n = scene.list.len();
@@ -90,7 +90,7 @@ impl SurfaceEditor {
             if !editable {
                 ui.disable();
             }
-            chosen = self.fields(ui, &block, input, scene, &part, auto, actions).or(chosen);
+            chosen = self.fields(ui, &block, input, scene, &beside, auto, actions).or(chosen);
         });
         if let Some(what) = chosen {
             self.spot = None;
@@ -244,7 +244,7 @@ impl SurfaceEditor {
         Line::Hint("Click a surface, or draw one with a tool".into())
     }
 
-    /// Name, picture and soft edge of the selected surface, or what to do without one. Returns the
+    /// Name, picture, soft edge and turn of the selected surface, or what to do without one. Returns the
     /// button clicked beside a field.
     #[allow(clippy::too_many_arguments)]
     fn fields(
@@ -253,7 +253,7 @@ impl SurfaceEditor {
         block: &Block,
         input: &SurfaceInputs<'_>,
         scene: &Scene,
-        part: &Act<'static, Do>,
+        [part, turns @ ..]: &[Act<'static, Do>; 4],
         auto: &mut automation::Registry,
         actions: &mut Vec<Action>,
     ) -> Option<Do> {
@@ -305,6 +305,16 @@ impl SurfaceEditor {
         if let Some((px, group)) = soft {
             self.change(input, actions, "soft edge", group, |t| surfaces::edit(t, i, |s| s.soft = px / high));
         }
+        block.field(ui, (1, 1), "turn", |ui| {
+            let icons = turns.len() as f32 * (frame::BUTTON.x + frame::BUTTON_GAP);
+            turn_state(ui, ui.available_width() - icons, s.turn, auto);
+            ui.spacing_mut().item_spacing.x = frame::BUTTON_GAP;
+            for act in turns {
+                if frame::icon_button(ui, frame::BUTTON, act, auto) {
+                    chosen = Some(act.what);
+                }
+            }
+        });
         chosen
     }
 
@@ -381,6 +391,41 @@ impl SurfaceEditor {
         }
         self.name = None;
     }
+}
+
+/// The letter that shows how a picture lies, in a box from 0 to 1: one that looks different in each of
+/// the eight ways.
+const LETTER: [[[f64; 2]; 2]; 3] =
+    [[[0.25, 0.05], [0.25, 0.95]], [[0.25, 0.05], [0.8, 0.05]], [[0.25, 0.48], [0.65, 0.48]]];
+/// Its height.
+const LETTER_SIZE: f32 = 13.0;
+
+/// How the picture lies: an F turned and mirrored like it, and the degrees, in `width`.
+fn turn_state(ui: &mut Ui, width: f32, turn: Turn, auto: &mut automation::Registry) {
+    let size = vec2(width, ui.available_height());
+    let (rect, r) = ui.allocate_exact_size(size, Sense::hover());
+    let color = ui.visuals().text_color();
+    let corner = rect.left_center() + vec2(4.0, -LETTER_SIZE / 2.0);
+    let at = |p: [f64; 2]| {
+        let [x, y] = turn.place(p);
+        corner + vec2(x as f32, y as f32) * LETTER_SIZE
+    };
+    let painter = ui.painter().with_clip_rect(rect.expand(1.0));
+    for [a, b] in LETTER {
+        painter.line_segment([at(a), at(b)], egui::Stroke::new(2.0, color));
+    }
+    let degrees = format!("{}\u{b0}", turn.degrees());
+    let font = egui::TextStyle::Body.resolve(ui.style());
+    let text = rect.left_center() + vec2(LETTER_SIZE + 10.0, 0.0);
+    painter.text(text, egui::Align2::LEFT_CENTER, &degrees, font, color);
+    let says = match (turn.is_mirrored(), turn.degrees()) {
+        (false, 0) => "as it is".to_string(),
+        (false, _) => format!("turned clockwise by {degrees}"),
+        (true, 0) => "mirrored left to right".to_string(),
+        (true, _) => format!("mirrored left to right, then turned clockwise by {degrees}"),
+    };
+    auto.add("viewer.turn.state", rect, says.as_str());
+    r.on_hover_text(format!("The picture lies on the surface {says}. The F lies like it"));
 }
 
 /// A surface in the dropdown.

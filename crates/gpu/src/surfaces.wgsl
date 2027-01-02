@@ -4,13 +4,14 @@
 // the line around the grid. Premultiplied alpha throughout.
 
 struct Surface {
-    // The part of the input shown: x, y, width, height.
+    // The part of the input shown: x, y, width, height; negative sizes run back from there. Under the
+    // grid all of it.
     part: vec4f,
     // The grid's colour, linear.
     color: vec3f,
     // Width of the grid's lines in pixels; 0 shows the input.
     line: f32,
-    // Ems of the name per size of the surface's picture, across and down.
+    // Ems of the name per size of the picture, across and down.
     em: vec2f,
     // Half the width of the name, in ems.
     half_name: f32,
@@ -19,7 +20,9 @@ struct Surface {
     // The name's letters.
     letter: u32,
     letters: u32,
-    _p: vec2u,
+    // 1 where across the surface runs down the picture.
+    swap: u32,
+    _p: u32,
 }
 
 // A surface's outline in squares, each with the pieces a pixel in it has to look at
@@ -109,7 +112,12 @@ fn line(d: f32, width: f32) -> f32 {
     return clamp(width * 0.5 + 0.5 - d, 0.0, 1.0);
 }
 
-// The alignment grid at `uv`: eight cells each way with the diagonals, the outline, and the name on
+// A place on the surface, or a way across it, with the axes of the picture.
+fn turned(s: Surface, v: vec2f) -> vec2f {
+    return select(v, v.yx, s.swap != 0u);
+}
+
+// The alignment grid at the point `uv` of the picture: eight cells each way with the diagonals, the outline, and the name on
 // a black field. `dx` and `dy` are the changes of `uv` per pixel.
 fn grid(s: Surface, uv: vec2f, dx: vec2f, dy: vec2f, d: f32) -> vec3f {
     // Pixels per change of u, v, u - v and u + v.
@@ -147,12 +155,13 @@ fn grid(s: Surface, uv: vec2f, dx: vec2f, dy: vec2f, d: f32) -> vec3f {
     return mix(rgb, s.color, clamp(s.line * 1.5 + 0.5 - d, 0.0, 1.0));
 }
 
-// The surface's picture at `uv`, `d` pixels inside the outline.
-fn shown(s: Surface, uv: vec2f, dx: vec2f, dy: vec2f, d: f32) -> vec4f {
+// What the surface shows at its point `place`, `d` pixels inside the outline.
+fn shown(s: Surface, place: vec2f, dx: vec2f, dy: vec2f, d: f32) -> vec4f {
+    let uv = s.part.xy + turned(s, place) * s.part.zw;
     if s.line > 0.0 {
-        return vec4f(grid(s, uv, dx, dy, d), 1.0);
+        return vec4f(grid(s, uv, turned(s, dx) * s.part.zw, turned(s, dy) * s.part.zw, d), 1.0);
     }
-    return textureSampleLevel(picture, smp, s.part.xy + uv * s.part.zw, 0.0);
+    return textureSampleLevel(picture, smp, uv, 0.0);
 }
 
 // Inside, out of the edge's reach.

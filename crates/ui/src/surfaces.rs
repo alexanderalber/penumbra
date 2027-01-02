@@ -27,7 +27,7 @@ use std::sync::Arc;
 use egui::{Key, Modifiers, Pos2, Rect, Ui};
 use penumbra_core::{GroupId, NodeId, ParamPath, Value};
 use penumbra_graph::{Data, Network, NodeTypes, Op, Port};
-use penumbra_ops::surfaces::{self, Kind, MAX_INPUTS, Order, Surface};
+use penumbra_ops::surfaces::{self, Kind, MAX_INPUTS, Order, Surface, Turn};
 use penumbra_ops::tex::surface_mapper::{SURFACE_MAPPER, SURFACES};
 
 use crate::Action;
@@ -54,6 +54,8 @@ enum Do {
     Grid,
     Part,
     WholePicture,
+    /// Turns or mirrors the picture as one sees it.
+    Turn(Turn),
     Hide,
     Order(Order),
     Duplicate,
@@ -444,7 +446,7 @@ impl SurfaceEditor {
             }
             _ => {
                 if let Some((i, surface)) = self.index().and_then(|i| Some((i, list.get(i)?))) {
-                    self.run_on(what, (i, surface), input, list, actions);
+                    self.run_on(what, (i, surface), input, scene, actions);
                 }
             }
         }
@@ -458,7 +460,7 @@ impl SurfaceEditor {
         what: Do,
         (i, surface): (usize, &Surface),
         input: &SurfaceInputs<'_>,
-        list: &[Surface],
+        scene: &Scene,
         actions: &mut Vec<Action>,
     ) {
         match what {
@@ -466,6 +468,12 @@ impl SurfaceEditor {
             Do::WholePicture => {
                 self.change(input, actions, "part", None, |t| {
                     surfaces::edit(t, i, |s| s.part = [0.0, 0.0, 1.0, 1.0])
+                });
+            }
+            Do::Turn(by) => {
+                let label = if by.is_mirrored() { "mirror picture" } else { "turn picture" };
+                self.change(input, actions, label, None, |t| {
+                    surfaces::edit(t, i, |s| s.turn_picture(by, scene.size))
                 });
             }
             Do::Hide => {
@@ -489,7 +497,7 @@ impl SurfaceEditor {
             }
             Do::Delete => {
                 if self.change(input, actions, "delete surface", None, |t| surfaces::delete(t, i)) {
-                    self.select(list, None);
+                    self.select(&scene.list, None);
                 }
             }
             Do::AddPoint => {
@@ -535,9 +543,13 @@ impl SurfaceEditor {
             && surface.is_some_and(|s| s.kind == Kind::Path && s.points.len() > 3)
     }
 
-    /// The actions on the selected surface: the one beside its picture, then those in the first line
-    /// of the block.
-    fn acts(&self, input: &SurfaceInputs<'_>, scene: &Scene) -> (Act<'static, Do>, [Act<'static, Do>; 5]) {
+    /// The actions on the selected surface: those beside its fields (the part, then turn and
+    /// mirror), then those in the first line of the block.
+    fn acts(
+        &self,
+        input: &SurfaceInputs<'_>,
+        scene: &Scene,
+    ) -> ([Act<'static, Do>; 4], [Act<'static, Do>; 5]) {
         let index = self.index();
         let surface = index.and_then(|i| scene.list.get(i));
         let on = input.can_edit && scene.error.is_none() && surface.is_some() && self.drawing.is_empty();
@@ -548,10 +560,39 @@ impl SurfaceEditor {
         let show_tip = if hidden { "Hidden. Shows it again" } else { "Hides it on the projector" };
         let part = "Chooses the part of the picture this surface shows. Again: back to the surfaces";
         (
-            Act::new(Do::Part, "part", Icon::Crop, "Part of the picture", part)
-                .key("P")
-                .on(self.part)
+            [
+                Act::new(Do::Part, "part", Icon::Crop, "Part of the picture", part)
+                    .key("P")
+                    .on(self.part)
+                    .enabled(on),
+                Act::new(
+                    Do::Turn(Turn::CLOCKWISE),
+                    "turn",
+                    Icon::Turn,
+                    "Turn the picture by 90\u{b0}",
+                    "Turns the picture on the surface clockwise by 90\u{b0}",
+                )
+                .key("T")
                 .enabled(on),
+                Act::new(
+                    Do::Turn(Turn::MIRROR_LEFT_RIGHT),
+                    "mirror.left_right",
+                    Icon::MirrorLeftRight,
+                    "Mirror left to right",
+                    "Mirrors the picture on the surface left to right",
+                )
+                .key("M")
+                .enabled(on),
+                Act::new(
+                    Do::Turn(Turn::MIRROR_TOP_BOTTOM),
+                    "mirror.top_bottom",
+                    Icon::MirrorTopBottom,
+                    "Mirror top to bottom",
+                    "Mirrors the picture on the surface top to bottom",
+                )
+                .key("Shift+M")
+                .enabled(on),
+            ],
             [
                 Act::new(Do::Hide, "hide", eye, show, show_tip).key("H").on(on && hidden).enabled(on),
                 Act::new(
@@ -585,7 +626,8 @@ impl SurfaceEditor {
     /// The right-click menu: what concerns the point or edge clicked, then the surface.
     fn menu_acts(&self, input: &SurfaceInputs<'_>, scene: &Scene) -> Vec<Act<'static, Do>> {
         let surface = self.index().and_then(|i| scene.list.get(i));
-        let (part, [hide, forward, backward, duplicate, delete]) = self.acts(input, scene);
+        let ([part, turn, across, down], [hide, forward, backward, duplicate, delete]) =
+            self.acts(input, scene);
         let on = input.can_edit && scene.error.is_none() && surface.is_some() && self.drawing.is_empty();
         if self.part {
             let whole = surface.is_some_and(|s| s.part != [0.0, 0.0, 1.0, 1.0]);
@@ -613,6 +655,9 @@ impl SurfaceEditor {
             forward,
             backward,
             part,
+            turn,
+            across,
+            down,
             duplicate,
             delete,
         ]
@@ -640,13 +685,17 @@ impl SurfaceEditor {
         if self.drag.is_some() || self.index().is_none() {
             return;
         }
-        let (part, line) = self.acts(input, scene);
-        let enabled = |what: Do| line.iter().chain([&part]).any(|a| a.what == what && a.is_enabled());
+        let (beside, line) = self.acts(input, scene);
+        let enabled = |what: Do| beside.iter().chain(&line).any(|a| a.what == what && a.is_enabled());
+        let turn = Do::Turn;
         // Shift before none: `consume_key` lets a key without modifiers match with Shift too.
         let keys = [
             (Modifiers::COMMAND, Key::D, Do::Duplicate, Do::Duplicate),
             (Modifiers::NONE, Key::H, Do::Hide, Do::Hide),
             (Modifiers::NONE, Key::P, Do::Part, Do::Part),
+            (Modifiers::NONE, Key::T, turn(Turn::CLOCKWISE), turn(Turn::CLOCKWISE)),
+            (Modifiers::SHIFT, Key::M, turn(Turn::MIRROR_TOP_BOTTOM), turn(Turn::MIRROR_TOP_BOTTOM)),
+            (Modifiers::NONE, Key::M, turn(Turn::MIRROR_LEFT_RIGHT), turn(Turn::MIRROR_LEFT_RIGHT)),
             (Modifiers::SHIFT, Key::PageUp, Do::Order(Order::Front), Do::Order(Order::Forward)),
             (Modifiers::SHIFT, Key::PageDown, Do::Order(Order::Back), Do::Order(Order::Backward)),
             (Modifiers::NONE, Key::PageUp, Do::Order(Order::Forward), Do::Order(Order::Forward)),

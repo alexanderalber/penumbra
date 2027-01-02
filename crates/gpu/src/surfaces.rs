@@ -106,21 +106,35 @@ impl Uploaded {
     }
 }
 
+/// The part of a picture a surface shows, and how it lies there.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Section {
+    /// x, y, width and height in picture sizes. From the right edge with a negative width it runs to the
+    /// left, and likewise upwards.
+    pub part: [f32; 4],
+    /// Across the surface runs down the picture.
+    pub swap: bool,
+}
+
 /// What a surface shows.
 pub enum Content<'a> {
-    /// The part `part` (x, y, width, height) of a picture.
-    Picture { tex: &'a Tex, part: [f32; 4] },
+    Picture {
+        tex: &'a Tex,
+        section: Section,
+    },
     /// The alignment grid.
     Grid(Grid<'a>),
 }
 
 /// The alignment grid of a surface with its name.
 pub struct Grid<'a> {
+    /// The whole picture as it lies on the surface: the name lies like it.
+    pub section: Section,
     /// Linear.
     pub color: [f32; 3],
     /// Width of its lines in target pixels, above 0.
     pub line: f32,
-    /// Ems of the name per size of the surface's picture, across and down.
+    /// Ems of the name per size of the picture, across and down.
     pub em: [f32; 2],
     /// Width of the name in ems.
     pub width: f32,
@@ -378,18 +392,19 @@ impl Surfaces {
         let mut letters: Vec<u8> = Vec::new();
         for draw in draws {
             let none = ([0.0; 3], 0.0, [1.0; 2], 0.0, &[][..]);
-            let (part, (color, line, em, width, name)) = match &draw.content {
-                Content::Picture { part, .. } => (*part, none),
-                Content::Grid(g) => ([0.0; 4], (g.color, g.line.max(0.1), g.em, g.width, g.letters)),
+            let (section, (color, line, em, width, name)) = match &draw.content {
+                Content::Picture { section, .. } => (section, none),
+                Content::Grid(g) => (&g.section, (g.color, g.line.max(0.1), g.em, g.width, g.letters)),
             };
-            let words = part
+            let words = section
+                .part
                 .into_iter()
                 .chain(color)
                 .chain([line])
                 .chain(em)
                 .chain([width * 0.5, draw.soft.max(0.0)])
                 .map(f32::to_bits)
-                .chain([(letters.len() / 8) as u32, name.len() as u32, 0, 0]);
+                .chain([(letters.len() / 8) as u32, name.len() as u32, u32::from(section.swap), 0]);
             records.extend(words.flat_map(u32::to_le_bytes));
             letters.extend(name.iter().flatten().flat_map(|v| v.to_le_bytes()));
         }
@@ -514,10 +529,10 @@ mod tests {
         let (size, members) = wgsl_struct(SOURCE, "Surface");
         assert_eq!(size as usize, RECORD);
         // In the order `render` writes them.
-        let names = ["part", "color", "line", "em", "half_name", "soft", "letter", "letters", "_p"];
+        let names = ["part", "color", "line", "em", "half_name", "soft", "letter", "letters", "swap", "_p"];
         assert!(members.iter().map(|m| m.name.as_str()).eq(names));
         let at: Vec<u32> = members.iter().map(|m| m.offset).collect();
-        assert_eq!(at, [0, 16, 28, 32, 40, 44, 48, 52, 56]);
+        assert_eq!(at, [0, 16, 28, 32, 40, 44, 48, 52, 56, 60]);
         let (_, members) = wgsl_struct(SOURCE, "Near");
         let at: Vec<_> = members.iter().map(|m| (m.name.as_str(), m.offset)).collect();
         assert_eq!(at, [("origin", 0), ("side", 8), ("_p", 12), ("nodes", NEAR_HEAD as u32)]);
@@ -560,7 +575,10 @@ mod tests {
         gpu.submit([encoder.finish()]);
         let draw = |mesh| Draw {
             mesh,
-            content: Content::Picture { tex: &half, part: [0.0, 0.0, 1.0, 1.0] },
+            content: Content::Picture {
+                tex: &half,
+                section: Section { part: [0.0, 0.0, 1.0, 1.0], swap: false },
+            },
             soft: 0.0,
         };
         let mut s = Surfaces::new();
