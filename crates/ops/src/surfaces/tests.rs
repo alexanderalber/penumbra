@@ -306,7 +306,7 @@ fn inserting_a_point_keeps_the_curve_and_deleting_it_gives_the_old_one_back() {
                 assert!(close(second, s.edge_point(k, t + (1.0 - t) * x).unwrap(), 2e-5), "{k} {t} {x}");
             }
             let mut less = more;
-            assert!(less.delete_point(k + 1));
+            assert!(less.delete_point(k + 1, HD));
             for i in 0..=10 {
                 let x = f64::from(i) / 10.0;
                 assert!(close(less.edge_point(k, x).unwrap(), s.edge_point(k, x).unwrap(), 1e-4));
@@ -314,13 +314,33 @@ fn inserting_a_point_keeps_the_curve_and_deleting_it_gives_the_old_one_back() {
         }
     }
     let mut quad = Surface::quad("q", 0, [0.1, 0.1, 0.5, 0.5]);
-    assert!(quad.insert_point(0, 0.5).is_none() && !quad.delete_point(0));
+    assert!(quad.insert_point(0, 0.5).is_none());
     let mut three = Surface::path("p", 0, &[[0.0, 0.0], [1.0, 0.0], [1.0, 1.0]]);
-    assert!(!three.delete_point(0));
+    assert!(!three.delete_point(0, HD));
     for t in [0.0, 1.0, f64::NAN] {
         assert!(three.insert_point(0, t).is_none());
     }
     assert!(three.insert_point(9, 0.5).is_none());
+}
+
+/// A quad without one corner is a path; the other bends stay, and the picture lies as it did, also when
+/// the quad's own corners lay turned.
+#[test]
+fn a_quad_loses_a_corner_and_becomes_a_path() {
+    let mut s = Surface::quad("q", 0, [0.1, 0.1, 0.5, 0.5]);
+    s.bend_through(2, [0.35, 0.7]);
+    let bend = s.points[2].bend;
+    let mut path = s.clone();
+    assert!(path.delete_point(0, HD));
+    assert_eq!((path.kind, path.points.len(), path.turn), (Kind::Path, 3, Turn::default()));
+    assert_eq!(path.points[1].bend, bend);
+    assert!(!path.is_bent(0) && !path.is_bent(2), "a straight edge takes the corner's place");
+    // The top left corner at the top right: the picture lies turned.
+    s.points.rotate_right(1);
+    let before = s.clone();
+    assert!(s.delete_point(3, HD));
+    assert_eq!(s.turn, before.turn.then(before.lies(HD)));
+    assert_ne!(s.turn, Turn::default());
 }
 
 #[test]

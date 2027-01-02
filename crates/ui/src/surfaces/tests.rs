@@ -243,8 +243,6 @@ fn a_path_gets_and_loses_points() {
         .look() // 3
         .click("viewer.point.1")
         .key("Delete")
-        .click("viewer.point.1")
-        .key("Delete")
         .look() // 4: three are left
         .click("viewer.surface.b")
         .right("viewer.edge.0")
@@ -253,7 +251,7 @@ fn a_path_gets_and_loses_points() {
     let count = |nth| looks.named(nth, "c").points.len();
     assert_eq!([0, 1, 2, 3, 4].map(count), [5, 4, 5, 4, 3]);
     assert!(near(looks.named(0, "c").points[2].at, [0.9, 0.7]));
-    assert!(!looks.shows(5, "viewer.menu.point.add"), "a quad has four corners");
+    assert!(!looks.shows(5, "viewer.menu.point.add"), "a quad has four corners at most");
     assert!(looks.shows(5, "viewer.menu.hide"));
 }
 
@@ -746,6 +744,89 @@ fn part_mode_is_left_while_claude_edits() {
         live.release_claim();
     }
     assert_eq!(live.text(), SCENE, "nothing else works then");
+    drop(live);
+    engine.shutdown();
+}
+
+/// Delete takes the selected corner, then the next ones, and the surface with the last three. Each
+/// press is one undo step, and a held key is one press.
+#[test]
+fn delete_takes_a_corner_and_the_last_three_take_the_surface() {
+    let text = "b quad in1 0.2,0.2 0.4,0.2 0.4,0.4~0,0.05~0,0.05 0.2,0.4 mirror soft 0.01\n";
+    let (_dir, engine) = engine("ui-surfaces-delete", text);
+    let mut live = live(&engine);
+    live.click("viewer.surface.b");
+    live.click("viewer.point.0");
+    live.hold_key(egui::Key::Delete, egui::Modifiers::NONE);
+    let b = live.surface("b");
+    assert_eq!((b.kind, b.points.len()), (surfaces::Kind::Path, 3), "{}", live.text());
+    assert_eq!(surfaces::line(&b), "b path in1 0.4,0.2 0.4,0.4~0,0.05~0,0.05 0.2,0.4 mirror soft 0.01");
+    live.undo();
+    assert_eq!(live.text(), text, "one step");
+    live.redo();
+    // The pointer is where the corner was: still over the picture.
+    live.click("viewer.point.1");
+    live.key(egui::Key::Delete);
+    live.rest();
+    assert_eq!(live.text(), "", "three points and one less are no shape");
+    live.key(egui::Key::Delete);
+    live.rest();
+    live.undo();
+    assert_eq!(live.surface("b").points.len(), 3);
+    drop(live);
+    engine.shutdown();
+}
+
+/// Repeated Delete eats a path point by point, each time the next one of the outline.
+#[test]
+fn delete_goes_on_along_the_outline() {
+    let points = [[0.1, 0.1], [0.5, 0.1], [0.9, 0.1], [0.9, 0.5], [0.9, 0.9], [0.1, 0.9]];
+    let text = format!("{}\n", surfaces::line(&Surface::path("b", 1, &points)));
+    let (_dir, engine) = engine("ui-surfaces-delete-path", &text);
+    let mut live = live(&engine);
+    live.click("viewer.surface.b");
+    live.click("viewer.point.4");
+    let mut left = points.to_vec();
+    for gone in [4, 4, 0] {
+        live.key(egui::Key::Delete);
+        live.rest();
+        left.remove(gone);
+        let now: Vec<[f64; 2]> = live.surface("b").points.iter().map(|p| p.at).collect();
+        assert_eq!(now, left);
+    }
+    live.key(egui::Key::Delete);
+    live.rest();
+    assert_eq!(live.text(), "");
+    for count in [3, 4, 5, 6] {
+        live.undo();
+        assert_eq!(live.surface("b").points.len(), count);
+    }
+    drop(live);
+    engine.shutdown();
+}
+
+/// On an edge Delete straightens a bend; a straight edge has nothing to take, so the surface goes, as
+/// it does by the icon whatever is selected.
+#[test]
+fn delete_on_an_edge_and_by_the_icon() {
+    let text = SCENE.replace("0.2,0.2 0.4,0.2 ", "0.2,0.2~0,0.05~0,0.05 0.4,0.2 ");
+    let (_dir, engine) = engine("ui-surfaces-delete-edge", &text);
+    let mut live = live(&engine);
+    live.click("viewer.surface.b");
+    live.click("viewer.edge.0");
+    live.key(egui::Key::Delete);
+    live.rest();
+    assert_eq!(live.text(), SCENE);
+    live.click("viewer.edge.2");
+    live.key(egui::Key::Delete);
+    live.rest();
+    assert!(!live.text().contains("b quad"), "{}", live.text());
+    live.undo();
+    live.click("viewer.surface.b");
+    live.click("viewer.point.0");
+    live.click("viewer.delete");
+    live.rest();
+    assert!(!live.text().contains("b "), "{}", live.text());
     drop(live);
     engine.shutdown();
 }

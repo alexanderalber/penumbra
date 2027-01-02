@@ -362,13 +362,16 @@ impl Surface {
         Some(k + 1)
     }
 
-    /// Removes point `i` of a path and joins its two edges into one, which keeps their directions
-    /// at the ends. False for a quad and a path of three points.
-    pub fn delete_point(&mut self, i: usize) -> bool {
+    /// Removes corner or point `i` and joins its two edges into one, which keeps their directions at
+    /// the ends. A quad becomes a path: its picture then fills the box around the outline and lies as
+    /// one saw it on the quad, in a picture of `size` pixels. False with three points.
+    pub fn delete_point(&mut self, i: usize, size: (u32, u32)) -> bool {
         let n = self.points.len();
-        if self.kind != Kind::Path || n <= 3 || i >= n {
+        if n <= 3 || i >= n {
             return false;
         }
+        self.turn = self.turn.then(self.lies(size));
+        self.kind = Kind::Path;
         let before = (i + n - 1) % n;
         let joined = match (self.controls(before), self.controls(i)) {
             (Some([a, p, x, m]), Some([_, y, r, b])) if self.is_bent(before) || self.is_bent(i) => {

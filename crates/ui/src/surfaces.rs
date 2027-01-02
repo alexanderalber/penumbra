@@ -264,6 +264,9 @@ pub struct SurfaceEditor {
     scene: Arc<Scene>,
     /// The text as the edits of this frame leave it; the network has them from the next frame on.
     edited: Option<String>,
+    /// The text that made a quad a path by taking a corner, and what was selected then: the row says
+    /// what became of the picture as long as both stand.
+    now_path: Option<(String, Option<Handle>)>,
     /// The input shown for choosing a part, which has to cook for it.
     wants: Option<Port>,
 }
@@ -292,6 +295,7 @@ impl Default for SurfaceEditor {
             name: None,
             scene: Arc::default(),
             edited: None,
+            now_path: None,
             wants: None,
         }
     }
@@ -523,12 +527,18 @@ impl SurfaceEditor {
             }
             Do::DeletePoint => {
                 let Some(Handle::Point(k)) = self.handle else { return };
-                let mut gone = false;
+                let mut left = None;
                 self.change(input, actions, "delete point", None, |text| {
-                    surfaces::edit(text, i, |s| gone = s.delete_point(k))
+                    surfaces::edit(text, i, |s| {
+                        left = s.delete_point(k, scene.size).then_some(s.points.len())
+                    })
                 });
-                if gone {
-                    self.handle = None;
+                if let Some(left) = left {
+                    // The next one of the outline, so that Delete again goes on there.
+                    self.handle = Some(Handle::Point(if k < left { k } else { 0 }));
+                    if surface.kind == Kind::Quad {
+                        self.now_path = Some((self.text(input), self.handle));
+                    }
                 }
             }
             Do::Straighten => {
@@ -552,8 +562,24 @@ impl SurfaceEditor {
     }
 
     fn can_delete_point(&self, surface: Option<&Surface>) -> bool {
-        matches!(self.handle, Some(Handle::Point(_)))
-            && surface.is_some_and(|s| s.kind == Kind::Path && s.points.len() > 3)
+        matches!(self.handle, Some(Handle::Point(_))) && surface.is_some_and(|s| s.points.len() > 3)
+    }
+
+    /// What the Delete key does: it takes the selected point, straightens the selected bent edge, and
+    /// takes the whole surface when nothing smaller is selected or a shape of three points would lose
+    /// one.
+    fn on_delete(&self, surface: Option<&Surface>) -> Option<Do> {
+        surface.filter(|_| !self.part)?;
+        Some(match self.handle {
+            Some(Handle::Point(_)) if self.can_delete_point(surface) => Do::DeletePoint,
+            Some(Handle::Middle(_) | Handle::Bend(..)) if self.edge(surface).is_some() => Do::Straighten,
+            _ => Do::Delete,
+        })
+    }
+
+    /// The Delete key as the name of `what`'s key, if it does that now.
+    fn delete_key(&self, what: Do, surface: Option<&Surface>) -> &'static str {
+        if self.on_delete(surface) == Some(what) { "Del" } else { "" }
     }
 
     /// The actions on the selected surface: those beside its fields (the part, then turn and
@@ -572,6 +598,7 @@ impl SurfaceEditor {
         let (eye, show) = if hidden { (Icon::EyeOff, "Show") } else { (Icon::Eye, "Hide") };
         let show_tip = if hidden { "Hidden. Shows it again" } else { "Hides it on the projector" };
         let part = "Chooses the part of the picture this surface shows. Again: back to the surfaces";
+        let delete = "Deletes the surface, whatever corner or point of it is selected";
         (
             [
                 Act::new(Do::Part, "part", Icon::Crop, "Part of the picture", part)
@@ -630,8 +657,8 @@ impl SurfaceEditor {
                 Act::new(Do::Duplicate, "duplicate", Icon::Duplicate, "Duplicate", "Adds a copy beside it")
                     .key("Ctrl+D")
                     .enabled(on),
-                Act::new(Do::Delete, "delete", Icon::Remove, "Delete", "Deletes the surface")
-                    .key("Del")
+                Act::new(Do::Delete, "delete", Icon::Remove, "Delete", delete)
+                    .key(self.delete_key(Do::Delete, surface))
                     .enabled(on),
             ],
         )
@@ -656,14 +683,20 @@ impl SurfaceEditor {
         }
         let path = surface.is_some_and(|s| s.kind == Kind::Path);
         let on_point = matches!(self.handle, Some(Handle::Point(_)));
+        let joins = if path {
+            "Joins its edges"
+        } else {
+            "Joins its edges. The quad becomes a path: its picture fills the box around the shape"
+        };
         vec![
             Act::new(Do::AddPoint, "point.add", Icon::Path, "Add a point here", "Splits the edge")
                 .key("double click")
                 .enabled(on && path && self.spot.is_some() && !on_point),
-            Act::new(Do::DeletePoint, "point.delete", Icon::Remove, "Delete the point", "Joins its edges")
-                .key("Del")
+            Act::new(Do::DeletePoint, "point.delete", Icon::Remove, "Delete the point", joins)
+                .key(self.delete_key(Do::DeletePoint, surface))
                 .enabled(on && self.can_delete_point(surface)),
             Act::new(Do::Straighten, "straighten", Icon::Rect, "Straighten the edge", "Takes its bend away")
+                .key(self.delete_key(Do::Straighten, surface))
                 .enabled(on && self.edge(surface).is_some()),
             hide,
             forward,
@@ -739,18 +772,8 @@ impl SurfaceEditor {
         let delete = [Key::Delete, Key::Backspace].map(|key| once(Modifiers::NONE, key)).contains(&true);
         if delete && on_picture {
             let surface = self.index().and_then(|i| list.get(i));
-            self.spot = None;
-            match self.handle {
-                _ if self.part => {}
-                Some(Handle::Point(_)) if surface.is_some_and(|s| s.kind == Kind::Path) => {
-                    if self.can_delete_point(surface) {
-                        self.run(Do::DeletePoint, input, scene, actions);
-                    } else {
-                        actions.push(Action::Message("a path keeps at least three points".into()));
-                    }
-                }
-                _ if self.edge(surface).is_some() => self.run(Do::Straighten, input, scene, actions),
-                _ => self.run(Do::Delete, input, scene, actions),
+            if let Some(what) = self.on_delete(surface) {
+                self.run(what, input, scene, actions);
             }
             return;
         }

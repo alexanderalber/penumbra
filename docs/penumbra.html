@@ -1104,7 +1104,18 @@ water      15
 </li>
 </ol>
 <p><strong>Grid.</strong> The grid icon left of the picture (<code>pattern</code>) shows a grid with its name on every surface, on the projector too. Neighbours in the list have different colours.</p>
-<p><strong>The block under the picture</strong> belongs to the selected surface. Choose its <code>picture</code> there and give it a <code>name</code>. The icons hide the surface, move it in front of others or behind them, copy it and delete it. The dropdown lists every surface, the front one first.</p>
+<p><strong>The block under the picture</strong> belongs to the selected surface. Choose its <code>picture</code> there and give it a <code>name</code>. The icons hide the surface, move it in front of others or behind them, copy it and delete it. The dropdown lists every surface, the front one first. Escape in a number field takes back what you typed.</p>
+<p><strong>Delete</strong> works while the pointer is over the picture. What it removes depends on what is selected:</p>
+<table>
+<thead><tr><th>selected</th><th>Delete or Backspace</th></tr></thead>
+<tbody>
+<tr><td>the surface, or the middle of a straight edge</td><td>removes the surface</td></tr>
+<tr><td>a corner or point</td><td>removes that point and selects the next one</td></tr>
+<tr><td>a corner or point of a shape with three points</td><td>removes the surface</td></tr>
+<tr><td>a handle of a bent edge</td><td>makes the edge straight</td></tr>
+</tbody>
+</table>
+<p>A quad without one corner becomes a path. Its picture then fills the box around the shape. Each press is one undo step. Holding the key removes only one thing. The delete icon always removes the whole surface.</p>
 <h4 id="mapping-without-camera-shapes-parts-and-soft-edges">Shapes, parts and soft edges</h4>
 <ul>
 <li><strong>Bent edges.</strong> Drag the small square in the middle of an edge. Two round handles appear for the fine shape. A double click on the square makes the edge straight again. Use this for a column or an arch.

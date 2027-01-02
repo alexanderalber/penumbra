@@ -187,6 +187,10 @@ impl SurfaceEditor {
         if !s.off && !input.pattern() && input.source(s.input).is_none() {
             return Line::Warning(format!("{name} stays dark: nothing is wired to in{}", s.input));
         }
+        if self.now_path.as_ref().is_some_and(|(text, handle)| *text == scene.text && *handle == self.handle)
+        {
+            return Line::Hint("A path now: the picture fills the box around it".into());
+        }
         let (across, down) = (f64::from(scene.size.0), f64::from(scene.size.1));
         let point = self.handle.and_then(|h| {
             Some(match h {
