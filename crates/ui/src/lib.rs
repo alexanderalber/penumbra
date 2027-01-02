@@ -47,6 +47,7 @@ pub mod textures;
 pub mod theme;
 pub mod titlebar;
 pub mod viewer;
+pub mod wheel;
 pub mod window_place;
 mod wires;
 

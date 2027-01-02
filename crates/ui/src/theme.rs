@@ -10,6 +10,8 @@ pub const TEXT_WEAK: Color32 = Color32::from_rgb(152, 162, 156);
 /// readable on the panel.
 pub const TEXT_IDLE: Color32 = Color32::from_rgb(124, 133, 128);
 pub const ACCENT: Color32 = Color32::from_rgb(77, 255, 138);
+/// Dark ink drawn on top of [`ACCENT`] (primary Play button, lit toggles).
+pub const ACCENT_INK: Color32 = Color32::from_rgb(8, 18, 12);
 /// The accent as a text colour on [`ACCENT_SOFT`].
 const ACCENT_HOT: Color32 = Color32::from_rgb(141, 255, 180);
 /// Behind what is selected: the accent at 15 % on a panel.
@@ -27,13 +29,16 @@ pub const WARNING: Color32 = Color32::from_rgb(244, 198, 120);
 /// A single channel's value bar while the value is negative.
 pub const NEGATIVE: Color32 = Color32::from_rgb(225, 95, 85);
 
-/// Panels, and wells sunk into them (text fields, plots).
+/// Panels, cards, and wells sunk into them (text fields, plots).
 const PANEL: Color32 = Color32::from_rgb(27, 30, 33);
+const CARD: Color32 = Color32::from_rgb(35, 38, 43);
+const DOCK: Color32 = Color32::from_rgba_premultiplied(40, 44, 49, 232);
 const WELL: Color32 = Color32::from_rgb(22, 24, 27);
 /// Buttons and fields, the same under the pointer, and the edge around both.
 const RAISED: Color32 = Color32::from_rgb(45, 48, 50);
 const HOVER: Color32 = Color32::from_rgb(59, 61, 64);
 const EDGE: Color32 = Color32::from_rgb(61, 64, 66);
+pub const HAIRLINE: Color32 = Color32::from_rgba_premultiplied(38, 38, 38, 38);
 
 /// Editor background while the user edits (near black) and while Claude edits (dark blue).
 pub const BG_USER: Color32 = Color32::from_rgb(24, 25, 27);
@@ -62,8 +67,8 @@ fn eclipse() -> egui::Visuals {
     v.panel_fill = PANEL;
     v.window_fill = PANEL;
     v.window_stroke = Stroke::new(1.0, EDGE);
-    v.window_corner_radius = CornerRadius::same(12);
-    v.menu_corner_radius = CornerRadius::same(10);
+    v.window_corner_radius = CornerRadius::same(16);
+    v.menu_corner_radius = CornerRadius::same(12);
     v.extreme_bg_color = WELL;
     v.code.bg_color = RAISED;
     v.weak_text_color = Some(TEXT_WEAK);
@@ -72,6 +77,7 @@ fn eclipse() -> egui::Visuals {
     v.error_fg_color = ERROR;
     v.selection.bg_fill = ACCENT_SOFT;
     v.selection.stroke = Stroke::new(1.0, ACCENT_HOT);
+    v.slider_trailing_fill = true;
     let w = &mut v.widgets;
     for (w, fill, edge, text) in [
         (&mut w.noninteractive, PANEL, EDGE, Color32::from_rgb(182, 193, 185)),
@@ -84,8 +90,271 @@ fn eclipse() -> egui::Visuals {
         w.weak_bg_fill = fill;
         w.bg_stroke = Stroke::new(1.0, edge);
         w.fg_stroke.color = text;
+        w.corner_radius = CornerRadius::same(8);
     }
     v
+}
+
+/// Shifts a neutral Eclipse surface towards blue during agent editing.
+fn blue_shift(g: Color32, claude: f32) -> Color32 {
+    if claude <= 0.0 {
+        return g;
+    }
+    let l = f32::from(g.r());
+    let c = |k: f32| (l * k).round().clamp(0.0, 255.0) as u8;
+    let full = Color32::from_rgba_premultiplied(c(0.62), c(0.95), c(1.75).max(g.r()), g.a());
+    mix(g, full, claude)
+}
+
+/// Rounded panel card frame used for Parameters and Changes in Eclipse.
+pub fn card_frame(claude: f32) -> egui::Frame {
+    egui::Frame::new()
+        .fill(blue_shift(CARD, claude))
+        .stroke(Stroke::new(1.0, HAIRLINE))
+        .corner_radius(CornerRadius::same(22))
+        .inner_margin(egui::Margin::symmetric(12, 10))
+}
+
+/// Sunken dark well inside Eclipse cards (parameter rows, change log list).
+/// Translucent so it shifts naturally with the card behind it during agent editing.
+pub fn well_frame() -> egui::Frame {
+    egui::Frame::new()
+        .fill(Color32::from_rgba_premultiplied(8, 9, 10, 120))
+        .corner_radius(CornerRadius::same(16))
+        .inner_margin(egui::Margin::symmetric(10, 8))
+}
+
+/// Floating bottom dock pill frame over the canvas.
+pub fn dock_frame(claude: f32) -> egui::Frame {
+    egui::Frame::new()
+        .fill(blue_shift(DOCK, claude))
+        .stroke(Stroke::new(1.0, HAIRLINE))
+        .corner_radius(CornerRadius::same(18))
+        .inner_margin(egui::Margin::symmetric(10, 8))
+        .shadow(egui::Shadow {
+            offset: [0, 10],
+            blur: 22,
+            spread: 0,
+            color: Color32::from_rgba_unmultiplied(6, 18, 10, 148),
+        })
+}
+
+/// Neutral `#FFFFFF14` keycap badge (`esc`, `enter`) or type tag (`tex.shader`).
+pub fn keycap(ui: &mut egui::Ui, text: &str) {
+    egui::Frame::new()
+        .fill(Color32::from_rgba_premultiplied(20, 20, 20, 20))
+        .stroke(Stroke::new(1.0, HAIRLINE))
+        .corner_radius(CornerRadius::same(8))
+        .inner_margin(egui::Margin::symmetric(7, 2))
+        .show(ui, |ui| {
+            ui.label(egui::RichText::new(text).color(Color32::from_rgb(182, 193, 185)).size(10.5));
+        });
+}
+
+/// Eclipse 30x30 lock icon button in the Parameters header (`r=8`).
+pub fn lock_icon_button(ui: &mut egui::Ui, locked: bool) -> egui::Response {
+    let (rect, r) = ui.allocate_exact_size(vec2(30.0, 30.0), egui::Sense::click());
+    if ui.is_rect_visible(rect) {
+        let (fill, stroke, icon_color) = if locked {
+            (ACCENT_SOFT, Stroke::new(1.25, ACCENT), ACCENT_HOT)
+        } else if r.hovered() {
+            (HOVER, Stroke::new(1.0, HAIRLINE), Color32::WHITE)
+        } else {
+            (Color32::from_rgba_premultiplied(20, 20, 20, 20), Stroke::new(1.0, HAIRLINE), TEXT_WEAK)
+        };
+        ui.painter().rect_filled(rect, CornerRadius::same(8), fill);
+        ui.painter().rect_stroke(rect, CornerRadius::same(8), stroke, StrokeKind::Inside);
+        let icon_rect = Rect::from_center_size(rect.center(), vec2(crate::icons::SIZE, crate::icons::SIZE));
+        crate::icons::paint(ui.painter(), icon_rect, crate::icons::Icon::Lock, icon_color);
+    }
+    r
+}
+
+/// Eclipse rotary dial (`Dial / speed`, `Dial / delta`, `Dial / vel_damping`):
+/// 360-degree rail with green clockwise arc from 12 o'clock, bevelled knob, green pointer tick,
+/// centered tabular readout and parameter label below. Returns `(response, reset_requested)`.
+pub fn dial(
+    ui: &mut egui::Ui,
+    label: &str,
+    value: &mut f64,
+    (lo, hi): (f64, f64),
+    digits: usize,
+) -> (egui::Response, bool) {
+    let (rect, mut r) = ui.allocate_exact_size(vec2(92.0, 96.0), egui::Sense::click_and_drag());
+    let span = (hi - lo).abs().max(1e-9);
+    let mut reset = false;
+    if r.double_clicked() && r.enabled() {
+        reset = true;
+    } else if r.dragged() && r.enabled() {
+        let dy = -r.drag_delta().y as f64;
+        if dy.abs() > 0.0 {
+            let fine = if ui.input(|i| i.modifiers.shift) { 0.1 } else { 1.0 };
+            *value = (*value + dy * fine * span / 140.0).clamp(lo.min(hi), lo.max(hi));
+            r.mark_changed();
+        }
+    }
+    if ui.is_rect_visible(rect) {
+        let p = ui.painter();
+        let center = pos2(rect.center().x, rect.top() + 36.0);
+        let rail_r = 30.0;
+        let t = ((*value - lo) / span).clamp(0.0, 1.0) as f32;
+        let rail_stroke = Stroke::new(5.0, Color32::from_rgba_premultiplied(36, 36, 36, 36));
+        p.circle_stroke(center, rail_r, rail_stroke);
+
+        // Clockwise green arc from 12 o'clock (-PI/2).
+        if t > 0.002 {
+            let start = -std::f32::consts::FRAC_PI_2;
+            let sweep = t * std::f32::consts::TAU;
+            let steps = ((t * 48.0).ceil() as usize).max(4);
+            let pts: Vec<Pos2> = (0..=steps)
+                .map(|i| {
+                    let a = start + sweep * (i as f32 / steps as f32);
+                    center + vec2(a.cos(), a.sin()) * rail_r
+                })
+                .collect();
+            let col = if r.hovered() || r.dragged() { ACCENT_HOT } else { ACCENT };
+            let col = if r.enabled() { col } else { col.gamma_multiply(0.45) };
+            if let Some(&first) = pts.first() {
+                p.circle_filled(first, 2.5, col);
+            }
+            if let Some(&last) = pts.last() {
+                p.circle_filled(last, 2.5, col);
+            }
+            p.add(egui::Shape::line(pts, Stroke::new(5.0, col)));
+        }
+
+        // Bevelled circular Face + recessed Top.
+        p.circle_filled(center, 22.0, Color32::from_rgb(56, 61, 68));
+        p.circle_filled(center + vec2(0.0, 1.0), 21.0, Color32::from_rgb(34, 38, 42));
+        p.circle_filled(center, 17.5, Color32::from_rgb(46, 51, 58));
+        p.circle_stroke(center, 17.5, Stroke::new(1.0, HAIRLINE));
+
+        // Green pointer tick at the current angle.
+        let angle = -std::f32::consts::FRAC_PI_2 + t * std::f32::consts::TAU;
+        let dir = vec2(angle.cos(), angle.sin());
+        let p0 = center + dir * 14.5;
+        let p1 = center + dir * 19.5;
+        p.line_segment([p0, p1], Stroke::new(2.5, if r.enabled() { ACCENT } else { TEXT_WEAK }));
+
+        // Value inside knob and label below.
+        let val_text = format!("{:.digits$}", *value);
+        p.text(
+            center,
+            egui::Align2::CENTER_CENTER,
+            val_text,
+            egui::FontId::monospace(10.0),
+            if r.enabled() { TEXT } else { TEXT_WEAK },
+        );
+        p.text(
+            pos2(rect.center().x, rect.bottom() - 9.0),
+            egui::Align2::CENTER_CENTER,
+            label,
+            egui::FontId::proportional(11.5),
+            Color32::from_rgb(182, 193, 185),
+        );
+    }
+    (r, reset)
+}
+
+/// Glowing green Bezier wire from the viewed node's output port to the Viewer picture, ending in
+/// the bright Eclipse `Spark` dot.
+pub fn paint_viewer_wire(painter: &egui::Painter, from: Pos2, to: Pos2) {
+    let dx = ((to.x - from.x).abs() * 0.48).clamp(32.0, 180.0);
+    let c1 = pos2(from.x + dx, from.y);
+    let c2 = pos2(to.x - dx, to.y);
+    let pts: Vec<Pos2> = (0..=28)
+        .map(|i| {
+            let t = i as f32 / 28.0;
+            let u = 1.0 - t;
+            let v = from.to_vec2() * (u * u * u)
+                + c1.to_vec2() * (3.0 * u * u * t)
+                + c2.to_vec2() * (3.0 * u * t * t)
+                + to.to_vec2() * (t * t * t);
+            v.to_pos2()
+        })
+        .collect();
+    painter.add(egui::Shape::line(pts.clone(), Stroke::new(5.5, ACCENT.gamma_multiply(0.22))));
+    painter.add(egui::Shape::line(pts, Stroke::new(1.75, ACCENT_HOT)));
+    // Spark dot right on the viewer edge.
+    painter.circle_filled(to, 9.0, ACCENT.gamma_multiply(0.22));
+    painter.circle_filled(to, 5.5, ACCENT.gamma_multiply(0.50));
+    painter.circle_filled(to, 4.0, Color32::from_rgb(234, 255, 241));
+}
+
+/// Compact rounded pill badge (type badge in Parameters header, saved state in Dock).
+pub fn pill_badge(ui: &mut egui::Ui, text: &str, color: Color32) {
+    let fill = color.gamma_multiply(0.16);
+    let stroke = Stroke::new(1.0, color.gamma_multiply(0.38));
+    egui::Frame::new()
+        .fill(fill)
+        .stroke(stroke)
+        .corner_radius(CornerRadius::same(10))
+        .inner_margin(egui::Margin::symmetric(8, 2))
+        .show(ui, |ui| {
+            ui.label(egui::RichText::new(text).color(color).size(11.5));
+        });
+}
+
+/// Primary green 30x30 icon button (Play/Pause in the Eclipse dock).
+/// Built on `egui::Button` so keyboard focus and Space/Enter activation behave identically.
+pub fn primary_icon_button(ui: &mut egui::Ui, icon: crate::icons::Icon) -> egui::Response {
+    let r = ui.add(
+        egui::Button::new("")
+            .fill(ACCENT)
+            .stroke(Stroke::NONE)
+            .corner_radius(CornerRadius::same(10))
+            .min_size(vec2(30.0, 30.0)),
+    );
+    if ui.is_rect_visible(r.rect) {
+        let fill = if !r.enabled() {
+            ACCENT.gamma_multiply(0.35)
+        } else if r.is_pointer_button_down_on() {
+            ACCENT.gamma_multiply(0.85)
+        } else if r.hovered() {
+            ACCENT_HOT
+        } else {
+            ACCENT
+        };
+        ui.painter().rect_filled(r.rect, CornerRadius::same(10), fill);
+        let icon_rect = Rect::from_center_size(r.rect.center(), vec2(crate::icons::SIZE, crate::icons::SIZE));
+        crate::icons::paint(ui.painter(), icon_rect, icon, ACCENT_INK);
+    }
+    r
+}
+
+/// Eclipse pill toggle switch for boolean parameters.
+pub fn toggle_switch(ui: &mut egui::Ui, on: &mut bool) -> egui::Response {
+    let (rect, mut r) = ui.allocate_exact_size(vec2(34.0, 18.0), egui::Sense::click());
+    if r.clicked() {
+        *on = !*on;
+        r.mark_changed();
+    }
+    if ui.is_rect_visible(rect) {
+        let anim = ui.ctx().animate_bool_responsive(r.id, *on);
+        let fill = if *on {
+            if r.hovered() { ACCENT_HOT } else { ACCENT }
+        } else if r.hovered() {
+            HOVER
+        } else {
+            WELL
+        };
+        let fill = if r.enabled() { fill } else { fill.gamma_multiply(0.5) };
+        let radius = rect.height() / 2.0;
+        ui.painter().rect_filled(rect, CornerRadius::same(radius as u8), fill);
+        if !*on {
+            ui.painter().rect_stroke(
+                rect,
+                CornerRadius::same(radius as u8),
+                Stroke::new(1.0, HAIRLINE),
+                StrokeKind::Inside,
+            );
+        }
+        let thumb_r = radius - 3.0;
+        let cx = egui::lerp((rect.left() + radius)..=(rect.right() - radius), anim);
+        let thumb_color = if *on { ACCENT_INK } else { TEXT };
+        ui.painter().circle_filled(pos2(cx, rect.center().y), thumb_r, thumb_color);
+    }
+    r
 }
 
 /// The whole window's look: [`eclipse`] while the user edits (`claude` 0), the same turned
@@ -200,9 +469,9 @@ pub fn meters_palette() -> penumbra_ops::meters::Palette {
     }
 }
 
-/// Header colour of a node family (`tex`, `chan`, ...).
-pub fn family_color(family: &str) -> Color32 {
-    let c = match family {
+/// Full pastel colour of a node family (`tex`, `chan`, ...), for node borders and type badges.
+pub fn family_accent(family: &str) -> Color32 {
+    match family {
         "tex" => kind_color(DataKind::Tex),
         "chan" => kind_color(DataKind::Chan),
         "table" => kind_color(DataKind::Table),
@@ -223,9 +492,13 @@ pub fn family_color(family: &str) -> Color32 {
         // Notes: the sand of the names in them.
         "ui" => Color32::from_rgb(231, 193, 136),
         _ => Color32::from_gray(120),
-    };
+    }
+}
+
+/// Header colour of a node family (`tex`, `chan`, ...).
+pub fn family_color(family: &str) -> Color32 {
     // Pastel, so white text on it needs the dark body behind to show through.
-    c.gamma_multiply(0.38)
+    family_accent(family).gamma_multiply(0.38)
 }
 
 /// The plate behind the viewer's block of fields: a little lighter than the panel it lies on.

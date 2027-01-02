@@ -30,7 +30,13 @@ const PATH_CHARS: usize = 16;
 
 /// The status bar entry and its popup; `fps` is the show rate, whose frame time the plot draws
 /// as its reference line.
-pub fn status(ui: &mut Ui, engine: &Engine, fps: f64, auto: &mut automation::Registry) {
+pub fn status_with_bars(
+    ui: &mut Ui,
+    engine: &Engine,
+    fps: f64,
+    show_bars: bool,
+    auto: &mut automation::Registry,
+) {
     // Monospace and padded, so a cook time growing a digit does not shift everything to its
     // right.
     let text = match engine.cook_smoothed() {
@@ -60,7 +66,36 @@ pub fn status(ui: &mut Ui, engine: &Engine, fps: f64, auto: &mut automation::Reg
     }
     let r = ui.add(egui::Button::new(job).frame_when_inactive(false)).on_hover_text(hint);
     auto.add("status.cook", r.rect, "cook time");
-    egui::Popup::from_toggle_button_response(&r)
+    let toggle = if show_bars {
+        // Eclipse live cook sparkline bars (16 recent passes, newest bar highlighted in green).
+        let (bars_rect, bars_r) = ui.allocate_exact_size(vec2(62.0, 18.0), Sense::click());
+        if ui.is_rect_visible(bars_rect) {
+            let budget = (1000.0 / if fps.is_finite() && fps > 0.0 { fps } else { 60.0 }).max(1.0);
+            let n = 16usize;
+            let slice = engine.recent_cook_ms(n);
+            let peak = slice.iter().copied().fold(budget * 0.5, f64::max).max(1.0);
+            let p = ui.painter();
+            let pad = n.saturating_sub(slice.len());
+            for i in 0..n {
+                let x = bars_rect.left() + i as f32 * 4.0;
+                let ms = i.checked_sub(pad).and_then(|j| slice.get(j).copied()).unwrap_or(0.0);
+                let h = if ms > 0.0 { ((ms / peak) as f32 * 16.0).clamp(2.5, 17.0) } else { 2.0 };
+                let color = if i == n - 1 && !slice.is_empty() {
+                    theme::ACCENT
+                } else if ms > budget {
+                    theme::WARNING
+                } else {
+                    theme::TEXT_WEAK.gamma_multiply(if ms > 0.0 { 0.85 } else { 0.25 })
+                };
+                let bar = egui::Rect::from_min_size(pos2(x, bars_rect.bottom() - h), vec2(2.5, h));
+                p.rect_filled(bar, egui::CornerRadius::same(1), color);
+            }
+        }
+        r.union(bars_r)
+    } else {
+        r
+    };
+    egui::Popup::from_toggle_button_response(&toggle)
         .align(RectAlign::TOP_START)
         .gap(4.0)
         .close_behavior(PopupCloseBehavior::CloseOnClickOutside)

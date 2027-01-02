@@ -1717,6 +1717,15 @@ impl Engine {
         lock(&self.view.meter).clone()
     }
 
+    /// The newest `max` pass times in milliseconds, without cloning the full profiling history.
+    pub fn recent_cook_ms(&self, max: usize) -> Vec<f64> {
+        let guard = lock(&self.view.meter);
+        let now = Instant::now();
+        let all: Vec<f64> = guard.samples(now).map(|s| s.ms).collect();
+        let tail = all.len().saturating_sub(max);
+        all.get(tail..).unwrap_or(&[]).to_vec()
+    }
+
     /// The smoothed pass time in milliseconds, `None` before the first pass.
     pub fn cook_smoothed(&self) -> Option<f64> {
         lock(&self.view.meter).smoothed()

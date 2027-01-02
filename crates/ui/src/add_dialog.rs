@@ -834,12 +834,13 @@ impl AddDialog {
         let mut outcome = Outcome::Open;
 
         // Keys first, so Tab does not move the focus out of the search field.
-        let (enter, escape, tab, back) = ui.input_mut(|i| {
+        // Consume Shift+Tab before plain Tab because Modifiers::NONE matches when Shift is held.
+        let (enter, escape, back, tab) = ui.input_mut(|i| {
             (
                 i.key_pressed(Key::Enter),
                 i.consume_key(egui::Modifiers::NONE, Key::Escape),
-                i.consume_key(egui::Modifiers::NONE, Key::Tab),
                 i.consume_key(egui::Modifiers::SHIFT, Key::Tab),
+                i.consume_key(egui::Modifiers::NONE, Key::Tab),
             )
         });
         if (tab || back) && !tabs.is_empty() {
@@ -891,41 +892,50 @@ impl AddDialog {
             .fixed_pos(self.screen)
             .constrain_to(ui.ctx().content_rect())
             .show(ui.ctx(), |ui| {
-                egui::Frame::popup(ui.style()).show(ui, |ui| {
-                    ui.set_width(width);
-                    self.search_row(ui, auto, &mut outcome);
-                    ui.add_space(2.0);
-                    self.tabs(ui, &tabs, &files, active, usable, &filter, auto);
-                    ui.separator();
-                    let bottom = ui.cursor().min.y + room.height;
-                    if on_library {
-                        self.shelf_rows(ui, &shelves, &filter, (hits, shown.len()), width, auto);
-                    }
-                    headings(ui, current, &sections, width, cell, auto);
-                    let top = ui.cursor().min;
-                    let beside =
-                        Rect::from_min_max(pos2(top.x + width - picture, top.y), pos2(top.x + width, bottom));
-                    let grid_width = if on_library { columns as f32 * cell } else { width };
-                    let grid = Grid {
-                        cells: &cells,
-                        tab: current,
-                        size: vec2(grid_width, bottom - ui.cursor().min.y),
-                        cell: vec2(cell, CELL),
-                        filter: &filter,
-                        first: first.as_deref(),
-                        library,
-                        usable,
-                    };
-                    let hovered = grid.show(ui, auto, &mut outcome);
-                    ui.separator();
-                    // The summary of the type under the pointer (or of Enter's choice).
-                    let about = hovered.map(|(kind, _)| kind).or(first.as_deref());
-                    if on_library {
-                        self.picture(ui, beside, about, library);
-                    }
-                    foot(ui, about, usable, library, &filter);
-                    self.detail(ui, hovered, usable, library, auto);
-                });
+                theme::card_frame(0.0)
+                    .shadow(egui::Shadow {
+                        offset: [0, 12],
+                        blur: 28,
+                        spread: 0,
+                        color: Color32::from_rgba_unmultiplied(0, 0, 0, 170),
+                    })
+                    .show(ui, |ui| {
+                        ui.set_width(width);
+                        self.search_row(ui, auto, &mut outcome);
+                        ui.add_space(2.0);
+                        self.tabs(ui, &tabs, &files, active, usable, &filter, auto);
+                        ui.separator();
+                        let bottom = ui.cursor().min.y + room.height;
+                        if on_library {
+                            self.shelf_rows(ui, &shelves, &filter, (hits, shown.len()), width, auto);
+                        }
+                        headings(ui, current, &sections, width, cell, auto);
+                        let top = ui.cursor().min;
+                        let beside = Rect::from_min_max(
+                            pos2(top.x + width - picture, top.y),
+                            pos2(top.x + width, bottom),
+                        );
+                        let grid_width = if on_library { columns as f32 * cell } else { width };
+                        let grid = Grid {
+                            cells: &cells,
+                            tab: current,
+                            size: vec2(grid_width, bottom - ui.cursor().min.y),
+                            cell: vec2(cell, CELL),
+                            filter: &filter,
+                            first: first.as_deref(),
+                            library,
+                            usable,
+                        };
+                        let hovered = grid.show(ui, auto, &mut outcome);
+                        ui.separator();
+                        // The summary of the type under the pointer (or of Enter's choice).
+                        let about = hovered.map(|(kind, _)| kind).or(first.as_deref());
+                        if on_library {
+                            self.picture(ui, beside, about, library);
+                        }
+                        foot(ui, about, usable, library, &filter);
+                        self.detail(ui, hovered, usable, library, auto);
+                    });
             });
         let outside = ui.input(|i| i.pointer.any_pressed())
             && ui.input(|i| i.pointer.interact_pos()).is_some_and(|p| !area.response.rect.contains(p));
@@ -938,8 +948,9 @@ impl AddDialog {
     /// The search field and the close button.
     fn search_row(&mut self, ui: &mut Ui, auto: &mut automation::Registry, outcome: &mut Outcome) {
         ui.horizontal(|ui| {
-            let edit =
-                ui.add(egui::TextEdit::singleline(&mut self.filter).hint_text("search").desired_width(220.0));
+            let edit = ui.add(
+                egui::TextEdit::singleline(&mut self.filter).hint_text("Add a node").desired_width(260.0),
+            );
             auto.add("add.filter", edit.rect, "search");
             if self.focus {
                 edit.request_focus();
@@ -955,6 +966,7 @@ impl AddDialog {
                 if r.clicked() && matches!(outcome, Outcome::Open) {
                     *outcome = Outcome::Close;
                 }
+                theme::keycap(ui, "esc");
             });
         });
     }
@@ -1581,20 +1593,42 @@ fn shortened(text: &str, fits: impl Fn(&str) -> bool) -> &str {
 /// The foot: one line about the type or component file `kind` ([`about_text`]).
 fn foot(ui: &mut Ui, kind: Option<&str>, usable: Usable<'_>, library: &[Offered], filter: &str) {
     let font = egui::TextStyle::Body.resolve(ui.style());
-    let height = ui.text_style_height(&egui::TextStyle::Body);
+    let height = ui.text_style_height(&egui::TextStyle::Body).max(22.0);
     let (room, _) = ui.allocate_exact_size(vec2(ui.available_width(), height), Sense::hover());
+    // Draw the Eclipse `enter` keycap on the right of the footer.
+    let key_w = 46.0;
+    let key_rect = Rect::from_min_size(pos2(room.max.x - key_w, room.center().y - 10.0), vec2(key_w, 20.0));
+    ui.painter().rect_filled(
+        key_rect,
+        CornerRadius::same(8),
+        Color32::from_rgba_premultiplied(20, 20, 20, 20),
+    );
+    ui.painter().rect_stroke(
+        key_rect,
+        CornerRadius::same(8),
+        Stroke::new(1.0, theme::HAIRLINE),
+        StrokeKind::Inside,
+    );
+    ui.painter().text(
+        key_rect.center(),
+        Align2::CENTER_CENTER,
+        "enter",
+        FontId::proportional(10.5),
+        Color32::from_rgb(182, 193, 185),
+    );
     let Some((label, text)) = kind.and_then(|k| about_text(k, usable, library, filter)) else { return };
+    let text_w = (room.width() - key_w - 8.0).max(20.0);
     let line = |text: &str| format!("{label}: {text}");
     let fits = |text: &str| {
         let galley = ui.painter().layout_no_wrap(line(text), font.clone(), theme::TEXT_WEAK);
-        galley.size().x <= room.width()
+        galley.size().x <= text_w
     };
     let text = line(shortened(&text, fits));
-    let mut job = egui::text::LayoutJob::simple(text, font.clone(), theme::TEXT_WEAK, room.width());
+    let mut job = egui::text::LayoutJob::simple(text, font.clone(), theme::TEXT_WEAK, text_w);
     job.wrap.max_rows = 1;
     job.wrap.break_anywhere = true;
     let galley = ui.painter().layout_job(job);
-    ui.painter().galley(room.min, galley, theme::TEXT_WEAK);
+    ui.painter().galley(pos2(room.min.x, room.center().y - galley.size().y / 2.0), galley, theme::TEXT_WEAK);
 }
 
 #[cfg(test)]

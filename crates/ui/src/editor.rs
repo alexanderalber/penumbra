@@ -41,7 +41,8 @@ const PORT_R: f32 = 5.0;
 /// Pick radius of a port, in points.
 const PORT_PICK: f32 = 11.0;
 /// Text size in a note, in graph units: larger than a node's name, since a note is there to be read.
-const NOTE_TEXT: f32 = 16.0;
+/// Tuned for Inter so existing fixed-height notes do not clip their last line.
+const NOTE_TEXT: f32 = 14.5;
 
 /// The keys that turn show mode on (Ctrl+Shift+L), beside the entry in the canvas menu.
 pub const SHOW_MODE_KEYS: egui::KeyboardShortcut =
@@ -86,6 +87,8 @@ pub struct Inputs<'a> {
     pub backdrop: Option<(NodeId, u32)>,
     pub can_edit: bool,
     pub viewer: Option<NodeId>,
+    /// Output slot shown in the viewer, so the Eclipse viewer wire originates from that port.
+    pub viewer_output: u32,
     /// Nodes to outline: touched by the change-log entry under the pointer.
     pub highlight: &'a BTreeSet<NodeId>,
     /// Nodes touched by recent edits from Claude or the file, with the time of the edit.
@@ -119,6 +122,8 @@ pub struct Editor {
     selection: BTreeSet<NodeId>,
     drag: Drag,
     add_menu: Option<AddDialog>,
+    /// Radial family wheel (`Hold A` or `Shift+Tab`), opening the add dialog on the picked tab.
+    wheel: Option<crate::wheel::FamilyWheel>,
     /// The tab the add dialog showed last, by its key.
     add_tab: String,
     /// The library shelf the add dialog showed last.
@@ -128,6 +133,8 @@ pub struct Editor {
     frame_request: bool,
     /// The canvas rect of the last frame, for `ui.arrange` and framing from outside.
     pub canvas: Rect,
+    /// Output port position of the node currently shown in the Viewer (for the Eclipse viewer wire).
+    pub viewer_port: Option<Pos2>,
     /// The node under the pointer in the last frame, whose binding lines show.
     hovered: Option<NodeId>,
     /// The node the add dialog replaces ("Replace node..." in the node menu) instead of adding.
@@ -329,11 +336,13 @@ impl Default for Editor {
             selection: BTreeSet::new(),
             drag: Drag::None,
             add_menu: None,
+            wheel: None,
             add_tab: "tex".into(),
             add_shelf: Default::default(),
             paused: BTreeSet::new(),
             frame_request: true,
             canvas: Rect::NOTHING,
+            viewer_port: None,
             hovered: None,
             replacing: None,
             hovered_wire: None,
@@ -910,8 +919,20 @@ impl Editor {
             ui.ctx().set_cursor_icon(CursorIcon::Crosshair);
         }
 
+        self.viewer_port = input.viewer.and_then(|id| {
+            let g = geos.iter().find(|g| g.id == id)?;
+            let p = g
+                .outputs
+                .iter()
+                .find(|o| o.target == (id, input.viewer_output))
+                .or_else(|| g.outputs.first())
+                .map(|o| o.pos)
+                .unwrap_or_else(|| pos2(g.rect.right(), g.rect.center().y));
+            canvas.contains(p).then_some(p)
+        });
         self.keys(ui, input, canvas, layout, actions);
         self.breadcrumb(ui, net, canvas, layout, auto, input.now);
+        self.family_wheel(ui, input, auto);
         self.add_menu(ui, input, layout.level(), auto, actions);
         self.visible(net, input.types, layout, canvas)
     }
@@ -1234,8 +1255,8 @@ impl Editor {
                     let target = dragging_kind
                         .is_some_and(|(wants_input, k)| wants_input == is_input && k == port.kind);
                     let r = PORT_R * zoom.clamp(0.6, 1.4) * if hovered || target { 1.4 } else { 1.0 };
+                    painter.circle_filled(port.pos, r + 2.0 * zoom.clamp(0.6, 1.4), theme::BG_USER);
                     painter.circle_filled(port.pos, r, theme::kind_color(port.kind));
-                    painter.circle_stroke(port.pos, r, Stroke::new(1.0, Color32::from_gray(20)));
                 }
             }
             self.port_labels(painter, g, hovered_port, zoom);
@@ -1418,7 +1439,11 @@ impl Editor {
             [only] => input.net.node(**only).map_or_else(|| self.add_tab.clone(), |n| n.kind.clone()),
             _ => self.add_tab.clone(),
         };
-        let mut dialog = AddDialog::new(screen, at, &tab);
+        self.open_add_menu_tab(screen, at, &tab);
+    }
+
+    fn open_add_menu_tab(&mut self, screen: Pos2, at: Pos2, tab: &str) {
+        let mut dialog = AddDialog::new(screen, at, tab);
         dialog.shelf.clone_from(&self.add_shelf);
         self.add_menu = Some(dialog);
         self.replacing = None;
@@ -1702,18 +1727,19 @@ impl Editor {
         let status = input.status.get(&g.id);
         let load = status.map_or(0.0, |s| s.stats.load());
         let family = node.kind.split('.').next().unwrap_or("");
-        let radius = CornerRadius::same((4.0 * zoom).round().clamp(0.0, 255.0) as u8);
+        let radius = CornerRadius::same((16.0 * zoom).round().clamp(3.0, 255.0) as u8);
         let header = Rect::from_min_max(g.rect.min, pos2(g.rect.max.x, g.rect.min.y + HEADER * zoom));
         let body_rect = Rect::from_min_max(pos2(g.rect.min.x, header.max.y), g.rect.max);
         let top = CornerRadius { nw: radius.nw, ne: radius.ne, sw: 0, se: 0 };
-        // The family colour is half transparent: it lies on the neutral body colour, so the load
-        // tint stays in the body and the header keeps its colour.
-        painter.rect_filled(header, top, theme::NODE_BODY);
-        painter.rect_filled(header, top, theme::family_color(family));
-        painter.rect_filled(
-            body_rect,
-            CornerRadius { nw: 0, ne: 0, sw: radius.sw, se: radius.se },
-            theme::load_tint(load),
+        let accent = theme::family_accent(family);
+        // Unified Eclipse node card with subtle pastel header wash and crisp 1.5px family border.
+        painter.rect_filled(g.rect, radius, theme::load_tint(load));
+        painter.rect_filled(header, top, accent.gamma_multiply(0.11));
+        painter.rect_stroke(
+            g.rect,
+            radius,
+            Stroke::new((1.5 * zoom).clamp(0.85, 2.0), accent.gamma_multiply(0.92)),
+            StrokeKind::Inside,
         );
 
         // Content: a thumbnail for textures, the value for channels.
@@ -1920,11 +1946,7 @@ impl Editor {
             }
             // The kind only where it keeps a gap to the name: a long name ran into it
             // (`projector1projector`).
-            let kind = painter.layout_no_wrap(
-                short.to_string(),
-                FontId::proportional(11.0 * zoom),
-                Color32::from_white_alpha(150),
-            );
+            let kind = painter.layout_no_wrap(short.to_string(), FontId::proportional(11.0 * zoom), accent);
             let left = right - kind.size().x;
             if left >= name_rect.max.x + 6.0 * zoom {
                 painter.galley(pos2(left, header.center().y - kind.size().y / 2.0), kind, Color32::WHITE);
@@ -1993,21 +2015,36 @@ impl Editor {
         let status = input.status.get(&g.id);
         let selected = self.selection.contains(&g.id);
         let recent = input.recent.get(&g.id).map(|t| input.now.saturating_duration_since(*t).as_secs_f32());
-        let outline = if selected {
-            Some(Stroke::new(2.0, Color32::WHITE))
+        let zoom = (g.rect.width() / NODE_SIZE.x).clamp(0.4, 2.0);
+        if selected {
+            // Soft Eclipse green corona (stroked outside so the node thumbnail stays untinted)
+            // + crisp outer accent ring.
+            for (width, alpha) in [(10.0, 0.06), (6.0, 0.12), (3.5, 0.22)] {
+                painter.rect_stroke(
+                    rect,
+                    radius,
+                    Stroke::new(width * zoom, theme::ACCENT.gamma_multiply(alpha)),
+                    StrokeKind::Outside,
+                );
+            }
+            let ring = rect.expand(2.5 * zoom);
+            let cr = CornerRadius::same(radius.nw.saturating_add((2.5 * zoom).round() as u8));
+            painter.rect_stroke(ring, cr, Stroke::new(2.2, theme::ACCENT), StrokeKind::Outside);
         } else if input.highlight.contains(&g.id) {
-            Some(Stroke::new(2.0, theme::CLAUDE))
+            painter.rect_stroke(rect, radius, Stroke::new(2.0, theme::CLAUDE), StrokeKind::Outside);
         } else if let Some(age) = recent.filter(|a| *a < theme::RECENT_SECONDS) {
-            Some(Stroke::new(2.0, theme::CLAUDE.gamma_multiply(1.0 - age / theme::RECENT_SECONDS)))
+            painter.rect_stroke(
+                rect,
+                radius,
+                Stroke::new(2.0, theme::CLAUDE.gamma_multiply(1.0 - age / theme::RECENT_SECONDS)),
+                StrokeKind::Outside,
+            );
         } else if status.is_some_and(|s| s.error.is_some()) || input.errors_inside.contains_key(&g.id) {
-            Some(Stroke::new(1.5, theme::ERROR))
+            painter.rect_stroke(rect, radius, Stroke::new(1.5, theme::ERROR), StrokeKind::Outside);
         } else if input.viewer == Some(g.id) {
-            Some(Stroke::new(1.0, theme::TEXT_WEAK))
-        } else {
-            None
-        };
-        if let Some(s) = outline {
-            painter.rect_stroke(rect, radius, s, StrokeKind::Outside);
+            let ring = rect.expand(2.0 * zoom);
+            let cr = CornerRadius::same(radius.nw.saturating_add((2.0 * zoom).round() as u8));
+            painter.rect_stroke(ring, cr, Stroke::new(1.5, theme::TEXT), StrokeKind::Outside);
         }
         if recent.is_some_and(|a| a < theme::RECENT_SECONDS) {
             ui.ctx().request_repaint();
@@ -2157,16 +2194,20 @@ impl Editor {
     fn port_labels(&self, painter: &egui::Painter, g: &Geo, hovered: Option<PortHit>, zoom: f32) {
         let (font, gap) = port_label_style(zoom);
         let label = |p: Pos2, text: &str, is_input: bool| {
-            let galley = painter.layout_no_wrap(text.to_string(), font.clone(), theme::TEXT_WEAK);
+            let galley = painter.layout_no_wrap(text.to_string(), font.clone(), theme::TEXT);
             let size = galley.size();
             let min = if is_input {
                 pos2(p.x + gap, p.y - size.y / 2.0)
             } else {
                 pos2(p.x - gap - size.x, p.y - size.y / 2.0)
             };
-            let rect = Rect::from_min_size(min, size).expand2(vec2(3.0, 1.0));
-            painter.rect_filled(rect, CornerRadius::same(3), Color32::from_black_alpha(170));
-            painter.galley(min, galley, theme::TEXT_WEAK);
+            let rect = Rect::from_min_size(min, size).expand2(vec2(5.0, 2.0));
+            painter.rect_filled(
+                rect,
+                CornerRadius::same(6),
+                Color32::from_rgba_unmultiplied(14, 16, 18, 195),
+            );
+            painter.galley(min, galley, theme::TEXT);
         };
         let always = input_labels_shown(g, zoom);
         for port in &g.inputs {
@@ -2256,18 +2297,21 @@ impl Editor {
         layout: &mut Layout,
         actions: &mut Vec<Action>,
     ) {
-        if ui.ctx().text_edit_focused() || self.add_menu.is_some() {
+        if ui.ctx().text_edit_focused() || self.add_menu.is_some() || self.wheel.is_some() {
             return;
         }
         // Keys go to the pane under the pointer, as in TouchDesigner.
         let Some(pointer) = ui.input(|i| i.pointer.hover_pos()).filter(|p| canvas.contains(*p)) else {
             return;
         };
-        let (delete, frame, add, all, arrange) = ui.input_mut(|i| {
+        // Consume Shift+Tab before plain Tab because egui's Modifiers::NONE ignores extra Shift.
+        let (delete, frame, wheel_toggle, add, wheel_hold, all, arrange) = ui.input_mut(|i| {
             (
                 i.consume_key(Modifiers::NONE, Key::Delete) || i.consume_key(Modifiers::NONE, Key::Backspace),
                 i.consume_key(Modifiers::NONE, Key::F),
+                i.consume_key(Modifiers::SHIFT, Key::Tab),
                 i.consume_key(Modifiers::NONE, Key::Tab),
+                i.consume_key(Modifiers::NONE, Key::A),
                 i.consume_key(Modifiers::COMMAND, Key::A),
                 i.consume_key(Modifiers::NONE, Key::L),
             )
@@ -2361,8 +2405,34 @@ impl Editor {
                 self.open_add_menu(input, pointer, to_graph(canvas, layout.view, pointer));
             }
         }
+        if (wheel_toggle || wheel_hold) && input.can_edit {
+            ui.ctx().memory_mut(|m| m.move_focus(egui::FocusDirection::None));
+            let hold_key = wheel_hold.then_some(Key::A);
+            let at = to_graph(canvas, layout.view, pointer);
+            self.wheel =
+                Some(crate::wheel::FamilyWheel::open(pointer, at, hold_key, ui.ctx().content_rect()));
+        }
         if all {
             self.select(input.net.children(layout.level()).map(|n| n.id));
+        }
+    }
+
+    fn family_wheel(&mut self, ui: &Ui, input: &Inputs<'_>, auto: &mut automation::Registry) {
+        let Some(wheel) = self.wheel.as_ref() else { return };
+        if !input.can_edit {
+            self.wheel = None;
+            return;
+        }
+        match wheel.show(ui, auto) {
+            crate::wheel::WheelOutcome::Open => {}
+            crate::wheel::WheelOutcome::Close => self.wheel = None,
+            crate::wheel::WheelOutcome::Pick { tab, screen, at } => {
+                self.wheel = None;
+                match tab {
+                    Some(t) => self.open_add_menu_tab(screen, at, t),
+                    None => self.open_add_menu(input, screen, at),
+                }
+            }
         }
     }
 

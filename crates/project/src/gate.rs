@@ -134,11 +134,16 @@ impl Gate {
         self.expire(now);
         if let Mode::Agent { agent: held_agent, group: held, label: l, last } = &mut self.mode {
             *last = now;
-            if let Some(a) = agent {
-                *held_agent = a;
-            }
             if !label.is_empty() {
                 *l = label.to_string();
+            }
+            if let Some(a) = agent {
+                // Start a fresh group when a different named agent takes over an existing claim
+                // so history does not split two sources inside one group.
+                if held.is_some() && *held_agent != Agent::Generic && *held_agent != a {
+                    *held = Some(group);
+                }
+                *held_agent = a;
             }
             return Ok(*held.get_or_insert(group));
         }
@@ -179,10 +184,13 @@ impl Gate {
         self.expire(now);
         if let Mode::Agent { agent: held_agent, group, last, .. } = &mut self.mode {
             *last = now;
-            if let Some(a) = agent {
+            if group.is_none() {
+                // One-off hold: each command attributes to its own caller (unnamed -> Generic).
+                *held_agent = agent.unwrap_or(Agent::Generic);
+            } else if *held_agent == Agent::Generic
+                && let Some(a) = agent
+            {
                 *held_agent = a;
-            } else if group.is_none() {
-                *held_agent = Agent::Generic;
             }
             return Ok((*held_agent, *group));
         }
@@ -358,5 +366,10 @@ mod tests {
         assert_eq!(s.agent, Some(Agent::OpenCode));
         assert_eq!(s.label.as_deref(), Some("tuning"));
         assert_eq!(s.expires_in, Some(100.0));
+        // An edit during an active claim preserves the claim's owner and group.
+        assert_eq!(g.agent_edit(t0 + 21 * S, Some(Agent::Codex)), Ok((Agent::OpenCode, Some(GroupId(1)))));
+        // A fresh claim by a different named agent starts a new group instead of splitting one.
+        assert_eq!(g.begin(t0 + 22 * S, Some(Agent::Codex), "handoff", GroupId(2)), Ok(GroupId(2)));
+        assert_eq!(g.status(t0 + 22 * S).agent, Some(Agent::Codex));
     }
 }

@@ -947,6 +947,8 @@ impl PenumbraApp {
                         let hub = self.engine.record();
                         crate::show_screen::recorders(ui, net, hub, &mut self.auto, actions);
                     });
+                    // Bottom clearance so controls and recorders scroll cleanly above the floating dock.
+                    ui.add_space(76.0);
                 });
             }
         });
@@ -955,6 +957,7 @@ impl PenumbraApp {
         }
     }
 
+    #[allow(clippy::too_many_arguments)]
     fn status_bar(
         &mut self,
         ui: &mut Ui,
@@ -963,87 +966,128 @@ impl PenumbraApp {
         board: &penumbra_ops::out::BoardState,
         actions: &mut Vec<Action>,
         now: Instant,
+        tint: f32,
+        canvas: Rect,
     ) {
-        egui::Panel::bottom("status").show(ui, |ui| {
-            ui.horizontal(|ui| {
-                let layout = &mut self.layout;
-                let save_layout = || layout.save_if_due(now, true);
-                // Show mode starts from the canvas menu: a button of its own beside Play was hit
-                // by accident.
-                let mut about = false;
-                let projects = ui.add_enabled_ui(!status.locked, |ui| {
-                    self.projects.show(ui, &self.engine, &mut self.auto, save_layout, &mut about)
-                });
-                if let Some(m) = projects.inner {
-                    self.message = Some((m, now));
-                }
-                if about {
-                    self.about.open();
-                }
-                // A click by mistake must not stop the show. A desk or cue software can still
-                // pause on purpose with `cook.play`.
-                let playing = view.playing;
-                let r = ui
-                    .add_enabled_ui(!status.locked, |ui| {
-                        if playing {
-                            icons::button(ui, Icon::Pause, "Pause")
-                        } else {
-                            icons::button(ui, Icon::Play, "Play")
+        let wide = canvas.width();
+        let show_bars = wide >= 1000.0;
+        let show_gpu = wide >= 940.0;
+        let show_control = wide >= 880.0;
+        let show_time = wide >= 620.0;
+        egui::Area::new(egui::Id::unique("eclipse_dock"))
+            .order(egui::Order::Middle)
+            .pivot(egui::Align2::CENTER_BOTTOM)
+            .fixed_pos(egui::pos2(canvas.center().x, canvas.bottom() - 12.0))
+            .constrain_to(canvas.shrink(8.0))
+            .show(ui.ctx(), |ui| {
+                theme::dock_frame(tint).show(ui, |ui| {
+                    ui.horizontal(|ui| {
+                        ui.spacing_mut().item_spacing.x = if wide >= 960.0 { 7.0 } else { 5.0 };
+                        let layout = &mut self.layout;
+                        let save_layout = || layout.save_if_due(now, true);
+                        // Show mode starts from the canvas menu: a button of its own beside Play was hit
+                        // by accident.
+                        let mut about = false;
+                        let projects = ui.add_enabled_ui(!status.locked, |ui| {
+                            self.projects.show(ui, &self.engine, &mut self.auto, save_layout, &mut about)
+                        });
+                        if let Some(m) = projects.inner {
+                            self.message = Some((m, now));
                         }
-                    })
-                    .inner
-                    .on_disabled_hover_text(
-                        "Locked in show mode. Unlock on the show screen, or send cook.play over the control channel",
-                    );
-                self.auto.add("button.play", r.rect, "Play/Pause");
-                if r.clicked() {
-                    actions.push(Action::Play(!playing));
-                }
-                if let Some(t) = view.time {
-                    ui.monospace(format!("{:>7}  {:>8.2} s", t.frame, t.seconds()));
-                }
-                let fps = view.time.map_or(60.0, |t| t.rate.as_f64());
-                crate::cook_meter::status(ui, &self.engine, fps, &mut self.auto);
-                ui.separator();
-                self.helpers.status(ui, board, view.pace, &mut self.auto);
-                ui.separator();
-                match &self.control {
-                    Ok(port) => {
-                        ui.label(RichText::new(format!("control 127.0.0.1:{port}")).color(theme::TEXT_WEAK))
-                    }
-                    Err(e) => ui.colored_label(theme::ERROR, format!("control channel: {e}")),
-                };
-                ui.separator();
-                ui.label(RichText::new(&self.adapter).color(theme::TEXT_WEAK));
-                ui.separator();
-                let saved = if status.locked {
-                    "locked"
-                } else if status.unsaved {
-                    "unsaved"
-                } else {
-                    "saved"
-                };
-                ui.label(RichText::new(saved).color(theme::TEXT_WEAK));
-                if self.starts_fresh {
-                    ui.label(RichText::new("until reopened").color(theme::TEXT_WEAK)).on_hover_text(
-                        "The demo and the examples start fresh on every open. To keep your changes, \
-                         use \"Save copy as\" in the project menu.",
-                    );
-                }
-                if let Some(notice) = self.engine.notice() {
-                    ui.separator();
-                    ui.colored_label(theme::WARNING, notice);
-                }
-                if let Some((m, at)) = &self.message {
-                    if now.saturating_duration_since(*at).as_secs() < MESSAGE_SECONDS {
+                        if about {
+                            self.about.open();
+                        }
+                        // A click by mistake must not stop the show. A desk or cue software can still
+                        // pause on purpose with `cook.play`.
+                        let playing = view.playing;
+                        let r = ui
+                            .add_enabled_ui(!status.locked, |ui| {
+                                theme::primary_icon_button(
+                                    ui,
+                                    if playing { Icon::Pause } else { Icon::Play },
+                                )
+                            })
+                            .inner
+                            .on_hover_text(if playing { "Pause (Space)" } else { "Play (Space)" })
+                            .on_disabled_hover_text(
+                                "Locked in show mode. Unlock on the show screen, or send cook.play over the control channel",
+                            );
+                        self.auto.add("button.play", r.rect, "Play/Pause");
+                        if r.clicked() {
+                            actions.push(Action::Play(!playing));
+                        }
+                        if show_time && let Some(t) = view.time {
+                            ui.monospace(format!("{:>5} {:>6.2}s", t.frame, t.seconds()));
+                        }
+                        let fps = view.time.map_or(60.0, |t| t.rate.as_f64());
+                        crate::cook_meter::status_with_bars(ui, &self.engine, fps, show_bars, &mut self.auto);
                         ui.separator();
-                        ui.colored_label(theme::WARNING, m);
-                    } else {
-                        self.message = None;
-                    }
-                }
+                        self.helpers.status(ui, board, view.pace, &mut self.auto);
+                        if show_control {
+                            ui.separator();
+                            match &self.control {
+                                Ok(port) => {
+                                    ui.label(RichText::new(format!(":{port}")).color(theme::TEXT_WEAK))
+                                        .on_hover_text(format!("control channel 127.0.0.1:{port}"))
+                                }
+                                Err(e) => ui
+                                    .colored_label(theme::ERROR, e)
+                                    .on_hover_text(format!("control channel: {e}")),
+                            };
+                        }
+                        if show_gpu {
+                            ui.separator();
+                            let gpu = self.adapter.split(" (").next().unwrap_or(&self.adapter);
+                            let gpu_short = gpu
+                                .strip_prefix("NVIDIA GeForce ")
+                                .or_else(|| gpu.strip_prefix("AMD Radeon "))
+                                .or_else(|| gpu.strip_prefix("Intel "))
+                                .unwrap_or(gpu);
+                            ui.label(RichText::new(gpu_short).color(theme::TEXT_WEAK))
+                                .on_hover_text(&self.adapter);
+                        }
+                        let (saved, badge_color) = if status.locked {
+                            ("locked", theme::WARNING)
+                        } else if status.unsaved {
+                            ("unsaved", theme::WARNING)
+                        } else {
+                            ("saved", theme::ACCENT)
+                        };
+                        theme::pill_badge(ui, saved, badge_color);
+                        if self.starts_fresh && wide >= 1000.0 {
+                            ui.label(RichText::new("fresh").color(theme::TEXT_WEAK)).on_hover_text(
+                                "The demo and the examples start fresh on every open. To keep your changes, \
+                                 use \"Save copy as\" in the project menu.",
+                            );
+                        }
+                    });
+                });
             });
-        });
+        // Show transient messages / engine notices in a calm pill above the Dock so the Dock
+        // never widens or shifts its buttons when a long message arrives.
+        let mut toast = Vec::new();
+        if let Some(notice) = self.engine.notice() {
+            toast.push(notice);
+        }
+        if let Some((m, at)) = &self.message {
+            if now.saturating_duration_since(*at).as_secs() < MESSAGE_SECONDS {
+                toast.push(m.clone());
+            } else {
+                self.message = None;
+            }
+        }
+        if !toast.is_empty() {
+            egui::Area::new(egui::Id::unique("eclipse_toast"))
+                .order(egui::Order::Middle)
+                .interactable(false)
+                .pivot(egui::Align2::CENTER_BOTTOM)
+                .fixed_pos(egui::pos2(canvas.center().x, canvas.bottom() - 68.0))
+                .show(ui.ctx(), |ui| {
+                    theme::dock_frame(tint).show(ui, |ui| {
+                        ui.colored_label(theme::WARNING, toast.join("  \u{b7}  "));
+                    });
+                });
+        }
     }
 
     fn frame(&mut self, ui: &mut Ui) {
@@ -1099,7 +1143,6 @@ impl PenumbraApp {
         let window = ui.max_rect();
 
         self.top_bar(ui, &status, &mut actions);
-        self.status_bar(ui, &status, &view, &board, &mut actions, now);
 
         if status.locked {
             // Show mode: no network, no viewer, no thumbnails, so the editor asks the cook
@@ -1109,6 +1152,7 @@ impl PenumbraApp {
                 actions.push(Action::PressButton { button, down: false });
             }
             self.show_screen(ui, &session, &net, &view, now, &mut actions);
+            self.status_bar(ui, &status, &view, &board, &mut actions, now, tint, window);
             self.apply(actions, now);
             self.engine.set_view(ViewRequest::default());
             let stroke = ui.visuals().widgets.noninteractive.bg_stroke;
@@ -1157,7 +1201,9 @@ impl PenumbraApp {
         ui.ctx().data_mut(|d| {
             d.insert_persisted(column_id, egui::containers::panel::PanelState { outer_rect: stored })
         });
+        let column_bg = theme::editor_bg(tint);
         let column = egui::Panel::right("column")
+            .frame(egui::Frame::NONE.fill(column_bg).inner_margin(egui::Margin::same(10)))
             .resizable(true)
             .default_size(column_width)
             .min_size(crate::layout::COLUMN_MIN)
@@ -1173,11 +1219,19 @@ impl PenumbraApp {
                 column.set_clip_rect(rect.intersect(ui.clip_rect()));
                 let ui = &mut column;
                 let mut sections = self.layout.sections;
+                let card = theme::card_frame(tint);
                 let changes_open = sections.changes;
                 let panel = if changes_open {
-                    egui::Panel::bottom("changes").resizable(true).default_size(200.0).min_size(90.0)
+                    egui::Panel::bottom("changes")
+                        .frame(card)
+                        .resizable(true)
+                        .default_size(180.0)
+                        .min_size(90.0)
                 } else {
-                    egui::Panel::bottom("changes_closed").resizable(false).exact_size(SECTION_HEADER)
+                    egui::Panel::bottom("changes_closed")
+                        .frame(card)
+                        .resizable(false)
+                        .exact_size(SECTION_HEADER + 20.0)
                 };
                 panel.show(ui, |ui| {
                     let (undo, redo) = (status.can_undo && can_edit, status.can_redo && can_edit);
@@ -1189,14 +1243,9 @@ impl PenumbraApp {
                     }
                 });
 
-                // The viewer is as tall as its picture area needs to be 16:9 at the column's
-                // width (or the aspect its edge was dragged to), with the title row above it and the
-                // parts of the frame that come and go with the node shown around it. egui would keep the height in points it had on the
-                // first frame, when the window was still small, so the stored height is set every
-                // frame, as for the column; what is around the picture is measured the frame before.
-                // A drag of the edge keeps its aspect, a double-click on the edge (or
-                // `ui.options {viewer_aspect: "auto"}`) goes back to 16:9. The parameters above
-                // keep a minimum: in a low window the viewer is shorter instead.
+                // Eclipse layout: Viewer card on top, Parameters card in the middle, Changes card
+                // at the bottom. A drag of the viewer's bottom edge keeps its aspect; a
+                // double-click goes back to 16:9.
                 let viewer_open = sections.viewer;
                 let viewer_id = panel_id(ui, "viewer");
                 let room = ui.available_rect_before_wrap();
@@ -1204,17 +1253,16 @@ impl PenumbraApp {
                 let (overhead, edge) = match self.viewer_frame {
                     Some((panel, picture)) => (
                         panel.size() - picture.size(),
-                        Some(Rect::from_x_y_ranges(panel.x_range(), panel.top()..=panel.top()).expand(grab)),
+                        Some(
+                            Rect::from_x_y_ranges(panel.x_range(), panel.bottom()..=panel.bottom())
+                                .expand(grab),
+                        ),
                     ),
                     None => (VIEWER_OVERHEAD, None),
                 };
                 if viewer_open && let Some(edge) = edge {
                     self.auto.add("viewer.edge", edge, "viewer height: drag, double-click for 16:9");
                 }
-                // egui's own handle on the edge says whether it is being dragged. It takes a
-                // press within its interact radius beside the strip, and in a slow frame the
-                // press arrives with the first moves, so a hit test of our own on the strip
-                // missed some drags that egui still followed: the edge went back on release.
                 let handle = ui.ctx().read_response(viewer_resize_id(viewer_id));
                 if viewer_open && handle.as_ref().is_some_and(egui::Response::double_clicked) {
                     self.layout.set_viewer_aspect(None, now);
@@ -1228,7 +1276,7 @@ impl PenumbraApp {
                 );
                 let panel = if viewer_open {
                     let stored = Rect::from_min_size(
-                        egui::pos2(room.left(), room.bottom() - viewer_height),
+                        egui::pos2(room.left(), room.top()),
                         vec2(room.width(), viewer_height),
                     );
                     ui.ctx().data_mut(|d| {
@@ -1237,13 +1285,17 @@ impl PenumbraApp {
                             egui::containers::panel::PanelState { outer_rect: stored },
                         )
                     });
-                    egui::Panel::bottom("viewer")
+                    egui::Panel::top("viewer")
+                        .frame(egui::Frame::NONE.inner_margin(egui::Margin::symmetric(2, 2)))
                         .resizable(true)
                         .default_size(viewer_height)
                         .min_size(crate::layout::viewer_min(overhead.y))
                         .max_size(crate::layout::viewer_max(room.height(), overhead.y))
                 } else {
-                    egui::Panel::bottom("viewer_closed").resizable(false).exact_size(SECTION_HEADER)
+                    egui::Panel::top("viewer_closed")
+                        .frame(egui::Frame::NONE.inner_margin(egui::Margin::symmetric(2, 2)))
+                        .resizable(false)
+                        .exact_size(SECTION_HEADER + 6.0)
                 };
                 let shown = panel.show(ui, |ui| {
                     let outputs = target.and_then(|id| view.outputs.get(&id));
@@ -1295,8 +1347,6 @@ impl PenumbraApp {
                     }
                 });
                 if viewer_open && let Some(picture) = self.viewer.picture {
-                    // A height other than the one set is the user dragging the edge, up to and
-                    // including the frame of the release, which egui sizes by the last position.
                     let shown = shown.response.rect;
                     let dragging = ui
                         .ctx()
@@ -1311,53 +1361,61 @@ impl PenumbraApp {
                     self.viewer_frame = Some((shown, picture));
                 }
 
-                egui::CentralPanel::default().show(ui, |ui| {
-                    section(ui, &mut self.auto, "params", "Parameters", &mut sections.params, |_, _| {});
-                    if !sections.params {
-                        return;
-                    }
-                    match &edited {
-                        Ok(edited) => {
-                            let id = edited.node;
-                            let doc = session.doc();
-                            let new_group = || doc.new_group();
-                            let input = params::Inputs {
-                                net: &net,
-                                types: session.types(),
-                                node: id,
-                                peers: &edited.peers,
-                                status: view.status.get(&id),
-                                statuses: &view.status,
-                                instance: detail.map(Vec::as_slice),
-                                inner: &view.inner_params,
-                                can_edit,
-                                project_dir: Some(session.dir()),
-                                new_group: &new_group,
-                                displays: &board.displays,
-                                outputs: &view.outputs,
-                                chan_drag,
-                                cameras: self.engine.camera(),
-                                audio: self.engine.audio(),
-                                audio_out: self.engine.audio_out(),
-                                sound_files: self.engine.sound_files(),
-                                beat_files: self.engine.beat_files(),
-                                record: self.engine.record(),
-                                scans: self.engine.scans(),
-                                show_rate: view.time.map(|t| t.rate.as_f64()),
-                            };
-                            self.params.show(ui, &input, &mut self.auto, &mut actions);
+                egui::CentralPanel::default().frame(card.outer_margin(egui::Margin::symmetric(0, 8))).show(
+                    ui,
+                    |ui| {
+                        section(ui, &mut self.auto, "params", "Parameters", &mut sections.params, |_, _| {});
+                        if !sections.params {
+                            return;
                         }
-                        Err(text) => {
-                            ui.add(egui::Label::new(RichText::new(text).color(theme::TEXT_WEAK)).wrap());
+                        match &edited {
+                            Ok(edited) => {
+                                let id = edited.node;
+                                let doc = session.doc();
+                                let new_group = || doc.new_group();
+                                let input = params::Inputs {
+                                    net: &net,
+                                    types: session.types(),
+                                    node: id,
+                                    peers: &edited.peers,
+                                    status: view.status.get(&id),
+                                    statuses: &view.status,
+                                    instance: detail.map(Vec::as_slice),
+                                    inner: &view.inner_params,
+                                    can_edit,
+                                    project_dir: Some(session.dir()),
+                                    new_group: &new_group,
+                                    displays: &board.displays,
+                                    outputs: &view.outputs,
+                                    chan_drag,
+                                    cameras: self.engine.camera(),
+                                    audio: self.engine.audio(),
+                                    audio_out: self.engine.audio_out(),
+                                    sound_files: self.engine.sound_files(),
+                                    beat_files: self.engine.beat_files(),
+                                    record: self.engine.record(),
+                                    scans: self.engine.scans(),
+                                    show_rate: view.time.map(|t| t.rate.as_f64()),
+                                };
+                                self.params.show(ui, &input, &mut self.auto, &mut actions);
+                            }
+                            Err(text) => {
+                                ui.add(egui::Label::new(RichText::new(text).color(theme::TEXT_WEAK)).wrap());
+                            }
                         }
-                    }
-                });
+                    },
+                );
                 self.layout.set_sections(sections, now);
             });
         let shown = column.response.rect.width();
         if (shown - column_width).abs() > 1.0 && column_width < window_width {
             self.layout.set_column(crate::layout::column_share(shown, window_width), now);
         }
+        let canvas_rect = Rect::from_min_max(
+            window.min,
+            egui::pos2((window.right() - shown).max(window.left() + 200.0), window.bottom()),
+        );
+        self.status_bar(ui, &status, &view, &board, &mut actions, now, tint, canvas_rect);
 
         // The library is listed again every few seconds (two small directories).
         if self.library.1.is_none_or(|t| now.saturating_duration_since(t) > Duration::from_secs(3)) {
@@ -1388,6 +1446,7 @@ impl PenumbraApp {
                         .map(|id| (id, self.viewer.output)),
                     can_edit,
                     viewer: target,
+                    viewer_output: self.viewer.output,
                     highlight: &self.changes.hovered,
                     recent: &recent,
                     now,
@@ -1405,6 +1464,19 @@ impl PenumbraApp {
                 )
             })
             .inner;
+        // Eclipse glowing wire + Spark connecting the viewed node's output port to the Viewer picture.
+        if self.layout.sections.viewer
+            && let Some(from) = self.editor.viewer_port
+            && let Some(pic) = self.viewer.picture
+            && pic.height() > 20.0
+        {
+            let to = egui::pos2(pic.left(), pic.center().y);
+            let painter = ui.ctx().layer_painter(egui::LayerId::new(
+                egui::Order::Middle,
+                egui::Id::unique("eclipse_viewer_wire"),
+            ));
+            theme::paint_viewer_wire(&painter, from, to);
+        }
         // Nodes that came without a position keep the place the editor gave them.
         let placed = self.layout.take_placed();
         if !placed.is_empty()

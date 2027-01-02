@@ -122,55 +122,62 @@ impl Changes {
     /// The entries, newest first.
     pub fn show(&mut self, ui: &mut Ui, auto: &mut automation::Registry, actions: &mut Vec<Action>) {
         self.hovered.clear();
-        ui.separator();
+        ui.add_space(4.0);
         let wall = SystemTime::now();
-        egui::ScrollArea::vertical().auto_shrink([false, false]).show(ui, |ui| {
-            if self.rows.is_empty() {
-                ui.label(RichText::new("no changes yet").color(theme::TEXT_WEAK));
-            }
-            for row in &self.rows {
-                let age = wall.duration_since(row.at).unwrap_or_default().as_secs();
-                let label = if row.label.is_empty() { "edit" } else { row.label.as_str() };
-                let nodes = match row.touched.len() {
-                    1 => "1 node".to_string(),
-                    n => format!("{n} nodes"),
-                };
-                let mut text = RichText::new(format!("{label}  \u{b7} {nodes} \u{b7} {}", ago(age)));
-                let color = source_color(row.source);
-                let mut who = RichText::new(source_name(row.source)).color(color).strong();
-                let icon_color = if row.applied { color } else { color.gamma_multiply(0.5) };
-                if !row.applied {
-                    text = text.color(theme::TEXT_WEAK).strikethrough();
-                    who = who.weak();
+        theme::well_frame().show(ui, |ui| {
+            egui::ScrollArea::vertical().auto_shrink([false, false]).show(ui, |ui| {
+                if self.rows.is_empty() {
+                    let room = ui.available_rect_before_wrap();
+                    ui.painter().text(
+                        room.center(),
+                        egui::Align2::CENTER_CENTER,
+                        "No changes yet",
+                        egui::FontId::proportional(12.5),
+                        theme::TEXT_WEAK,
+                    );
+                    ui.allocate_space(room.size());
                 }
-                let row_resp = ui.horizontal(|ui| {
-                    let (icon_rect, icon_r) =
-                        ui.allocate_exact_size(egui::Vec2::splat(ROW_ICON_SIZE), egui::Sense::click());
-                    if ui.is_rect_visible(icon_rect) {
-                        icons::paint(ui.painter(), icon_rect, source_icon(row.source), icon_color);
+                for row in &self.rows {
+                    let age = wall.duration_since(row.at).unwrap_or_default().as_secs();
+                    let label = if row.label.is_empty() { "edit" } else { row.label.as_str() };
+                    let nodes = match row.touched.len() {
+                        1 => "1 node".to_string(),
+                        n => format!("{n} nodes"),
+                    };
+                    let mut text = RichText::new(format!("{label}  \u{b7} {nodes} \u{b7} {}", ago(age)));
+                    let color = source_color(row.source);
+                    let icon_color = if row.applied { color } else { color.gamma_multiply(0.5) };
+                    let mut who = RichText::new(source_name(row.source)).color(icon_color);
+                    if row.applied {
+                        who = who.strong();
+                    } else {
+                        text = text.color(theme::TEXT_WEAK).strikethrough();
                     }
-                    let who_r = ui.add(egui::Label::new(who).sense(egui::Sense::click()));
-                    let text_r = ui.add(egui::Label::new(text).truncate().sense(egui::Sense::click()));
-                    icon_r.union(who_r).union(text_r)
-                });
-                let r = row_resp.inner;
-                auto.add(format!("history.{}", row.index), r.rect, label);
-                if r.hovered() {
-                    self.hovered.clone_from(&row.touched);
+                    let row_resp = ui.horizontal(|ui| {
+                        let (icon_rect, icon_r) =
+                            ui.allocate_exact_size(egui::Vec2::splat(ROW_ICON_SIZE), egui::Sense::click());
+                        if ui.is_rect_visible(icon_rect) {
+                            icons::paint(ui.painter(), icon_rect, source_icon(row.source), icon_color);
+                        }
+                        let who_r = ui.add(egui::Label::new(who).sense(egui::Sense::click()));
+                        let text_r = ui.add(egui::Label::new(text).truncate().sense(egui::Sense::click()));
+                        icon_r.union(who_r).union(text_r)
+                    });
+                    let r = row_resp.inner;
+                    auto.add(format!("history.{}", row.index), r.rect, label);
+                    if r.hovered() {
+                        self.hovered.clone_from(&row.touched);
+                    }
+                    if r.clicked() {
+                        actions.push(Action::SelectNodes(row.touched.clone()));
+                    }
                 }
-                if r.clicked() {
-                    actions.push(Action::SelectNodes(row.touched.clone()));
-                }
-            }
+            });
         });
     }
 }
 
-/// How far the header's buttons sit below the row's centre: centred, their labels looked higher
-/// than the section title next to them.
-const BUTTONS_DROP: f32 = 2.0;
-
-/// Undo and Redo, for the section header (usable while the list is collapsed).
+/// Undo and Redo, right-aligned in the Changes header (usable while the list is collapsed).
 pub fn buttons(
     ui: &mut Ui,
     can_undo: bool,
@@ -178,18 +185,16 @@ pub fn buttons(
     auto: &mut automation::Registry,
     actions: &mut Vec<Action>,
 ) {
-    let rect = ui.available_rect_before_wrap().translate(egui::vec2(0.0, BUTTONS_DROP));
-    let layout = *ui.layout();
-    ui.scope_builder(egui::UiBuilder::new().max_rect(rect).layout(layout), |ui| {
-        let r = ui.add_enabled_ui(can_undo, |ui| icons::button(ui, Icon::Undo, "Undo")).inner;
-        auto.add("button.undo", r.rect, "Undo");
-        if r.on_hover_text("Ctrl+Z").clicked() {
-            actions.push(Action::Undo);
-        }
+    ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
         let r = ui.add_enabled_ui(can_redo, |ui| icons::button(ui, Icon::Redo, "Redo")).inner;
         auto.add("button.redo", r.rect, "Redo");
         if r.on_hover_text("Ctrl+Shift+Z").clicked() {
             actions.push(Action::Redo);
+        }
+        let r = ui.add_enabled_ui(can_undo, |ui| icons::button(ui, Icon::Undo, "Undo")).inner;
+        auto.add("button.undo", r.rect, "Undo");
+        if r.on_hover_text("Ctrl+Z").clicked() {
+            actions.push(Action::Undo);
         }
     });
 }
