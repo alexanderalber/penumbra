@@ -313,7 +313,9 @@ impl SurfaceEditor {
             let button = (room - STATE_MIN) / n - frame::BUTTON_GAP;
             let size = vec2(button.clamp(frame::BUTTON_MIN, frame::BUTTON.x), frame::BUTTON.y);
             ui.spacing_mut().item_spacing.x = 0.0;
-            turn_state(ui, room - n * (size.x + frame::BUTTON_GAP), s.turn, auto);
+            // As wide for 0 as for 270 degrees, so the icons stand beside it and stay there.
+            let state = (room - n * (size.x + frame::BUTTON_GAP)).min(STATE);
+            turn_state(ui, state, s.turn, auto);
             ui.spacing_mut().item_spacing.x = frame::BUTTON_GAP;
             for act in turns {
                 if frame::icon_button(ui, size, act, auto) {
@@ -414,7 +416,7 @@ const LETTER: [[[f64; 2]; 2]; 3] =
 const LETTER_SIZE: f32 = 13.0;
 /// The room the letter takes, and the room it takes with the degrees beside it.
 const STATE_MIN: f32 = 21.0;
-const STATE: f32 = 50.0;
+const STATE: f32 = 54.0;
 
 /// How the picture lies: an F turned and mirrored like it, and the degrees, as far as `width` has room.
 fn turn_state(ui: &mut Ui, width: f32, turn: Turn, auto: &mut automation::Registry) {

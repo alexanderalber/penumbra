@@ -377,6 +377,10 @@ fn the_picture_turns_and_mirrors() {
     assert_eq!(words(5), "mirror turn 90");
     assert_eq!((words(6).as_str(), words(7).as_str()), ("", "mirror turn 180"));
     assert_eq!(looks.label(6, "viewer.turn.state"), "as it is");
+    let icon = |nth| rect_of(&looks.0, nth, "viewer.turn").left();
+    let state = rect_of(&looks.0, 0, "viewer.turn.state").right();
+    assert!(icon(0) - state < 8.0, "the icons stand beside the degrees");
+    assert_eq!(icon(0), icon(6), "and stay there");
     assert_eq!(words(8), "turn 270");
 }
 
