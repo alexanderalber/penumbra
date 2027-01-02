@@ -95,7 +95,7 @@ mark { background: var(--mark); color: inherit; }
 </ul>
 <h2 id="intro-projection-and-tracking">Projection and tracking</h2>
 <ul>
-<li><a href="#mapping-without-camera">Mapping without a camera</a> explains how to align a projection by eye, warp an image with a mesh, give each face of an object a picture of its own, draw masks and blend overlapping projections.
+<li><a href="#mapping-without-camera">Mapping without a camera</a> explains how to align a projection by eye, warp an image with a mesh, give each face of an object a picture of its own, turn screens in a room into windows onto a 3D scene, draw masks and blend overlapping projections.
 </li>
 <li><a href="#scanning">Scanning</a> uses a camera and projected patterns to map content onto objects and align multiple projectors.
 </li>
@@ -470,7 +470,7 @@ mark { background: var(--mark); color: inherit; }
 </li>
 </ul>
 <p>The solver's <code>out</code> supplies geometry to <a class="ref" href="#tex.render"><code>tex.render</code></a>, with each model at its current position. Its <code>table</code> output includes group numbers and the columns <a class="ref" href="#geo.instance"><code>geo.instance</code></a> expects. The <a href="../examples/rigid-bodies/README.md">rigid-bodies example</a> combines two groups, a driven paddle, an obstacle, a field and springs.</p>
-<p><strong>3D scenes (<code>geo</code>, <code>mat</code>, <code>light</code> and <code>view</code>).</strong> Import geometry or create primitives, then transform and merge them. Apply materials with <a class="ref" href="#geo.assign_material"><code>geo.assign_material</code></a>. Connect the geometry, lights and a <a class="ref" href="#view.camera"><code>view.camera</code></a> to <a class="ref" href="#tex.render"><code>tex.render</code></a>. Rendering requires a camera, which can use perspective, orthographic or calibrated projection. Coordinates are in metres with the z axis pointing up. To preview a mapping, use <a class="ref" href="#light.projector"><code>light.projector</code></a> to project an image through a virtual camera onto a model of the room.</p>
+<p><strong>3D scenes (<code>geo</code>, <code>mat</code>, <code>light</code> and <code>view</code>).</strong> Import geometry or create primitives, then transform and merge them. Apply materials with <a class="ref" href="#geo.assign_material"><code>geo.assign_material</code></a>. Connect the geometry, lights and a <a class="ref" href="#view.camera"><code>view.camera</code></a> to <a class="ref" href="#tex.render"><code>tex.render</code></a>. Rendering requires a camera, which can use perspective, orthographic or calibrated projection. Coordinates are in metres with the z axis pointing up. To preview a mapping, use <a class="ref" href="#light.projector"><code>light.projector</code></a> to project an image through a virtual camera onto a model of the room. To show one scene on several screens in a room, use a <a href="#mapping-without-camera-screens-in-a-room-a-window-for-each"><code>view.screen_mapper</code></a> for each screen in place of <a class="ref" href="#view.camera"><code>view.camera</code></a>.</p>
 <ul>
 <li><strong>Import.</strong> <a class="ref" href="#geo.file"><code>geo.file</code></a> reads OBJ, STL, glTF and FBX. FBX works from file version 7.0 on, binary or ASCII. Binary is the default of Blender, Maya, 3ds Max and Unity. An FBX 6 file gives an error: export it again as FBX 2011 or later. Each FBX model becomes a part with its name, placed as in the file, in metres and z up. Materials bring their diffuse colour and texture, embedded or from a file beside the FBX.
 </li>
@@ -795,6 +795,7 @@ water      15
 <p><strong>RON.</strong> Rusty Object Notation, the text format used for <code>project.ron</code> and component files. Sorting nodes and writing one per line makes changes easy to review in Git. penumbra detects edits to the file while running. See <a href="#concepts-the-project-directory">The project directory</a>.</p>
 <p><strong>Scan.</strong> A camera records the stripes projected onto a scene. From these images, penumbra maps projector pixels to camera pixels, identifies faces and objects and calculates how to blend overlapping projections. A scan takes about 20 seconds per projector in a dark room. See <a href="#scanning">Scanning</a>.</p>
 <p><strong>Scene.</strong> In 3D, the geometry, materials, lights and camera used by <a class="ref" href="#tex.render"><code>tex.render</code></a>. In scanning, the folder where <a class="ref" href="#scan.scene"><code>scan.scene</code></a> stores detected faces and objects. Both <a class="ref" href="#scan.regions"><code>scan.regions</code></a> and <a class="ref" href="#scan.face_template"><code>scan.face_template</code></a> use those files, as do the content components.</p>
+<p><strong>Screen mapper.</strong> A <a class="ref" href="#view.screen_mapper"><code>view.screen_mapper</code></a> is the camera of a screen that stands in the room. The screen then shows a 3D scene like a window, right from one viewer's position. See <a href="#mapping-without-camera-screens-in-a-room-a-window-for-each">Screens in a room</a>.</p>
 <p><strong>Show clock.</strong> The shared time source for animations. It counts 60 frames per second from zero when a project opens. Pause or resume it in the status bar. See <a href="#concepts-time">Time</a>.</p>
 <p><strong>Show mode.</strong> A mode that prevents accidental edits and project switches during a performance. Live inputs and controls keep working. If the editor fails or the GPU device is lost, penumbra tries to restart. Press Ctrl+Shift+L or right-click empty canvas and choose <strong>Show mode</strong>. See <a href="#getting-started-show-mode">Show mode</a>.</p>
 <p><strong>State.</strong> Data a node keeps between frames, such as the previous image in a feedback loop, cached frames or a background learned by a tracker. To keep it across restarts, enable <strong>keep node state across restarts</strong> in the Helpers window. Press R to reset the selected nodes. See <a href="#helpers-state">State</a>.</p>
@@ -1045,7 +1046,7 @@ water      15
 </div></details>
 <details class="entry guide" id="mapping-without-camera"><summary><span class="name">Mapping without a camera</span></summary>
 <div class="body">
-<p>Use <a class="ref" href="#tex.mapper"><code>tex.mapper</code></a> to align an image with a surface by eye. Watch the projection as you drag corners and mesh points in the viewer. The projected image updates immediately. For an object with several faces, such as boxes or a facade, use <a href="#mapping-without-camera-many-surfaces-a-picture-for-each-face"><code>tex.surface_mapper</code></a>. If you have a camera, <a href="#scanning">scanning</a> can align the projection pixel by pixel.</p>
+<p>Use <a class="ref" href="#tex.mapper"><code>tex.mapper</code></a> to align an image with a surface by eye. Watch the projection as you drag corners and mesh points in the viewer. The projected image updates immediately. For an object with several faces, such as boxes or a facade, use <a href="#mapping-without-camera-many-surfaces-a-picture-for-each-face"><code>tex.surface_mapper</code></a>. For screens that stand in a room at any angle and show one 3D scene, use <a href="#mapping-without-camera-screens-in-a-room-a-window-for-each"><code>view.screen_mapper</code></a>. If you have a camera, <a href="#scanning">scanning</a> can align the projection pixel by pixel.</p>
 <p><img src="../assets/mapper.png" alt="A tex.mapper selected: its corners moved, a 5 x 5 mesh bent, the alignment grid on. A second mapper beside it shares the content, with a soft edge on its left"></p>
 <h3 id="mapping-without-camera-before-you-start">Before you start</h3>
 <ul>
@@ -1087,6 +1088,7 @@ water      15
 <tr><td>one picture on one flat or bent surface</td><td><a class="ref" href="#tex.mapper"><code>tex.mapper</code></a></td></tr>
 <tr><td>one picture shared by several projectors</td><td>a <a class="ref" href="#tex.mapper"><code>tex.mapper</code></a> for each projector</td></tr>
 <tr><td>several faces, each with a picture of its own</td><td><a class="ref" href="#tex.surface_mapper"><code>tex.surface_mapper</code></a></td></tr>
+<tr><td>screens at any distance and angle, all showing one 3D scene</td><td>a <a href="#mapping-without-camera-screens-in-a-room-a-window-for-each"><code>view.screen_mapper</code></a> for each screen</td></tr>
 </tbody>
 </table>
 <p>The <a href="../examples/projection-boxes/README.md">projection-boxes example</a> simulates a projector and a stack of boxes. You can practise there without a projector.</p>
@@ -1197,6 +1199,60 @@ water      15
 <p><strong>Brightness.</strong> If one projector is brighter, lower its <code>gain</code> under <em>colour</em> on <a class="ref" href="#out.projector"><code>out.projector</code></a> until the two halves match. With a camera, <a class="ref" href="#projector.match"><code>projector.match</code></a> can match both brightness and colour.</p>
 <p><strong>Black levels.</strong> Even when displaying black, a projector emits some light. In the overlap, light from both projectors can produce a grey band in dark scenes. Manual blending leaves this band visible. With a camera, <a class="ref" href="#projector.flatfield"><code>projector.flatfield</code></a> can raise the black level outside the overlap to match it (<a href="#helpers-even-light-across-a-projector-and-black-in-overlaps">Helpers</a>).</p>
 <p><strong>Stacked projectors.</strong> To double the light over the same area, give both projectors the full <code>region</code> and turn <code>blend</code> off.</p>
+<h3 id="mapping-without-camera-screens-in-a-room-a-window-for-each">Screens in a room: a window for each</h3>
+<p><a class="ref" href="#view.screen_mapper"><code>view.screen_mapper</code></a> turns a screen into a window onto a 3D scene. The screens can stand anywhere in the room, near or far, turned, tilted or on their side: twenty old television sets, for example. Seen from one position, the scene continues from screen to screen. TouchDesigner calls this <em>quad reproject</em>.</p>
+<p><img src="../assets/screens-in-a-room.jpg" alt="Eight television sets hanging at odd angles. Seen from the viewer's position on the left, a striped ring and two beams continue from set to set. Seen from the side on the right, the parts do not meet"></p>
+<p>The pictures are right from the viewer's position only. People elsewhere see lines break between the screens. To follow one person, bind <code>viewer</code> to a tracker.</p>
+<p>The <a href="../examples/screens-in-a-room/README.md">screens-in-a-room example</a> simulates a room with eight sets.</p>
+<h4 id="mapping-without-camera-connect-a-screen">Connect a screen</h4>
+<ol>
+<li>Add <a class="ref" href="#view.screen_mapper"><code>view.screen_mapper</code></a> from the add dialog's <code>mapping</code> tab.
+</li>
+<li>Connect it to the <code>camera</code> input of a <a class="ref" href="#tex.render"><code>tex.render</code></a>. Connect the 3D scene to <code>geo</code>.
+</li>
+<li>Set <code>width</code> and <code>height</code> of <a class="ref" href="#tex.render"><code>tex.render</code></a> to the aspect ratio of the screen, such as 640 x 480 for a 4:3 set. The picture always fills the screen from corner to corner.
+</li>
+<li>Connect <a class="ref" href="#tex.render"><code>tex.render</code></a> to an <a class="ref" href="#out.projector"><code>out.projector</code></a> and choose the display.
+</li>
+<li>Repeat this for every screen, with the same scene and the same <code>viewer</code>.
+</li>
+</ol>
+<p>Place the scene in the same metres as the room. What lies behind a screen in the room appears behind its glass.</p>
+<h4 id="mapping-without-camera-measure-the-screens">Measure the screens</h4>
+<ol>
+<li>Choose an origin, for example a mark on the floor under the middle screen. Seen from the viewer, x goes to the right, y goes away from the viewer and z goes up.
+</li>
+<li>Measure x, y and z of all four corners of each screen. Measure the lit picture without the frame. A plumb line from the corner to the floor makes x and y easy to read.
+</li>
+<li>Enter them in metres as <code>top_left</code>, <code>top_right</code>, <code>bottom_right</code> and <code>bottom_left</code>. These are the corners of the picture. On a set that lies on its side, <code>top_left</code> is where the picture's top left corner is now.
+</li>
+<li>Measure where the viewer's eyes are and enter that as <code>viewer</code>.
+</li>
+</ol>
+<p><strong>Check.</strong> The node shows the width and height that follow from your corners. Compare them with the real screen. If a corner is more than 1 % of the diagonal off a flat rectangle, the node warns and uses the nearest rectangle. To see all screens in the room, connect their <code>screen</code> outputs to a <a class="ref" href="#geo.merge"><code>geo.merge</code></a> and look at it in the viewer.</p>
+<p><strong>Hidden edges.</strong> Many old sets hide the edge of the picture behind the frame. Put a <a class="ref" href="#tex.mapper"><code>tex.mapper</code></a> between <a class="ref" href="#tex.render"><code>tex.render</code></a> and <a class="ref" href="#out.projector"><code>out.projector</code></a>, turn on its <code>pattern</code> and pull the corners in until the whole grid is visible. Then measure the corners of the grid.</p>
+<p><strong>Projected screens.</strong> A projector's picture on a flat wall works as a screen, too. Align it with a <a class="ref" href="#tex.mapper"><code>tex.mapper</code></a> to four marks on the wall, and enter the marks as the corners.</p>
+<h4 id="mapping-without-camera-in-front-of-the-glass">In front of the glass</h4>
+<p>Parts of the scene can stand between the viewer and a screen. With <code>in_front</code> on <code>show</code>, the default, they are drawn. They continue on the neighbouring screens, which matters when the screens stand at different distances. With <code>cut</code>, each picture starts at its glass.</p>
+<h4 id="mapping-without-camera-connect-many-screens">Connect many screens</h4>
+<p>Each screen needs a video signal of its own.</p>
+<ul>
+<li><strong>One output per screen.</strong> Use one <a class="ref" href="#out.projector"><code>out.projector</code></a> for each display. Most graphics cards have up to four outputs.
+</li>
+<li><strong>A video wall controller</strong> cuts one signal into parts, for example 4K into four times Full HD. Use one <a class="ref" href="#out.projector"><code>out.projector</code></a> per screen, all with the same <code>display</code>. Set <code>viewport</code> to the part: <code>0, 0, 0.5, 0.5</code> is the top left quarter, <code>0.5, 0, 0.5, 0.5</code> the top right one. Four outputs with such a controller each drive 16 screens.
+</li>
+<li><strong>A plain splitter</strong> repeats the same picture on all its outputs. All screens behind it show the same part of the scene.
+</li>
+</ul>
+<p>A 4:3 set behind a converter often gets a 16:9 signal and squeezes it. Keep <a class="ref" href="#tex.render"><code>tex.render</code></a> at 4:3 and set <code>fit</code> on <a class="ref" href="#out.projector"><code>out.projector</code></a> to <code>stretch</code>. The set then squeezes the picture back into shape.</p>
+<p>Each screen is a render of its own. Keep <code>width</code> and <code>height</code> at what the screen can show: 640 x 480 is enough for an old set.</p>
+<h4 id="mapping-without-camera-a-flat-picture-or-video-across-the-screens">A flat picture or video across the screens</h4>
+<ul>
+<li><strong>All screens in one plane,</strong> as on one wall: you don't need the 3D scene. Give each screen a <a class="ref" href="#tex.mapper"><code>tex.mapper</code></a> with the same input, and set <code>region</code> to the part of the picture the screen covers. Turn <code>blend</code> off. The picture is then right from every position. <code>region</code> is always upright, so for a screen that hangs crooked use the next way.
+</li>
+<li><strong>Screens at different distances or angles:</strong> put the picture into the 3D scene. Connect it to a <a class="ref" href="#mat.constant"><code>mat.constant</code></a>, put that on a <a class="ref" href="#geo.primitive"><code>geo.primitive</code></a> with <code>shape</code> <code>plane</code> and render it through the <a class="ref" href="#view.screen_mapper"><code>view.screen_mapper</code></a> nodes. Choose the plane's distance and size so that it fills the screens as seen from the viewer.
+</li>
+</ul>
 <h3 id="mapping-without-camera-masks-light-only-part-of-the-surface">Masks: light only part of the surface</h3>
 <p>Select <a class="ref" href="#tex.shapes"><code>tex.shapes</code></a> to draw a mask. The tools appear left of the picture.</p>
 <ul>
@@ -5134,7 +5190,7 @@ claude mcp add penumbra -- C:\penumbra\penumbra-cli.exe --port 9881 mcp
 <tr><td><code>warp</code></td><td>text</td><td></td><td></td><td>Mesh warp: one line per grid row, <code>dx,dy</code> offsets in picture sizes; empty is none (edit it in the viewer)</td></tr>
 </tbody>
 </table>
-<p class="mentions">Mentioned in: <a href="#getting-started-a-first-network">Getting started › A first network</a>, <a href="#getting-started-the-viewer">Getting started › The viewer</a>, <a href="#concepts-nodes-families-and-data-kinds">Concepts › Nodes, families and data kinds</a>, <a href="#glossary">Glossary</a>, <a href="#mapping-without-camera">Mapping without a camera</a>, <a href="#mapping-without-camera-before-you-start">Mapping without a camera › Before you start</a>, <a href="#mapping-without-camera-many-surfaces-a-picture-for-each-face">Mapping without a camera › Many surfaces: a picture for each face</a>, <a href="#mapping-without-camera-the-first-surface">Mapping without a camera › The first surface</a>, <a href="#mapping-without-camera-when-the-projector-was-bumped">Mapping without a camera › When the projector was bumped</a>, <a href="#mapping-without-camera-several-projectors">Mapping without a camera › Several projectors</a>, <a href="#mapping-without-camera-the-same-warp-for-other-pictures-the-uv-map">Mapping without a camera › The same warp for other pictures: the UV map</a>, <a href="#scanning-the-scan-button-texscan">Scanning › The scan button: tex.scan</a>, <a href="#scanning-2-line-projectors-up-scanalign">Scanning › 2. Line projectors up: scan.align</a>, <a href="#scanning-a-relief-from-scan-to-picture">Scanning › A relief from scan to picture</a>, <a href="#tracking-blobs-in-the-coordinates-of-your-content">Tracking › Blobs in the coordinates of your content</a>, <a href="#shaders-from-a-snippet-to-a-loop-that-moves-with-the-music">Shaders › From a snippet to a loop that moves with the music</a></p>
+<p class="mentions">Mentioned in: <a href="#getting-started-a-first-network">Getting started › A first network</a>, <a href="#getting-started-the-viewer">Getting started › The viewer</a>, <a href="#concepts-nodes-families-and-data-kinds">Concepts › Nodes, families and data kinds</a>, <a href="#glossary">Glossary</a>, <a href="#mapping-without-camera">Mapping without a camera</a>, <a href="#mapping-without-camera-before-you-start">Mapping without a camera › Before you start</a>, <a href="#mapping-without-camera-many-surfaces-a-picture-for-each-face">Mapping without a camera › Many surfaces: a picture for each face</a>, <a href="#mapping-without-camera-the-first-surface">Mapping without a camera › The first surface</a>, <a href="#mapping-without-camera-when-the-projector-was-bumped">Mapping without a camera › When the projector was bumped</a>, <a href="#mapping-without-camera-several-projectors">Mapping without a camera › Several projectors</a>, <a href="#mapping-without-camera-the-same-warp-for-other-pictures-the-uv-map">Mapping without a camera › The same warp for other pictures: the UV map</a>, <a href="#mapping-without-camera-measure-the-screens">Mapping without a camera › Measure the screens</a>, <a href="#mapping-without-camera-a-flat-picture-or-video-across-the-screens">Mapping without a camera › A flat picture or video across the screens</a>, <a href="#scanning-the-scan-button-texscan">Scanning › The scan button: tex.scan</a>, <a href="#scanning-2-line-projectors-up-scanalign">Scanning › 2. Line projectors up: scan.align</a>, <a href="#scanning-a-relief-from-scan-to-picture">Scanning › A relief from scan to picture</a>, <a href="#tracking-blobs-in-the-coordinates-of-your-content">Tracking › Blobs in the coordinates of your content</a>, <a href="#shaders-from-a-snippet-to-a-loop-that-moves-with-the-music">Shaders › From a snippet to a loop that moves with the music</a></p>
 </div></details>
 <details class="entry node" id="tex.math"><summary><code class="name">tex.math</code><span class="sum">Calculates every pixel with a WGSL expression: the difference of two pictures, a vignette, a pattern without any input. For the difference, wire two pictures and set <code>expression</code> to <code>abs(in0.rgb - in1.rgb)</code>.</span></summary>
 <div class="body">
@@ -5445,7 +5501,7 @@ claude mcp add penumbra -- C:\penumbra\penumbra-cli.exe --port 9881 mcp
 <li><code>geo</code> <span class="kind">geo</span>: What to render</li>
 <li><code>texture</code> <span class="kind">tex</span>: Put on the geometry when <code>surface</code> is texture or auto</li>
 <li><code>lights</code> <span class="kind">light</span>: Without lights, phong materials are black</li>
-<li><code>camera</code> <span class="kind">view</span>: A view.camera; needed</li>
+<li><code>camera</code> <span class="kind">view</span>: A view.camera, or a view.screen_mapper for a screen in the room; needed</li>
 </ul>
 <h4>Outputs</h4>
 <ul>
@@ -5471,7 +5527,7 @@ claude mcp add penumbra -- C:\penumbra\penumbra-cli.exe --port 9881 mcp
 <tr><td><code>ao_strength</code></td><td>float</td><td><code>1</code></td><td>0 to 3 (soft, held within 0 to 8)</td><td>How much of the hidden ambient light is taken away: 1 as estimated, 0.3 at most 30 %, above 1 darker</td></tr>
 </tbody>
 </table>
-<p class="mentions">Mentioned in: <a href="#concepts-nodes-families-and-data-kinds">Concepts › Nodes, families and data kinds</a>, <a href="#glossary">Glossary</a>, <a href="#navigation">Looking around in 3D</a>, <a href="#navigation-the-viewers-modes">Looking around in 3D › The viewer's modes</a>, <a href="#helpers-resolution">The Helpers window › Resolution</a>, <a href="#mapping-without-camera-a-3d-model-of-the-object-model-mapping">Mapping without a camera › A 3D model of the object: Model mapping</a>, <a href="#audio-waveform">Audio › Waveform</a>, <a href="#points-points-on-screen">Points › Points on screen</a>, <a href="#points-particles">Points › Particles</a>, <a href="#points-emit-from-a-model-or-a-text">Points › Emit from a model or a text</a>, <a href="#scripts-pictures-and-meshes">Scripts › Pictures and meshes</a></p>
+<p class="mentions">Mentioned in: <a href="#concepts-nodes-families-and-data-kinds">Concepts › Nodes, families and data kinds</a>, <a href="#glossary">Glossary</a>, <a href="#navigation">Looking around in 3D</a>, <a href="#navigation-the-viewers-modes">Looking around in 3D › The viewer's modes</a>, <a href="#helpers-resolution">The Helpers window › Resolution</a>, <a href="#mapping-without-camera-connect-a-screen">Mapping without a camera › Connect a screen</a>, <a href="#mapping-without-camera-measure-the-screens">Mapping without a camera › Measure the screens</a>, <a href="#mapping-without-camera-connect-many-screens">Mapping without a camera › Connect many screens</a>, <a href="#mapping-without-camera-a-3d-model-of-the-object-model-mapping">Mapping without a camera › A 3D model of the object: Model mapping</a>, <a href="#audio-waveform">Audio › Waveform</a>, <a href="#points-points-on-screen">Points › Points on screen</a>, <a href="#points-particles">Points › Particles</a>, <a href="#points-emit-from-a-model-or-a-text">Points › Emit from a model or a text</a>, <a href="#scripts-pictures-and-meshes">Scripts › Pictures and meshes</a></p>
 </div></details>
 <details class="entry node" id="tex.render_volume"><summary><code class="name">tex.render_volume</code><span class="sum">Renders a 3D volume such as vol.smoke from the front. Dense smoke hides the background. Thin smoke lets it show through.</span></summary>
 <div class="body">
@@ -8588,7 +8644,7 @@ claude mcp add penumbra -- C:\penumbra\penumbra-cli.exe --port 9881 mcp
 <ul>
 <li><code>out</code> <span class="kind">geo</span>: All inputs as one; part ids continue from input to input</li>
 </ul>
-<p class="mentions">Mentioned in: <a href="#concepts-inputs-and-nodes-that-cook-differently">Concepts › Inputs and nodes that cook differently</a>, <a href="#concepts-nodes-families-and-data-kinds">Concepts › Nodes, families and data kinds</a>, <a href="#points-points-on-screen">Points › Points on screen</a>, <a href="#points-lines-between-near-points-plexus">Points › Lines between near points (plexus)</a></p>
+<p class="mentions">Mentioned in: <a href="#concepts-inputs-and-nodes-that-cook-differently">Concepts › Inputs and nodes that cook differently</a>, <a href="#concepts-nodes-families-and-data-kinds">Concepts › Nodes, families and data kinds</a>, <a href="#mapping-without-camera-measure-the-screens">Mapping without a camera › Measure the screens</a>, <a href="#points-points-on-screen">Points › Points on screen</a>, <a href="#points-lines-between-near-points-plexus">Points › Lines between near points (plexus)</a></p>
 </div></details>
 <details class="entry node" id="geo.null"><summary><code class="name">geo.null</code><span class="sum">Passes geometry through unchanged. Connect other nodes here so you can replace the model with one wire.</span></summary>
 <div class="body">
@@ -8623,7 +8679,7 @@ claude mcp add penumbra -- C:\penumbra\penumbra-cli.exe --port 9881 mcp
 <tr><td><code>segments</code></td><td>int</td><td><code>48</code></td><td>3 to 128 (soft, held within 3 to 1024)</td><td>Steps around the round shapes. A sphere has half as many from pole to pole, a torus half as many around its tube. More is rounder and costs more</td></tr>
 </tbody>
 </table>
-<p class="mentions">Mentioned in: <a href="#concepts-nodes-families-and-data-kinds">Concepts › Nodes, families and data kinds</a></p>
+<p class="mentions">Mentioned in: <a href="#concepts-nodes-families-and-data-kinds">Concepts › Nodes, families and data kinds</a>, <a href="#mapping-without-camera-a-flat-picture-or-video-across-the-screens">Mapping without a camera › A flat picture or video across the screens</a></p>
 </div></details>
 <details class="entry node" id="geo.subdivide"><summary><code class="name">geo.subdivide</code><span class="sum">Splits the triangles of a model into smaller ones. The shape stays the same. Use it before a <a class="ref" href="#mat.shader"><code>mat.shader</code></a> that moves the surface, which needs many vertices. A height map splits the model by itself.</span></summary>
 <div class="body">
@@ -8816,7 +8872,7 @@ claude mcp add penumbra -- C:\penumbra\penumbra-cli.exe --port 9881 mcp
 <tr><td><code>sheet_rows</code></td><td>int</td><td><code>1</code></td><td>1 to 16 (soft, held within 1 to 256)</td><td>How many rows of tiles the sheet has</td></tr>
 </tbody>
 </table>
-<p class="mentions">Mentioned in: <a href="#concepts-nodes-families-and-data-kinds">Concepts › Nodes, families and data kinds</a>, <a href="#points-a-picture-for-each-point">Points › A picture for each point</a></p>
+<p class="mentions">Mentioned in: <a href="#concepts-nodes-families-and-data-kinds">Concepts › Nodes, families and data kinds</a>, <a href="#mapping-without-camera-a-flat-picture-or-video-across-the-screens">Mapping without a camera › A flat picture or video across the screens</a>, <a href="#points-a-picture-for-each-point">Points › A picture for each point</a></p>
 </div></details>
 <details class="entry node" id="mat.null"><summary><code class="name">mat.null</code><span class="sum">Passes a material through unchanged. Connect other nodes here so you can replace the material with one wire.</span></summary>
 <div class="body">
@@ -9157,7 +9213,7 @@ claude mcp add penumbra -- C:\penumbra\penumbra-cli.exe --port 9881 mcp
 </div>
 <div class="group" id="family-view">
 <h3>view</h3>
-<p class="kinds"><a href="#view.camera">view.camera</a> <a href="#view.null">view.null</a></p>
+<p class="kinds"><a href="#view.camera">view.camera</a> <a href="#view.null">view.null</a> <a href="#view.screen_mapper">view.screen_mapper</a></p>
 <details class="entry node" id="view.camera"><summary><code class="name">view.camera</code><span class="sum">Sets the viewpoint and lens for a 3D scene. Position the camera and aim it at a target. Connect it to tex.render or light.projector.</span></summary>
 <div class="body">
 <p>Sets the viewpoint and lens for a 3D scene. Position the camera and aim it at a target. Connect it to tex.render or light.projector.</p>
@@ -9198,6 +9254,33 @@ claude mcp add penumbra -- C:\penumbra\penumbra-cli.exe --port 9881 mcp
 <ul>
 <li><code>out</code> <span class="kind">view</span></li>
 </ul>
+</div></details>
+<details class="entry node" id="view.screen_mapper"><summary><code class="name">view.screen_mapper</code><span class="sum">Turns a screen in the room into a window onto a 3D scene, seen from one viewer's position. Use one node and one tex.render per screen. Lines of the scene then continue from screen to screen, at any distance and angle.</span></summary>
+<div class="body">
+<p>Turns a screen in the room into a window onto a 3D scene, seen from one viewer's position. Use one node and one tex.render per screen. Lines of the scene then continue from screen to screen, at any distance and angle.</p>
+<h4>Inputs</h4>
+<p>none</p>
+<h4>Outputs</h4>
+<ul>
+<li><code>out</code> <span class="kind">view</span>: The camera for <code>camera</code> of tex.render. Its picture fills the screen from corner to corner. Give tex.render the screen's aspect ratio</li>
+<li><code>screen</code> <span class="kind">geo</span>: The screen as a rectangle in the room, with the picture upright on it. Collect the screens of a room with geo.merge to check the measurements, or give each one its picture to try the installation out</li>
+</ul>
+<h4>Params</h4>
+<table class="params">
+<thead><tr><th>param</th><th>type</th><th>default</th><th>range</th><th>meaning</th></tr></thead>
+<tbody>
+<tr><td><code>viewer</code></td><td>vec3</td><td><code>[0, -3, 0]</code></td><td>-10 to 10 (soft)</td><td>Where the viewer's eyes are, in metres (z up). The pictures are right from this place. Bind it to a tracker to follow a person</td></tr>
+<tr><td><code>top_left</code></td><td>vec3</td><td><code>[-0.8, 0, 0.45]</code></td><td>-10 to 10 (soft)</td><td>Where the top left corner of the screen's picture is in the room, in metres, from the same origin as <code>viewer</code>. Measure the lit area without the frame. On a screen that lies on its side, take the corner where the picture's top left is</td></tr>
+<tr><td><code>top_right</code></td><td>vec3</td><td><code>[0.8, 0, 0.45]</code></td><td>-10 to 10 (soft)</td><td>The top right corner of the screen's picture, in metres</td></tr>
+<tr><td><code>bottom_right</code></td><td>vec3</td><td><code>[0.8, 0, -0.45]</code></td><td>-10 to 10 (soft)</td><td>The bottom right corner of the screen's picture, in metres</td></tr>
+<tr><td><code>bottom_left</code></td><td>vec3</td><td><code>[-0.8, 0, -0.45]</code></td><td>-10 to 10 (soft)</td><td>The bottom left corner of the screen's picture, in metres</td></tr>
+<tr><td><code>in_front</code></td><td>show | cut</td><td><code>&quot;show&quot;</code></td><td></td><td>What happens to parts of the scene between the viewer and the screen<ul><li><code>show</code>: they are drawn, and continue on the screens around</li><li><code>cut</code>: they are left out: the scene begins behind the glass</li></ul></td></tr>
+<tr class="section"><th colspan="5">more</th></tr>
+<tr><td><code>near</code></td><td>float</td><td><code>0.05</code></td><td>0.0001 to 10000</td><td>Nearest distance drawn, in metres from the viewer, measured at a right angle to the screen</td></tr>
+<tr><td><code>far</code></td><td>float</td><td><code>100</code></td><td>0.001 to 1000000</td><td>Farthest distance drawn, in metres from the viewer, measured at a right angle to the screen</td></tr>
+</tbody>
+</table>
+<p class="mentions">Mentioned in: <a href="#concepts-nodes-families-and-data-kinds">Concepts › Nodes, families and data kinds</a>, <a href="#glossary">Glossary</a>, <a href="#mapping-without-camera">Mapping without a camera</a>, <a href="#mapping-without-camera-many-surfaces-a-picture-for-each-face">Mapping without a camera › Many surfaces: a picture for each face</a>, <a href="#mapping-without-camera-screens-in-a-room-a-window-for-each">Mapping without a camera › Screens in a room: a window for each</a>, <a href="#mapping-without-camera-connect-a-screen">Mapping without a camera › Connect a screen</a>, <a href="#mapping-without-camera-a-flat-picture-or-video-across-the-screens">Mapping without a camera › A flat picture or video across the screens</a></p>
 </div></details>
 </div>
 <div class="group" id="family-vol">
@@ -10303,7 +10386,7 @@ rope,1,1,0,6,0.5,-0.5,-0.5,,,,1.8
 <tr><td><code>lift</code></td><td>float</td><td><code>1</code></td><td>0 to 4</td><td>Scales the black lift at the <code>black</code> input: 1 as measured, 0 none. Raise it where the camera underrated the black (black outside an overlap still darker than inside). projector.flatfield measures the lift</td></tr>
 </tbody>
 </table>
-<p class="mentions">Mentioned in: <a href="#concepts-nodes-families-and-data-kinds">Concepts › Nodes, families and data kinds</a>, <a href="#glossary">Glossary</a>, <a href="#helpers-outputs">The Helpers window › Outputs</a>, <a href="#helpers-test-patterns">The Helpers window › Test patterns</a>, <a href="#helpers-matching-projectors">The Helpers window › Matching projectors</a>, <a href="#helpers-even-light-across-a-projector-and-black-in-overlaps">The Helpers window › Even light across a projector, and black in overlaps</a>, <a href="#mapping-without-camera-before-you-start">Mapping without a camera › Before you start</a>, <a href="#mapping-without-camera-the-first-surface">Mapping without a camera › The first surface</a>, <a href="#mapping-without-camera-when-the-projector-was-bumped">Mapping without a camera › When the projector was bumped</a>, <a href="#mapping-without-camera-two-projectors-side-by-side-the-soft-edge">Mapping without a camera › Two projectors side by side: the soft edge</a>, <a href="#mapping-without-camera-a-3d-model-of-the-object-model-mapping">Mapping without a camera › A 3D model of the object: Model mapping</a>, <a href="#scanning-the-scan-button-texscan">Scanning › The scan button: tex.scan</a>, <a href="#scanning-1-scan-scancapture">Scanning › 1. Scan: scan.capture</a>, <a href="#scanning-4-relief-scanrelief">Scanning › 4. Relief: scan.relief</a>, <a href="#scanning-7-the-network">Scanning › 7. The network</a>, <a href="#scanning-a-relief-from-scan-to-picture">Scanning › A relief from scan to picture</a>, <a href="#screen-capturing-texscreen_in">Screen and window capture › Capturing: tex.screen_in</a>, <a href="#shaders-from-a-snippet-to-a-loop-that-moves-with-the-music">Shaders › From a snippet to a loop that moves with the music</a></p>
+<p class="mentions">Mentioned in: <a href="#concepts-nodes-families-and-data-kinds">Concepts › Nodes, families and data kinds</a>, <a href="#glossary">Glossary</a>, <a href="#helpers-outputs">The Helpers window › Outputs</a>, <a href="#helpers-test-patterns">The Helpers window › Test patterns</a>, <a href="#helpers-matching-projectors">The Helpers window › Matching projectors</a>, <a href="#helpers-even-light-across-a-projector-and-black-in-overlaps">The Helpers window › Even light across a projector, and black in overlaps</a>, <a href="#mapping-without-camera-before-you-start">Mapping without a camera › Before you start</a>, <a href="#mapping-without-camera-the-first-surface">Mapping without a camera › The first surface</a>, <a href="#mapping-without-camera-when-the-projector-was-bumped">Mapping without a camera › When the projector was bumped</a>, <a href="#mapping-without-camera-two-projectors-side-by-side-the-soft-edge">Mapping without a camera › Two projectors side by side: the soft edge</a>, <a href="#mapping-without-camera-connect-a-screen">Mapping without a camera › Connect a screen</a>, <a href="#mapping-without-camera-measure-the-screens">Mapping without a camera › Measure the screens</a>, <a href="#mapping-without-camera-connect-many-screens">Mapping without a camera › Connect many screens</a>, <a href="#mapping-without-camera-a-3d-model-of-the-object-model-mapping">Mapping without a camera › A 3D model of the object: Model mapping</a>, <a href="#scanning-the-scan-button-texscan">Scanning › The scan button: tex.scan</a>, <a href="#scanning-1-scan-scancapture">Scanning › 1. Scan: scan.capture</a>, <a href="#scanning-4-relief-scanrelief">Scanning › 4. Relief: scan.relief</a>, <a href="#scanning-7-the-network">Scanning › 7. The network</a>, <a href="#scanning-a-relief-from-scan-to-picture">Scanning › A relief from scan to picture</a>, <a href="#screen-capturing-texscreen_in">Screen and window capture › Capturing: tex.screen_in</a>, <a href="#shaders-from-a-snippet-to-a-loop-that-moves-with-the-music">Shaders › From a snippet to a loop that moves with the music</a></p>
 </div></details>
 <details class="entry node" id="out.spout"><summary><code class="name">out.spout</code><span class="sum">Shares video via Spout on Windows. Other programs on this PC can receive the picture.</span></summary>
 <div class="body">

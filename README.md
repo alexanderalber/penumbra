@@ -68,7 +68,9 @@ A reaction-diffusion simulation produces stripes and spots around the title.
   [by hand](docs/mapping-without-camera.md),
   [face by face](docs/mapping-without-camera.md#many-surfaces-a-picture-for-each-face), with a
   [3D model](docs/mapping-without-camera.md#a-3d-model-of-the-object-model-mapping),
-  or with a [camera scan](#projection-onto-objects-and-walls).
+  or with a [camera scan](#projection-onto-objects-and-walls). Turn
+  [screens in a room](docs/mapping-without-camera.md#screens-in-a-room-a-window-for-each)
+  into windows onto one 3D scene.
 - **Live control.** Change visuals with [music](#beat-tracking), a MIDI controller,
   a [lighting desk](docs/dmx.md), [OSC messages](docs/helpers.md#osc) from another
   app, or a [web page on your phone](docs/concepts.md#a-control-page-in-the-browser).

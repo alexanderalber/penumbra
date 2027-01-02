@@ -220,7 +220,9 @@ then transform and merge them. Apply materials with `geo.assign_material`. Conne
 the geometry, lights and a `view.camera` to `tex.render`. Rendering requires a camera,
 which can use perspective, orthographic or calibrated projection. Coordinates are in
 metres with the z axis pointing up. To preview a mapping, use `light.projector` to
-project an image through a virtual camera onto a model of the room.
+project an image through a virtual camera onto a model of the room. To show one scene on several
+screens in a room, use a [`view.screen_mapper`](mapping-without-camera.md#screens-in-a-room-a-window-for-each)
+for each screen in place of `view.camera`.
 
 - **Import.** `geo.file` reads OBJ, STL, glTF and FBX. FBX works from file version 7.0 on, binary or
   ASCII. Binary is the default of Blender, Maya, 3ds Max and Unity. An FBX 6 file gives an
