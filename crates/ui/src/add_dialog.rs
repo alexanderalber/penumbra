@@ -81,8 +81,8 @@ const GROUPS: [&[&str]; 8] = [
 /// leaves its family's tab. The families appear in the tab in the order they first come here.
 /// Component files join a topic's tab when the first level of their `shelf` is its name.
 ///
-/// `mapping` holds what setting up projectors needs: the mapper, the scan and what draws on its
-/// result. Both projectors stay in their family: `out.projector` is the output most projects
+/// `mapping` holds what setting up projectors and screens needs: the mappers, the scan and what
+/// draws on its result. Both projectors stay in their family: `out.projector` is the output most projects
 /// use, mapped or not, and `light.projector` is looked for beside the other lights. General
 /// tools that mapping also uses (`tex.remap`, `tex.transform`, `tex.primitive`, `view.camera`,
 /// `mat.occluder`) stay in their family too, where TouchDesigner users look for them.
@@ -103,6 +103,7 @@ pub const TOPICS: [(&str, &[&str]); 2] = [
             "tex.scan_pattern",
             "tex.shape_content",
             "tex.shapes",
+            "view.screen_mapper",
         ],
     ),
     (
@@ -1919,6 +1920,9 @@ mod tests {
         assert!(!u.hit("tex.from_chan", "to"), "a tag is found from its start");
         assert!(u.hit("tex.lens_distort", "lens distort"), "spaces count as nothing");
         assert!(u.tag("tex.lens_distort", "lens distort").is_none());
+        for words in ["quadReproject", "quad reproject", "off-axis", "window", "tv", "projection mapping"] {
+            assert!(u.hit("view.screen_mapper", words), "{words}");
+        }
     }
 
     #[test]
@@ -2037,7 +2041,8 @@ mod tests {
                 "tex.scan",
                 "tex.scan_pattern",
                 "tex.shape_content",
-                "tex.shapes"
+                "tex.shapes",
+                "view.screen_mapper",
             ]
         );
         assert_eq!(

@@ -3372,6 +3372,7 @@ mod reduce;
 mod relief;
 mod resample;
 mod scatter;
+mod screen_mapper;
 mod shader_compute;
 mod shader_inputs;
 mod shader_iterations;

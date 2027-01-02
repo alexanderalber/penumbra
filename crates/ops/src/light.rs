@@ -255,6 +255,9 @@ impl Operator for ProjectorNode {
         let size = match (&texture, viewpoint.lens) {
             (Some(t), _) => t.size(),
             (None, Lens::Calibrated(c)) => (c.size[0].max(1), c.size[1].max(1)),
+            (None, Lens::Screen { size: [w, h], .. }) => {
+                ((f64::from(UNTEXTURED.1) * w / h).round().clamp(1.0, 1e5) as u32, UNTEXTURED.1)
+            }
             (None, Lens::Fov { .. } | Lens::Ortho { .. }) => UNTEXTURED,
         };
         // An orthographic camera throws parallel, as a directional light inside its box.

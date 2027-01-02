@@ -336,7 +336,7 @@ pub fn register(types: &mut NodeTypes) -> Result<(), Error> {
     .describe_input("geo", "What to render")
     .describe_input("texture", "Put on the geometry when `surface` is texture or auto")
     .describe_input("lights", "Without lights, phong materials are black")
-    .describe_input("camera", "A view.camera; needed");
+    .describe_input("camera", "A view.camera, or a view.screen_mapper for a screen in the room; needed");
     let desc = desc
         .param(
             ParamSpec::choice("surface", &SURFACES)

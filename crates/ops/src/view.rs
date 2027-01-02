@@ -58,7 +58,16 @@ pub enum Lens {
     /// Orthographic: parallel rays, `height` world units seen from the picture's bottom to its
     /// top, the width as the picture's aspect says; `shift` as [`Lens::Fov`]'s.
     Ortho { height: f64, shift: [f64; 2] },
+    /// The picture is a flat screen in the world and fills it whatever the picture's size
+    /// (`view.screen_mapper`). `sides`: the screen's left, right, top and bottom edge as slopes
+    /// from the optical axis (x right, y down, at depth 1). `size`: its width and height in
+    /// metres, which the picture's aspect should follow.
+    Screen { sides: [f64; 4], size: [f64; 2] },
 }
+
+/// Largest difference between the aspect of a picture and of its screen that passes without a
+/// word: more than a tape measure's error.
+const ASPECT_TOLERANCE: f64 = 0.03;
 
 /// Smallest height an orthographic camera sees.
 pub const MIN_ORTHO_HEIGHT: f64 = 1e-4;
@@ -129,6 +138,26 @@ impl Viewpoint {
                 c.size = [size.0, size.1];
                 c
             }
+            Lens::Screen { sides: [left, right, top, bottom], size: [width, height] } => {
+                let (w, h) = (f64::from(size.0), f64::from(size.1));
+                if ((w / h) / (width / height) - 1.0).abs() > ASPECT_TOLERANCE {
+                    warn(format!(
+                        "the picture of {}x{} is stretched on this screen of {width:.2} x {height:.2} m. \
+                         Its aspect ratio fits with {}x{}",
+                        size.0,
+                        size.1,
+                        (h * width / height).round(),
+                        size.1
+                    ));
+                }
+                let focal = [w / (right - left), h / (bottom - top)];
+                Intrinsics {
+                    size: [size.0, size.1],
+                    focal,
+                    principal: [-left * focal[0], -top * focal[1]],
+                    distortion: [0.0; 2],
+                }
+            }
             Lens::Ortho { .. } => return None,
         };
         Some(Camera { intrinsics, pose: self.pose })
@@ -189,13 +218,16 @@ impl Viewpoint {
         self.pose.rotation_matrix()[2]
     }
 
-    /// The vertical field of view in degrees (a calibrated lens's at its centre); `None` for an
-    /// orthographic camera.
+    /// The vertical field of view in degrees (a calibrated lens's at its centre, a screen's from
+    /// edge to edge); `None` for an orthographic camera.
     pub fn fov(&self) -> Option<f64> {
         match self.lens {
             Lens::Fov { degrees, .. } => Some(degrees),
             Lens::Calibrated(c) => {
                 Some((2.0 * (0.5 * f64::from(c.size[1]) / c.focal[1].abs().max(1e-9)).atan()).to_degrees())
+            }
+            Lens::Screen { sides: [_, _, top, bottom], .. } => {
+                Some((bottom.atan() - top.atan()).to_degrees())
             }
             Lens::Ortho { .. } => None,
         }
