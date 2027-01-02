@@ -19,7 +19,7 @@ mod canvas;
 mod controls;
 mod part;
 #[cfg(test)]
-mod tests;
+pub(crate) mod tests;
 
 use std::collections::BTreeMap;
 use std::sync::Arc;
@@ -34,6 +34,9 @@ use crate::Action;
 use crate::frame::{Act, View};
 use crate::icons::Icon;
 use crate::params::Typed;
+
+/// The groups of the strip: the tools, the grid.
+pub const STRIP: &[usize] = &[3, 1];
 
 /// The name new surfaces start from; the next ones count on.
 const NEW_NAME: &str = "surface_1";

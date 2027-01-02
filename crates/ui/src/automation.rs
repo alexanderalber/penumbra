@@ -48,6 +48,12 @@ impl Registry {
         self.current.iter().rev().chain(self.previous.iter().rev()).find(|e| e.id == id)
     }
 
+    /// The element with this id, if the frame drawn last has it.
+    #[cfg(test)]
+    pub fn drawn(&self, id: &str) -> Option<&Element> {
+        self.current.iter().rev().find(|e| e.id == id)
+    }
+
     /// The last complete frame's elements whose id starts with `prefix`.
     pub fn query(&self, prefix: &str) -> Vec<&Element> {
         self.previous.iter().filter(|e| e.id.starts_with(prefix)).collect()

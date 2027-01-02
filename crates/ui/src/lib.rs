@@ -199,3 +199,5 @@ mod reference;
 mod show_screen_tests;
 #[cfg(test)]
 mod tests;
+#[cfg(test)]
+mod viewer_tests;

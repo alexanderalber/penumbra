@@ -24,6 +24,8 @@ use crate::{Action, automation, theme};
 const GRAB: f32 = 10.0;
 /// Mesh sizes offered (points per side); 0 is no mesh.
 pub const MESH_SIZES: [usize; 5] = [0, 3, 5, 9, 17];
+/// The groups of the strip: the grid.
+pub const STRIP: &[usize] = &[1];
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum Handle {
@@ -191,8 +193,9 @@ impl MapEditor {
         };
         self.view.row(ui, places.row, Some(&line), auto);
 
-        let block = Block::new(ui, places.block, "Mapping");
-        chosen = block.actions(ui, &[Self::reset_act(input)], auto).or(chosen);
+        let acts = [Self::reset_act(input)];
+        let block = Block::new(ui, places.block, "Mapping", acts.len());
+        chosen = block.actions(ui, &acts, auto).or(chosen);
         ui.scope(|ui| {
             if !input.can_edit {
                 ui.disable();

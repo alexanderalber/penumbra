@@ -3,7 +3,7 @@
 //!
 //! - The **title row** (drawn by the viewer): node, output, size; icons at the right.
 //! - The **strip** ([`strip`]) left of the picture: tools, a line, then what shows on the
-//!   projector (the grid).
+//!   projector (the grid). In a low viewer it takes a second column, so every tool stays there.
 //! - The **row** ([`View::row`]) under the picture: coordinates or a hint, then zoom and fit.
 //!   Nothing in it changes the project.
 //! - The **block** ([`Block`]) under that: the selected thing. Its first line has the kind, a
@@ -26,7 +26,8 @@ use crate::{automation, theme};
 
 // Arrangement: what sits where and how much room it gets.
 
-/// Width of the strip, the gap to the picture included.
+/// Width of the strip, the gap to the picture included; each further column of a low viewer adds a
+/// button and a gap.
 const STRIP: f32 = 28.0;
 /// Height of the row under the picture.
 const ROW: f32 = 24.0;
@@ -35,14 +36,23 @@ const BLOCK: f32 = 88.0;
 /// Lowest picture area an editor is usable with: the viewer does not get lower than this and
 /// the parts around it.
 pub const CANVAS_MIN: f32 = 60.0;
-/// The block's columns: the labels' widths and the widest the whole grid gets.
+/// The block's columns: the labels' widths, their least in a narrow viewer, the field width below
+/// which they start to give way, and the widest the whole grid gets.
 const LABELS: [f32; 2] = [54.0, 56.0];
+const LABELS_MIN: [f32; 2] = [38.0, 52.0];
+const FIELD_ROOMY: f32 = 100.0;
 const GRID_MAX: f32 = 560.0;
 
 // Looks: sizes, radii and gaps of the parts. Colours come from `theme` and egui's style.
 
 /// An icon button, its icon and its corner radius.
 pub const BUTTON: Vec2 = vec2(24.0, 22.0);
+/// The narrowest an icon button of the block gets in a narrow viewer.
+pub const BUTTON_MIN: f32 = 18.0;
+/// The narrowest dropdown in the block's first line.
+const HEAD_MIN: f32 = 50.0;
+/// Below this width a dropdown or a number has less room beside its text.
+const TIGHT: f32 = 70.0;
 const BUTTON_RADIUS: u8 = 4;
 const ICON: f32 = 15.0;
 /// An icon button in the title row, which is no taller than the other sections' headers.
@@ -79,7 +89,8 @@ const ZOOM: (f32, f32) = (0.1, 8.0);
 /// The parts around the picture a node needs. What it does not need takes no room.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct Parts {
-    pub strip: bool,
+    /// The strip's groups, by how many icons each has.
+    pub strip: &'static [usize],
     pub row: bool,
     pub block: bool,
 }
@@ -96,15 +107,43 @@ pub struct Places {
 /// Divides the viewer (below its title row).
 pub fn places(area: Rect, parts: Parts) -> Places {
     let want = |on: bool, size: f32| if on { size } else { 0.0 };
-    let left = (area.min.x + want(parts.strip, STRIP)).min(area.max.x);
     let block = (area.max.y - want(parts.block, BLOCK)).max(area.min.y);
     let row = (block - want(parts.row, ROW)).max(area.min.y);
+    let columns = flow(row - area.min.y, parts.strip).last().map_or(0, |s| s.column + 1);
+    let more = columns.saturating_sub(1) as f32 * (BUTTON.x + BUTTON_GAP);
+    let left = (area.min.x + want(columns > 0, STRIP + more)).min(area.max.x);
     Places {
         strip: Rect::from_min_max(area.min, pos2(left, row)),
         canvas: Rect::from_min_max(pos2(left, area.min.y), pos2(area.max.x, row)),
         row: Rect::from_min_max(pos2(left, row), pos2(area.max.x, block)),
         block: Rect::from_min_max(pos2(area.min.x, block), area.max),
     }
+}
+
+/// Where an icon of the strip lies.
+struct Spot {
+    column: usize,
+    top: f32,
+    /// A line above it parts its group from the one before.
+    line: bool,
+}
+
+/// The icons of `groups` from the top down, in as many columns as `height` asks for.
+fn flow(height: f32, groups: &[usize]) -> Vec<Spot> {
+    let mut spots: Vec<Spot> = Vec::new();
+    let (mut column, mut y) = (0, 0.0);
+    for n in groups {
+        for k in 0..*n {
+            let mut line = k == 0 && y > 0.0;
+            let mut top = if line { y + STRIP_LINE + BUTTON_GAP } else { y };
+            if y > 0.0 && top + BUTTON.y > height {
+                (column, top, line) = (column + 1, 0.0, false);
+            }
+            spots.push(Spot { column, top, line });
+            y = top + BUTTON.y + BUTTON_GAP;
+        }
+    }
+    spots
 }
 
 /// Something the user can do: an icon in the strip, the block or the title row, a word in the
@@ -190,7 +229,8 @@ pub fn icon_button<T: Copy>(
     clicked
 }
 
-/// The strip left of the picture: `groups` from the top, a line between them.
+/// The strip left of the picture: `groups` from the top, a line between them; the sizes of the groups
+/// are the node's [`Parts::strip`].
 pub fn strip<T: Copy>(
     ui: &mut Ui,
     rect: Rect,
@@ -199,18 +239,18 @@ pub fn strip<T: Copy>(
 ) -> Option<T> {
     let mut ui = ui.new_child(egui::UiBuilder::new().id_salt("strip").max_rect(rect));
     ui.shrink_clip_rect(rect);
-    ui.spacing_mut().item_spacing = vec2(0.0, BUTTON_GAP);
+    let sizes: Vec<usize> = groups.iter().map(|g| g.len()).collect();
     let mut chosen = None;
-    for (k, group) in groups.iter().filter(|g| !g.is_empty()).enumerate() {
-        if k > 0 {
-            let (line, _) = ui.allocate_exact_size(vec2(BUTTON.x, STRIP_LINE), Sense::hover());
+    for (spot, act) in flow(rect.height(), &sizes).into_iter().zip(groups.iter().copied().flatten()) {
+        let min = rect.min + vec2(spot.column as f32 * (BUTTON.x + BUTTON_GAP), spot.top);
+        if spot.line {
+            let y = min.y - BUTTON_GAP - STRIP_LINE / 2.0;
             let stroke = ui.visuals().widgets.noninteractive.bg_stroke;
-            ui.painter().hline(line.shrink2(vec2(2.0, 0.0)).x_range(), line.center().y, stroke);
+            ui.painter().hline(min.x + 2.0..=min.x + BUTTON.x - 2.0, y, stroke);
         }
-        for act in *group {
-            if icon_button(&mut ui, BUTTON, act, auto) {
-                chosen = Some(act.what);
-            }
+        let place = egui::UiBuilder::new().id_salt(act.id).max_rect(Rect::from_min_size(min, BUTTON));
+        if icon_button(&mut ui.new_child(place), BUTTON, act, auto) {
+            chosen = Some(act.what);
         }
     }
     chosen
@@ -272,6 +312,8 @@ impl View {
     /// back, for the editor to select what lies there before it calls [`View::menu`].
     pub fn steer(&mut self, ui: &Ui, response: &Response, area: Rect) -> Option<Pos2> {
         use egui::PointerButton::{Middle, Secondary};
+        // A click that found no menu to open (the picture was not there yet) opens none later.
+        self.opens = false;
         if response.hovered() {
             let scroll = ui.input(|i| i.smooth_scroll_delta.y);
             if scroll != 0.0
@@ -418,11 +460,16 @@ pub struct Block {
     /// The first line and the two rows of fields.
     head: Rect,
     grid: Rect,
+    /// The widths of the labels, of an icon in the first line and of the gap between two.
+    labels: [f32; 2],
+    icon: f32,
+    icon_gap: f32,
+    icons: usize,
 }
 
 impl Block {
-    /// Its background and its title.
-    pub fn new(ui: &mut Ui, rect: Rect, title: &str) -> Self {
+    /// Its background and its title; `icons` is how many actions its first line has.
+    pub fn new(ui: &mut Ui, rect: Rect, title: &str, icons: usize) -> Self {
         let plate = rect.with_min_y(rect.min.y + BLOCK_GAPS[0]);
         ui.painter().rect_filled(plate, CornerRadius::same(BLOCK_RADIUS), theme::VIEWER_BLOCK);
         let inner = plate.shrink2(BLOCK_PADDING);
@@ -440,12 +487,27 @@ impl Block {
             font,
             color,
         );
-        Self { head, grid }
+        let labels = labels(grid.width());
+        // The dropdown keeps its least width; the icons share the rest when that is too little for them.
+        let room = head.width() + (BUTTON.x - ICON) / 2.0 - LABELS[0] - HEAD_MIN - FIELD_GAP;
+        let n = icons.max(1) as f32;
+        let roomy = room >= n * (BUTTON.x + BUTTON_GAP) - BUTTON_GAP;
+        let (icon, icon_gap) =
+            if roomy { (BUTTON.x, BUTTON_GAP) } else { ((room / n).clamp(BUTTON_MIN, BUTTON.x), 0.0) };
+        Self { head, grid, labels, icon, icon_gap, icons }
     }
 
     /// The width of a field.
     fn field_width(&self) -> f32 {
-        ((self.grid.width() - LABELS[0] - LABELS[1]) / 2.0).max(0.0)
+        field_width(self.grid.width(), self.labels)
+    }
+
+    /// Where the actions lie.
+    fn actions_rect(&self) -> Rect {
+        let width = (self.icons as f32 * (self.icon + self.icon_gap) - self.icon_gap).max(0.0);
+        // The strokes of icons at full width, not their buttons, end where the fields do.
+        let right = self.head.max.x + (BUTTON.x - ICON) / 2.0;
+        Rect::from_min_max(pos2(right - width, self.head.min.y), pos2(right, self.head.max.y))
     }
 
     fn cell(&self, ui: &mut Ui, rect: Rect, salt: impl std::hash::Hash + std::fmt::Debug) -> Ui {
@@ -459,7 +521,10 @@ impl Block {
     /// The dropdown after the title, above the first column of fields.
     pub fn head<R>(&self, ui: &mut Ui, add: impl FnOnce(&mut Ui) -> R) -> R {
         let min = pos2(self.head.min.x + LABELS[0], self.head.min.y);
-        let rect = Rect::from_min_size(min, vec2(self.field_width(), self.head.height()));
+        // Above the field in the first column, and no further than the icons.
+        let end = min.x + field_width(self.grid.width(), LABELS).max(HEAD_MIN);
+        let end = if self.icons > 0 { end.min(self.actions_rect().min.x - FIELD_GAP) } else { end };
+        let rect = Rect::from_min_max(min, pos2(end.max(min.x), self.head.max.y));
         add(&mut self.cell(ui, rect, "head"))
     }
 
@@ -470,15 +535,11 @@ impl Block {
         acts: &[Act<'_, T>],
         auto: &mut automation::Registry,
     ) -> Option<T> {
-        let width = acts.len() as f32 * (BUTTON.x + BUTTON_GAP) - BUTTON_GAP;
-        // The icons' strokes, not their buttons, end where the fields do.
-        let right = self.head.max.x + (BUTTON.x - ICON) / 2.0;
-        let rect = Rect::from_min_max(pos2(right - width, self.head.min.y), pos2(right, self.head.max.y));
-        let mut ui = self.cell(ui, rect, "actions");
-        ui.spacing_mut().item_spacing.x = BUTTON_GAP;
+        let mut ui = self.cell(ui, self.actions_rect(), "actions");
+        ui.spacing_mut().item_spacing.x = self.icon_gap;
         let mut chosen = None;
         for act in acts {
-            if icon_button(&mut ui, BUTTON, act, auto) {
+            if icon_button(&mut ui, vec2(self.icon, BUTTON.y), act, auto) {
                 chosen = Some(act.what);
             }
         }
@@ -499,7 +560,7 @@ impl Block {
         add: impl FnOnce(&mut Ui) -> R,
     ) -> R {
         let (line, width) = (self.row(row), self.field_width());
-        let x = if col == 0 { line.min.x } else { line.min.x + LABELS[0] + width + LABEL_GAP };
+        let x = if col == 0 { line.min.x } else { line.min.x + self.labels[0] + width + LABEL_GAP };
         let at = pos2(x, line.center().y);
         let font = egui::TextStyle::Body.resolve(ui.style());
         ui.painter().with_clip_rect(self.grid.expand(2.0).intersect(ui.clip_rect())).text(
@@ -509,7 +570,7 @@ impl Block {
             font,
             theme::TEXT_WEAK,
         );
-        let x = line.min.x + LABELS[0] + if col == 0 { 0.0 } else { width + LABELS[1] };
+        let x = line.min.x + self.labels[0] + if col == 0 { 0.0 } else { width + self.labels[1] };
         let rect = Rect::from_min_size(pos2(x, line.min.y), vec2(width, FIELD));
         add(&mut self.cell(ui, rect, ("field", row, col)))
     }
@@ -518,12 +579,34 @@ impl Block {
     pub fn hint(&self, ui: &mut Ui, (row, col): (usize, usize), text: &str) {
         let mut rect = self.row(row);
         if col > 0 {
-            rect.min.x += LABELS[0] + self.field_width() + LABEL_GAP;
+            rect.min.x += self.labels[0] + self.field_width() + LABEL_GAP;
         }
         rect.max.x = self.head.max.x.max(rect.min.x);
         let text = RichText::new(text).color(theme::TEXT_WEAK);
         self.cell(ui, rect, ("hint", row, col)).add(egui::Label::new(text).truncate());
     }
+}
+
+/// Lets a widget `width` wide be that narrow: egui's own padding and least size would make it wider.
+fn tighten(ui: &mut Ui, width: f32) {
+    if width < TIGHT {
+        let spacing = ui.spacing_mut();
+        spacing.button_padding.x = 3.0;
+        spacing.interact_size.x = spacing.interact_size.x.min(width);
+    }
+}
+
+fn field_width(grid: f32, labels: [f32; 2]) -> f32 {
+    ((grid - labels[0] - labels[1]) / 2.0).max(0.0)
+}
+
+/// The widths of the labels in a grid `grid` wide: in a narrow one they leave room to the fields.
+fn labels(grid: f32) -> [f32; 2] {
+    let short = 2.0 * (FIELD_ROOMY - field_width(grid, LABELS)).max(0.0);
+    let most = LABELS[0] - LABELS_MIN[0] + LABELS[1] - LABELS_MIN[1];
+    let share = (short / most).min(1.0);
+    let between = |full: f32, least: f32| egui::lerp(full..=least, share);
+    [between(LABELS[0], LABELS_MIN[0]), between(LABELS[1], LABELS_MIN[1])]
 }
 
 /// A dropdown with the id `viewer.<id>` and its entries `viewer.<id>.<n>` while it is open;
@@ -541,6 +624,14 @@ pub fn pick(
 ) -> Option<usize> {
     let mut chosen = None;
     let text = current.and_then(|i| names.get(i)).map_or(none, String::as_str);
+    // In a room of its own: a long name would take all there is, whatever the width, and push out what
+    // stands beside it.
+    let room = Rect::from_min_size(ui.cursor().min, vec2(width, ui.available_height()));
+    let layout = egui::Layout::left_to_right(egui::Align::Center);
+    let mut own = ui.new_child(egui::UiBuilder::new().id_salt(id).max_rect(room).layout(layout));
+    ui.advance_cursor_after_rect(room);
+    let ui = &mut own;
+    tighten(ui, width);
     let r = egui::ComboBox::from_id_salt(("viewer", id))
         .selected_text(text)
         .width(width)
@@ -640,8 +731,12 @@ pub fn pair(
     auto: &mut automation::Registry,
 ) -> Option<([f64; 2], Option<GroupId>)> {
     const TIMES: f32 = 8.0;
+    if ui.available_width() < TIGHT {
+        ui.spacing_mut().item_spacing.x = 2.0;
+    }
     let gap = ui.spacing().item_spacing.x;
     let width = ((ui.available_width() - TIMES - 2.0 * gap) / 2.0).clamp(10.0, NUMBER_OF_TWO);
+    tighten(ui, width);
     let [a, b] = numbers;
     let changed_a = a.draw(ui, width, drag, new_group, auto);
     ui.add_sized(vec2(TIMES, FIELD), egui::Label::new(RichText::new("x").color(theme::TEXT_WEAK)));
@@ -665,13 +760,27 @@ mod tests {
     fn the_parts_tile_the_viewer_and_take_no_room_when_unneeded() {
         let area = Rect::from_min_size(pos2(10.0, 20.0), vec2(400.0, 400.0));
         assert_eq!(places(area, Parts::default()).canvas, area, "a plain picture has all of it");
-        let p = places(area, Parts { strip: true, row: true, block: true });
+        let p = places(area, Parts { strip: &[3, 1], row: true, block: true });
         assert_eq!(p.canvas.min, pos2(10.0 + STRIP, 20.0));
         assert_eq!(p.canvas.max.y, p.row.min.y);
         assert_eq!(p.row.max.y, p.block.min.y);
         assert_eq!(p.block.max, area.max);
         // Too low for its parts: nothing negative.
-        let low = places(area.with_max_y(60.0), Parts { strip: true, row: true, block: true });
+        let low = places(area.with_max_y(60.0), Parts { strip: &[3, 1], row: true, block: true });
         assert!(low.canvas.height() >= 0.0 && low.row.height() >= 0.0, "{low:?}");
+    }
+
+    #[test]
+    fn the_strip_takes_as_many_columns_as_the_height_asks_for() {
+        let columns = |height, groups: &[usize]| {
+            let spots = flow(height, groups);
+            assert!(height < BUTTON.y || spots.iter().all(|s| s.top + BUTTON.y <= height));
+            (spots.last().unwrap().column + 1, spots.iter().filter(|s| s.line).count())
+        };
+        assert_eq!(columns(103.0, &[3, 1]), (1, 1));
+        assert_eq!(columns(102.0, &[3, 1]), (2, 0), "a new column needs no line");
+        assert_eq!(columns(CANVAS_MIN, &[3, 1]), (2, 1));
+        assert_eq!(columns(CANVAS_MIN, &[4]), (2, 0));
+        assert_eq!(columns(10.0, &[3, 1]), (4, 0), "one each at the least");
     }
 }

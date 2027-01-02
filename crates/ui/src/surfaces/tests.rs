@@ -11,13 +11,13 @@ use serde_json::{Value as Json, json};
 use crate::tests::{element, rect_of, reply, run_framed};
 
 /// Three pictures, `b` in front of `a`, and a path.
-const SCENE: &str = "a quad in0 0.1,0.1 0.5,0.1 0.5,0.5 0.1,0.5  # the big one
+pub(crate) const SCENE: &str = "a quad in0 0.1,0.1 0.5,0.1 0.5,0.5 0.1,0.5  # the big one
 b quad in1 0.2,0.2 0.4,0.2 0.4,0.4 0.2,0.4
 # between
 c path in2 0.6,0.5 0.9,0.5 0.9,0.9 0.6,0.9
 ";
 
-fn engine(name: &str, text: &str) -> (ScratchDir, Arc<Engine>) {
+pub(crate) fn engine(name: &str, text: &str) -> (ScratchDir, Arc<Engine>) {
     let dir = ScratchDir::unborn(name);
     let types = Arc::new(penumbra_ops::builtin_types().unwrap());
     let text = text.replace('\n', "\\n");

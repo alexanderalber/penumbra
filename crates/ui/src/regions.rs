@@ -571,8 +571,9 @@ impl RegionEditor {
         let line = self.line(self.hovered);
         self.view.row(ui, places.row, line.as_ref(), auto);
 
-        let block = Block::new(ui, places.block, "Region");
-        let chosen = block.actions(ui, &self.acts(input), auto);
+        let acts = self.acts(input);
+        let block = Block::new(ui, places.block, "Region", acts.len());
+        let chosen = block.actions(ui, &acts, auto);
         let groups = self.selected_groups();
         let now = groups.first().copied().filter(|_| groups.len() == 1);
         let names: Vec<String> = self.reply.iter().flat_map(|r| &r.groups).map(group_name).collect();
@@ -1208,6 +1209,46 @@ mod tests {
         assert!(e.any_selected_on());
         e.selected = BTreeSet::from([3]);
         assert!(!e.any_selected_on());
+    }
+
+    /// A right click while the scene is still being read opens nothing, neither then nor once the
+    /// pictures are there.
+    #[test]
+    fn a_right_click_during_the_reading_opens_no_menu() {
+        use egui::{Event, PointerButton};
+        let scene = PathBuf::from("scene");
+        let input =
+            RegionInputs { node: NodeId(1), dir: PathBuf::new(), scene: scene.clone(), can_edit: true };
+        let (_running, rx) = std::sync::mpsc::channel();
+        let job = Job { rx, after: After::Open, label: "open".into() };
+        let mut editor =
+            RegionEditor { open: Some((input.node, scene)), job: Some(job), ..RegionEditor::default() };
+        let ctx = egui::Context::default();
+        let area = Rect::from_min_size(Pos2::ZERO, vec2(400.0, 300.0));
+        let mut auto = automation::Registry::default();
+        let mut frame = |editor: &mut RegionEditor, events: Vec<Event>| {
+            let raw = egui::RawInput { screen_rect: Some(area), events, ..Default::default() };
+            auto.begin_frame();
+            ctx.run_ui(raw, |ui| editor.canvas(ui, area, &input, &mut auto)).textures_delta.clear();
+            auto.drawn("viewer.menu.fit").is_some()
+        };
+        let click = |pressed| Event::PointerButton {
+            pos: pos2(200.0, 150.0),
+            button: PointerButton::Secondary,
+            pressed,
+            modifiers: egui::Modifiers::NONE,
+        };
+        let moved = || Event::PointerMoved(pos2(200.0, 150.0));
+        for events in [vec![moved()], vec![], vec![click(true)], vec![click(false)], vec![]] {
+            assert!(!frame(&mut editor, events));
+        }
+        (editor.pictures, editor.reply) = (Some(Arc::new(pictures())), Some(reply()));
+        for _ in 0..3 {
+            assert!(!frame(&mut editor, vec![]), "a menu by itself");
+        }
+        frame(&mut editor, vec![click(true)]);
+        frame(&mut editor, vec![click(false)]);
+        assert!(frame(&mut editor, vec![]), "a click does open it now");
     }
 
     #[test]

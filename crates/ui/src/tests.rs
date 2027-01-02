@@ -1495,7 +1495,7 @@ fn agent_edits_show_their_drawn_icons_in_changes_and_top_bar() {
 }
 
 /// A mapper (480 x 270) and a shapes node, for the viewer's frame.
-fn framed_engine(name: &str) -> (ScratchDir, Arc<Engine>) {
+pub(crate) fn framed_engine(name: &str) -> (ScratchDir, Arc<Engine>) {
     let dir = ScratchDir::unborn(name);
     let types = Arc::new(penumbra_ops::builtin_types().unwrap());
     let content = penumbra_project::parse(
