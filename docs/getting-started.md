@@ -196,13 +196,14 @@ run, it leaves the browser closed. To link directly to an entry, append its name
 | left-drag on empty canvas | select by box; Shift or Ctrl adds to the selection |
 | right- or middle-drag | pan |
 | mouse wheel | zoom around the pointer |
-| right-click a node | its menu: view (pin), pause thumbnail, lock, replace (another kind under the same name, keeping the params, wires and bindings that fit), delete, cut, copy, group |
+| right-click a node | its menu: view (pin), pause thumbnail, lock, replace (another kind under the same name, keeping the params, wires and bindings that fit), delete, delete and disconnect, cut, copy, group |
 | right-click a wire | delete the connection; on a binding line, remove the binding |
 | point at a port | its name, data kind and what it holds |
 | right-click empty canvas | the editor's options: arrange, channel bars, the viewer as background, all binding lines, Helpers, Show mode, thumbnails and their rate |
 | double-click a note | write in it; Escape or a click outside ends writing |
 | Tab, double-click on canvas | add a node |
-| Delete or Backspace | delete the selection |
+| Delete or Backspace | delete the selection. When exactly one input of a deleted node is wired, the nodes that read it read its source instead |
+| Shift+Delete | delete the selection and leave the inputs that read it empty |
 | F | zoom to fit all nodes |
 | L | arrange nodes automatically. Select two or more to arrange just those nodes |
 | R | reset the selected nodes (feedback loops, caches, time machines, trackers start over), or every stateful node of this level when nothing is selected |

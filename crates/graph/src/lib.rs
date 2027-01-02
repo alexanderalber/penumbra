@@ -9,6 +9,7 @@ mod bound;
 pub mod broken;
 pub mod cook;
 pub mod declared;
+pub mod delete;
 pub mod document;
 pub mod follow;
 pub mod history;
@@ -28,6 +29,7 @@ pub use cook::{
     NodeStatus, PassSpent, Profile, REPEAT, ResetOutcome, ThumbnailMode, ThumbnailPolicy, Waker,
 };
 pub use declared::{Exposed, PARAMS, Planned, Put, RESET, declared_in, declares, exposed_of, spec_in};
+pub use delete::{Deletion, delete};
 pub use document::{Document, EditOutcome};
 pub use history::{Agent, Entry, History, Recorded, Source};
 pub use job::{AsyncSlot, JOB_STACK, Job, JobContext, JobPool, JobStatus};

@@ -224,7 +224,7 @@ Every command of the running app, as `penumbra-cli ctl <command>` or a control-c
 | `node.copy` | Copy side-by-side nodes with everything inside them; returns the text; {paths} |
 | `node.create` | Create a node; {path, kind, params?} |
 | `node.cut` | Copy side-by-side nodes, then delete them (one undo step); {paths} |
-| `node.delete` | Delete a node and everything inside it; {path} |
+| `node.delete` | Delete a node and everything inside it; {path, heal?}. With `heal: true`, and when exactly one of its inputs is wired, the nodes that read it read its source instead. `healed` in the reply lists these wires |
 | `node.disconnect` | Clear an input; {to, input} |
 | `node.info` | One node: params, connections, cook status; a component also errors_inside, each node inside it in error with its path and error; {path} |
 | `node.kinds` | Node types with their params, inputs, outputs and tags. With a param: its help (what it does, type, default, range, unit, what each choice does). With search: the types whose name contains the text or a tag starts with it (TouchDesigner names, file extensions), as the add dialog finds them; a family word (`noise top`, `lfo chop`) searches that family alone; {kind?, param?, search?} |

@@ -134,6 +134,12 @@ pub enum Action {
         node: NodeId,
         kind: String,
     },
+    /// Delete these nodes; with `heal` the nodes that read them read their source instead, where
+    /// it is clear which (`node.delete`).
+    Delete {
+        nodes: Vec<NodeId>,
+        heal: bool,
+    },
     /// Start these nodes over (`node.reset`): stateful ones forget what they hold, a component
     /// stands for the stateful nodes inside it.
     Reset(Vec<NodeId>),

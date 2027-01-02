@@ -327,6 +327,62 @@ fn delete_a_wire_and_replace_a_node_by_right_click() {
     engine.shutdown();
 }
 
+/// On Windows egui hands Shift+Delete over as a cut event without the key.
+#[test]
+fn shift_delete_as_a_cut_event_is_no_cut() {
+    for (modifiers, disconnects) in [(egui::Modifiers::SHIFT, true), (egui::Modifiers::COMMAND, false)] {
+        let ctx = egui::Context::default();
+        let raw = egui::RawInput {
+            events: vec![egui::Event::ModifiersChanged(modifiers), egui::Event::Cut],
+            ..Default::default()
+        };
+        ctx.begin_pass(raw);
+        assert_eq!(ctx.input_mut(crate::editor::disconnect_pressed), disconnects);
+        assert_eq!(ctx.input(|i| i.events.contains(&egui::Event::Cut)), !disconnects);
+        ctx.end_pass().textures_delta.clear();
+    }
+}
+
+/// Delete bridges the gap, Shift+Delete and the menu's second entry leave it open.
+#[test]
+fn delete_heals_the_wires_and_shift_delete_does_not() {
+    let dir = ScratchDir::unborn("ui-delete-heal");
+    let types = Arc::new(penumbra_ops::builtin_types().unwrap());
+    let project = r#"(
+        version: 1,
+        nodes: {
+            "/noise1": (kind: "tex.noise", params: {"width": 160, "height": 90}, pos: (0, 0)),
+            "/level1": (kind: "tex.level", inputs: {"in": "/noise1"}, pos: (300, 0)),
+            "/out": (kind: "tex.null", inputs: {"in": "/level1"}, pos: (600, 0)),
+        },
+    )"#;
+    let content = penumbra_project::parse(project, &types).unwrap();
+    let session = Arc::new(Session::open(dir.path(), types, &content).unwrap());
+    let engine = Engine::start(session).unwrap();
+    let info = json!({"method": "node.info", "params": {"path": "/out"}});
+    let undo = json!({"method": "ui.key", "params": {"key": "Z", "ctrl": true}});
+    let wait = json!({"wait": 0.2});
+    let click =
+        |id: &str, button: &str| json!({"method": "ui.click", "params": {"id": id, "button": button}});
+    let key = |shift: bool| json!({"method": "ui.key", "params": {"key": "Delete", "shift": shift}});
+    let mut script = vec![json!({"wait": 0.5}), json!({"method": "ui.frame", "params": {}}), wait.clone()];
+    for shift in [false, true] {
+        script.extend([click("node./level1", "left"), wait.clone(), key(shift), wait.clone()]);
+        script.extend([info.clone(), undo.clone(), wait.clone()]);
+    }
+    for entry in ["menu.delete", "menu.delete_disconnect"] {
+        script.extend([click("node./level1", "right"), wait.clone(), click(entry, "left"), wait.clone()]);
+        script.extend([info.clone(), undo.clone(), wait.clone()]);
+    }
+    let script: Vec<String> = script.iter().map(Json::to_string).collect();
+    let options = headless::Options { size: [1200.0, 800.0], pixels_per_point: 1.0, software: true };
+    let replies = headless::run(engine.clone(), &script.join("\n"), &options).unwrap();
+    for (at, source) in [json!("/noise1"), Json::Null, json!("/noise1"), Json::Null].iter().enumerate() {
+        assert_eq!(&reply(&replies, "node.info", at)["inputs"][0]["from"], source, "{at}");
+    }
+    engine.shutdown();
+}
+
 #[test]
 fn bind_and_unbind_through_the_param_panel() {
     let dir = ScratchDir::unborn("ui-bind");

@@ -483,6 +483,7 @@ impl PenumbraApp {
                     }
                 }),
                 Action::Replace { node, kind } => self.replace(node, &kind, now),
+                Action::Delete { nodes, heal } => self.delete(&nodes, heal, now),
                 Action::Reset(ids) => self.engine.reset_nodes(&ids).map(|report| {
                     self.message = Some((report.message(), now));
                 }),
@@ -694,6 +695,18 @@ impl PenumbraApp {
         };
         self.message = Some((text, now));
         Ok(())
+    }
+
+    /// Deletes `nodes` as the user (`node.delete`), as one undo step.
+    fn delete(&mut self, nodes: &[NodeId], heal: bool, now: Instant) -> Result<(), penumbra_core::Error> {
+        let session = self.engine.session().clone();
+        let net = session.doc().snapshot();
+        let paths: Vec<_> = nodes.iter().filter_map(|id| net.path_of(*id)).collect();
+        if paths.is_empty() {
+            return Ok(());
+        }
+        let d = penumbra_graph::delete(&net, self.engine.types(), &paths, heal)?;
+        session.edit(Actor::User, &d.ops, None, &d.label, now).map(|_| ())
     }
 
     /// Keeps what was just copied for pasting and hands its text to the system clipboard.
