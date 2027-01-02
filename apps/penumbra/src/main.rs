@@ -237,8 +237,10 @@ fn run() -> Result<(), String> {
     penumbra_ui::control::register(&mut registry, &bridge);
     let registry = Arc::new(registry);
     let handler = Arc::clone(&registry);
-    let control = match control::serve(args.port, Arc::new(move |m: &str, p: &Value| handler.dispatch(m, p)))
-    {
+    let control = match control::serve(
+        args.port,
+        Arc::new(move |m: &str, p: &Value, a| handler.dispatch_as(m, p, a)),
+    ) {
         Ok(addr) => {
             log::info!("control channel listening on {addr}");
             Ok(addr.port())

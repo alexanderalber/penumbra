@@ -63,26 +63,48 @@ const NOT_RUNNING: &str = "Every tool needs the running app, so retrying will fa
 pub trait Channel {
     /// `Err` when the request could not be sent or answered at all.
     fn call(&mut self, method: &str, params: Value) -> Result<Value, String>;
+    /// Records the MCP client's name from `initialize` (`clientInfo.name`), when not overridden.
+    fn set_agent(&mut self, _name: &str) {}
 }
 
 /// The running app's control channel.
 pub struct Port {
     pub port: u16,
     pub timeout: Duration,
+    /// Explicit override (`--agent` or `PENUMBRA_AGENT`); wins over MCP `clientInfo.name`.
+    pub explicit_agent: Option<String>,
+    /// Agent from MCP `initialize` or ambient environment.
+    pub agent: Option<String>,
 }
 
 impl Channel for Port {
     fn call(&mut self, method: &str, params: Value) -> Result<Value, String> {
-        control::call(self.port, method, params, self.timeout)
+        let who = self.explicit_agent.as_deref().or(self.agent.as_deref());
+        control::call_as(self.port, method, params, who, self.timeout)
             .map_err(|e| if e.starts_with(control::UNREACHABLE) { format!("{e}. {NOT_RUNNING}") } else { e })
+    }
+
+    fn set_agent(&mut self, name: &str) {
+        if self.explicit_agent.is_none() && !name.is_empty() {
+            self.agent = Some(name.to_string());
+        }
     }
 }
 
 /// Serve MCP on stdin and stdout until stdin closes.
-pub fn run(port: u16, timeout: Duration) -> Result<std::process::ExitCode, String> {
+pub fn run(
+    port: u16,
+    timeout: Duration,
+    explicit_agent: Option<String>,
+    fallback_agent: Option<String>,
+) -> Result<std::process::ExitCode, String> {
     eprintln!("penumbra-cli mcp: serving MCP on stdin/stdout for the app on port {port}");
-    serve(io::stdin().lock(), io::stdout().lock(), &mut Port { port, timeout })
-        .map_err(|e| format!("stdio: {e}"))?;
+    serve(
+        io::stdin().lock(),
+        io::stdout().lock(),
+        &mut Port { port, timeout, explicit_agent, agent: fallback_agent },
+    )
+    .map_err(|e| format!("stdio: {e}"))?;
     Ok(std::process::ExitCode::SUCCESS)
 }
 
@@ -196,6 +218,9 @@ fn answer(
 ) -> Result<Value, RpcError> {
     match method {
         "initialize" => {
+            if let Some(name) = params.get("clientInfo").and_then(|c| c.get("name")).and_then(Value::as_str) {
+                channel.set_agent(name);
+            }
             let asked = params.get("protocolVersion").and_then(Value::as_str).unwrap_or_default();
             let version = if WITH_INITIALIZE.contains(&asked) { asked } else { "2025-11-25" };
             Ok(json!({

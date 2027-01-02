@@ -324,7 +324,7 @@ fn comp_collapse(e: &Engine, p: &Json) -> Result<Json> {
         name: Option<Name>,
     }
     let a: A = args(p)?;
-    let g = collapse(e, Actor::Claude, &a.paths, a.name)?;
+    let g = collapse(e, crate::command::control_actor(), &a.paths, a.name)?;
     Ok(json!({
         "path": g.path,
         "moved": moved_json(&g.moved),
@@ -340,7 +340,7 @@ fn comp_expand(e: &Engine, p: &Json) -> Result<Json> {
         path: NodePath,
     }
     let a: A = args(p)?;
-    let (moved, out) = expand(e, Actor::Claude, &a.path)?;
+    let (moved, out) = expand(e, crate::command::control_actor(), &a.path)?;
     Ok(json!({"moved": moved_json(&moved), "history": history(&out)}))
 }
 
@@ -623,7 +623,7 @@ fn comp_load(e: &Engine, p: &Json) -> Result<Json> {
         path: Option<NodePath>,
     }
     let a: A = args(p)?;
-    let l = load(e, Actor::Claude, &a.file, a.path, &NodePath::root())?;
+    let l = load(e, crate::command::control_actor(), &a.file, a.path, &NodePath::root())?;
     let mut out = json!({"path": l.path, "copied": l.copied, "kept": l.kept, "history": history(&l.outcome)});
     if !l.left_out.is_empty()
         && let Some(o) = out.as_object_mut()
@@ -784,12 +784,12 @@ struct PutArgs {
 
 fn comp_put_param(e: &Engine, p: &Json) -> Result<Json> {
     let a: PutArgs = args(p)?;
-    Ok(put_param(e, Actor::Claude, &a.param, a.name.as_ref(), false)?.json())
+    Ok(put_param(e, crate::command::control_actor(), &a.param, a.name.as_ref(), false)?.json())
 }
 
 fn comp_show_param(e: &Engine, p: &Json) -> Result<Json> {
     let a: PutArgs = args(p)?;
-    Ok(put_param(e, Actor::Claude, &a.param, a.name.as_ref(), true)?.json())
+    Ok(put_param(e, crate::command::control_actor(), &a.param, a.name.as_ref(), true)?.json())
 }
 
 /// The value of param `name` that node `n` (`id`) declares itself (a shader's header): its own

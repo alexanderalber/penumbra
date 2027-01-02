@@ -42,7 +42,7 @@ pub fn register(registry: &mut Registry, engine: &Arc<Engine>) {
          by itself whenever the picture changes or the project opens; options not given are reset)}",
         move |p| {
             let a: TraceArgs = args(p)?;
-            trace_into(&e, Actor::Claude, &a, Instant::now())
+            trace_into(&e, crate::command::control_actor(), &a, Instant::now())
         },
     ));
 }

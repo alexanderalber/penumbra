@@ -65,7 +65,7 @@ pub fn register(registry: &mut Registry, engine: &Arc<Engine>) {
     );
     add(
         "edit.begin",
-        "Claim editing for Claude (needs 3 s without user edits); {label?}, which names the history entry",
+        "Claim editing for an agent (needs 3 s without user edits); {label?, agent?}, where label names the history entry",
         edit_begin,
     );
     add("edit.end", "Give editing back to the user", edit_end);
@@ -297,10 +297,14 @@ fn edit_begin(e: &Engine, p: &Json) -> Result<Json> {
     struct A {
         #[serde(default)]
         label: String,
+        #[serde(default)]
+        agent: Option<String>,
     }
     let a: A = args(p)?;
+    let agent =
+        a.agent.as_deref().map(penumbra_graph::Agent::from_name).or_else(crate::command::current_agent);
     let now = Instant::now();
-    e.session().begin(&a.label, now)?;
+    e.session().begin(agent, &a.label, now)?;
     to_json(&e.session().status(now).edit)
 }
 
@@ -335,14 +339,20 @@ fn history_list(e: &Engine, p: &Json) -> Result<Json> {
             .rev()
             .take(a.limit)
             .map(|(i, entry)| {
-                json!({
+                let mut item = json!({
                     "index": i,
                     "label": entry.label,
                     "source": entry.source,
                     "applied": i < applied,
                     "nodes": entry.touched.len(),
                     "age_s": now.duration_since(entry.at).map(|d| d.as_secs_f64()).unwrap_or(0.0),
-                })
+                });
+                if let penumbra_graph::Source::ControlChannel(agent) = entry.source
+                    && let Some(o) = item.as_object_mut()
+                {
+                    o.insert("agent".into(), json!(agent));
+                }
+                item
             })
             .collect();
         json!({"entries": entries, "total": h.entries().len(), "applied": applied})
@@ -351,12 +361,12 @@ fn history_list(e: &Engine, p: &Json) -> Result<Json> {
 
 fn history_undo(e: &Engine, p: &Json) -> Result<Json> {
     no_args(p)?;
-    Ok(json!({"undone": e.session().undo(Actor::Claude, Instant::now())?}))
+    Ok(json!({"undone": e.session().undo(crate::command::control_actor(), Instant::now())?}))
 }
 
 fn history_redo(e: &Engine, p: &Json) -> Result<Json> {
     no_args(p)?;
-    Ok(json!({"redone": e.session().redo(Actor::Claude, Instant::now())?}))
+    Ok(json!({"redone": e.session().redo(crate::command::control_actor(), Instant::now())?}))
 }
 
 // ---------------------------------------------------------------------------------------------
@@ -793,7 +803,7 @@ pub(crate) fn edit(e: &Engine, ops: &[Op], label: &str) -> Result<EditOutcome> {
 /// [`edit`] in `session`: a command that read the network from it edits the same project, even
 /// if another one opened meanwhile.
 pub(crate) fn edit_in(session: &Session, ops: &[Op], label: &str) -> Result<EditOutcome> {
-    edit_as(session, Actor::Claude, ops, label)
+    edit_as(session, crate::command::control_actor(), ops, label)
 }
 
 /// [`edit_in`] as `actor` (the Helpers window's jobs edit as the user).

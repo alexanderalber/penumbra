@@ -86,7 +86,7 @@ impl PenumbraApp {
             "ui.camera" => done(self.camera(p, now)?),
 
             "ui.options" => done(self.options(p, now)?),
-            "ui.arrange" => done(self.arrange(p, now)?),
+            "ui.arrange" => done(self.arrange(p, req.agent, now)?),
             "ui.measure" => {
                 let session = self.engine.session();
                 let net = session.doc().snapshot();
@@ -385,7 +385,12 @@ impl PenumbraApp {
 
     /// Arranges the nodes named in `nodes` (grouped by the level they are on), or every level,
     /// as one edit from the control channel.
-    fn arrange(&mut self, p: &Json, now: Instant) -> Result<Json, String> {
+    fn arrange(
+        &mut self,
+        p: &Json,
+        agent: Option<penumbra_graph::Agent>,
+        now: Instant,
+    ) -> Result<Json, String> {
         let session = self.engine.session();
         let net = session.doc().snapshot();
         let types = session.types();
@@ -421,8 +426,9 @@ impl PenumbraApp {
         if ops.is_empty() {
             return Ok(json!({"moved": 0, "history": "no_change"}));
         }
-        let out =
-            session.edit(penumbra_project::Actor::Claude, &ops, None, "arrange", now).map_err(|e| e.0)?;
+        let out = session
+            .edit(penumbra_project::Actor::Agent(agent), &ops, None, "arrange", now)
+            .map_err(|e| e.0)?;
         let mut reply = penumbra_engine::commands::outcome(&out);
         if let Some(o) = reply.as_object_mut() {
             o.insert("moved".into(), json!(ops.len()));

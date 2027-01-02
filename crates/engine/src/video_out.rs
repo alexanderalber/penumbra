@@ -16,7 +16,7 @@ use std::time::{Duration, Instant};
 use penumbra_core::{Name, NodeId, NodePath, ParamPath, Value};
 use penumbra_graph::Op;
 use penumbra_ops::out::video::VIDEO_OUT;
-use penumbra_project::{Actor, Gate};
+use penumbra_project::Gate;
 use penumbra_record::looping::{LoopStatus, Method, Spec};
 use penumbra_record::{Codec, Status};
 use serde::Deserialize;
@@ -108,7 +108,7 @@ pub(crate) fn set_record(e: &Engine, path: &NodePath, on: bool) -> CmdResult<()>
     let deadline = Instant::now() + Gate::QUIET + Duration::from_millis(500);
     loop {
         let now = Instant::now();
-        match e.session().edit(Actor::Claude, &ops, None, label, now) {
+        match e.session().edit(crate::command::control_actor(), &ops, None, label, now) {
             Ok(_) => return Ok(()),
             Err(err) => {
                 let gate = e.session().status(now).edit;

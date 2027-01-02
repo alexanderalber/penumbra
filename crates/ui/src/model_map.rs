@@ -1048,7 +1048,7 @@ impl ModelMap {
             }
         }
         for (_, at, _) in &corners {
-            painter.circle_filled(*at, 2.5, theme::ACCENT);
+            painter.circle_filled(*at, 2.5, theme::INFO);
         }
         if let Some(i) = hover
             && let Some((_, at, _)) = corners.get(i)

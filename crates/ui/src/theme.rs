@@ -1,27 +1,42 @@
-//! Colours and small glyphs shared by the panels.
+//! The editor's look ("Eclipse": near-black panels, one green accent, pastel families): colours,
+//! font and small glyphs shared by the panels.
 
 use egui::{Color32, CornerRadius, Pos2, Rect, Stroke, StrokeKind, pos2, vec2};
 use penumbra_graph::DataKind;
 
-pub const TEXT: Color32 = Color32::from_gray(220);
-pub const TEXT_WEAK: Color32 = Color32::from_gray(140);
+pub const TEXT: Color32 = Color32::from_rgb(238, 244, 239);
+pub const TEXT_WEAK: Color32 = Color32::from_rgb(152, 162, 156);
 /// The label of a param that does nothing at the moment: dimmer than [`TEXT_WEAK`], still
 /// readable on the panel.
-pub const TEXT_IDLE: Color32 = Color32::from_gray(105);
-pub const ACCENT: Color32 = Color32::from_rgb(90, 160, 255);
+pub const TEXT_IDLE: Color32 = Color32::from_rgb(124, 133, 128);
+pub const ACCENT: Color32 = Color32::from_rgb(77, 255, 138);
+/// The accent as a text colour on [`ACCENT_SOFT`].
+const ACCENT_HOT: Color32 = Color32::from_rgb(141, 255, 180);
+/// Behind what is selected: the accent at 15 % on a panel.
+const ACCENT_SOFT: Color32 = Color32::from_rgb(34, 63, 48);
+/// What is neither good nor bad, where the green accent would read as "good" or meet another green.
+pub const INFO: Color32 = Color32::from_rgb(131, 188, 248);
 /// Claude's colour: the editing-mode tint, its change-log entries, nodes it just touched.
-pub const CLAUDE: Color32 = Color32::from_rgb(110, 170, 255);
+pub const CLAUDE: Color32 = Color32::from_rgb(131, 188, 248);
 pub const FILE: Color32 = Color32::from_rgb(90, 200, 180);
 /// Components' turquoise: their header, and a param that takes its value from its component
 /// (its row, the link above the node).
-pub const COMPONENT: Color32 = Color32::from_rgb(60, 190, 180);
-pub const ERROR: Color32 = Color32::from_rgb(235, 80, 70);
-pub const WARNING: Color32 = Color32::from_rgb(240, 180, 60);
+pub const COMPONENT: Color32 = Color32::from_rgb(130, 217, 212);
+pub const ERROR: Color32 = Color32::from_rgb(247, 133, 123);
+pub const WARNING: Color32 = Color32::from_rgb(244, 198, 120);
 /// A single channel's value bar while the value is negative.
 pub const NEGATIVE: Color32 = Color32::from_rgb(225, 95, 85);
 
-/// Editor background while the user edits (dark grey) and while Claude edits (dark blue).
-pub const BG_USER: Color32 = Color32::from_gray(28);
+/// Panels, and wells sunk into them (text fields, plots).
+const PANEL: Color32 = Color32::from_rgb(27, 30, 33);
+const WELL: Color32 = Color32::from_rgb(22, 24, 27);
+/// Buttons and fields, the same under the pointer, and the edge around both.
+const RAISED: Color32 = Color32::from_rgb(45, 48, 50);
+const HOVER: Color32 = Color32::from_rgb(59, 61, 64);
+const EDGE: Color32 = Color32::from_rgb(61, 64, 66);
+
+/// Editor background while the user edits (near black) and while Claude edits (dark blue).
+pub const BG_USER: Color32 = Color32::from_rgb(24, 25, 27);
 pub const BG_CLAUDE: Color32 = Color32::from_rgb(18, 30, 58);
 
 /// How long the window takes to turn blue when Claude takes the turn, and back when it ends.
@@ -32,16 +47,57 @@ pub fn mix(a: Color32, b: Color32, t: f32) -> Color32 {
     a.lerp_to_gamma(b, t.clamp(0.0, 1.0))
 }
 
-/// The whole window's look: egui's dark theme while the user edits (`claude` 0), the same turned
+/// Inter for all proportional text; egui's own fonts stay behind it for the glyphs it lacks.
+pub fn fonts() -> egui::FontDefinitions {
+    let mut fonts = egui::FontDefinitions::default();
+    let inter = egui::FontData::from_static(effectcraft_text::fonts::INTER_REGULAR);
+    fonts.font_data.insert("Inter".into(), inter.into());
+    fonts.families.entry(egui::FontFamily::Proportional).or_default().insert(0, "Inter".into());
+    fonts
+}
+
+/// The look while the user edits.
+fn eclipse() -> egui::Visuals {
+    let mut v = egui::Visuals::dark();
+    v.panel_fill = PANEL;
+    v.window_fill = PANEL;
+    v.window_stroke = Stroke::new(1.0, EDGE);
+    v.window_corner_radius = CornerRadius::same(12);
+    v.menu_corner_radius = CornerRadius::same(10);
+    v.extreme_bg_color = WELL;
+    v.code.bg_color = RAISED;
+    v.weak_text_color = Some(TEXT_WEAK);
+    v.hyperlink_color = ACCENT_HOT;
+    v.warn_fg_color = WARNING;
+    v.error_fg_color = ERROR;
+    v.selection.bg_fill = ACCENT_SOFT;
+    v.selection.stroke = Stroke::new(1.0, ACCENT_HOT);
+    let w = &mut v.widgets;
+    for (w, fill, edge, text) in [
+        (&mut w.noninteractive, PANEL, EDGE, Color32::from_rgb(182, 193, 185)),
+        (&mut w.inactive, RAISED, EDGE, TEXT),
+        (&mut w.hovered, HOVER, TEXT_IDLE, Color32::WHITE),
+        (&mut w.active, HOVER, ACCENT, Color32::WHITE),
+        (&mut w.open, HOVER, EDGE, TEXT),
+    ] {
+        w.bg_fill = fill;
+        w.weak_bg_fill = fill;
+        w.bg_stroke = Stroke::new(1.0, edge);
+        w.fg_stroke.color = text;
+    }
+    v
+}
+
+/// The whole window's look: [`eclipse`] while the user edits (`claude` 0), the same turned
 /// dark blue while Claude edits (`claude` 1), so the mode reads as a global theme switch (every
 /// panel, not only the editor). Values in between are the fade from one to the other. Widgets
 /// stay usable to look at; editing ones are disabled by the panels.
 pub fn visuals(claude: f32) -> egui::Visuals {
-    let mut v = egui::Visuals::dark();
+    let mut v = eclipse();
     if claude <= 0.0 {
         return v;
     }
-    // Every grey of the dark theme moved towards blue, keeping its brightness order.
+    // Every near-grey of the theme moved towards blue, keeping its brightness order.
     let blue = |g: Color32| {
         let l = f32::from(g.r());
         let c = |k: f32| (l * k).round().clamp(0.0, 255.0) as u8;
@@ -70,7 +126,7 @@ pub fn visuals(claude: f32) -> egui::Visuals {
 
 /// Background of picture areas (viewer) and of the canvas, from the user's (0) to Claude's (1).
 pub fn picture_bg(claude: f32) -> Color32 {
-    mix(Color32::from_gray(16), Color32::from_rgb(10, 16, 32), claude)
+    mix(Color32::from_rgb(17, 18, 20), Color32::from_rgb(10, 16, 32), claude)
 }
 
 /// The editor's background, from the user's (0) to Claude's (1).
@@ -100,34 +156,34 @@ pub fn kind_name(kind: DataKind) -> &'static str {
 
 pub fn kind_color(kind: DataKind) -> Color32 {
     match kind {
-        DataKind::Tex => Color32::from_rgb(190, 120, 240),
-        DataKind::Chan => Color32::from_rgb(110, 210, 120),
-        DataKind::Table => Color32::from_rgb(110, 170, 240),
-        DataKind::Geo => Color32::from_rgb(240, 160, 80),
-        DataKind::Mat => Color32::from_rgb(230, 110, 160),
-        DataKind::Light => Color32::from_rgb(235, 215, 120),
-        DataKind::View => Color32::from_rgb(200, 200, 220),
+        DataKind::Tex => Color32::from_rgb(211, 186, 245),
+        DataKind::Chan => Color32::from_rgb(195, 229, 162),
+        DataKind::Table => Color32::from_rgb(165, 201, 255),
+        DataKind::Geo => Color32::from_rgb(239, 188, 141),
+        DataKind::Mat => Color32::from_rgb(244, 177, 204),
+        DataKind::Light => Color32::from_rgb(232, 216, 151),
+        DataKind::View => Color32::from_rgb(193, 198, 223),
         // Cyan: between table's blue and the components' turquoise, away from chan's green, since
         // audio and channels sit side by side most.
-        DataKind::Audio => Color32::from_rgb(70, 215, 240),
+        DataKind::Audio => Color32::from_rgb(131, 214, 233),
         // Smoke grey with a blue cast: apart from view's lighter grey and the other hues.
-        DataKind::Vol => Color32::from_rgb(150, 165, 190),
-        // Brick red: away from geo's orange and mat's pink, the two kinds its nodes sit between.
-        DataKind::Bodies => Color32::from_rgb(210, 100, 75),
-        // Petrol: between chan's green and audio's cyan, darker than chan, which pts sits beside most.
-        DataKind::Pts => Color32::from_rgb(40, 200, 165),
+        DataKind::Vol => Color32::from_rgb(164, 188, 203),
+        // Coral: away from geo's orange and mat's pink, the two kinds its nodes sit between.
+        DataKind::Bodies => Color32::from_rgb(249, 180, 162),
+        // Mint: between chan's green and audio's cyan.
+        DataKind::Pts => Color32::from_rgb(139, 218, 194),
     }
 }
 
 /// Colour of channel `i` in curves and lists: the family's green first, then distinct hues.
 pub fn channel_color(i: usize) -> Color32 {
     const COLORS: [Color32; 6] = [
-        Color32::from_rgb(110, 210, 120),
-        Color32::from_rgb(240, 160, 80),
-        Color32::from_rgb(110, 170, 240),
-        Color32::from_rgb(230, 110, 160),
-        Color32::from_rgb(220, 210, 90),
-        Color32::from_rgb(170, 130, 240),
+        Color32::from_rgb(195, 229, 162),
+        Color32::from_rgb(239, 188, 141),
+        Color32::from_rgb(165, 201, 255),
+        Color32::from_rgb(244, 177, 204),
+        Color32::from_rgb(232, 216, 151),
+        Color32::from_rgb(211, 186, 245),
     ];
     COLORS.get(i % COLORS.len()).copied().unwrap_or(Color32::WHITE)
 }
@@ -159,27 +215,28 @@ pub fn family_color(family: &str) -> Color32 {
         "physics" => kind_color(DataKind::Bodies),
         "pts" => kind_color(DataKind::Pts),
         // Scripts output channels and tables: neither family's colour, Python's yellow.
-        "script" => Color32::from_rgb(225, 205, 80),
+        "script" => Color32::from_rgb(218, 221, 155),
         // Components hold nodes of every family: a colour of their own, turquoise, away from
         // tex's violet (the two looked alike).
         // The library tab of the add dialog holds component files: their colour.
         "comp" | "library" => COMPONENT,
-        // Notes: the sand of their box.
-        "ui" => Color32::from_rgb(200, 180, 120),
+        // Notes: the sand of the names in them.
+        "ui" => Color32::from_rgb(231, 193, 136),
         _ => Color32::from_gray(120),
     };
-    c.gamma_multiply(0.55)
+    // Pastel, so white text on it needs the dark body behind to show through.
+    c.gamma_multiply(0.38)
 }
 
-/// A note's box on the canvas: warm and half transparent, so the grid and wires show through.
-pub const NOTE_FILL: Color32 = Color32::from_rgba_premultiplied(52, 47, 32, 210);
+/// A note's box on the canvas: slightly transparent, so the grid and wires show through.
+pub const NOTE_FILL: Color32 = Color32::from_rgba_premultiplied(33, 36, 40, 225);
 /// A name in backticks in a note's text.
-pub const NOTE_NAME: Color32 = Color32::from_rgb(240, 210, 140);
+pub const NOTE_NAME: Color32 = Color32::from_rgb(231, 193, 136);
 /// A note's edge.
-pub const NOTE_EDGE: Color32 = Color32::from_rgb(105, 94, 62);
+pub const NOTE_EDGE: Color32 = EDGE;
 
 /// A node body that costs nothing, and what the half-transparent header colour lies on.
-pub const NODE_BODY: Color32 = Color32::from_gray(44);
+pub const NODE_BODY: Color32 = Color32::from_rgb(35, 39, 43);
 
 /// Node body colour for a cook load (share of the recent time spent cooking): neutral when cheap,
 /// towards red as a node takes half a frame or more.

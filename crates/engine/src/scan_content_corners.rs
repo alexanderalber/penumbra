@@ -18,7 +18,6 @@ use penumbra_graph::{Network, Op};
 use penumbra_ops::mapping::Mapping;
 use penumbra_ops::out::Fit;
 use penumbra_ops::tex::mapper::{CORNERS, MAPPER, Mappers, setup};
-use penumbra_project::Actor;
 use serde::Deserialize;
 use serde_json::{Value as Json, json};
 
@@ -208,7 +207,7 @@ fn corners(e: &Engine, a: &CornersArgs) -> CmdResult<Json> {
                 })
                 .collect::<CmdResult<Vec<Op>>>()?;
             let out = session
-                .edit(Actor::Claude, &ops, None, "scan.content_corners", Instant::now())
+                .edit(crate::command::control_actor(), &ops, None, "scan.content_corners", Instant::now())
                 .map_err(|e| e.0)?;
             Some(outcome(&out))
         }

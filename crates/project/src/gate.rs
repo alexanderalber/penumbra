@@ -16,14 +16,17 @@
 use std::time::{Duration, Instant};
 
 use penumbra_core::{Error, GroupId};
+use penumbra_graph::Agent;
 use serde::Serialize;
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 enum Mode {
     User,
-    /// Claude edits. `group` is `Some` inside an `edit.begin` claim (all edits join it) and
-    /// `None` for the short hold that a one-off edit starts by itself (each edit its own entry).
-    Claude {
+    /// An agent edits over the control channel. `group` is `Some` inside an `edit.begin` claim
+    /// (all edits join it) and `None` for the short hold that a one-off edit starts by itself
+    /// (each edit its own entry).
+    Agent {
+        agent: Agent,
         group: Option<GroupId>,
         label: String,
         last: Instant,
@@ -41,14 +44,17 @@ pub struct Gate {
 /// The editing mode as reported by `edit.status` and shown in the UI.
 #[derive(Clone, Debug, PartialEq, Serialize)]
 pub struct GateStatus {
-    /// `"user"` or `"claude"`.
+    /// `"user"` or `"claude"` (kept as `"claude"` for wire compatibility when any agent edits).
     pub mode: &'static str,
+    /// Which agent holds the turn when editing over the control channel.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub agent: Option<Agent>,
     /// With mode `"claude"`: the turn comes from one-off commands (a hold the user's own edit
     /// ends), not from an `edit.begin` claim (which refuses the user's edits).
     pub hold: bool,
-    /// What Claude said it is doing (`edit.begin`'s label).
+    /// What the agent said it is doing (`edit.begin`'s label).
     pub label: Option<String>,
-    /// Seconds until Claude's claim lapses without another command.
+    /// Seconds until the claim lapses without another command.
     pub expires_in: Option<f64>,
     /// Seconds since the user last edited; `None` if never.
     pub user_idle: Option<f64>,
@@ -74,21 +80,22 @@ impl Gate {
         Self { mode: Mode::User, last_user_edit: None, last_hand_edit: None }
     }
 
-    /// How long the current Claude mode lives without a command: a claim 120 s, a hold 5 s.
+    /// How long the current agent mode lives without a command: a claim 120 s, a hold 5 s.
     fn lifetime(&self) -> Duration {
         match &self.mode {
-            Mode::Claude { group: Some(_), .. } => Self::TIMEOUT,
+            Mode::Agent { group: Some(_), .. } => Self::TIMEOUT,
             _ => Self::HOLD,
         }
     }
 
     fn expire(&mut self, now: Instant) {
-        if let Mode::Claude { group, last, .. } = &self.mode
+        if let Mode::Agent { agent, group, last, .. } = &self.mode
             && now.saturating_duration_since(*last) >= self.lifetime()
         {
             if group.is_some() {
                 log::info!(
-                    "Claude's editing claim lapsed after {} s without a command",
+                    "{}'s editing claim lapsed after {} s without a command",
+                    agent.title(),
                     Self::TIMEOUT.as_secs()
                 );
             }
@@ -111,61 +118,85 @@ impl Gate {
 
     pub fn claude_holds(&mut self, now: Instant) -> bool {
         self.expire(now);
-        matches!(self.mode, Mode::Claude { .. })
+        matches!(self.mode, Mode::Agent { .. })
     }
 
-    /// `edit.begin`: claim the mode for Claude. `group` is used for all of Claude's edits until
-    /// `edit.end`, so they become one history entry. Claiming again while holding the claim
-    /// keeps the group and only refreshes the label. A claim during a hold needs no quiet: Claude
-    /// has the turn already.
-    pub fn begin(&mut self, now: Instant, label: &str, group: GroupId) -> Result<GroupId, Error> {
+    /// `edit.begin`: claim the mode for an agent. `group` is used for all edits until `edit.end`,
+    /// so they become one history entry. Claiming again while holding the claim keeps the group
+    /// and refreshes the label (and agent, when named). A claim during a hold needs no quiet.
+    pub fn begin(
+        &mut self,
+        now: Instant,
+        agent: Option<Agent>,
+        label: &str,
+        group: GroupId,
+    ) -> Result<GroupId, Error> {
         self.expire(now);
-        if let Mode::Claude { group: held, label: l, last } = &mut self.mode {
+        if let Mode::Agent { agent: held_agent, group: held, label: l, last } = &mut self.mode {
             *last = now;
+            if let Some(a) = agent {
+                *held_agent = a;
+            }
             if !label.is_empty() {
                 *l = label.to_string();
             }
             return Ok(*held.get_or_insert(group));
         }
         self.user_quiet(now)?;
-        self.mode = Mode::Claude { group: Some(group), label: label.to_string(), last: now };
+        self.mode = Mode::Agent {
+            agent: agent.unwrap_or_default(),
+            group: Some(group),
+            label: label.to_string(),
+            last: now,
+        };
         Ok(group)
     }
 
-    /// `edit.end`. Returns whether Claude held the claim.
+    /// `edit.end`. Returns whether an agent held the claim.
     pub fn end(&mut self, now: Instant) -> bool {
         let held = self.claude_holds(now);
         self.mode = Mode::User;
         held
     }
 
-    /// The UI's "take over": ends Claude's claim at once.
+    /// The UI's "take over": ends the agent's claim at once.
     pub fn take_over(&mut self) {
-        if matches!(self.mode, Mode::Claude { .. }) {
+        if matches!(self.mode, Mode::Agent { .. }) {
             log::info!("the user took over editing");
         }
         self.mode = Mode::User;
     }
 
     /// Before an edit from the control channel. `Some(group)` inside a claim (the edit joins it),
-    /// `None` for a one-off edit (the caller uses a fresh group). A one-off edit starts or
-    /// extends the hold: Claude keeps the turn for [`Gate::HOLD`] after it.
-    pub fn claude_edit(&mut self, now: Instant) -> Result<Option<GroupId>, Error> {
+    /// `None` for a one-off edit (the caller uses a fresh group). Returns the effective agent
+    /// (inheriting the claim's agent when omitted; one-off edits default to [`Agent::Generic`]). A
+    /// one-off edit starts or extends the hold: the agent keeps the turn for [`Gate::HOLD`].
+    pub fn agent_edit(
+        &mut self,
+        now: Instant,
+        agent: Option<Agent>,
+    ) -> Result<(Agent, Option<GroupId>), Error> {
         self.expire(now);
-        if let Mode::Claude { group, last, .. } = &mut self.mode {
+        if let Mode::Agent { agent: held_agent, group, last, .. } = &mut self.mode {
             *last = now;
-            return Ok(*group);
+            if let Some(a) = agent {
+                *held_agent = a;
+            } else if group.is_none() {
+                *held_agent = Agent::Generic;
+            }
+            return Ok((*held_agent, *group));
         }
         self.user_quiet(now)?;
-        self.mode = Mode::Claude { group: None, label: String::new(), last: now };
-        Ok(None)
+        let who = agent.unwrap_or_default();
+        self.mode = Mode::Agent { agent: who, group: None, label: String::new(), last: now };
+        Ok((who, None))
     }
 
-    /// The label of the claim Claude holds, when it has one: the name of the claim's history
-    /// entry. Call after [`Gate::claude_edit`], which lets a lapsed claim go.
+    /// The label of the claim the agent holds, when it has one: the name of the claim's history
+    /// entry. Call after [`Gate::agent_edit`], which lets a lapsed claim go.
     pub fn claim_label(&self) -> Option<&str> {
         match &self.mode {
-            Mode::Claude { label, .. } if !label.is_empty() => Some(label),
+            Mode::Agent { label, .. } if !label.is_empty() => Some(label),
             _ => None,
         }
     }
@@ -186,11 +217,14 @@ impl Gate {
     pub fn user_edit(&mut self, now: Instant) -> Result<(), Error> {
         self.expire(now);
         match &self.mode {
-            Mode::Claude { group: Some(_), label, .. } => {
+            Mode::Agent { agent, group: Some(_), label, .. } => {
                 let doing = if label.is_empty() { String::new() } else { format!(" ({label})") };
-                return Err(Error::new(format!("Claude is editing{doing}; use \"take over\" to edit now")));
+                return Err(Error::new(format!(
+                    "{} is editing{doing}; use \"take over\" to edit now",
+                    agent.title()
+                )));
             }
-            Mode::Claude { group: None, .. } => self.mode = Mode::User,
+            Mode::Agent { group: None, .. } => self.mode = Mode::User,
             Mode::User => {}
         }
         self.last_user_edit = Some(now);
@@ -208,9 +242,17 @@ impl Gate {
         self.expire(now);
         let user_idle = self.last_user_edit.map(|t| now.saturating_duration_since(t).as_secs_f64());
         match &self.mode {
-            Mode::User => GateStatus { mode: "user", hold: false, label: None, expires_in: None, user_idle },
-            Mode::Claude { group, label, last } => GateStatus {
+            Mode::User => GateStatus {
+                mode: "user",
+                agent: None,
+                hold: false,
+                label: None,
+                expires_in: None,
+                user_idle,
+            },
+            Mode::Agent { agent, group, label, last } => GateStatus {
                 mode: "claude",
+                agent: Some(*agent),
                 hold: group.is_none(),
                 label: (!label.is_empty()).then(|| label.clone()),
                 expires_in: Some(
@@ -233,67 +275,74 @@ mod tests {
         let t0 = Instant::now();
         let mut g = Gate::new();
         g.user_edit(t0).unwrap();
-        let e = g.begin(t0 + S, "x", GroupId(1)).unwrap_err();
+        let e = g.begin(t0 + S, Some(Agent::Claude), "x", GroupId(1)).unwrap_err();
         assert!(e.0.contains("retry in 2.0 s"), "{e}");
-        assert!(g.claude_edit(t0 + 2 * S).is_err());
+        assert!(g.agent_edit(t0 + 2 * S, Some(Agent::Claude)).is_err());
         assert!(!g.file_merge_allowed(t0 + 2 * S));
-        assert_eq!(g.begin(t0 + 3 * S, "x", GroupId(1)), Ok(GroupId(1)));
+        assert_eq!(g.begin(t0 + 3 * S, Some(Agent::Claude), "x", GroupId(1)), Ok(GroupId(1)));
     }
 
     #[test]
     fn a_claim_blocks_the_ui_and_groups_claudes_edits() {
         let t0 = Instant::now();
         let mut g = Gate::new();
-        assert_eq!(g.begin(t0, "build a scene", GroupId(5)), Ok(GroupId(5)));
-        assert!(g.user_edit(t0 + S).unwrap_err().0.contains("build a scene"));
-        assert_eq!(g.claude_edit(t0 + S), Ok(Some(GroupId(5))));
+        assert_eq!(g.begin(t0, Some(Agent::Codex), "build a scene", GroupId(5)), Ok(GroupId(5)));
+        let err = g.user_edit(t0 + S).unwrap_err().0;
+        assert!(err.contains("Codex is editing") && err.contains("build a scene"), "{err}");
+        // Unspecified follow-up inherits the claim's agent.
+        assert_eq!(g.agent_edit(t0 + S, None), Ok((Agent::Codex, Some(GroupId(5)))));
         // Claiming again keeps the group.
-        assert_eq!(g.begin(t0 + S, "", GroupId(6)), Ok(GroupId(5)));
+        assert_eq!(g.begin(t0 + S, None, "", GroupId(6)), Ok(GroupId(5)));
         assert!(g.file_merge_allowed(t0 + S));
         assert!(g.end(t0 + 2 * S));
         assert!(!g.end(t0 + 2 * S));
         assert!(g.user_edit(t0 + 2 * S).is_ok());
         // Without a claim, one command is its own entry.
-        assert_eq!(g.claude_edit(t0 + 5 * S), Ok(None));
+        assert_eq!(g.agent_edit(t0 + 5 * S, None), Ok((Agent::Generic, None)));
     }
 
     #[test]
     fn one_off_edits_hold_the_turn_for_five_seconds() {
         let t0 = Instant::now();
         let mut g = Gate::new();
-        assert_eq!(g.claude_edit(t0), Ok(None));
+        assert_eq!(g.agent_edit(t0, Some(Agent::Claude)), Ok((Agent::Claude, None)));
         let s = g.status(t0 + S);
-        assert_eq!((s.mode, s.hold, s.label, s.expires_in), ("claude", true, None, Some(4.0)));
-        // The user's edit (UI, OSC, keys) passes during a hold and ends it; Claude then waits.
+        assert_eq!(
+            (s.mode, s.agent, s.hold, s.label, s.expires_in),
+            ("claude", Some(Agent::Claude), true, None, Some(4.0))
+        );
+        // The user's edit (UI, OSC, keys) passes during a hold and ends it; the agent then waits.
         assert!(g.user_edit(t0 + S).is_ok());
         assert_eq!(g.status(t0 + S).mode, "user");
-        assert!(g.claude_edit(t0 + 2 * S).is_err());
-        // Each further edit is its own entry and extends the hold.
-        assert_eq!(g.claude_edit(t0 + 4 * S), Ok(None));
-        assert!(g.claude_holds(t0 + 8 * S));
-        assert!(!g.claude_holds(t0 + 9 * S));
-        assert!(g.user_edit(t0 + 9 * S).is_ok());
+        assert!(g.agent_edit(t0 + 2 * S, Some(Agent::Claude)).is_err());
+        // Each further edit is its own entry and extends the hold (unnamed one-off does not
+        // inherit the previous caller's agent).
+        assert_eq!(g.agent_edit(t0 + 4 * S, Some(Agent::Claude)), Ok((Agent::Claude, None)));
+        assert_eq!(g.agent_edit(t0 + 5 * S, None), Ok((Agent::Generic, None)));
+        assert!(g.claude_holds(t0 + 9 * S));
+        assert!(!g.claude_holds(t0 + 10 * S));
+        assert!(g.user_edit(t0 + 10 * S).is_ok());
         // A claim during a hold needs no quiet and groups from then on.
-        assert_eq!(g.claude_edit(t0 + 12 * S), Ok(None));
-        assert_eq!(g.begin(t0 + 13 * S, "tuning", GroupId(7)), Ok(GroupId(7)));
-        assert_eq!(g.claude_edit(t0 + 14 * S), Ok(Some(GroupId(7))));
-        assert!(g.user_edit(t0 + 14 * S).is_err(), "a claim refuses the user's edits");
-        let s = g.status(t0 + 14 * S);
-        assert_eq!((s.hold, s.expires_in), (false, Some(120.0)));
+        assert_eq!(g.agent_edit(t0 + 13 * S, Some(Agent::Antigravity)), Ok((Agent::Antigravity, None)));
+        assert_eq!(g.begin(t0 + 14 * S, None, "tuning", GroupId(7)), Ok(GroupId(7)));
+        assert_eq!(g.agent_edit(t0 + 15 * S, None), Ok((Agent::Antigravity, Some(GroupId(7)))));
+        assert!(g.user_edit(t0 + 15 * S).is_err(), "a claim refuses the user's edits");
+        let s = g.status(t0 + 15 * S);
+        assert_eq!((s.agent, s.hold, s.expires_in), (Some(Agent::Antigravity), false, Some(120.0)));
     }
 
     #[test]
     fn the_claim_lapses_and_can_be_taken_over() {
         let t0 = Instant::now();
         let mut g = Gate::new();
-        g.begin(t0, "", GroupId(1)).unwrap();
-        g.claude_edit(t0 + 100 * S).unwrap();
+        g.begin(t0, None, "", GroupId(1)).unwrap();
+        g.agent_edit(t0 + 100 * S, None).unwrap();
         // 120 s after the last command, not after the claim.
         assert!(g.claude_holds(t0 + 200 * S));
         assert!(!g.claude_holds(t0 + 220 * S));
         assert!(g.user_edit(t0 + 220 * S).is_ok());
 
-        g.begin(t0 + 300 * S, "", GroupId(2)).unwrap();
+        g.begin(t0 + 300 * S, None, "", GroupId(2)).unwrap();
         g.take_over();
         assert!(g.user_edit(t0 + 300 * S).is_ok());
         assert_eq!(g.status(t0 + 300 * S).mode, "user");
@@ -303,9 +352,10 @@ mod tests {
     fn status_reports_the_claim() {
         let t0 = Instant::now();
         let mut g = Gate::new();
-        g.begin(t0, "tuning", GroupId(1)).unwrap();
+        g.begin(t0, Some(Agent::OpenCode), "tuning", GroupId(1)).unwrap();
         let s = g.status(t0 + 20 * S);
         assert_eq!(s.mode, "claude");
+        assert_eq!(s.agent, Some(Agent::OpenCode));
         assert_eq!(s.label.as_deref(), Some("tuning"));
         assert_eq!(s.expires_in, Some(100.0));
     }

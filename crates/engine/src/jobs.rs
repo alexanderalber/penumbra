@@ -318,7 +318,7 @@ mod tests {
     fn one_job_at_a_time_and_the_last_kept() {
         let jobs = Jobs::default();
         let job = jobs.begin("scan.blend", Actor::User).expect("first");
-        assert!(jobs.begin("projector.match", Actor::Claude).is_err());
+        assert!(jobs.begin("projector.match", Actor::Agent(None)).is_err());
         job.expect(4);
         job.shot();
         job.step("blending", None);
@@ -333,7 +333,7 @@ mod tests {
         assert!(last.ok);
         assert_eq!(last.warnings, vec!["w".to_string()]);
 
-        let job = jobs.begin("projector.match", Actor::Claude).expect("second");
+        let job = jobs.begin("projector.match", Actor::Agent(None)).expect("second");
         assert!(jobs.cancel());
         assert!(job.check().is_err());
         job.finish(&job.check().map(|()| Json::Null));
@@ -342,7 +342,7 @@ mod tests {
         assert!(!jobs.cancel());
 
         // A job dropped without an outcome ends as failed.
-        drop(jobs.begin("projector.flatfield", Actor::Claude).expect("third"));
+        drop(jobs.begin("projector.flatfield", Actor::Agent(None)).expect("third"));
         let last = jobs.status().last.get("projector.flatfield").cloned().expect("kept");
         assert!(!last.ok && last.message.contains("internal error"));
     }

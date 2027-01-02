@@ -20,7 +20,7 @@ use crate::{automation, memory, theme};
 
 const PLOT_SIZE: egui::Vec2 = vec2(360.0, 120.0);
 const PASS: Color32 = Color32::from_gray(120);
-const GPU: Color32 = Color32::from_rgb(120, 210, 120);
+const GPU: Color32 = theme::INFO;
 /// GPU timing stays on this long after the popup was last drawn.
 const GPU_HOLD: Duration = Duration::from_secs(2);
 /// Nodes the popup names with the most GPU time.

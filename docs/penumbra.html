@@ -396,8 +396,8 @@ mark { background: var(--mark); color: inherit; }
 <tr><td><code>light</code></td><td>yellow</td><td>one or more lights</td><td><code>light</code></td></tr>
 <tr><td><code>view</code></td><td>silver</td><td>one camera</td><td><code>view</code></td></tr>
 <tr><td><code>vol</code></td><td>grey-blue</td><td>a 3D grid of cells on the GPU</td><td><code>vol</code></td></tr>
-<tr><td><code>pts</code></td><td>petrol</td><td>points on the GPU: a list of attributes (position, colour, scale, ...) with a value per point</td><td><code>pts</code></td></tr>
-<tr><td><code>bodies</code></td><td>brick red</td><td>a group of rigid bodies with initial positions, models, collision shapes and material properties</td><td><code>physics</code></td></tr>
+<tr><td><code>pts</code></td><td>mint</td><td>points on the GPU: a list of attributes (position, colour, scale, ...) with a value per point</td><td><code>pts</code></td></tr>
+<tr><td><code>bodies</code></td><td>coral</td><td>a group of rigid bodies with initial positions, models, collision shapes and material properties</td><td><code>physics</code></td></tr>
 </tbody>
 </table>
 <p><strong>Adding inputs.</strong> <a class="ref" href="#tex.composite"><code>tex.composite</code></a>, <a class="ref" href="#tex.switch"><code>tex.switch</code></a>, <a class="ref" href="#tex.sequence"><code>tex.sequence</code></a>, <a class="ref" href="#chan.merge"><code>chan.merge</code></a>, <a class="ref" href="#chan.switch"><code>chan.switch</code></a>, <a class="ref" href="#geo.merge"><code>geo.merge</code></a> and <a class="ref" href="#light.merge"><code>light.merge</code></a> accept up to 64 inputs of the same kind. The editor numbers them from zero (<code>in0</code>, <code>in1</code>, ...). Connect the spare input at the bottom to reveal another. Disconnecting an input in the middle leaves a gap so that layer order and switch indices stay the same. Omit <code>input</code> in <a class="ref" href="#node.connect"><code>node.connect</code></a> to use the next free input.</p>
@@ -11018,9 +11018,9 @@ node.bind {param: &quot;/sim.reset&quot;, from: &quot;/keys&quot;, channel: &quo
 </div>
 <div class="group" id="group-edit">
 <h3>edit</h3>
-<details class="entry command" id="edit.begin"><summary><code class="name">edit.begin</code><span class="sum">Claim editing for Claude (needs 3 s without user edits)</span></summary>
+<details class="entry command" id="edit.begin"><summary><code class="name">edit.begin</code><span class="sum">Claim editing for an agent (needs 3 s without user edits)</span></summary>
 <div class="body">
-<p>Claim editing for Claude (needs 3 s without user edits); {label?}, which names the history entry</p>
+<p>Claim editing for an agent (needs 3 s without user edits); {label?, agent?}, where label names the history entry</p>
 <p class="mentions">Mentioned in: <a href="#control-taking-turns">Control › Taking turns</a></p>
 </div></details>
 <details class="entry command" id="edit.end"><summary><code class="name">edit.end</code><span class="sum">Give editing back to the user</span></summary>

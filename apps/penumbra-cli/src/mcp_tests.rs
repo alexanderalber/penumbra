@@ -368,7 +368,7 @@ fn the_document_resource_is_doc_inspect() {
 fn an_app_that_is_not_running_is_an_error_result() {
     // A port nothing listens on: bind one, then let it go.
     let port = std::net::TcpListener::bind("127.0.0.1:0").unwrap().local_addr().unwrap().port();
-    let mut channel = Port { port, timeout: Duration::from_secs(2) };
+    let mut channel = Port { port, timeout: Duration::from_secs(2), explicit_agent: None, agent: None };
     let line = json!({"jsonrpc": "2.0", "id": 1, "method": "tools/call", "params": {"name": "command_run", "arguments": {"id": "ping"}}});
     let r = handle(&line.to_string(), &mut channel).unwrap();
     assert_eq!(r["result"]["isError"], true, "{r}");
@@ -388,8 +388,17 @@ fn a_batch_on_a_real_engine_is_one_history_entry() {
     );
     let engine = penumbra_engine::Engine::start(session).unwrap();
     let registry = penumbra_engine::engine_registry(&engine);
-    let addr = control::serve(0, Arc::new(move |m: &str, p: &Value| registry.dispatch(m, p))).unwrap();
-    let mut channel = Port { port: addr.port(), timeout: Duration::from_secs(30) };
+    let addr =
+        control::serve(0, Arc::new(move |m: &str, p: &Value, a| registry.dispatch_as(m, p, a))).unwrap();
+    let mut channel =
+        Port { port: addr.port(), timeout: Duration::from_secs(30), explicit_agent: None, agent: None };
+    let init = json!({
+        "jsonrpc": "2.0",
+        "id": 0,
+        "method": "initialize",
+        "params": {"protocolVersion": "2025-11-25", "capabilities": {}, "clientInfo": {"name": "codex-mcp-client", "version": "1.0"}},
+    });
+    assert!(handle(&init.to_string(), &mut channel).is_some());
     let mut tool = |name: &str, arguments: Value| {
         let line = json!({"jsonrpc": "2.0", "id": 1, "method": "tools/call", "params": {"name": name, "arguments": arguments}});
         handle(&line.to_string(), &mut channel).unwrap()
@@ -406,8 +415,8 @@ fn a_batch_on_a_real_engine_is_one_history_entry() {
     let entries = history["entries"].as_array().unwrap();
     assert_eq!(entries.len(), 1, "{history}");
     assert_eq!(
-        (&entries[0]["label"], &entries[0]["nodes"]),
-        (&json!("noise and level"), &json!(2)),
+        (&entries[0]["label"], &entries[0]["nodes"], &entries[0]["agent"]),
+        (&json!("noise and level"), &json!(2), &json!("codex")),
         "{history}"
     );
     let r = tool("command_run", json!({"id": "edit.status"}));

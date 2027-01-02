@@ -431,13 +431,14 @@ fn run_line(
         return Ok(());
     };
     let params = line.get("params").cloned().unwrap_or_else(|| json!({}));
+    let agent = line.get("agent").and_then(Json::as_str).map(penumbra_graph::Agent::from_name);
     let (tx, rx) = mpsc::channel();
     let reg = registry.clone();
     let m = method.clone();
     std::thread::Builder::new()
         .name("ui-script".into())
         .spawn(move || {
-            tx.send(reg.dispatch(&m, &params)).ok();
+            tx.send(reg.dispatch_as(&m, &params, agent)).ok();
         })
         .map_err(|e| format!("cannot start a thread: {e}"))?;
     let started = Instant::now();

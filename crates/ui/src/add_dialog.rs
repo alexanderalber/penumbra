@@ -1197,11 +1197,7 @@ fn shelf_button(
     auto: &mut automation::Registry,
 ) -> egui::Response {
     let color = theme::family_color(LIBRARY);
-    let text = match (active, second) {
-        (true, false) => Color32::from_gray(10),
-        (true, true) => Color32::WHITE,
-        (false, _) => theme::TEXT,
-    };
+    let text = if active { Color32::WHITE } else { theme::TEXT };
     let label = ui.painter().layout_no_wrap(name.to_string(), FontId::proportional(13.0), text);
     let number =
         ui.painter().layout_no_wrap(count.to_string(), FontId::proportional(11.0), text.gamma_multiply(0.65));

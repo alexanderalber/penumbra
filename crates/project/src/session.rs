@@ -64,7 +64,7 @@ use std::sync::{Arc, Mutex, PoisonError};
 use std::time::{Duration, Instant, SystemTime};
 
 use penumbra_core::{Error, GroupId, NodeId, lock};
-use penumbra_graph::{Document, EditOutcome, Network, NodeTypes, Op, Params, Source};
+use penumbra_graph::{Agent, Document, EditOutcome, Network, NodeTypes, Op, Params, Source};
 use serde::Serialize;
 
 use crate::content::{Content, diff};
@@ -109,9 +109,10 @@ pub const FULL_READ_EVERY: u32 = 20;
 pub enum Actor {
     /// The user, through the UI.
     User,
-    /// Claude (or any other client), through the control channel.
-    Claude,
-    /// What OSC learn binds. Passes the gate like the UI (refused while Claude holds the claim,
+    /// An agent (or any other client), through the control channel (`None` inherits an active
+    /// claim's agent or defaults to [`Agent::Generic`]).
+    Agent(Option<Agent>),
+    /// What OSC learn binds. Passes the gate like the UI (refused while an agent holds the claim,
     /// and counts as the user editing), recorded with source [`Source::Osc`]. Param values from
     /// OSC messages go through [`Session::edit_live`] instead and are not recorded.
     Osc,
@@ -647,11 +648,14 @@ impl Session {
                 state.gate.user_edit(now)?;
                 (Source::Osc, group)
             }
-            Actor::Claude => (Source::ControlChannel, state.gate.claude_edit(now)?),
+            Actor::Agent(agent) => {
+                let (who, group) = state.gate.agent_edit(now, agent)?;
+                (Source::ControlChannel(who), group)
+            }
         };
         // A labelled claim names its history entry, not the first command in it.
         let label = match (actor, state.gate.claim_label()) {
-            (Actor::Claude, Some(claim)) => claim,
+            (Actor::Agent(_), Some(claim)) => claim,
             _ => label,
         };
         let group = group.unwrap_or_else(|| self.doc.new_group());
@@ -725,18 +729,18 @@ impl Session {
         refuse_if_closed(&state)?;
         match actor {
             Actor::User | Actor::Osc => state.gate.user_edit(now)?,
-            Actor::Claude => {
-                state.gate.claude_edit(now)?;
+            Actor::Agent(agent) => {
+                state.gate.agent_edit(now, agent)?;
             }
         }
         Ok(if back { self.doc.undo() } else { self.doc.redo() })
     }
 
     /// `edit.begin`.
-    pub fn begin(&self, label: &str, now: Instant) -> Result<GroupId, Error> {
+    pub fn begin(&self, agent: Option<Agent>, label: &str, now: Instant) -> Result<GroupId, Error> {
         self.refuse_if_locked()?;
         let group = self.doc.new_group();
-        lock(&self.state).gate.begin(now, label, group)
+        lock(&self.state).gate.begin(now, agent, label, group)
     }
 
     /// `edit.end`; whether Claude held the claim.
@@ -1342,13 +1346,13 @@ mod tests {
         s.edit(Actor::User, &[set(2.0)], None, "", t0).unwrap();
         s.set_locked(true);
         assert!(s.status(t0).locked);
-        for actor in [Actor::User, Actor::Claude, Actor::Osc] {
+        for actor in [Actor::User, Actor::Agent(Some(Agent::Claude)), Actor::Osc] {
             let e = s.edit(actor, &[set(3.0)], None, "", t0).unwrap_err();
             assert_eq!(e.0, LOCKED);
         }
         assert_eq!(s.undo(Actor::User, t0).unwrap_err().0, LOCKED);
-        assert_eq!(s.redo(Actor::Claude, t0).unwrap_err().0, LOCKED);
-        assert_eq!(s.begin("x", t0).unwrap_err().0, LOCKED);
+        assert_eq!(s.redo(Actor::Agent(Some(Agent::Claude)), t0).unwrap_err().0, LOCKED);
+        assert_eq!(s.begin(None, "x", t0).unwrap_err().0, LOCKED);
         assert_eq!(s.save().unwrap_err().0, LOCKED);
         // The unsaved edit from before is not written, and an edit of the file is not read.
         s.poll(t0 + 2 * S);
@@ -2305,14 +2309,15 @@ mod tests {
         let s = open(&dir);
         let t0 = Instant::now();
         s.edit(Actor::User, &[set(1.0)], None, "", t0).unwrap();
-        assert!(s.edit(Actor::Claude, &[set(2.0)], None, "", t0 + S).is_err());
-        assert!(s.begin("tuning", t0 + S).is_err());
-        s.begin("tuning", t0 + 4 * S).unwrap();
+        assert!(s.edit(Actor::Agent(Some(Agent::Claude)), &[set(2.0)], None, "", t0 + S).is_err());
+        assert!(s.begin(Some(Agent::Claude), "tuning", t0 + S).is_err());
+        s.begin(Some(Agent::Claude), "tuning", t0 + 4 * S).unwrap();
         assert!(s.edit(Actor::User, &[set(9.0)], None, "", t0 + 4 * S).is_err());
-        s.edit(Actor::Claude, &[set(2.0)], None, "", t0 + 5 * S).unwrap();
-        s.edit(Actor::Claude, &[set(3.0)], None, "", t0 + 6 * S).unwrap();
+        s.edit(Actor::Agent(None), &[set(2.0)], None, "", t0 + 5 * S).unwrap();
+        s.edit(Actor::Agent(None), &[set(3.0)], None, "", t0 + 6 * S).unwrap();
         s.doc().with_history(|h| {
             assert_eq!(h.entries().len(), 2, "the user's edit and Claude's claim");
+            assert_eq!(h.entries().last().map(|e| e.source), Some(Source::ControlChannel(Agent::Claude)));
             assert_eq!(h.entries().last().map(|e| e.label.as_str()), Some("tuning"), "named by the claim");
         });
         assert!(s.end(t0 + 7 * S));
@@ -2374,7 +2379,7 @@ mod tests {
         let dir = ScratchDir::unborn("test-lock_claim");
         let s = open(&dir);
         let t0 = Instant::now();
-        s.begin("tuning", t0).unwrap();
+        s.begin(None, "tuning", t0).unwrap();
         assert!(s.edit_live(&[set(2.0)], t0).is_err(), "the claim holds up OSC while unlocked");
         s.set_locked(true);
         s.edit_live(&[set(3.0)], t0 + S).unwrap();

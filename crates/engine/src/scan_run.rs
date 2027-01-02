@@ -49,7 +49,7 @@ pub fn register(registry: &mut Registry, engine: &Arc<Engine>) {
          when done, with the report, false)}",
         move |p| {
             let a: RunArgs = args(p)?;
-            start(&e, &a, Actor::Claude)
+            start(&e, &a, crate::command::control_actor())
         },
     ));
     let e = Arc::clone(engine);

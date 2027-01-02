@@ -42,6 +42,7 @@ pub type Reply = Result<Json, String>;
 pub struct UiRequest {
     pub method: String,
     pub params: Json,
+    pub agent: Option<penumbra_graph::Agent>,
     pub reply: Sender<Reply>,
 }
 
@@ -77,7 +78,12 @@ impl Bridge {
 
     pub fn call(&self, method: &str, params: &Json) -> Result<Json, CommandError> {
         let (reply, answer) = mpsc::channel();
-        let request = UiRequest { method: method.to_string(), params: params.clone(), reply };
+        let request = UiRequest {
+            method: method.to_string(),
+            params: params.clone(),
+            agent: penumbra_engine::command::current_agent(),
+            reply,
+        };
         lock(&self.tx).send(request).map_err(|_| CommandError("the UI has closed".into()))?;
         if let Some(ctx) = self.ctx.get() {
             ctx.request_repaint();

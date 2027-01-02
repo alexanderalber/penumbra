@@ -1439,3 +1439,57 @@ fn what_is_set_with_several_nodes_selected_goes_to_all() {
     assert_eq!((opacity(2), opacity(3)), (0.9, 0.4), "one undo brings both back");
     assert_eq!(elements(2), 0, "no params for nodes of different kinds");
 }
+
+#[test]
+fn agent_edits_show_their_drawn_icons_in_changes_and_top_bar() {
+    let dir = ScratchDir::unborn("ui-agents");
+    let types = Arc::new(penumbra_ops::builtin_types().unwrap());
+    let content = penumbra_project::parse(PROJECT, &types).unwrap();
+    let session = Arc::new(Session::open(dir.path(), types, &content).unwrap());
+    let engine = Engine::start(session).unwrap();
+    let shot = std::env::var("PENUMBRA_SHOT")
+        .unwrap_or_else(|_| dir.path().join("agents.png").display().to_string());
+    let now = std::time::Instant::now();
+    // Seed one user edit, then edits from each known agent plus an unnamed agent.
+    let set_user = penumbra_graph::Op::Set {
+        param: penumbra_core::ParamPath::parse("/c.value0").unwrap(),
+        value: penumbra_core::Value::Float(0.25),
+    };
+    engine
+        .session()
+        .edit(
+            penumbra_project::Actor::User,
+            &[set_user],
+            None,
+            "Set speed",
+            now - std::time::Duration::from_secs(10),
+        )
+        .unwrap();
+
+    let script = [
+        json!({"method": "node.create", "agent": "claude-code", "params": {"path": "/a_claude", "kind": "tex.noise"}}),
+        json!({"method": "node.create", "agent": "codex-mcp-client", "params": {"path": "/a_codex", "kind": "tex.level"}}),
+        json!({"method": "node.create", "agent": "antigravity", "params": {"path": "/a_ag", "kind": "chan.lfo"}}),
+        json!({"method": "node.create", "agent": "opencode", "params": {"path": "/a_oc", "kind": "chan.constant"}}),
+        json!({"method": "node.create", "params": {"path": "/a_gen", "kind": "chan.constant"}}),
+        json!({"method": "edit.begin", "agent": "codex", "params": {"label": "Edit shader"}}),
+        json!({"wait": 0.3}),
+        json!({"method": "history.list", "params": {"limit": 10}}),
+        json!({"method": "ui.elements", "params": {"prefix": "history."}}),
+        json!({"method": "ui.screenshot", "params": {"file": shot}}),
+        json!({"method": "edit.end", "params": {}}),
+    ];
+    let script: Vec<String> = script.iter().map(Json::to_string).collect();
+    let options = headless::Options { size: [1200.0, 800.0], pixels_per_point: 2.0, software: true };
+    let replies = headless::run(engine.clone(), &script.join("\n"), &options).unwrap();
+    let entries = reply(&replies, "history.list", 0)["entries"].as_array().unwrap();
+    assert_eq!(entries.len(), 6, "{entries:?}");
+    let agents: Vec<Option<&str>> = entries.iter().map(|e| e.get("agent").and_then(Json::as_str)).collect();
+    assert_eq!(
+        agents,
+        [Some("generic"), Some("open_code"), Some("antigravity"), Some("codex"), Some("claude"), None]
+    );
+    let rows = reply(&replies, "ui.elements", 0)["elements"].as_array().unwrap();
+    assert_eq!(rows.len(), 6, "all 6 change rows rendered: {rows:?}");
+    engine.shutdown();
+}

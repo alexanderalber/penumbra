@@ -19,6 +19,7 @@ use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
 use penumbra_core::{lock, tcp};
+use penumbra_graph::Agent;
 
 use serde_json::{Value, json};
 
@@ -36,8 +37,8 @@ const LINGER: Duration = Duration::from_secs(1);
 /// Longest reply the client accepts.
 pub const MAX_REPLY: usize = 64 * 1024 * 1024;
 
-/// Answers one request: `(method, params)` to a reply envelope without `id`.
-pub type Handler = dyn Fn(&str, &Value) -> Value + Send + Sync;
+/// Answers one request: `(method, params, agent)` to a reply envelope without `id`.
+pub type Handler = dyn Fn(&str, &Value, Option<Agent>) -> Value + Send + Sync;
 
 /// The port from [`PORT_ENV`], or [`DEFAULT_PORT`] when it is unset.
 pub fn port_from_env() -> Result<u16, String> {
@@ -190,10 +191,10 @@ fn accept_loop(listener: TcpListener, handler: Arc<Handler>) {
             let _ = stream.set_nodelay(true);
             let (Ok(read), Ok(rest)) = (stream.try_clone(), stream.try_clone()) else { return };
             let out = Replies { stream, conns: Arc::clone(&conns), id };
-            let rejected = serve_lines(read, out, |method: &str, params: &Value| {
+            let rejected = serve_lines(read, out, |method: &str, params: &Value, agent: Option<Agent>| {
                 // Busy until the reply is flushed: a connection is never closed mid-reply.
                 let open = lock(&conns).begin(id);
-                open.then(|| handler(method, params))
+                open.then(|| handler(method, params, agent))
             });
             if rejected {
                 close_after_reply(rest);
@@ -233,6 +234,7 @@ enum Line {
         id: Value,
         method: String,
         params: Value,
+        agent: Option<Agent>,
     },
     Blank,
     /// Not a request: reply with this error and close the connection.
@@ -264,10 +266,12 @@ fn parse_line(bytes: &[u8]) -> Line {
             "not a control request (missing string `method`); closing the connection".into(),
         );
     };
+    let agent = obj.remove("agent").and_then(|v| v.as_str().map(Agent::from_name));
     Line::Request {
         id: obj.remove("id").unwrap_or(Value::Null),
         method,
         params: obj.remove("params").unwrap_or_else(|| json!({})),
+        agent,
     }
 }
 
@@ -302,7 +306,7 @@ fn read_bounded_line(reader: &mut impl BufRead, buf: &mut Vec<u8>, max: usize) -
 fn serve_lines<R: Read, W: Write>(
     read: R,
     mut out: W,
-    mut handle: impl FnMut(&str, &Value) -> Option<Value>,
+    mut handle: impl FnMut(&str, &Value, Option<Agent>) -> Option<Value>,
 ) -> bool {
     let mut reader = BufReader::new(read);
     let mut buf = Vec::new();
@@ -313,11 +317,12 @@ fn serve_lines<R: Read, W: Write>(
             Ok(true) => match parse_line(&buf) {
                 Line::Blank => continue,
                 Line::Reject(e) => e,
-                Line::Request { id, method, params } => {
-                    let reply = catch_unwind(AssertUnwindSafe(|| handle(&method, &params))).unwrap_or_else(|_| {
-                        log::error!("control channel: {method} panicked");
-                        Some(json!({"ok": false, "error": format!("{method} failed unexpectedly (a panic); the app goes on")}))
-                    });
+                Line::Request { id, method, params, agent } => {
+                    let reply = catch_unwind(AssertUnwindSafe(|| handle(&method, &params, agent)))
+                        .unwrap_or_else(|_| {
+                            log::error!("control channel: {method} panicked");
+                            Some(json!({"ok": false, "error": format!("{method} failed unexpectedly (a panic); the app goes on")}))
+                        });
                     let Some(mut reply) = reply else { return false };
                     if let Some(obj) = reply.as_object_mut() {
                         obj.insert("id".into(), id);
@@ -339,11 +344,27 @@ pub const UNREACHABLE: &str = "cannot reach the control channel";
 
 /// Send one request to the control channel on `127.0.0.1:port` and return the reply envelope.
 pub fn call(port: u16, method: &str, params: Value, timeout: Duration) -> Result<Value, String> {
+    call_as(port, method, params, None, timeout)
+}
+
+/// [`call`], tagging the request with the calling `agent` (for history attribution).
+pub fn call_as(
+    port: u16,
+    method: &str,
+    params: Value,
+    agent: Option<&str>,
+    timeout: Duration,
+) -> Result<Value, String> {
     let addr = SocketAddr::from((Ipv4Addr::LOCALHOST, port));
     let stream = TcpStream::connect_timeout(&addr, timeout)
         .map_err(|e| format!("{UNREACHABLE} on {addr} (is penumbra running?): {e}"))?;
     let mut stream = tcp::Stream::new(stream, timeout, timeout).map_err(|e| e.to_string())?;
-    let request = json!({"id": 1, "method": method, "params": params});
+    let mut request = json!({"id": 1, "method": method, "params": params});
+    if let Some(name) = agent.filter(|s| !s.is_empty())
+        && let Some(obj) = request.as_object_mut()
+    {
+        obj.insert("agent".into(), json!(name));
+    }
     // A server that refuses the connection (too many open) writes its error and closes before
     // reading, so a failed send may still leave a reply to read.
     let sent = writeln!(stream, "{request}").and_then(|()| stream.flush());
@@ -364,7 +385,7 @@ mod tests {
     fn run(input: &[u8]) -> (Vec<Value>, Vec<String>) {
         let mut out = Vec::new();
         let mut calls = Vec::new();
-        serve_lines(input, &mut out, |m, _p| {
+        serve_lines(input, &mut out, |m, _p, _a| {
             calls.push(m.to_string());
             Some(json!({"ok": true, "result": null}))
         });
@@ -471,9 +492,24 @@ mod tests {
         assert!(parse_port("abc").is_err());
     }
 
+    #[test]
+    fn request_carries_optional_agent() {
+        let mut out = Vec::new();
+        let mut seen = Vec::new();
+        serve_lines(
+            &b"{\"method\":\"a\",\"agent\":\"codex\"}\n{\"method\":\"b\"}\n"[..],
+            &mut out,
+            |m, _p, a| {
+                seen.push((m.to_string(), a));
+                Some(json!({"ok": true, "result": null}))
+            },
+        );
+        assert_eq!(seen, [("a".into(), Some(Agent::Codex)), ("b".into(), None)]);
+    }
+
     fn start_registry() -> SocketAddr {
         let registry = Arc::new(crate::builtin_registry());
-        serve(0, Arc::new(move |m: &str, p: &Value| registry.dispatch(m, p))).unwrap()
+        serve(0, Arc::new(move |m: &str, p: &Value, a: Option<Agent>| registry.dispatch_as(m, p, a))).unwrap()
     }
 
     #[test]
@@ -553,7 +589,7 @@ mod tests {
         let (r, w) = (release.clone(), waiting.clone());
         let addr = serve(
             0,
-            Arc::new(move |m: &str, _p: &Value| {
+            Arc::new(move |m: &str, _p: &Value, _a: Option<Agent>| {
                 if m == "wait" {
                     w.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
                     while !r.load(std::sync::atomic::Ordering::SeqCst) {
@@ -605,7 +641,7 @@ mod tests {
         serve_lines(
             &b"{\"id\":1,\"method\":\"boom\"}\n{\"id\":2,\"method\":\"a\"}\n"[..],
             &mut out,
-            |m, _p| {
+            |m, _p, _a| {
                 assert_ne!(m, "boom", "a command that panics");
                 Some(json!({"ok": true, "result": null}))
             },

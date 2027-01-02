@@ -1,9 +1,41 @@
 //! The command registry.
 
+use std::cell::Cell;
 use std::collections::BTreeMap;
 use std::fmt;
 
+use penumbra_graph::Agent;
+use penumbra_project::Actor;
 use serde_json::{Value, json};
+
+thread_local! {
+    /// Agent named on the control-channel request currently being dispatched on this thread.
+    static CURRENT_AGENT: Cell<Option<Agent>> = const { Cell::new(None) };
+}
+
+/// Agent of the control-channel request running on this thread, when the caller named one.
+pub fn current_agent() -> Option<Agent> {
+    CURRENT_AGENT.with(Cell::get)
+}
+
+/// [`Actor`] for the control-channel command running on this thread.
+pub fn control_actor() -> Actor {
+    Actor::Agent(current_agent())
+}
+
+struct AgentScope(Option<Agent>);
+
+impl AgentScope {
+    fn enter(agent: Option<Agent>) -> Self {
+        Self(CURRENT_AGENT.with(|c| c.replace(agent)))
+    }
+}
+
+impl Drop for AgentScope {
+    fn drop(&mut self) {
+        CURRENT_AGENT.with(|c| c.set(self.0));
+    }
+}
 
 /// Why a command failed. The message goes back to the caller verbatim.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -86,6 +118,11 @@ impl Registry {
     /// Run `method` and wrap the outcome in the reply envelope:
     /// `{"ok": true, "result": ...}` or `{"ok": false, "error": "..."}`.
     pub fn dispatch(&self, method: &str, params: &Value) -> Value {
+        self.dispatch_as(method, params, None)
+    }
+
+    /// [`Registry::dispatch`], attributing edits on this call to `agent`.
+    pub fn dispatch_as(&self, method: &str, params: &Value, agent: Option<Agent>) -> Value {
         if method == "commands" {
             return json!({"ok": true, "result": self.list()});
         }
@@ -110,6 +147,7 @@ impl Registry {
         if let Some(refused) = self.guard.as_ref().and_then(|g| g(method)) {
             return json!({"ok": false, "error": refused});
         }
+        let _scope = AgentScope::enter(agent);
         match command.run(params) {
             Ok(result) => json!({"ok": true, "result": result}),
             Err(e) => json!({"ok": false, "error": e.0}),

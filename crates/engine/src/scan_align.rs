@@ -424,7 +424,7 @@ fn camera_rect(layout: &Layout, m: &[[f64; 2]; 2]) -> [f64; 4] {
 }
 
 pub fn align(e: &Engine, a: &AlignArgs) -> CmdResult<Json> {
-    align_as(e, a, Actor::Claude)
+    align_as(e, a, crate::command::control_actor())
 }
 
 /// [`align`], the mappers' edit made as `actor` (the user's scan button edits as the user). In

@@ -180,6 +180,7 @@ fn label_for(ops: &[Op]) -> String {
 mod tests {
     use super::*;
     use crate::cook::Cooker;
+    use crate::history::Agent;
     use crate::job::JobPool;
     use crate::network::Port;
     use crate::testing::{create, test_types};
@@ -193,7 +194,9 @@ mod tests {
     fn edits_publish_snapshots_and_undo() {
         let doc = Document::new(Arc::new(test_types()), Network::new());
         let g = doc.new_group();
-        let out = doc.edit(&[create("/a", "test.const"), set(1.0)], Source::ControlChannel, g, "").unwrap();
+        let out = doc
+            .edit(&[create("/a", "test.const"), set(1.0)], Source::ControlChannel(Agent::Claude), g, "")
+            .unwrap();
         assert_eq!(out.recorded, Recorded::New);
         assert_eq!(out.created.len(), 1);
         assert!(Arc::ptr_eq(&doc.snapshot(), &out.snapshot));
@@ -213,7 +216,7 @@ mod tests {
     fn placing_unplaced_nodes_makes_no_entry_and_leaves_placed_ones() {
         let doc = Document::new(Arc::new(test_types()), Network::new());
         let ops = [create("/a", "test.const"), create("/b", "test.const")];
-        doc.edit(&ops, Source::ControlChannel, doc.new_group(), "").unwrap();
+        doc.edit(&ops, Source::ControlChannel(Agent::Claude), doc.new_group(), "").unwrap();
         let net = doc.snapshot();
         let id = |p: &str| net.resolve(&p.parse().unwrap()).unwrap();
         let (a, b) = (id("/a"), id("/b"));
