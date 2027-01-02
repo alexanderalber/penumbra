@@ -31,7 +31,7 @@ use penumbra_ops::surfaces::{self, Kind, MAX_INPUTS, Order, Surface, Turn};
 use penumbra_ops::tex::surface_mapper::{SURFACE_MAPPER, SURFACES};
 
 use crate::Action;
-use crate::frame::{Act, View};
+use crate::frame::{Act, Typing, View, pressed_once};
 use crate::icons::Icon;
 use crate::params::Typed;
 
@@ -248,6 +248,10 @@ pub struct SurfaceEditor {
     nudge: Option<(GroupId, String)>,
     /// The history group of a number being dragged.
     field_group: Option<GroupId>,
+    /// The surface the fields are for, by its name.
+    typing: Typing<String>,
+    /// A field or an open list has the keys of this frame.
+    keys_taken: bool,
     view: View,
     part_view: View,
     /// The points of a path being drawn, and whether the last one still follows the button.
@@ -278,6 +282,8 @@ impl Default for SurfaceEditor {
             chosen_at: None,
             nudge: None,
             field_group: None,
+            typing: Typing::default(),
+            keys_taken: false,
             view: View::default(),
             part_view: View::default(),
             drawing: Vec::new(),
@@ -364,6 +370,10 @@ impl SurfaceEditor {
     fn set_tool(&mut self, tool: Tool) {
         self.tool = tool;
         self.part = false;
+        // Only the select tool shows the handles, and the keys act on what is shown.
+        if tool != Tool::Select {
+            self.handle = None;
+        }
         self.drawing.clear();
         self.placing = false;
     }
@@ -567,7 +577,8 @@ impl SurfaceEditor {
                 Act::new(Do::Part, "part", Icon::Crop, "Part of the picture", part)
                     .key("P")
                     .on(self.part)
-                    .enabled(on),
+                    // Back to the surfaces it goes always: that changes nothing in the project.
+                    .enabled(on || self.part),
                 Act::new(
                     Do::Turn(Turn::CLOCKWISE),
                     "turn",
@@ -666,22 +677,34 @@ impl SurfaceEditor {
         ]
     }
 
-    /// The keys over the picture and its controls.
+    /// The keys over the picture and its controls. Without the right to edit only those that change
+    /// nothing in the project; `on_picture` is whether the pointer is over the picture itself, where
+    /// alone Delete counts.
+    #[allow(clippy::too_many_arguments)]
     fn keys(
         &mut self,
         ui: &Ui,
         input: &SurfaceInputs<'_>,
         scene: &Scene,
         px: [f64; 2],
+        on_picture: bool,
         actions: &mut Vec<Action>,
     ) {
         let list = &scene.list;
         let pressed = |m: Modifiers, key: Key| ui.input_mut(|i| i.consume_key(m, key));
-        if self.tool() == Tool::Path {
+        let once = |m: Modifiers, key: Key| ui.input_mut(|i| pressed_once(i, m, key));
+        let editable = input.can_edit && scene.error.is_none();
+        if self.tool() == Tool::Path && editable {
             return;
         }
         if pressed(Modifiers::NONE, Key::Escape) {
             self.escape(scene);
+            return;
+        }
+        if !editable {
+            if self.part && once(Modifiers::NONE, Key::P) {
+                self.part = false;
+            }
             return;
         }
         // The others wait for the end of a drag.
@@ -692,6 +715,7 @@ impl SurfaceEditor {
         let enabled = |what: Do| beside.iter().chain(&line).any(|a| a.what == what && a.is_enabled());
         let turn = Do::Turn;
         // Shift before none: `consume_key` lets a key without modifiers match with Shift too.
+        // One press turns, hides or copies once, however long it is held. The order goes on.
         let keys = [
             (Modifiers::COMMAND, Key::D, Do::Duplicate, Do::Duplicate),
             (Modifiers::NONE, Key::H, Do::Hide, Do::Hide),
@@ -705,12 +729,15 @@ impl SurfaceEditor {
             (Modifiers::NONE, Key::PageDown, Do::Order(Order::Backward), Do::Order(Order::Backward)),
         ];
         for (modifiers, key, what, like) in keys {
-            if pressed(modifiers, key) && enabled(like) {
+            let order = matches!(what, Do::Order(_));
+            if (if order { pressed(modifiers, key) } else { once(modifiers, key) }) && enabled(like) {
                 self.run(what, input, scene, actions);
                 return;
             }
         }
-        if pressed(Modifiers::NONE, Key::Delete) || pressed(Modifiers::NONE, Key::Backspace) {
+        // Taken beside the picture as well, so that nothing else acts on them there.
+        let delete = [Key::Delete, Key::Backspace].map(|key| once(Modifiers::NONE, key)).contains(&true);
+        if delete && on_picture {
             let surface = self.index().and_then(|i| list.get(i));
             self.spot = None;
             match self.handle {
@@ -733,9 +760,12 @@ impl SurfaceEditor {
         }
     }
 
-    /// Escape takes back one thing: a tool, the part, the handle, the selection.
+    /// Escape takes back one thing: the points of a path being drawn, a tool, the part, the handle, the
+    /// selection.
     fn escape(&mut self, scene: &Scene) {
-        if self.tool != Tool::Select {
+        if !self.drawing.is_empty() {
+            self.set_tool(Tool::Path);
+        } else if self.tool != Tool::Select {
             self.set_tool(Tool::Select);
         } else if self.part {
             self.part = false;

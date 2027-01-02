@@ -75,7 +75,8 @@ impl SurfaceEditor {
         }
         frame::picture_edge(&painter, picture);
 
-        let response = self.canvas_response(ui, area);
+        let editable = input.can_edit && scene.error.is_none();
+        let response = self.canvas_response(ui, area, editable);
         let places = |part: [f64; 4]| {
             PLACES.map(|[u, v]| {
                 let at = vec2((part[0] + u * part[2]) as f32, (part[1] + v * part[3]) as f32);
@@ -104,7 +105,7 @@ impl SurfaceEditor {
         if let Some(what) = self.part_view.menu(&response, &acts, auto) {
             self.run(what, input, scene, actions);
         }
-        if input.can_edit && scene.error.is_none() {
+        if editable {
             if let Some(p) = self.drag_starts(ui, &response) {
                 let grab = match hit(p) {
                     Some(k) => Some(Grab::Part(Some(k))),
@@ -118,10 +119,10 @@ impl SurfaceEditor {
             if response.double_clicked() {
                 self.run(Do::WholePicture, input, scene, actions);
             }
-            if self.takes_keys(ui, &response) {
-                let px = [1.0 / f64::from(size.0.max(1)), 1.0 / f64::from(size.1.max(1))];
-                self.keys(ui, input, scene, px, actions);
-            }
+        }
+        if self.takes_keys(ui, &response) {
+            let px = [1.0 / f64::from(size.0.max(1)), 1.0 / f64::from(size.1.max(1))];
+            self.keys(ui, input, scene, px, response.hovered(), actions);
         }
 
         // What the surface leaves out is darker.

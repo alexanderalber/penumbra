@@ -455,6 +455,79 @@ impl View {
     }
 }
 
+/// The whole canvas `area` as one thing for the mouse. A press on it ends typing anywhere: the keys
+/// belong to the picture from then on.
+pub fn canvas(ui: &Ui, area: Rect, id: &str) -> Response {
+    let response = ui.interact(area, ui.scope_id().with(id), Sense::click_and_drag());
+    if ui.input(|i| i.pointer.any_pressed()) && response.contains_pointer() {
+        ui.memory_mut(|m| {
+            if let Some(id) = m.focused() {
+                m.surrender_focus(id);
+            }
+        });
+    }
+    response
+}
+
+/// Whether the primary button is still at work on the canvas in this frame, its release included. A
+/// drag that is not is over, whatever became of the release: another frame had it, or the editor was
+/// not allowed to edit then.
+pub fn held(response: &Response) -> bool {
+    response.dragged_by(egui::PointerButton::Primary) || response.drag_stopped()
+}
+
+/// Typing into the fields beside a picture. `T` is what an editor selects.
+///
+/// A field hands its text over when it is drawn without the focus, and the click that took the focus
+/// can have selected something else before that. [`Typing::target`] keeps the fields at
+/// what was selected for that frame.
+#[derive(Debug)]
+pub struct Typing<T> {
+    /// What the fields belong to, and whether a text was being typed anywhere at the end of the last
+    /// frame.
+    of: Option<T>,
+    typed: bool,
+}
+
+impl<T> Default for Typing<T> {
+    fn default() -> Self {
+        Self { of: None, typed: false }
+    }
+}
+
+impl<T: Clone> Typing<T> {
+    /// What the fields are for in this frame: what is `selected`, or once more what a text was typed
+    /// for, as long as that is still `there`.
+    pub fn target(&mut self, selected: Option<T>, there: impl Fn(&T) -> bool) -> Option<T> {
+        let typed_for = self.of.take().filter(|of| self.typed && there(of));
+        self.of = typed_for.or(selected);
+        self.of.clone()
+    }
+
+    /// Whether the keys of this frame belong to a field or an open list even though nothing has the
+    /// focus any more: Escape takes it away before the frame begins. To be asked before a menu is drawn,
+    /// which closes by the same Escape.
+    pub fn has_keys(&self, ui: &Ui) -> bool {
+        egui::Popup::is_any_open(ui.ctx()) || (self.typed && ui.input(|i| i.key_pressed(egui::Key::Escape)))
+    }
+
+    /// After the fields.
+    pub fn end(&mut self, ui: &Ui) {
+        self.typed = ui.ctx().text_edit_focused();
+    }
+}
+
+/// Whether `key` went down in this frame. Its repeats while it is held count as nothing, and nothing
+/// else gets them either.
+pub fn pressed_once(i: &mut egui::InputState, modifiers: egui::Modifiers, key: egui::Key) -> bool {
+    let down = |e: &egui::Event| {
+        matches!(e, egui::Event::Key { key: k, pressed: true, repeat: false, modifiers: m, .. }
+            if *k == key && m.matches_logically(modifiers))
+    };
+    let first = i.events.iter().any(down);
+    i.consume_key(modifiers, key) && first
+}
+
 /// The block under the picture: the selected thing.
 pub struct Block {
     /// The first line and the two rows of fields.
