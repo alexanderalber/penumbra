@@ -1,4 +1,4 @@
-// Bands of colour around the ring and along the beams.
+// Bands of colour around the ring.
 // @param count float = 12 1..40 -- bands
 // @param a color = [1, 0.25, 0.05, 1]
 // @param b color = [1, 0.85, 0.35, 1]

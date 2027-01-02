@@ -227,7 +227,7 @@ reproject*.
 ![Eight television sets hanging at odd angles. Seen from the viewer's position on the left, a striped ring and two beams continue from set to set. Seen from the side on the right, the parts do not meet](../assets/screens-in-a-room.jpg)
 
 The pictures are right from the viewer's position only. People elsewhere see lines break between the
-screens. To follow one person, bind `viewer` to a tracker.
+screens. To follow one person, [bind `viewer` to a tracker](#follow-a-person).
 
 The [screens-in-a-room example](../examples/screens-in-a-room/README.md) simulates a room with eight
 sets.
@@ -256,9 +256,11 @@ behind its glass.
 4. Measure where the viewer's eyes are and enter that as `viewer`.
 
 **Check.** The node shows the width and height that follow from your corners. Compare them with the
-real screen. If a corner is more than 1 % of the diagonal off a flat rectangle, the node warns and
-uses the nearest rectangle. To see all screens in the room, connect their `screen` outputs to a
-`geo.merge` and look at it in the viewer.
+real screen. The node uses the flat rectangle nearest to your corners. It warns when a corner is more
+than 1 cm and more than 1 % of the diagonal away from it. Far larger errors stop the node, for example
+two swapped corners. To see all screens in the room, connect their `screen` outputs to a `geo.merge`
+and look at it in the viewer. The rectangles need only the corners, so you can check them before you
+enter `viewer`.
 
 **Hidden edges.** Many old sets hide the edge of the picture behind the frame. Put a `tex.mapper`
 between `tex.render` and `out.projector`, turn on its `pattern` and pull the corners in until the
@@ -266,6 +268,25 @@ whole grid is visible. Then measure the corners of the grid.
 
 **Projected screens.** A projector's picture on a flat wall works as a screen, too. Align it with a
 `tex.mapper` to four marks on the wall, and enter the marks as the corners.
+
+### Follow a person
+
+Bind the three numbers of `viewer` to a tracker that gives the position in the metres of the room.
+
+**Past a screen.** The picture needs a viewer in front of the screen. When the person comes closer to
+the screen's plane than a tenth of its diagonal, `view.screen_mapper` holds the viewer at that
+distance: 5 cm for a 20 inch set. Behind the plane it does the same. The picture goes on without a
+jump and still follows the person sideways and up and down. The node shows a warning meanwhile.
+
+**Limit the position.** Seen from a steep angle, the picture shows what lies far to the side and moves
+fast. To stop earlier, wire the tracker into a `chan.select` for one coordinate and that into a
+`chan.range`. Turn `clamp` on and set `from` and `to` to the same two limits, such as -4, -1 for y.
+Bind that coordinate of `viewer` to the `chan.range`. A limit also catches a tracker that reports
+0, 0, 0 while it sees nobody.
+
+**Wrong way round.** The warning also appears when the viewer stands in front but the corners were
+entered from behind. The node then says how far behind the screen the viewer is. Swap the left and
+right corners.
 
 ### In front of the glass
 
@@ -287,7 +308,9 @@ Each screen needs a video signal of its own.
   same part of the scene.
 
 A 4:3 set behind a converter often gets a 16:9 signal and squeezes it. Keep `tex.render` at 4:3 and
-set `fit` on `out.projector` to `stretch`. The set then squeezes the picture back into shape.
+set `fit` on `out.projector` to `stretch`. The set then squeezes the picture back into shape. A
+`tex.render` at 16:9 that fills such a set is right, too. `tex.render` warns about the aspect ratio
+because it does not know the converter.
 
 Each screen is a render of its own. Keep `width` and `height` at what the screen can show: 640 x 480
 is enough for an old set.

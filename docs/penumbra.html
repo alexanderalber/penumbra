@@ -1202,7 +1202,7 @@ water      15
 <h3 id="mapping-without-camera-screens-in-a-room-a-window-for-each">Screens in a room: a window for each</h3>
 <p><a class="ref" href="#view.screen_mapper"><code>view.screen_mapper</code></a> turns a screen into a window onto a 3D scene. The screens can stand anywhere in the room, near or far, turned, tilted or on their side: twenty old television sets, for example. Seen from one position, the scene continues from screen to screen. TouchDesigner calls this <em>quad reproject</em>.</p>
 <p><img src="../assets/screens-in-a-room.jpg" alt="Eight television sets hanging at odd angles. Seen from the viewer's position on the left, a striped ring and two beams continue from set to set. Seen from the side on the right, the parts do not meet"></p>
-<p>The pictures are right from the viewer's position only. People elsewhere see lines break between the screens. To follow one person, bind <code>viewer</code> to a tracker.</p>
+<p>The pictures are right from the viewer's position only. People elsewhere see lines break between the screens. To follow one person, <a href="#mapping-without-camera-follow-a-person">bind <code>viewer</code> to a tracker</a>.</p>
 <p>The <a href="../examples/screens-in-a-room/README.md">screens-in-a-room example</a> simulates a room with eight sets.</p>
 <h4 id="mapping-without-camera-connect-a-screen">Connect a screen</h4>
 <ol>
@@ -1229,9 +1229,14 @@ water      15
 <li>Measure where the viewer's eyes are and enter that as <code>viewer</code>.
 </li>
 </ol>
-<p><strong>Check.</strong> The node shows the width and height that follow from your corners. Compare them with the real screen. If a corner is more than 1 % of the diagonal off a flat rectangle, the node warns and uses the nearest rectangle. To see all screens in the room, connect their <code>screen</code> outputs to a <a class="ref" href="#geo.merge"><code>geo.merge</code></a> and look at it in the viewer.</p>
+<p><strong>Check.</strong> The node shows the width and height that follow from your corners. Compare them with the real screen. The node uses the flat rectangle nearest to your corners. It warns when a corner is more than 1 cm and more than 1 % of the diagonal away from it. Far larger errors stop the node, for example two swapped corners. To see all screens in the room, connect their <code>screen</code> outputs to a <a class="ref" href="#geo.merge"><code>geo.merge</code></a> and look at it in the viewer. The rectangles need only the corners, so you can check them before you enter <code>viewer</code>.</p>
 <p><strong>Hidden edges.</strong> Many old sets hide the edge of the picture behind the frame. Put a <a class="ref" href="#tex.mapper"><code>tex.mapper</code></a> between <a class="ref" href="#tex.render"><code>tex.render</code></a> and <a class="ref" href="#out.projector"><code>out.projector</code></a>, turn on its <code>pattern</code> and pull the corners in until the whole grid is visible. Then measure the corners of the grid.</p>
 <p><strong>Projected screens.</strong> A projector's picture on a flat wall works as a screen, too. Align it with a <a class="ref" href="#tex.mapper"><code>tex.mapper</code></a> to four marks on the wall, and enter the marks as the corners.</p>
+<h4 id="mapping-without-camera-follow-a-person">Follow a person</h4>
+<p>Bind the three numbers of <code>viewer</code> to a tracker that gives the position in the metres of the room.</p>
+<p><strong>Past a screen.</strong> The picture needs a viewer in front of the screen. When the person comes closer to the screen's plane than a tenth of its diagonal, <a class="ref" href="#view.screen_mapper"><code>view.screen_mapper</code></a> holds the viewer at that distance: 5 cm for a 20 inch set. Behind the plane it does the same. The picture goes on without a jump and still follows the person sideways and up and down. The node shows a warning meanwhile.</p>
+<p><strong>Limit the position.</strong> Seen from a steep angle, the picture shows what lies far to the side and moves fast. To stop earlier, wire the tracker into a <a class="ref" href="#chan.select"><code>chan.select</code></a> for one coordinate and that into a <a class="ref" href="#chan.range"><code>chan.range</code></a>. Turn <code>clamp</code> on and set <code>from</code> and <code>to</code> to the same two limits, such as -4, -1 for y. Bind that coordinate of <code>viewer</code> to the <a class="ref" href="#chan.range"><code>chan.range</code></a>. A limit also catches a tracker that reports 0, 0, 0 while it sees nobody.</p>
+<p><strong>Wrong way round.</strong> The warning also appears when the viewer stands in front but the corners were entered from behind. The node then says how far behind the screen the viewer is. Swap the left and right corners.</p>
 <h4 id="mapping-without-camera-in-front-of-the-glass">In front of the glass</h4>
 <p>Parts of the scene can stand between the viewer and a screen. With <code>in_front</code> on <code>show</code>, the default, they are drawn. They continue on the neighbouring screens, which matters when the screens stand at different distances. With <code>cut</code>, each picture starts at its glass.</p>
 <h4 id="mapping-without-camera-connect-many-screens">Connect many screens</h4>
@@ -1244,7 +1249,7 @@ water      15
 <li><strong>A plain splitter</strong> repeats the same picture on all its outputs. All screens behind it show the same part of the scene.
 </li>
 </ul>
-<p>A 4:3 set behind a converter often gets a 16:9 signal and squeezes it. Keep <a class="ref" href="#tex.render"><code>tex.render</code></a> at 4:3 and set <code>fit</code> on <a class="ref" href="#out.projector"><code>out.projector</code></a> to <code>stretch</code>. The set then squeezes the picture back into shape.</p>
+<p>A 4:3 set behind a converter often gets a 16:9 signal and squeezes it. Keep <a class="ref" href="#tex.render"><code>tex.render</code></a> at 4:3 and set <code>fit</code> on <a class="ref" href="#out.projector"><code>out.projector</code></a> to <code>stretch</code>. The set then squeezes the picture back into shape. A <a class="ref" href="#tex.render"><code>tex.render</code></a> at 16:9 that fills such a set is right, too. <a class="ref" href="#tex.render"><code>tex.render</code></a> warns about the aspect ratio because it does not know the converter.</p>
 <p>Each screen is a render of its own. Keep <code>width</code> and <code>height</code> at what the screen can show: 640 x 480 is enough for an old set.</p>
 <h4 id="mapping-without-camera-a-flat-picture-or-video-across-the-screens">A flat picture or video across the screens</h4>
 <ul>
@@ -2689,7 +2694,7 @@ socket.socket(socket.AF_INET, socket.SOCK_DGRAM).sendto(b&quot;x=0.5 y=0.25\n&qu
 <p>Select <a class="ref" href="#tex.render"><code>tex.render</code></a> to see the sphere. Select <a class="ref" href="#geo.from_pts"><code>geo.from_pts</code></a> to inspect the points in 3D without using the render camera.</p>
 <p><a class="ref" href="#geo.from_pts"><code>geo.from_pts</code></a> draws every point with <a class="ref" href="#tex.render"><code>tex.render</code></a>, as any geometry: a material through <a class="ref" href="#geo.assign_material"><code>geo.assign_material</code></a> colours the dots, lights and shadows act on them, <a class="ref" href="#geo.merge"><code>geo.merge</code></a> puts them beside other geometry. Its <code>mode</code> chooses what stands at each point:</p>
 <ul>
-<li><strong><code>sprites</code></strong>: a flat disc or square that faces the camera, <code>size</code> metres wide times the point's <code>scale</code>. <code>softness</code> 1 fades each sprite from its centre: a soft glowing dot.
+<li><strong><code>sprites</code></strong>: a flat disc or square that faces the camera, <code>size</code> metres wide times the point's <code>scale</code>. With a <a class="ref" href="#view.screen_mapper"><code>view.screen_mapper</code></a> it faces the viewer's eyes, and looks the same on every screen. <code>softness</code> 1 fades each sprite from its centre: a soft glowing dot.
 </li>
 <li><strong><code>copies</code></strong>: a copy of the geometry on the <code>model</code> input at every point (instancing).
 </li>
@@ -5493,15 +5498,15 @@ claude mcp add penumbra -- C:\penumbra\penumbra-cli.exe --port 9881 mcp
 </table>
 <p class="mentions">Mentioned in: <a href="#mapping-without-camera-the-same-warp-for-other-pictures-the-uv-map">Mapping without a camera › The same warp for other pictures: the UV map</a>, <a href="#scanning">Scanning</a>, <a href="#scanning-the-scan-button-texscan">Scanning › The scan button: tex.scan</a>, <a href="#scanning-1-scan-scancapture">Scanning › 1. Scan: scan.capture</a>, <a href="#scanning-7-the-network">Scanning › 7. The network</a>, <a href="#scanning-a-relief-from-scan-to-picture">Scanning › A relief from scan to picture</a>, <a href="#tracking-blobs-in-the-coordinates-of-your-content">Tracking › Blobs in the coordinates of your content</a></p>
 </div></details>
-<details class="entry node" id="tex.render"><summary><code class="name">tex.render</code><span class="sum">Renders a 3D scene from a view.camera. The <code>data</code> output gives texture coordinates and part IDs for shaders and masks.</span></summary>
+<details class="entry node" id="tex.render"><summary><code class="name">tex.render</code><span class="sum">Renders a 3D scene from a view.camera, or a view.screen_mapper for a screen in the room. The <code>data</code> output gives texture coordinates and part IDs for shaders and masks.</span></summary>
 <div class="body">
-<p>Renders a 3D scene from a view.camera. The <code>data</code> output gives texture coordinates and part IDs for shaders and masks.</p>
+<p>Renders a 3D scene from a view.camera, or a view.screen_mapper for a screen in the room. The <code>data</code> output gives texture coordinates and part IDs for shaders and masks.</p>
 <h4>Inputs</h4>
 <ul>
 <li><code>geo</code> <span class="kind">geo</span>: What to render</li>
 <li><code>texture</code> <span class="kind">tex</span>: Put on the geometry when <code>surface</code> is texture or auto</li>
 <li><code>lights</code> <span class="kind">light</span>: Without lights, phong materials are black</li>
-<li><code>camera</code> <span class="kind">view</span>: A view.camera, or a view.screen_mapper for a screen in the room; needed</li>
+<li><code>camera</code> <span class="kind">view</span>: The view.camera or view.screen_mapper to render from; needed</li>
 </ul>
 <h4>Outputs</h4>
 <ul>
@@ -7278,7 +7283,7 @@ claude mcp add penumbra -- C:\penumbra\penumbra-cli.exe --port 9881 mcp
 <tr><td><code>curve</code></td><td>linear | ease_in | ease_out | ease_in_out</td><td><code>&quot;linear&quot;</code></td><td></td><td>How the output runs from the low to the high end. Past an end it goes straight on, as steep as the curve is there<ul><li><code>linear</code>: evenly</li><li><code>ease_in</code>: slow at the low end, fast at the high end</li><li><code>ease_out</code>: fast at the low end, slow at the high end</li><li><code>ease_in_out</code>: slow at both ends, fast in the middle</li></ul></td></tr>
 </tbody>
 </table>
-<p class="mentions">Mentioned in: <a href="#concepts-time-of-day">Concepts › Time of day</a></p>
+<p class="mentions">Mentioned in: <a href="#concepts-time-of-day">Concepts › Time of day</a>, <a href="#mapping-without-camera-follow-a-person">Mapping without a camera › Follow a person</a></p>
 </div></details>
 <details class="entry node" id="chan.rename"><summary><code class="name">chan.rename</code><span class="sum">Renames channels using <code>from=to</code> pairs. Enter <code>tx=x ty=y</code> to rename two channels, or use <code>pos*=p*</code> to rename every channel that starts with <code>pos</code>.</span></summary>
 <div class="body">
@@ -7318,7 +7323,7 @@ claude mcp add penumbra -- C:\penumbra\penumbra-cli.exe --port 9881 mcp
 <tr><td><code>channels</code></td><td>text</td><td><code>&quot;*&quot;</code></td><td></td><td>Space-separated names, <code>*</code> matches any run of characters: <code>x y pos*</code>; <code>^name</code> leaves channels out. To rename, add a chan.rename</td></tr>
 </tbody>
 </table>
-<p class="mentions">Mentioned in: <a href="#concepts-time-of-day">Concepts › Time of day</a>, <a href="#audio-pitch">Audio › Pitch</a>, <a href="#dmx-setting-up">DMX › Setting up</a>, <a href="#dmx-lights-from-a-music-stage">DMX › Lights from a music stage</a></p>
+<p class="mentions">Mentioned in: <a href="#concepts-time-of-day">Concepts › Time of day</a>, <a href="#mapping-without-camera-follow-a-person">Mapping without a camera › Follow a person</a>, <a href="#audio-pitch">Audio › Pitch</a>, <a href="#dmx-setting-up">DMX › Setting up</a>, <a href="#dmx-lights-from-a-music-stage">DMX › Lights from a music stage</a></p>
 </div></details>
 <details class="entry node" id="chan.sequence"><summary><code class="name">chan.sequence</code><span class="sum">Sets the timing of a show and its transitions. Connect tex.sequence for cuts, fades, dips to black or flashes. Each piece has a channel that reads 1 while it is on screen.</span></summary>
 <div class="body">
@@ -9269,7 +9274,7 @@ claude mcp add penumbra -- C:\penumbra\penumbra-cli.exe --port 9881 mcp
 <table class="params">
 <thead><tr><th>param</th><th>type</th><th>default</th><th>range</th><th>meaning</th></tr></thead>
 <tbody>
-<tr><td><code>viewer</code></td><td>vec3</td><td><code>[0, -3, 0]</code></td><td>-10 to 10 (soft)</td><td>Where the viewer's eyes are, in metres (z up). The pictures are right from this place. Bind it to a tracker to follow a person</td></tr>
+<tr><td><code>viewer</code></td><td>vec3</td><td><code>[0, -3, 0]</code></td><td>-10 to 10 (soft)</td><td>Where the viewer's eyes are, in metres (z up). The pictures are right from this place. Bind it to a tracker to follow a person. When they pass a screen or go behind it, its picture stays as seen from just in front of it</td></tr>
 <tr><td><code>top_left</code></td><td>vec3</td><td><code>[-0.8, 0, 0.45]</code></td><td>-10 to 10 (soft)</td><td>Where the top left corner of the screen's picture is in the room, in metres, from the same origin as <code>viewer</code>. Measure the lit area without the frame. On a screen that lies on its side, take the corner where the picture's top left is</td></tr>
 <tr><td><code>top_right</code></td><td>vec3</td><td><code>[0.8, 0, 0.45]</code></td><td>-10 to 10 (soft)</td><td>The top right corner of the screen's picture, in metres</td></tr>
 <tr><td><code>bottom_right</code></td><td>vec3</td><td><code>[0.8, 0, -0.45]</code></td><td>-10 to 10 (soft)</td><td>The bottom right corner of the screen's picture, in metres</td></tr>
@@ -9280,7 +9285,7 @@ claude mcp add penumbra -- C:\penumbra\penumbra-cli.exe --port 9881 mcp
 <tr><td><code>far</code></td><td>float</td><td><code>100</code></td><td>0.001 to 1000000</td><td>Farthest distance drawn, in metres from the viewer, measured at a right angle to the screen</td></tr>
 </tbody>
 </table>
-<p class="mentions">Mentioned in: <a href="#concepts-nodes-families-and-data-kinds">Concepts › Nodes, families and data kinds</a>, <a href="#glossary">Glossary</a>, <a href="#mapping-without-camera">Mapping without a camera</a>, <a href="#mapping-without-camera-many-surfaces-a-picture-for-each-face">Mapping without a camera › Many surfaces: a picture for each face</a>, <a href="#mapping-without-camera-screens-in-a-room-a-window-for-each">Mapping without a camera › Screens in a room: a window for each</a>, <a href="#mapping-without-camera-connect-a-screen">Mapping without a camera › Connect a screen</a>, <a href="#mapping-without-camera-a-flat-picture-or-video-across-the-screens">Mapping without a camera › A flat picture or video across the screens</a></p>
+<p class="mentions">Mentioned in: <a href="#concepts-nodes-families-and-data-kinds">Concepts › Nodes, families and data kinds</a>, <a href="#glossary">Glossary</a>, <a href="#mapping-without-camera">Mapping without a camera</a>, <a href="#mapping-without-camera-many-surfaces-a-picture-for-each-face">Mapping without a camera › Many surfaces: a picture for each face</a>, <a href="#mapping-without-camera-screens-in-a-room-a-window-for-each">Mapping without a camera › Screens in a room: a window for each</a>, <a href="#mapping-without-camera-connect-a-screen">Mapping without a camera › Connect a screen</a>, <a href="#mapping-without-camera-follow-a-person">Mapping without a camera › Follow a person</a>, <a href="#mapping-without-camera-a-flat-picture-or-video-across-the-screens">Mapping without a camera › A flat picture or video across the screens</a>, <a href="#points-points-on-screen">Points › Points on screen</a></p>
 </div></details>
 </div>
 <div class="group" id="family-vol">
