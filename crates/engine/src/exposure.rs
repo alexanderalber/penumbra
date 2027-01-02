@@ -45,7 +45,7 @@ pub fn register(registry: &mut Registry, engine: &Arc<Engine>) {
          (s, 0.5), timeout? (s, 5), wait? (false: start and answer at once; job.status follows it and          keeps the reply; true)}",
         move |p| {
             let a: ExposureArgs = args(p)?;
-            exposure_job(&e, a, Actor::Claude)
+            exposure_job(&e, a, crate::command::control_actor())
         },
     ));
 }

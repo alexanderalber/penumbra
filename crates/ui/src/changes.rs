@@ -1,19 +1,21 @@
-//! The change log: the history entries with who made them (you, Claude, the project file), what
-//! they touched and when. Hovering an entry outlines its nodes in the editor, clicking selects
-//! them. Undo stays linear.
+//! The change log: the history entries with who made them (you, an agent, the project file, OSC),
+//! what they touched and when. Hovering an entry outlines its nodes in the editor, clicking
+//! selects them. Undo stays linear.
 
 use std::collections::{BTreeSet, HashMap};
 use std::time::{Instant, SystemTime};
 
 use egui::{RichText, Ui};
 use penumbra_core::NodeId;
-use penumbra_graph::{Document, Source};
+use penumbra_graph::{Agent, Document, Source};
 
 use crate::icons::{self, Icon};
 use crate::{Action, automation, theme};
 
 /// Entries shown; older ones stay undoable, just not listed.
 const SHOWN: usize = 200;
+/// Size of the source/agent icon at the start of each change-log row.
+const ROW_ICON_SIZE: f32 = 16.0;
 
 #[derive(Clone)]
 struct Row {
@@ -34,10 +36,29 @@ pub struct Changes {
     pub hovered: BTreeSet<NodeId>,
 }
 
+pub fn agent_icon(agent: Agent) -> Icon {
+    match agent {
+        Agent::Claude => Icon::Claude,
+        Agent::Codex => Icon::Codex,
+        Agent::Antigravity => Icon::Antigravity,
+        Agent::OpenCode => Icon::OpenCode,
+        Agent::Generic => Icon::Agent,
+    }
+}
+
+pub fn source_icon(source: Source) -> Icon {
+    match source {
+        Source::Ui => Icon::User,
+        Source::ControlChannel(agent) => agent_icon(agent),
+        Source::ProjectFile => Icon::File,
+        Source::Osc => Icon::Osc,
+    }
+}
+
 pub fn source_name(source: Source) -> &'static str {
     match source {
         Source::Ui => "you",
-        Source::ControlChannel => "Claude",
+        Source::ControlChannel(agent) => agent.label(),
         Source::ProjectFile => "file",
         Source::Osc => "OSC",
     }
@@ -46,7 +67,7 @@ pub fn source_name(source: Source) -> &'static str {
 fn source_color(source: Source) -> egui::Color32 {
     match source {
         Source::Ui => theme::TEXT_WEAK,
-        Source::ControlChannel => theme::CLAUDE,
+        Source::ControlChannel(_) => theme::CLAUDE,
         Source::ProjectFile => theme::FILE,
         Source::Osc => theme::TEXT,
     }
@@ -115,17 +136,24 @@ impl Changes {
                     n => format!("{n} nodes"),
                 };
                 let mut text = RichText::new(format!("{label}  \u{b7} {nodes} \u{b7} {}", ago(age)));
-                let mut who = RichText::new(source_name(row.source)).color(source_color(row.source)).strong();
+                let color = source_color(row.source);
+                let mut who = RichText::new(source_name(row.source)).color(color).strong();
+                let icon_color = if row.applied { color } else { color.gamma_multiply(0.5) };
                 if !row.applied {
                     text = text.color(theme::TEXT_WEAK).strikethrough();
                     who = who.weak();
                 }
-                let r = ui
-                    .horizontal(|ui| {
-                        ui.label(who);
-                        ui.add(egui::Label::new(text).truncate().sense(egui::Sense::click()))
-                    })
-                    .inner;
+                let row_resp = ui.horizontal(|ui| {
+                    let (icon_rect, icon_r) =
+                        ui.allocate_exact_size(egui::Vec2::splat(ROW_ICON_SIZE), egui::Sense::click());
+                    if ui.is_rect_visible(icon_rect) {
+                        icons::paint(ui.painter(), icon_rect, source_icon(row.source), icon_color);
+                    }
+                    let who_r = ui.add(egui::Label::new(who).sense(egui::Sense::click()));
+                    let text_r = ui.add(egui::Label::new(text).truncate().sense(egui::Sense::click()));
+                    icon_r.union(who_r).union(text_r)
+                });
+                let r = row_resp.inner;
                 auto.add(format!("history.{}", row.index), r.rect, label);
                 if r.hovered() {
                     self.hovered.clone_from(&row.touched);

@@ -122,7 +122,7 @@ pub fn register(registry: &mut Registry, engine: &Arc<Engine>) {
          between the white points when no projector is the dimmest in every channel",
         move |p| {
             let a: MatchArgs = args(p)?;
-            match_job(&e, a, Actor::Claude)
+            match_job(&e, a, crate::command::control_actor())
         },
     ));
     let e = Arc::clone(engine);

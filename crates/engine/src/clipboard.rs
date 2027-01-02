@@ -199,7 +199,7 @@ fn node_copy(e: &Engine, p: &Json) -> Result<Json> {
 
 fn node_cut(e: &Engine, p: &Json) -> Result<Json> {
     let a: PathsArg = args(p)?;
-    let (c, out) = cut(e, Actor::Claude, &a.paths)?;
+    let (c, out) = cut(e, crate::command::control_actor(), &a.paths)?;
     let mut j = copied_json(&c);
     if let Some(map) = j.as_object_mut() {
         map.insert("history".into(), outcome(&out).get("history").cloned().unwrap_or(Json::Null));
@@ -216,7 +216,7 @@ fn node_paste(e: &Engine, p: &Json) -> Result<Json> {
     }
     let a: A = args(p)?;
     let into = a.into.unwrap_or_else(NodePath::root);
-    let r = paste(e, Actor::Claude, a.text.as_deref(), &into)?;
+    let r = paste(e, crate::command::control_actor(), a.text.as_deref(), &into)?;
     let moved: serde_json::Map<String, Json> =
         r.moved.iter().map(|(a, b)| (a.to_string(), json!(b))).collect();
     Ok(json!({

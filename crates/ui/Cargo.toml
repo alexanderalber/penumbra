@@ -25,6 +25,8 @@ penumbra-camera.workspace = true
 penumbra-record.workspace = true
 penumbra-system.workspace = true
 penumbra-spacenav.workspace = true
+# Inter, the editor's font.
+effectcraft-text.workspace = true
 serde.workspace = true
 serde_json.workspace = true
 ron.workspace = true

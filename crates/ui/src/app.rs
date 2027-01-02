@@ -229,6 +229,7 @@ impl PenumbraApp {
             engine.spacenav().start();
         }
         let layout = project_layout(&engine.session());
+        cc.egui_ctx.set_fonts(theme::fonts());
         cc.egui_ctx.set_visuals(theme::visuals(0.0));
         Self {
             control: options.control,
@@ -744,11 +745,12 @@ impl PenumbraApp {
     /// (a whole line for "You are editing" was too much). A hold from Claude's one-off
     /// commands gets the title and the blue, not the bar: any edit of the user's ends it.
     fn top_bar(&mut self, ui: &mut Ui, status: &SessionStatus, actions: &mut Vec<Action>) {
+        let active_agent = status.edit.agent.unwrap_or_default();
         let mode = if status.locked {
             "show mode".to_string()
         } else if status.edit.mode == "claude" {
             let label = status.edit.label.as_deref().filter(|l| !l.is_empty()).unwrap_or("working");
-            format!("Claude is editing: {label}")
+            format!("{} is editing: {label}", active_agent.title())
         } else {
             "you are editing".to_string()
         };
@@ -770,9 +772,21 @@ impl PenumbraApp {
         egui::Panel::top("mode").show(ui, |ui| {
             ui.horizontal(|ui| {
                 if claude {
+                    let (icon_rect, _) =
+                        ui.allocate_exact_size(egui::Vec2::splat(icons::SIZE), egui::Sense::hover());
+                    if ui.is_rect_visible(icon_rect) {
+                        icons::paint(
+                            ui.painter(),
+                            icon_rect,
+                            crate::changes::agent_icon(active_agent),
+                            theme::CLAUDE,
+                        );
+                    }
                     let label = status.edit.label.as_deref().filter(|l| !l.is_empty()).unwrap_or("working");
                     ui.label(
-                        RichText::new(format!("Claude is editing: {label}")).color(theme::CLAUDE).strong(),
+                        RichText::new(format!("{} is editing: {label}", active_agent.title()))
+                            .color(theme::CLAUDE)
+                            .strong(),
                     );
                     if let Some(s) = status.edit.expires_in {
                         ui.label(
@@ -2101,7 +2115,7 @@ impl eframe::App for PenumbraApp {
     }
 
     fn clear_color(&self, _visuals: &egui::Visuals) -> [f32; 4] {
-        Color32::from_gray(20).to_normalized_gamma_f32()
+        theme::BG_USER.to_normalized_gamma_f32()
     }
 
     fn on_exit(&mut self) {

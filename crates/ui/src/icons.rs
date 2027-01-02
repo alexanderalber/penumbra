@@ -6,7 +6,7 @@
 //! drawn here in the same style, `bind` is Feather's `link` (MIT), which the website's set
 //! lacks, and `info` is Feather's `info` (MIT), a circled "i".
 //!
-//! The painter understands the SVG path subset the icons use (`M L H V Z A`, absolute and
+//! The painter understands the SVG path subset the icons use (`M L H V Q C Z A`, absolute and
 //! relative); anything else ends the path, it never panics.
 
 use egui::{Atom, Color32, Pos2, Rect, Response, Shape, Stroke, Ui, Vec2, pos2, vec2};
@@ -24,10 +24,18 @@ pub enum Icon {
     Folder,
     Info,
     Lock,
+    User,
+    Claude,
+    Codex,
+    Antigravity,
+    OpenCode,
+    Agent,
+    File,
+    Osc,
 }
 
 impl Icon {
-    pub const ALL: [Icon; 11] = [
+    pub const ALL: [Icon; 19] = [
         Icon::Play,
         Icon::Pause,
         Icon::Remove,
@@ -39,6 +47,14 @@ impl Icon {
         Icon::Folder,
         Icon::Info,
         Icon::Lock,
+        Icon::User,
+        Icon::Claude,
+        Icon::Codex,
+        Icon::Antigravity,
+        Icon::OpenCode,
+        Icon::Agent,
+        Icon::File,
+        Icon::Osc,
     ];
 
     /// The `d` attributes of the icon's paths.
@@ -64,6 +80,48 @@ impl Icon {
             Icon::Info => &["M2 12a10 10 0 1 0 20 0a10 10 0 1 0-20 0", "M12 16v-4", "M12 8h.01"],
             // A padlock: show mode.
             Icon::Lock => &["M5 11h14v10H5z", "M8 11V7a4 4 0 0 1 8 0v4"],
+            // Person silhouette: user edits in the change log.
+            Icon::User => {
+                &["M8.2 7.5a3.8 3.8 0 1 0 7.6 0a3.8 3.8 0 1 0-7.6 0", "M4.5 20.5a7.5 6.5 0 0 1 15 0"]
+            }
+            // Ten-ray starburst: Claude edits.
+            Icon::Claude => &[
+                "M12 2.8L12 21.2",
+                "M17.4 4.6L6.6 19.4",
+                "M20.7 9.2L3.3 14.8",
+                "M20.7 14.8L3.3 9.2",
+                "M17.4 19.4L6.6 4.6",
+            ],
+            // Scalloped cloud with a prompt inside: Codex edits.
+            Icon::Codex => &[
+                "M7.9 4.9a4.4 4.4 0 0 1 8.2 0a4.4 4.4 0 0 1 4.1 7.1a4.4 4.4 0 0 1-4.1 7.1a4.4 4.4 0 0 1-8.2 0a4.4 4.4 0 0 1-4.1-7.1a4.4 4.4 0 0 1 4.1-7.1z",
+                "M8.2 9.5l3 2.5-3 2.5",
+                "M12.6 14.5h3.2",
+            ],
+            // Sweeping arch: Antigravity edits.
+            Icon::Antigravity => {
+                &["M5 20C8.2 16 8.8 4.2 12 4.2C15.2 4.2 15.8 16 19 20", "M7.8 16.5Q12 12.5 16.2 16.5"]
+            }
+            // Nested portrait rectangles: OpenCode edits.
+            Icon::OpenCode => &["M5.5 3.5h13v17h-13z", "M9.5 8h5v8h-5z"],
+            // Robot head: any other agent on the control channel.
+            Icon::Agent => &[
+                "M10 4.5h4",
+                "M12 4.5v3.5",
+                "M7.5 8h9a4 4 0 0 1 4 4v4a4 4 0 0 1-4 4h-9a4 4 0 0 1-4-4v-4a4 4 0 0 1 4-4z",
+                "M9.5 12.5v3",
+                "M14.5 12.5v3",
+            ],
+            // Folded page: project file merges.
+            Icon::File => &["M6 3h8l4 4v14H6z", "M14 3v4h4"],
+            // Signal waves: OSC edits.
+            Icon::Osc => &[
+                "M12 12h.01",
+                "M8.5 8.5a5 5 0 0 0 0 7",
+                "M15.5 8.5a5 5 0 0 1 0 7",
+                "M5.5 5.5a9 9 0 0 0 0 13",
+                "M18.5 5.5a9 9 0 0 1 0 13",
+            ],
         }
     }
 }
@@ -196,6 +254,34 @@ fn polylines(d: &str) -> Vec<(Vec<Pos2>, bool)> {
                 at.y = y + base.y;
                 cur.push(at);
             }
+            b'Q' => {
+                let (Some(cx), Some(cy), Some(x), Some(y)) =
+                    (tokens.number(), tokens.number(), tokens.number(), tokens.number())
+                else {
+                    break;
+                };
+                let c = pos2(cx, cy) + base;
+                let to = pos2(x, y) + base;
+                quad(&mut cur, at, c, to);
+                at = to;
+            }
+            b'C' => {
+                let (Some(c1x), Some(c1y), Some(c2x), Some(c2y), Some(x), Some(y)) = (
+                    tokens.number(),
+                    tokens.number(),
+                    tokens.number(),
+                    tokens.number(),
+                    tokens.number(),
+                    tokens.number(),
+                ) else {
+                    break;
+                };
+                let c1 = pos2(c1x, c1y) + base;
+                let c2 = pos2(c2x, c2y) + base;
+                let to = pos2(x, y) + base;
+                cubic(&mut cur, at, c1, c2, to);
+                at = to;
+            }
             b'A' => {
                 let (Some(rx), Some(ry), Some(rot), Some(large), Some(sweep), Some(x), Some(y)) = (
                     tokens.number(),
@@ -233,6 +319,31 @@ fn polylines(d: &str) -> Vec<(Vec<Pos2>, bool)> {
         }
     }
     out
+}
+
+/// Appends a quadratic Bezier curve from `a` through `c` to `b`.
+fn quad(out: &mut Vec<Pos2>, a: Pos2, c: Pos2, b: Pos2) {
+    const STEPS: usize = 16;
+    for i in 1..=STEPS {
+        let t = i as f32 / STEPS as f32;
+        let u = 1.0 - t;
+        let p = a.to_vec2() * (u * u) + c.to_vec2() * (2.0 * u * t) + b.to_vec2() * (t * t);
+        out.push(p.to_pos2());
+    }
+}
+
+/// Appends a cubic Bezier curve from `a` through `c1`, `c2` to `b`.
+fn cubic(out: &mut Vec<Pos2>, a: Pos2, c1: Pos2, c2: Pos2, b: Pos2) {
+    const STEPS: usize = 20;
+    for i in 1..=STEPS {
+        let t = i as f32 / STEPS as f32;
+        let u = 1.0 - t;
+        let p = a.to_vec2() * (u * u * u)
+            + c1.to_vec2() * (3.0 * u * u * t)
+            + c2.to_vec2() * (3.0 * u * t * t)
+            + b.to_vec2() * (t * t * t);
+        out.push(p.to_pos2());
+    }
 }
 
 /// Appends an SVG elliptical arc from `a` to `b` (endpoint parameterisation, SVG spec F.6.5).
@@ -370,8 +481,18 @@ mod tests {
         let l = polylines("M0 5a5 5 0 0 1 10 0");
         let mid = l[0].0.iter().fold(f32::INFINITY, |m, p| m.min(p.y));
         assert!((mid - 0.0).abs() < 0.1, "sweep 1 goes through the top: {mid}");
-        // Garbage ends the path quietly.
+        // Quadratic and cubic Beziers sample smoothly between endpoints.
+        let q = polylines("M0 10Q10 0 20 10");
+        assert_eq!(q.len(), 1);
+        assert_eq!(q[0].0.first(), Some(&pos2(0.0, 10.0)));
+        assert_eq!(q[0].0.last(), Some(&pos2(20.0, 10.0)));
+        assert!((q[0].0[8].y - 5.0).abs() < 0.1, "midpoint of Q(0,10;10,0;20,10) is y=5");
+        let c = polylines("M5 20C8 16 9 4 12 4");
+        assert_eq!(c.len(), 1);
+        assert_eq!(c[0].0.last(), Some(&pos2(12.0, 4.0)));
+        // Garbage or truncated curves end the path quietly.
         assert!(polylines("M1 1 Q 2 2").is_empty());
+        assert!(polylines("M1 1 X 2 2").is_empty());
         assert!(polylines("").is_empty());
     }
 }

@@ -4206,6 +4206,7 @@ version = "0.14.0"
 name = "penumbra-ui"
 version = "0.14.0"
 dependencies = [
+ "effectcraft-text",
  "eframe",
  "egui",
  "egui-wgpu",

@@ -933,7 +933,7 @@ fn table(
             match n.verdict {
                 Verdict::Ok => ui.label(RichText::new(format!("{ratio}ok")).color(theme::TEXT_WEAK)),
                 Verdict::Coarse => ui.colored_label(theme::ERROR, format!("{ratio}too coarse")),
-                Verdict::Wasted => ui.colored_label(theme::ACCENT, format!("{ratio}wasted")),
+                Verdict::Wasted => ui.colored_label(theme::INFO, format!("{ratio}wasted")),
                 Verdict::Unknown => ui.label(RichText::new("not cooked").color(theme::TEXT_WEAK)),
             };
             match (n.suggested, n.sets_size, n.keep) {

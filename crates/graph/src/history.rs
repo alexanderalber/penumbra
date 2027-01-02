@@ -24,15 +24,74 @@ use serde::Serialize;
 
 use crate::network::Network;
 
-/// Where an edit came from; shown in the change log.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize)]
+/// Which coding agent sent an edit over the control channel.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash, Serialize)]
 #[serde(rename_all = "snake_case")]
+pub enum Agent {
+    Claude,
+    Codex,
+    Antigravity,
+    OpenCode,
+    #[default]
+    Generic,
+}
+
+impl Agent {
+    /// Identifies a known agent from a client name (MCP `clientInfo.name`, `--agent`, env var).
+    pub fn from_name(name: &str) -> Self {
+        let lower = name.trim().to_ascii_lowercase();
+        if lower.contains("claude") {
+            Self::Claude
+        } else if lower.contains("codex") {
+            Self::Codex
+        } else if lower.contains("antigravity") {
+            Self::Antigravity
+        } else if lower.contains("opencode") || lower.contains("open-code") || lower.contains("open_code") {
+            Self::OpenCode
+        } else {
+            Self::Generic
+        }
+    }
+
+    /// Short label for the change log row.
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::Claude => "Claude",
+            Self::Codex => "Codex",
+            Self::Antigravity => "Antigravity",
+            Self::OpenCode => "OpenCode",
+            Self::Generic => "agent",
+        }
+    }
+
+    /// Capitalised name for sentences ("Codex is editing", "Agent is editing").
+    pub fn title(self) -> &'static str {
+        match self {
+            Self::Generic => "Agent",
+            other => other.label(),
+        }
+    }
+}
+
+/// Where an edit came from; shown in the change log.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum Source {
     Ui,
     ProjectFile,
-    ControlChannel,
+    ControlChannel(Agent),
     /// Param edits from OSC messages.
     Osc,
+}
+
+impl Serialize for Source {
+    fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+        serializer.serialize_str(match self {
+            Self::Ui => "ui",
+            Self::ProjectFile => "project_file",
+            Self::ControlChannel(_) => "control_channel",
+            Self::Osc => "osc",
+        })
+    }
 }
 
 #[derive(Clone, Debug)]
@@ -403,8 +462,34 @@ mod tests {
         let mut h = History::new(s0.clone());
         let s1 = set(&s0, 1.0);
         rec(&mut h, s1.clone(), 1);
-        let r = h.record(set(&s1, 2.0), Source::ControlChannel, GroupId(1), "claude", BTreeSet::new());
+        let r = h.record(
+            set(&s1, 2.0),
+            Source::ControlChannel(Agent::Claude),
+            GroupId(1),
+            "claude",
+            BTreeSet::new(),
+        );
         assert_eq!(r, Recorded::New);
+        let r2 = h.record(
+            set(&s1, 3.0),
+            Source::ControlChannel(Agent::Codex),
+            GroupId(1),
+            "codex",
+            BTreeSet::new(),
+        );
+        assert_eq!(r2, Recorded::New);
+    }
+
+    #[test]
+    fn agent_names_map_to_known_agents_and_fallback() {
+        assert_eq!(Agent::from_name("claude-code"), Agent::Claude);
+        assert_eq!(Agent::from_name("Claude Desktop"), Agent::Claude);
+        assert_eq!(Agent::from_name("codex-mcp-client"), Agent::Codex);
+        assert_eq!(Agent::from_name("Antigravity"), Agent::Antigravity);
+        assert_eq!(Agent::from_name("opencode"), Agent::OpenCode);
+        assert_eq!(Agent::from_name("open-code"), Agent::OpenCode);
+        assert_eq!(Agent::from_name("custom-bot"), Agent::Generic);
+        assert_eq!(Agent::from_name(""), Agent::Generic);
     }
 
     #[test]

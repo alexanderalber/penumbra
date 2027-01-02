@@ -32,8 +32,9 @@ use std::time::Duration;
 use penumbra_engine::control;
 use serde_json::{Map, Value};
 
-const USAGE: &str = "usage: penumbra-cli [--port N] [--timeout S] ctl <method> [{json} | key=value ...]
-       penumbra-cli [--port N] [--timeout S] mcp
+const USAGE: &str =
+    "usage: penumbra-cli [--port N] [--timeout S] [--agent NAME] ctl <method> [{json} | key=value ...]
+       penumbra-cli [--port N] [--timeout S] [--agent NAME] mcp
        penumbra-cli soak --help";
 /// How long a reply may take unless `--timeout` says otherwise: commands that measure (a camera
 /// looking at every projector) legitimately run for a minute or more.
@@ -77,11 +78,13 @@ fn run(args: Vec<String>) -> Result<ExitCode, String> {
     }
     let mut port = None;
     let mut timeout = TIMEOUT;
+    let mut agent: Option<String> = None;
     let mut rest = args.as_slice();
     while let [flag, value, tail @ ..] = rest {
         match flag.as_str() {
             "--port" => port = Some(control::parse_port(value)?),
             "--timeout" => timeout = parse_timeout(value)?,
+            "--agent" => agent = Some(value.clone()),
             _ => break,
         }
         rest = tail;
@@ -90,14 +93,39 @@ fn run(args: Vec<String>) -> Result<ExitCode, String> {
         Some(p) => p,
         None => control::port_from_env()?,
     };
+    let explicit_agent = agent.or_else(|| env_non_empty("PENUMBRA_AGENT"));
+    let detected_agent = detect_agent_env();
     match rest {
         [] => {
             eprintln!("{USAGE}\nno command given, pinging the app");
-            ctl(port, "ping", &[], timeout)
+            ctl(port, "ping", &[], explicit_agent.or(detected_agent).as_deref(), timeout)
         }
-        [cmd, method, params @ ..] if cmd == "ctl" => ctl(port, method, params, timeout),
-        [cmd] if cmd == "mcp" => mcp::run(port, timeout),
+        [cmd, method, params @ ..] if cmd == "ctl" => {
+            ctl(port, method, params, explicit_agent.or(detected_agent).as_deref(), timeout)
+        }
+        [cmd] if cmd == "mcp" => mcp::run(port, timeout, explicit_agent, detected_agent),
         _ => Err(USAGE.into()),
+    }
+}
+
+fn env_non_empty(key: &str) -> Option<String> {
+    std::env::var(key).ok().map(|v| v.trim().to_string()).filter(|v| !v.is_empty())
+}
+
+/// Best-effort agent name from standard agent CLI environment variables when neither `--agent`
+/// nor `PENUMBRA_AGENT` was given.
+fn detect_agent_env() -> Option<String> {
+    let has = |keys: &[&str]| keys.iter().any(|k| std::env::var_os(k).is_some());
+    if has(&["CLAUDECODE", "CLAUDE_CODE_ENTRYPOINT"]) {
+        Some("claude".into())
+    } else if has(&["CODEX_THREAD_ID", "CODEX_SANDBOX"]) {
+        Some("codex".into())
+    } else if has(&["ANTIGRAVITY_AGENT", "ANTIGRAVITY_CLI"]) {
+        Some("antigravity".into())
+    } else if has(&["OPENCODE", "OPENCODE_SESSION"]) {
+        Some("opencode".into())
+    } else {
+        None
     }
 }
 
@@ -109,9 +137,15 @@ fn parse_timeout(text: &str) -> Result<Duration, String> {
     }
 }
 
-fn ctl(port: u16, method: &str, params: &[String], timeout: Duration) -> Result<ExitCode, String> {
+fn ctl(
+    port: u16,
+    method: &str,
+    params: &[String],
+    agent: Option<&str>,
+    timeout: Duration,
+) -> Result<ExitCode, String> {
     let params = parse_params(params)?;
-    let reply = control::call(port, method, params, timeout).map_err(with_reference_hint)?;
+    let reply = control::call_as(port, method, params, agent, timeout).map_err(with_reference_hint)?;
     let text = serde_json::to_string_pretty(&reply).map_err(|e| e.to_string())?;
     println!("{text}");
     Ok(if reply.get("ok") == Some(&Value::Bool(true)) { ExitCode::SUCCESS } else { ExitCode::FAILURE })
@@ -161,7 +195,7 @@ mod tests {
     #[test]
     fn an_unreachable_app_points_at_the_reference() {
         let port = std::net::TcpListener::bind("127.0.0.1:0").unwrap().local_addr().unwrap().port();
-        let e = ctl(port, "ping", &[], Duration::from_secs(2)).unwrap_err();
+        let e = ctl(port, "ping", &[], None, Duration::from_secs(2)).unwrap_err();
         assert!(e.contains("is penumbra running?"), "{e}");
         assert!(e.contains("docs/reference/commands.md"), "{e}");
         assert_eq!(with_reference_hint("send failed: x".into()), "send failed: x");

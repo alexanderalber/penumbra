@@ -108,8 +108,8 @@ You can connect an output only to an input of the same data kind.
 | `light` | yellow | one or more lights | `light` |
 | `view` | silver | one camera | `view` |
 | `vol` | grey-blue | a 3D grid of cells on the GPU | `vol` |
-| `pts` | petrol | points on the GPU: a list of attributes (position, colour, scale, ...) with a value per point | `pts` |
-| `bodies` | brick red | a group of rigid bodies with initial positions, models, collision shapes and material properties | `physics` |
+| `pts` | mint | points on the GPU: a list of attributes (position, colour, scale, ...) with a value per point | `pts` |
+| `bodies` | coral | a group of rigid bodies with initial positions, models, collision shapes and material properties | `physics` |
 
 **Adding inputs.** `tex.composite`, `tex.switch`, `tex.sequence`, `chan.merge`, `chan.switch`,
 `geo.merge` and `light.merge` accept up to 64 inputs of the same kind. The editor

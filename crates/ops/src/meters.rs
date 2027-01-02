@@ -75,12 +75,12 @@ pub struct Palette {
 impl Palette {
     /// The UI's colours (`penumbra-ui`'s theme checks that it matches).
     pub const STANDARD: Palette = Palette {
-        text: [220, 220, 220, 255],
-        text_weak: [140, 140, 140, 255],
-        accent: [90, 160, 255, 255],
-        warning: [240, 180, 60, 255],
-        error: [235, 80, 70, 255],
-        channels: [[110, 210, 120, 255], [240, 160, 80, 255], [110, 170, 240, 255], [230, 110, 160, 255]],
+        text: [238, 244, 239, 255],
+        text_weak: [152, 162, 156, 255],
+        accent: [77, 255, 138, 255],
+        warning: [244, 198, 120, 255],
+        error: [247, 133, 123, 255],
+        channels: [[195, 229, 162, 255], [239, 188, 141, 255], [165, 201, 255, 255], [244, 177, 204, 255]],
     };
 
     fn channel(&self, i: usize) -> Color {

@@ -85,7 +85,7 @@ pub fn register(registry: &mut Registry, engine: &Arc<Engine>) {
          out/pictures), check_exposure? (stop after the whites when the camera clips one, true), wait? (false: start and answer at once; job.status follows it; true)}",
         move |p| {
             let a: FlatfieldArgs = args(p)?;
-            flatfield_job(&e, a, Actor::Claude)
+            flatfield_job(&e, a, crate::command::control_actor())
         },
     ));
 }

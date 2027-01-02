@@ -29,7 +29,7 @@ pub use cook::{
 };
 pub use declared::{Exposed, PARAMS, Planned, Put, RESET, declared_in, declares, exposed_of, spec_in};
 pub use document::{Document, EditOutcome};
-pub use history::{Entry, History, Recorded, Source};
+pub use history::{Agent, Entry, History, Recorded, Source};
 pub use job::{AsyncSlot, JOB_STACK, Job, JobContext, JobPool, JobStatus};
 pub use network::{
     Applied, Bind, MAX_POS, MAX_THUMBNAIL_EVERY, Network, NodeDef, Op, PERSIST_STATE, Params, Port, SETTINGS,

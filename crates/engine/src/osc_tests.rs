@@ -191,7 +191,7 @@ fn osc_is_refused_while_claude_edits_and_learn_binds_the_next_address() {
     send(port, "/lfo/rate", vec![Arg::Float(3.0)]);
     eventually("refused", || f.call("osc.status", json!({}))["params"]["refused"] == 1);
     let status = f.call("osc.status", json!({}));
-    assert!(status["params"]["last_refused"].as_str().unwrap().contains("Claude is editing"), "{status}");
+    assert!(status["params"]["last_refused"].as_str().unwrap().contains("is editing"), "{status}");
     assert_eq!(param_value(&f, "/lfo", "rate"), 1.0);
     f.call("edit.end", json!({}));
 

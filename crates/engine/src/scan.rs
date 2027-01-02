@@ -137,7 +137,7 @@ pub fn register(registry: &mut Registry, engine: &Arc<Engine>) {
          job.status follows it; true)}",
         move |p| {
             let a: BlendArgs = args(p)?;
-            blend_job(&e, a, Actor::Claude)
+            blend_job(&e, a, crate::command::control_actor())
         },
     ));
 }
