@@ -228,25 +228,39 @@ impl ParamPanel {
             } else {
                 let (_, typed) =
                     self.rename.get_or_insert_with(|| (input.node, Typed::new(node.name.as_str())));
+                let name_w = (ui.available_width() - 170.0).clamp(72.0, 160.0);
                 let r = ui.add_enabled(
                     input.can_edit,
                     egui::TextEdit::singleline(&mut typed.text)
                         .font(egui::TextStyle::Heading)
-                        .desired_width(160.0),
+                        .desired_width(name_w),
                 );
                 auto.add("param.name", r.rect, "name");
                 if let Some(text) = typed.settle(&r, node.name.as_str()) {
                     actions.push(rename_action(input, &path, &text));
                 }
             }
-            ui.label(RichText::new(&node.kind).color(theme::TEXT_WEAK));
-            // Not an edit, so allowed while Claude edits too.
-            let r =
-                ui.small_button("?").on_hover_text(format!("Documentation of {} in the browser", node.kind));
-            auto.add("param.help", r.rect, format!("documentation of {}", node.kind));
-            if r.clicked() {
-                actions.push(Action::Help(node.kind.clone()));
-            }
+            theme::keycap(ui, &node.kind);
+            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                let mut locked = node.locked;
+                let lock_r = ui
+                    .add_enabled_ui(input.can_edit, |ui| theme::lock_icon_button(ui, locked))
+                    .inner
+                    .on_hover_text(if locked { "Unlock node" } else { "Lock node output" });
+                auto.add("param.locked", lock_r.rect, "locked");
+                if lock_r.clicked() {
+                    locked = !locked;
+                    actions.push(Action::edit(vec![Op::Lock { path: path.clone(), locked }]));
+                }
+                // Not an edit, so allowed while Claude edits too.
+                let r = ui
+                    .small_button("?")
+                    .on_hover_text(format!("Documentation of {} in the browser", node.kind));
+                auto.add("param.help", r.rect, format!("documentation of {}", node.kind));
+                if r.clicked() {
+                    actions.push(Action::Help(node.kind.clone()));
+                }
+            });
         });
         if let Some(d) = desc {
             ui.label(RichText::new(&d.summary).color(theme::TEXT_WEAK).small());
@@ -277,12 +291,6 @@ impl ParamPanel {
             follower_problems(ui, input, node, auto, actions);
         }
         ui.horizontal(|ui| {
-            let mut locked = node.locked;
-            let r = ui.add_enabled(input.can_edit, egui::Checkbox::new(&mut locked, "locked"));
-            auto.add("param.locked", r.rect, "locked");
-            if r.changed() {
-                actions.push(Action::edit(vec![Op::Lock { path: path.clone(), locked }]));
-            }
             if desc.is_some_and(|d| d.stateful || d.container) {
                 // Not an edit, so allowed while Claude edits too.
                 let tip = if desc.is_some_and(|d| d.container) {
@@ -301,7 +309,7 @@ impl ParamPanel {
             if let Some(s) = input.status {
                 let mut text = format!("cook {:.2} ms", s.stats.average.as_secs_f64() * 1000.0);
                 if s.gpu_bytes > 0 {
-                    text.push_str(&format!("  {}", crate::memory::bytes(s.gpu_bytes)));
+                    text.push_str(&format!("   {}", crate::memory::bytes(s.gpu_bytes)));
                 }
                 ui.label(RichText::new(text).color(theme::TEXT_WEAK).small()).on_hover_text(
                     "Average cook time, and the video memory the node holds: its textures, frame stacks, meshes",
@@ -311,49 +319,58 @@ impl ParamPanel {
         if !several {
             self.own_rows(ui, input, node, &path, auto, actions);
         }
-        ui.separator();
+        ui.add_space(4.0);
 
         let Some(desc) = desc else {
             ui.colored_label(theme::ERROR, format!("unknown node kind `{}`", node.kind));
             return;
         };
-        egui::ScrollArea::vertical().auto_shrink([false, false]).show(ui, |ui| {
-            // Numbers in a monospace font: with proportional digits a changing value (a drag, a
-            // bound live value) wobbled inside its field.
-            ui.style_mut().drag_value_text_style = egui::TextStyle::Monospace;
-            ui.add_enabled_ui(input.can_edit, |ui| {
-                // A constant's params are its rows, drawn as such below.
-                let constant = node.kind == penumbra_ops::chan::CONSTANT;
-                let general = |_: &&ParamSpec| !constant;
-                let main: Vec<&ParamSpec> =
-                    desc.params.iter().filter(|s| s.group.is_empty()).filter(general).collect();
-                self.rows(ui, input, node, "params", &main, auto, actions);
-                // A component's own rows come first; its text is edited under them, not among
-                // the kind's rarely used params.
-                let declares = penumbra_graph::declares(desc);
-                if declares {
-                    self.component_rows(ui, input, node, auto, actions);
-                }
-                if constant {
-                    self.constant_rows(ui, input, node, auto, actions);
-                } else if declares {
-                    let kind: Vec<ParamSpec> =
-                        desc.params.iter().filter(|s| s.name != penumbra_graph::PARAMS).cloned().collect();
-                    self.groups(ui, input, node, "", &kind, auto, actions);
-                } else {
-                    self.groups(ui, input, node, "", &desc.params, auto, actions);
-                }
-                if constant {
-                    // Its rows are its declared params.
-                } else if desc.extra_params {
-                    self.instance_params(ui, input, node, auto, actions);
-                } else {
-                    // Values from the project file the type no longer declares.
-                    let stray: Vec<(&penumbra_core::Name, &Value)> =
-                        node.params.iter().filter(|(n, _)| node.spec(desc, n.as_str()).is_none()).collect();
-                    let note = format!("not a param of {}", node.kind);
-                    stray_values(ui, input, node, &note, &stray, auto, actions);
-                }
+        theme::well_frame().show(ui, |ui| {
+            egui::ScrollArea::vertical().auto_shrink([false, false]).show(ui, |ui| {
+                // Numbers in a monospace font: with proportional digits a changing value (a drag, a
+                // bound live value) wobbled inside its field.
+                ui.style_mut().drag_value_text_style = egui::TextStyle::Monospace;
+                ui.add_enabled_ui(input.can_edit, |ui| {
+                    // A constant's params are its rows, drawn as such below.
+                    let constant = node.kind == penumbra_ops::chan::CONSTANT;
+                    let general = |_: &&ParamSpec| !constant;
+                    let main: Vec<&ParamSpec> =
+                        desc.params.iter().filter(|s| s.group.is_empty()).filter(general).collect();
+                    self.rows(ui, input, node, "params", &main, auto, actions);
+                    // A component's own rows come first; its text is edited under them, not among
+                    // the kind's rarely used params.
+                    let declares = penumbra_graph::declares(desc);
+                    if declares {
+                        self.component_rows(ui, input, node, auto, actions);
+                    }
+                    if constant {
+                        self.constant_rows(ui, input, node, auto, actions);
+                    } else if declares {
+                        let kind: Vec<ParamSpec> = desc
+                            .params
+                            .iter()
+                            .filter(|s| s.name != penumbra_graph::PARAMS)
+                            .cloned()
+                            .collect();
+                        self.groups(ui, input, node, "", &kind, auto, actions);
+                    } else {
+                        self.groups(ui, input, node, "", &desc.params, auto, actions);
+                    }
+                    if constant {
+                        // Its rows are its declared params.
+                    } else if desc.extra_params {
+                        self.instance_params(ui, input, node, auto, actions);
+                    } else {
+                        // Values from the project file the type no longer declares.
+                        let stray: Vec<(&penumbra_core::Name, &Value)> = node
+                            .params
+                            .iter()
+                            .filter(|(n, _)| node.spec(desc, n.as_str()).is_none())
+                            .collect();
+                        let note = format!("not a param of {}", node.kind);
+                        stray_values(ui, input, node, &note, &stray, auto, actions);
+                    }
+                });
             });
         });
         if !self.group_seen {
@@ -820,7 +837,21 @@ impl ParamPanel {
         ui.label(RichText::new(source).color(theme::TEXT_WEAK).small());
         let declared = input.instance.unwrap_or(&[]);
         let main: Vec<&ParamSpec> = declared.iter().filter(|s| s.group.is_empty()).collect();
-        self.rows(ui, input, node, "params_instance", &main, auto, actions);
+        let is_dial = |s: &&ParamSpec| {
+            s.kind == ParamKind::Float
+                && s.range.is_some()
+                && !node.binds.keys().any(|k| k.param.as_str() == s.name)
+        };
+        let dial_specs: Vec<&ParamSpec> = main.iter().copied().filter(is_dial).collect();
+        if dial_specs.len() >= 2 {
+            let row_specs: Vec<&ParamSpec> = main.iter().copied().filter(|s| !is_dial(s)).collect();
+            if !row_specs.is_empty() {
+                self.rows(ui, input, node, "params_instance", &row_specs, auto, actions);
+            }
+            self.dial_rows(ui, input, node, &dial_specs, auto, actions);
+        } else {
+            self.rows(ui, input, node, "params_instance", &main, auto, actions);
+        }
         self.groups(ui, input, node, "instance.", declared, auto, actions);
         // Values nobody declares (a renamed header param): shown so they can be removed.
         let stray: Vec<(&penumbra_core::Name, &Value)> = node
@@ -832,6 +863,127 @@ impl ParamPanel {
             .collect();
         if input.instance.is_some() {
             stray_values(ui, input, node, "not declared by the shader", &stray, auto, actions);
+        }
+    }
+
+    /// Eclipse rotary dials for bounded scalar float instance params, adapting count per row to
+    /// available width and preserving help, bind menu, wire drop, peer-diff, and Op::Reset parity.
+    fn dial_rows(
+        &mut self,
+        ui: &mut Ui,
+        input: &Inputs<'_>,
+        node: &NodeDef,
+        specs: &[&ParamSpec],
+        auto: &mut automation::Registry,
+        actions: &mut Vec<Action>,
+    ) {
+        let Some(node_path) = input.net.path_of(node.id) else { return };
+        let Some(desc) = input.types.desc(&node.kind) else { return };
+        let per_row = ((ui.available_width() + 10.0) / 102.0).floor().clamp(1.0, 3.0) as usize;
+        ui.add_space(2.0);
+        for chunk in specs.chunks(per_row) {
+            ui.horizontal(|ui| {
+                let row_w = chunk.len() as f32 * 92.0 + (chunk.len().saturating_sub(1)) as f32 * 10.0;
+                let pad = ((ui.available_width() - row_w) / 2.0).max(0.0);
+                if pad > 0.0 {
+                    ui.add_space(pad);
+                }
+                ui.spacing_mut().item_spacing.x = 10.0;
+                for spec in chunk {
+                    let Some(range) = spec.range else { continue };
+                    let Ok(param_name) = Name::new(&spec.name) else { continue };
+                    let Ok(param) = ParamPath::new(node_path.clone(), param_name) else { continue };
+                    let key = param.to_string();
+                    let explicit = node.params.get(spec.name.as_str());
+                    let compared = crate::peers::compared(input, node, spec);
+                    let current = node
+                        .param(desc, &spec.name)
+                        .and_then(Value::as_f64)
+                        .or_else(|| spec.default.as_f64())
+                        .unwrap_or(range.min);
+                    let span = (range.max - range.min).abs();
+                    let digits = if span <= 0.15 {
+                        4
+                    } else if span <= 2.5 {
+                        3
+                    } else {
+                        2
+                    };
+                    ui.vertical(|ui| {
+                        ui.set_width(92.0);
+                        ui.spacing_mut().item_spacing.y = 2.0;
+                        let mut val = current;
+                        let tip = if spec.full_doc().is_empty() {
+                            format!("{} (drag vertically; Shift for fine; double-click to reset)", spec.name)
+                        } else {
+                            spec.full_doc()
+                        };
+                        let (r, dial_reset) =
+                            theme::dial(ui, &spec.name, &mut val, (range.min, range.max), digits);
+                        let r = r.on_hover_text(tip);
+                        auto.add(format!("param.{key}"), r.rect, spec.name.clone());
+                        auto.add(format!("param.{key}.0"), r.rect, spec.name.clone());
+                        if let Some(src) = input.chan_drag.filter(|s| *s != node.id) {
+                            drop_target(ui, input, src, &param, spec, r.rect, &[r.rect], actions);
+                        }
+                        if dial_reset {
+                            actions.push(Action::edit(vec![Op::Reset { param: param.clone() }]));
+                        } else if r.dragged() || r.changed() {
+                            let id = r.id;
+                            self.group_seen = true;
+                            let group = match self.group {
+                                Some((g_id, g)) if g_id == id => g,
+                                _ => {
+                                    let g = (input.new_group)();
+                                    self.group = Some((id, g));
+                                    g
+                                }
+                            };
+                            if r.changed() {
+                                actions.push(Action::Edit {
+                                    ops: vec![Op::Set { param: param.clone(), value: Value::Float(val) }],
+                                    label: format!("set {}", spec.name),
+                                    group: Some(group),
+                                });
+                            }
+                        }
+                        // Compact footer row preserving info, bind menu, reset, and multi-select diff.
+                        ui.horizontal(|ui| {
+                            ui.spacing_mut().item_spacing.x = 4.0;
+                            ui.add_space(16.0);
+                            help_button(ui, spec, &key, None, auto);
+                            if spec.bindable() {
+                                bind_menu(
+                                    ui,
+                                    input,
+                                    node,
+                                    &param,
+                                    spec,
+                                    input.peers.is_empty(),
+                                    auto,
+                                    actions,
+                                );
+                            }
+                            let reset_btn = ui
+                                .add_visible(explicit.is_some() || compared.any_set, |ui: &mut Ui| {
+                                    icons::small_button(ui, Icon::Reset)
+                                })
+                                .on_hover_text("reset to the default");
+                            auto.add(format!("param.{key}.reset"), reset_btn.rect, "reset");
+                            if reset_btn.clicked() {
+                                actions.push(Action::edit(vec![Op::Reset { param: param.clone() }]));
+                            }
+                        });
+                        if let Some(values) = &compared.differ {
+                            let d = ui
+                                .label(RichText::new("differs").small().color(theme::WARNING))
+                                .on_hover_text(values);
+                            auto.add(format!("param.{key}.differs"), d.rect, values.clone());
+                        }
+                    });
+                }
+            });
+            ui.add_space(4.0);
         }
     }
 
@@ -1146,7 +1298,7 @@ impl ParamPanel {
         match &spec.kind {
             ParamKind::Bool => {
                 let mut b = value.as_bool().unwrap_or(false);
-                let r = ui.add_enabled(!whole_bound, egui::Checkbox::without_text(&mut b));
+                let r = ui.add_enabled_ui(!whole_bound, |ui| theme::toggle_switch(ui, &mut b)).inner;
                 track(&r);
                 if r.changed() {
                     *new = Some(Value::Bool(b));

@@ -350,7 +350,7 @@ fn laid_out(
         let first = run(&format!("{name}-first"), &script);
         let edge = rect_of(&first, 0, "viewer.edge").center();
         let drag =
-            json!({"from": {"x": edge.x, "y": edge.y}, "to": {"x": edge.x, "y": edge.y + lower}, "steps": 5});
+            json!({"from": {"x": edge.x, "y": edge.y}, "to": {"x": edge.x, "y": edge.y - lower}, "steps": 5});
         script.insert(4, json!({"method": "ui.drag", "params": drag}));
         script.insert(5, json!({"wait": 0.3}));
     }
@@ -375,7 +375,7 @@ fn the_strip_shows_every_tool_in_a_low_viewer() {
         ("ui-viewer-low-shapes", "/s", "viewer.shape.0", shapes),
         ("ui-viewer-low-surfaces", "/m", "viewer.surface.a", surfaces),
     ] {
-        let replies = laid_out((name, node, click), [1400.0, 900.0], Some(150.0));
+        let replies = laid_out((name, node, click), [1400.0, 900.0], Some(165.0));
         let canvas = rect_of(&replies, 0, "viewer");
         assert!(canvas.height() < 70.0, "{canvas} is low");
         let mut all = vec![("viewer", canvas)];

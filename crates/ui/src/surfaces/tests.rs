@@ -425,7 +425,7 @@ fn surfaces_are_drawn_from_nothing() {
         .look() // 0
         .call("ui.drag", json!({"from": at("viewer.tool.path"), "to": at("viewer.fit")}))
         .look() // 1: beside the picture nothing is drawn
-        .call("ui.drag", json!({"from": {"x": 1100, "y": 400}, "to": at("viewer"), "steps": 5}))
+        .call("ui.drag", json!({"from": {"x": 1100, "y": 140}, "to": at("viewer"), "steps": 5}))
         .look() // 2
         .click("viewer.tool.quad")
         .drag("viewer", "viewer.surface.surface_1")

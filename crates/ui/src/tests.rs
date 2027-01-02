@@ -723,7 +723,7 @@ fn the_viewer_follows_the_column_until_its_edge_is_dragged() {
         json!({"wait": 0.3}),
         elements.clone(),
         // A drag of the edge sticks, through a resize too.
-        json!({"method": "ui.drag", "params": {"from": {"id": "viewer.edge"}, "to": {"x": 1600, "y": 300}}}),
+        json!({"method": "ui.drag", "params": {"from": {"id": "viewer.edge"}, "to": {"x": 1600, "y": 550}}}),
         json!({"wait": 0.3}),
         json!({"resize": [1500.0, 950.0]}),
         json!({"wait": 0.3}),
@@ -817,7 +817,7 @@ fn a_drag_grabbed_beside_the_viewer_edge_keeps_its_height() {
         &[
             json!({"method": "ui.select", "params": {"paths": ["/noise1"]}}),
             json!({"wait": 0.3}),
-            json!({"method": "ui.drag", "params": {"from": {"x": x, "y": line - 6.0}, "to": {"x": x, "y": line - 200.0}}}),
+            json!({"method": "ui.drag", "params": {"from": {"x": x, "y": line + 6.0}, "to": {"x": x, "y": line + 200.0}}}),
             json!({"wait": 0.3}),
             elements,
             json!({"method": "ui.options", "params": {}}),
@@ -1491,6 +1491,44 @@ fn agent_edits_show_their_drawn_icons_in_changes_and_top_bar() {
     );
     let rows = reply(&replies, "ui.elements", 0)["elements"].as_array().unwrap();
     assert_eq!(rows.len(), 6, "all 6 change rows rendered: {rows:?}");
+    engine.shutdown();
+}
+
+#[test]
+fn family_wheel_opens_and_picks_a_family_tab() {
+    let dir = ScratchDir::unborn("ui-wheel");
+    let types = Arc::new(penumbra_ops::builtin_types().unwrap());
+    let content = penumbra_project::parse(PROJECT, &types).unwrap();
+    let session = Arc::new(Session::open(dir.path(), types, &content).unwrap());
+    let engine = Engine::start(session).unwrap();
+
+    let script = [
+        json!({"wait": 0.3}),
+        // Place pointer on the canvas and open the radial Family wheel with Shift+Tab.
+        json!({"method": "ui.click", "params": {"x": 420, "y": 400}}),
+        json!({"method": "ui.key", "params": {"key": "Tab", "shift": true}}),
+        json!({"method": "ui.elements", "params": {"prefix": "wheel."}}),
+        // Click the `pts` slice; the Add Palette opens directly on the `pts` tab.
+        json!({"method": "ui.click", "params": {"id": "wheel.pts"}}),
+        json!({"method": "ui.elements", "params": {"prefix": "add.pts."}}),
+        json!({"method": "ui.key", "params": {"key": "Escape"}}),
+        json!({"method": "ui.elements", "params": {"prefix": "wheel."}}),
+    ];
+    let script: Vec<String> = script.iter().map(Json::to_string).collect();
+    let options = headless::Options { size: [1200.0, 800.0], pixels_per_point: 1.0, software: true };
+    let replies = headless::run(engine.clone(), &script.join("\n"), &options).unwrap();
+    let wheel_ids: Vec<&str> = reply(&replies, "ui.elements", 0)["elements"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|e| e["id"].as_str().unwrap())
+        .collect();
+    assert_eq!(wheel_ids.len(), 12, "11 family slices + center Moon: {wheel_ids:?}");
+    assert!(wheel_ids.contains(&"wheel.pts") && wheel_ids.contains(&"wheel.center"));
+    let pts_kinds = reply(&replies, "ui.elements", 1)["elements"].as_array().unwrap();
+    assert!(!pts_kinds.is_empty(), "Add Palette opened straight on the pts tab");
+    let closed = reply(&replies, "ui.elements", 2)["elements"].as_array().unwrap();
+    assert!(closed.is_empty(), "wheel closed after picking");
     engine.shutdown();
 }
 

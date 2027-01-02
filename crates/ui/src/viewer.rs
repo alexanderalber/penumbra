@@ -9,7 +9,7 @@
 use std::collections::{BTreeMap, VecDeque};
 
 use egui::emath::GuiRounding as _;
-use egui::{Color32, CornerRadius, Rect, RichText, Sense, Ui, pos2, vec2};
+use egui::{Color32, CornerRadius, Rect, RichText, Sense, Stroke, StrokeKind, Ui, pos2, vec2};
 use penumbra_core::{Chans, FrameTime, Name, NodeId, SampleAxis, Table};
 use penumbra_graph::{Data, DataKind, Network};
 use penumbra_ops::freeview::Request;
@@ -381,7 +381,9 @@ impl Viewer {
         self.picture = Some(rect);
         auto.add("viewer", rect, "viewer");
         let painter = ui.painter_at(rect);
-        painter.rect_filled(rect, CornerRadius::ZERO, background);
+        let frame_radius = CornerRadius::same(18);
+        painter.rect_filled(rect, frame_radius, background);
+        painter.rect_stroke(rect, frame_radius, Stroke::new(1.0, theme::HAIRLINE), StrokeKind::Inside);
         let Some(id) = target else { return };
         if let Some(input) = regions {
             // The editor draws the camera picture itself: the node's own (the labels) shows
