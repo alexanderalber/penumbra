@@ -5,19 +5,22 @@
 //! The meshes depend on the text and the size only, so a video on a surface or a brightness that
 //! follows the music costs one draw per surface and nothing else. An input that no surface shows
 //! right now does not cook for this node.
+//!
+//! In a show no surface goes black because of its input: one that has to wait for a picture (its text
+//! names another input whose video still opens) keeps the picture it showed, and the others go on.
 
 mod letters;
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::sync::Arc;
 
 use penumbra_core::{Chans, Error, ParamSpec};
 use penumbra_gpu::readback::srgb_to_linear;
-use penumbra_gpu::surfaces::{Content, Draw, Grid, Mesh, Surfaces as Drawer};
-use penumbra_gpu::{FLOAT_FORMAT, FORMAT, Gpu, Tex, TexRing};
+use penumbra_gpu::surfaces::{Content, Draw, Grid, Mesh, Near, Surfaces as Drawer, Uploaded};
+use penumbra_gpu::{FLOAT_FORMAT, FORMAT, Gpu, Tex, TexRing, TextureFormat};
 use penumbra_graph::{
-    CookContext, CookError, Cooked, Data, DataKind, Density, FnNodeType, InputChoice, MAX_RUN, NodeDef,
-    NodeDesc, NodeTypes, Operator,
+    AsyncSlot, CookContext, CookError, Cooked, Data, DataKind, Density, FnNodeType, InputChoice, JobStatus,
+    MAX_RUN, NodeDef, NodeDesc, NodeTypes, Operator,
 };
 
 use super::{gpu, side, sized, waiting};
@@ -48,7 +51,7 @@ fn desc() -> NodeDesc {
         "in",
         DataKind::Tex,
         2,
-        "The pictures. Each surface names the one it shows, and several may show the same. An input that no visible surface shows does not cook",
+        "The pictures. Each surface names the one it shows, and several may show the same. An input that no visible surface shows does not cook. A surface whose input has no picture yet, or whose source failed, keeps the picture it showed last",
     )
     .input_steering("level")
     .describe_input(
@@ -110,20 +113,65 @@ struct Key {
 }
 
 /// A mesh with what it was made from: the shape, the size and how far its edge reaches.
+#[derive(Clone)]
 struct Made {
     surface: Surface,
     size: (u32, u32),
     band: f64,
-    mesh: Arc<SurfaceMesh>,
+    mesh: Arc<Uploaded>,
+    /// The pixels its input needs per pixel of the picture.
+    need: Option<[f64; 2]>,
 }
 
-/// A surface that can be drawn, by its index in the list; its mesh has the same place among the
-/// drawer's.
+impl Made {
+    /// The mesh of `s`, what is unchanged taken over from `last`.
+    fn new(
+        gpu: &Gpu,
+        s: &Surface,
+        size: (u32, u32),
+        band: f64,
+        last: Option<&Made>,
+    ) -> Result<Result<Self, Problem>, Error> {
+        let placed = |m: &&Made| (m.surface.kind, &m.surface.points, m.size) == (s.kind, &s.points, size);
+        let last = last.filter(placed);
+        let mesh = match last.filter(|m| m.band == band) {
+            Some(m) => m.mesh.clone(),
+            None => match surfaces::mesh(s, size, band) {
+                Ok(m) => Arc::new(upload(gpu, &m)?),
+                Err(problem) => return Ok(Err(problem)),
+            },
+        };
+        let need = match last.filter(|m| m.surface.part == s.part) {
+            Some(m) => m.need,
+            None => surfaces::demand(s, size)
+                .map(|n| [n[0] / f64::from(size.0.max(1)), n[1] / f64::from(size.1.max(1))]),
+        };
+        Ok(Ok(Self { surface: s.clone(), size, band, mesh, need }))
+    }
+}
+
+fn upload(gpu: &Gpu, m: &SurfaceMesh) -> Result<Uploaded, Error> {
+    let near =
+        Near { origin: m.near.origin, side: m.near.side, nodes: &m.near.nodes, pieces: &m.near.pieces };
+    Uploaded::new(gpu, &Mesh { vertices: &m.vertices, core: &m.core, edge: &m.edge, near })
+}
+
+/// A picture and the part of it on a surface.
+type Shown = (Tex, [f32; 4]);
+
+/// A surface that can be drawn, by its index in the list.
 struct Ready {
     surface: usize,
+    mesh: Arc<Uploaded>,
     /// The name on the grid: its letters, its width and its size on the surface.
     name: (Vec<[f32; 2]>, f32, [f32; 2]),
     color: [f32; 3],
+    /// What it showed last.
+    shown: Option<Shown>,
+    /// Its input has yet to come.
+    waits: bool,
+    /// It was so in the last picture drawn already.
+    waited: bool,
 }
 
 #[derive(Default)]
@@ -141,8 +189,12 @@ struct SurfaceMapper {
     /// Per input, the pixels it needs per pixel of the picture.
     needs: Vec<Option<[f64; 2]>>,
     sheet: Option<Tex>,
-    /// A picture has been drawn.
-    drawn: bool,
+    /// The format of the last picture.
+    format: Option<TextureFormat>,
+    /// The compile for another format.
+    compile: AsyncSlot<TextureFormat>,
+    /// The format of the compile started last.
+    compiling: Option<TextureFormat>,
 }
 
 /// The width of the grid's lines in pixels: two at 1080p.
@@ -160,13 +212,29 @@ impl SurfaceMapper {
         let list = surfaces::parse(&key.text).map_err(CookError::Failed)?;
         let size = key.size;
         let groups = surfaces::groups(&list);
+        let names: BTreeSet<&str> = list.iter().map(|s| s.name.as_str()).collect();
+        let old: BTreeSet<&str> = self.list.iter().map(|s| s.name.as_str()).collect();
         let mut made = BTreeMap::new();
         let mut held = BTreeMap::new();
-        let mut meshes: Vec<Arc<SurfaceMesh>> = Vec::new();
         let (mut ready, mut problems) = (Vec::new(), Vec::new());
         let mut needs: Vec<Option<[f64; 2]>> = vec![None; MAX_RUN];
+        let mut last_ready: BTreeMap<&str, (Option<Shown>, bool)> = BTreeMap::new();
+        for r in &self.ready {
+            if let Some(s) = self.list.get(r.surface) {
+                last_ready.insert(&s.name, (r.shown.clone(), r.waited));
+            }
+        }
         for (i, s) in list.iter().enumerate() {
-            let last = self.held.get(&s.name).filter(|h| h.kind == s.kind);
+            // The name it had: another one when a surface of the same points has gone from the list.
+            let before = if old.contains(s.name.as_str()) {
+                s.name.as_str()
+            } else {
+                let renamed = |o: &&Surface| {
+                    o.kind == s.kind && o.points == s.points && !names.contains(o.name.as_str())
+                };
+                self.list.iter().find(renamed).map_or(s.name.as_str(), |o| o.name.as_str())
+            };
+            let last = self.held.get(before).filter(|h| h.kind == s.kind);
             if s.off {
                 // What it held stays for when it shows again.
                 if let Some(h) = last {
@@ -176,23 +244,15 @@ impl SurfaceMapper {
             }
             let band =
                 if key.pattern { f64::from(grid_line(size)) * 2.0 } else { s.soft * f64::from(size.1) };
-            let make = |s: &Surface| {
-                let same = |m: &&Made| {
-                    (m.surface.kind, &m.surface.points, m.size, m.band) == (s.kind, &s.points, size, band)
-                };
-                match self.made.get(&s.name).filter(same) {
-                    Some(m) => Ok(m.mesh.clone()),
-                    None => surfaces::mesh(s, size, band).map(Arc::new),
-                }
-            };
-            let (shape, mesh) = match (make(s), last) {
-                (Ok(mesh), _) => (s.clone(), mesh),
+            let make = |s: &Surface| Made::new(gpu, s, size, band, self.made.get(before));
+            let new = match (make(s)?, last) {
+                (Ok(new), _) => new,
                 (Err(Problem::Crossed), Some(last)) => {
                     let mut shape = s.clone();
                     shape.points.clone_from(&last.points);
-                    let Ok(mesh) = make(&shape) else { continue };
+                    let Ok(new) = make(&shape)? else { continue };
                     problems.push(format!("the corners of `{}` cross, so it stays as it was", s.name));
-                    (shape, mesh)
+                    new
                 }
                 (Err(Problem::Crossed), None) => {
                     problems.push(format!("the corners of `{}` cross, so it does not show", s.name));
@@ -203,13 +263,13 @@ impl SurfaceMapper {
                     continue;
                 }
             };
-            if let (Some(need), Some(of)) = (needs.get_mut(s.input), surfaces::demand(&shape, size)) {
-                let of = [of[0] / f64::from(size.0.max(1)), of[1] / f64::from(size.1.max(1))];
+            let shape = &new.surface;
+            if let (Some(need), Some(of)) = (needs.get_mut(s.input), new.need) {
                 *need = Some(need.map_or(of, |n| [n[0].max(of[0]), n[1].max(of[1])]));
             }
             let name = if key.pattern {
                 let (letters, width) = letters::place(&s.name);
-                let [w, h] = surfaces::extent(&shape, size).map(|v| (v as f32).max(1.0));
+                let [w, h] = surfaces::extent(shape, size).map(|v| (v as f32).max(1.0));
                 // A fifth of the surface high, or as wide as fits.
                 let em = (h * 0.22).min(w * 0.8 / (width + 0.5)).max(0.1);
                 (letters, width, [w / em, h / em])
@@ -217,20 +277,37 @@ impl SurfaceMapper {
                 Default::default()
             };
             let color = surfaces::color(&groups, s).map(srgb_to_linear);
-            ready.push(Ready { surface: i, name, color });
+            let (shown, waited) = last_ready.remove(before).unwrap_or_default();
+            let mesh = new.mesh.clone();
+            ready.push(Ready { surface: i, mesh, name, color, shown, waits: false, waited });
             held.insert(s.name.clone(), shape.clone());
-            made.insert(s.name.clone(), Made { surface: shape, size, band, mesh: mesh.clone() });
-            meshes.push(mesh);
+            made.insert(s.name.clone(), new);
         }
-        let views: Vec<Mesh<'_>> = meshes
-            .iter()
-            .map(|m| Mesh { vertices: &m.vertices, core: &m.core, edge: &m.edge, outline: &m.outline })
-            .collect();
-        self.drawer.set_meshes(gpu, &views)?;
+        drop(last_ready);
         (self.made, self.held, self.ready, self.problems, self.needs) = (made, held, ready, problems, needs);
         self.list = list;
         self.key = Some(key);
         Ok(())
+    }
+
+    /// The format to draw in now: `asked` once its pipelines are there, until then the one of the
+    /// last picture. Half floats are compiled when the node type warms up.
+    fn format(&mut self, cx: &CookContext<'_>, gpu: &Gpu, asked: TextureFormat) -> TextureFormat {
+        self.compile.poll();
+        if asked == FORMAT || gpu.surfaces_warm(asked) {
+            (self.compile, self.compiling) = (AsyncSlot::default(), None);
+            return asked;
+        }
+        if self.compiling != Some(asked) {
+            self.compiling = Some(asked);
+            let gpu = gpu.clone();
+            self.compile
+                .start(cx.spawn(move |_job| gpu.warm_surfaces(asked).map(|()| asked).map_err(|e| e.0)));
+        }
+        if let Some(e) = self.compile.error() {
+            cx.warn(format!("the format stays as it was: {e}"));
+        }
+        self.format.unwrap_or(FORMAT)
     }
 }
 
@@ -246,7 +323,8 @@ fn warn(cx: &CookContext<'_>, problems: &[String]) {
 
 impl Operator for SurfaceMapper {
     fn gpu_bytes(&self) -> u64 {
-        self.ring.bytes() + self.drawer.bytes() + self.sheet.as_ref().map_or(0, Tex::bytes)
+        let meshes: u64 = self.ready.iter().map(|r| r.mesh.bytes()).sum();
+        self.ring.bytes() + self.drawer.bytes() + meshes + self.sheet.as_ref().map_or(0, Tex::bytes)
     }
 
     fn trim(&mut self) {
@@ -265,6 +343,13 @@ impl Operator for SurfaceMapper {
         true
     }
 
+    fn job_status(&self) -> Option<JobStatus> {
+        match self.compile.status() {
+            JobStatus::Idle | JobStatus::Done => None,
+            s => Some(s),
+        }
+    }
+
     fn cook(&mut self, cx: &CookContext<'_>) -> Result<Cooked, CookError> {
         let gpu = gpu(cx)?;
         let size = (side(cx, "width")?, side(cx, "height")?);
@@ -273,6 +358,7 @@ impl Operator for SurfaceMapper {
             cx.warn("format 32f: this GPU cannot blend 32-bit floats, so the node writes 16f");
             format = FORMAT;
         }
+        let format = self.format(cx, gpu, format);
         let pattern = cx.bool("pattern")?;
         self.update(gpu, Key { text: cx.text(SURFACES)?.to_string(), size, pattern })?;
         if !pattern {
@@ -284,8 +370,10 @@ impl Operator for SurfaceMapper {
         let chans = cx.input_as::<Chans>(LEVEL);
         let mut draws = Vec::with_capacity(self.ready.len());
         let mut awaited = false;
-        for (mesh, ready) in self.ready.iter().enumerate() {
+        for ready in &mut self.ready {
             let Some(s) = self.list.get(ready.surface) else { continue };
+            let mesh = &*ready.mesh;
+            ready.waits = false;
             if let Some(sheet) = &self.sheet {
                 let (letters, width, em) = &ready.name;
                 let content = Content::Grid(Grid {
@@ -301,31 +389,79 @@ impl Operator for SurfaceMapper {
             }
             let level = level(chans, &s.name, s.group.as_deref());
             if level <= 0.0 {
+                ready.shown = None;
                 continue;
             }
             if cx.def().inputs.get(s.input).copied().flatten().is_none() {
                 problems.push(format!("nothing is wired to in{}, which `{}` shows", s.input, s.name));
+                ready.shown = None;
                 continue;
             }
-            // Wired without a picture yet: it comes with a later cook.
-            let Some(tex) = cx.input_as::<Tex>(s.input) else {
-                awaited = true;
-                continue;
-            };
+            if let Some(tex) = cx.input_as::<Tex>(s.input) {
+                ready.shown = Some((tex.clone(), s.part.map(|v| v as f32)));
+            } else {
+                // Wired without a picture: one comes later, or its source failed.
+                let stuck = cx.input_stuck(s.input);
+                ready.waits = !stuck;
+                awaited |= ready.waits && !ready.waited;
+                let why = if stuck { "gives no picture" } else { "has no picture yet" };
+                let then = if ready.shown.is_some() { "keeps the last one it had" } else { "does not show" };
+                problems.push(format!("in{} {why}, so `{}` {then}", s.input, s.name));
+            }
+            let Some((tex, part)) = &ready.shown else { continue };
             draws.push(Draw {
                 mesh,
-                content: Content::Picture { tex, part: s.part.map(|v| v as f32) },
+                content: Content::Picture { tex, part: *part },
                 level: level as f32,
                 soft: (s.soft * f64::from(size.1)) as f32,
             });
         }
         warn(cx, &problems);
-        if awaited && draws.is_empty() && !self.drawn {
+        // From one surface to another whose input has to come, the picture before stays meanwhile. One
+        // that waited beside others already holds nothing up: when they are hidden, they go.
+        if awaited && draws.is_empty() {
             return Err(waiting(cx));
         }
         let target = self.ring.next_in(gpu, size.0, size.1, format, SURFACE_MAPPER)?;
         self.drawer.render(gpu, &target, &draws)?;
-        self.drawn = true;
+        self.format = Some(format);
+        for ready in &mut self.ready {
+            ready.waited = ready.waits;
+        }
         Ok(Cooked::Outputs(vec![Data::new(DataKind::Tex, target)]))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// What a drag of one among many surfaces costs: nothing for the others.
+    #[test]
+    fn a_surface_that_stays_is_not_made_again() {
+        let Some(gpu) = super::super::tests::gpu() else { return };
+        let size = (1920, 1080);
+        let text = |x: f64, rest: &str| {
+            format!(
+                "a quad in0 0.1,0.1~0,0.05~0,0.05 0.4,0.1 0.4,0.4 0.1,0.4 {rest}\nb quad in1 {x},0.5 0.9,0.5 0.9,0.9 {x},0.9"
+            )
+        };
+        let mut node = SurfaceMapper::default();
+        let mut update = |text: String| {
+            node.update(&gpu, Key { text, size, pattern: false }).unwrap();
+            let need = node.made["a"].need;
+            (node.ready.iter().map(|r| r.mesh.clone()).collect::<Vec<_>>(), need, node.needs.clone())
+        };
+        let (before, _, needs) = update(text(0.5, ""));
+        let (after, _, moved) = update(text(0.6, ""));
+        assert!(Arc::ptr_eq(&before[0], &after[0]) && !Arc::ptr_eq(&before[1], &after[1]));
+        assert!(needs[0] == moved[0] && needs[1] != moved[1]);
+        // Another part of the input keeps the mesh and needs another input size.
+        let (part, need, _) = update(text(0.6, "part 0,0 0.5,0.5"));
+        assert!(Arc::ptr_eq(&part[0], &after[0]));
+        let (need, whole) = (need.unwrap(), moved[0].unwrap());
+        assert!((need[0] / whole[0] - 2.0).abs() < 1e-9, "{need:?} {whole:?}");
+        // A wider soft edge is another mesh.
+        assert!(!Arc::ptr_eq(&update(text(0.6, "soft 0.1")).0[0], &after[0]));
     }
 }

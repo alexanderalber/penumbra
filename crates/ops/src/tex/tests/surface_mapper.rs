@@ -250,6 +250,15 @@ fn later_surfaces_lie_in_front_and_hidden_ones_are_gone() {
         rig.edit(&[set("/s.surfaces", format!("a quad in0 {MIDDLE}").into())]);
         let px = edit(&mut rig, set("/s.format", format.into()));
         assert_eq!((at(&px, 5, 5), at(&px, 96, 54)), (NONE, RED), "{format}");
+        // The pipelines of a format compile beside the show, which goes on in the one before.
+        let wanted = if format == "8" { penumbra_gpu::BYTE_FORMAT } else { penumbra_gpu::FLOAT_FORMAT };
+        let until = std::time::Instant::now() + std::time::Duration::from_secs(20);
+        while rig.tex(NODE).unwrap().format() != wanted {
+            assert!(std::time::Instant::now() < until, "{format} never came");
+            std::thread::sleep(std::time::Duration::from_millis(5));
+            rig.cook(NODE);
+        }
+        assert_eq!(at(&rig.gpu.read(&rig.tex(NODE).unwrap()).unwrap(), 96, 54), RED, "{format}");
     }
     assert_eq!(rig.gpu.errors().count, 0, "{:?}", rig.gpu.errors());
 }
@@ -301,6 +310,102 @@ fn an_unwired_input_leaves_its_surface_out_and_says_so() {
     assert_eq!(warning(&rig), "");
 }
 
+/// The rig with a camera `/cam` on in4 that has not sent a picture yet, and on in5 a picture file
+/// `/gone` that does not exist.
+fn rig_with_late_inputs(gpu: Gpu, surfaces: &str) -> Rig {
+    let mut rig = rig(gpu, surfaces);
+    rig.edit(&[
+        create("/cam", "tex.video_in", &[("device", "later".into())]),
+        create("/gone", "tex.image_file", &[("file", "gone.png".into())]),
+        connect("/cam", NODE, 4),
+        connect("/gone", NODE, 5),
+    ]);
+    rig
+}
+
+/// The camera sends its first picture, a bright one.
+fn arrive(rig: &Rig) {
+    rig.camera.feed(&penumbra_camera::Key::new("later", ""), super::camera_frame(235, 128, 128));
+}
+
+/// Cooks a few frames and gives the picture and the warning.
+fn frames(rig: &mut Rig) -> (Pixels, String) {
+    for _ in 0..3 {
+        rig.clock.advance(1);
+        rig.cook(NODE);
+    }
+    let tex = rig.tex(NODE).unwrap();
+    (rig.gpu.read(&tex).unwrap(), warning(rig))
+}
+
+const LEFT: &str = "0,0 0.5,0 0.5,1 0,1";
+const RIGHT: &str = "0.5,0 1,0 1,1 0.5,1";
+
+#[test]
+fn a_surface_whose_input_has_to_come_keeps_its_picture_and_the_others_go_on() {
+    let Some(gpu) = gpu() else { return };
+    let mut rig = rig_with_late_inputs(gpu, &format!("a quad in0 {LEFT}\nb quad in1 {RIGHT}"));
+    let px = rig.pixels(NODE);
+    assert_eq!((at(&px, 20, 54), at(&px, 170, 54)), (RED, GREEN));
+    // `a` shows the camera now, which still opens.
+    rig.edit(&[set("/s.surfaces", format!("a quad in4 {LEFT}\nb quad in1 {RIGHT}").into())]);
+    let (px, warning) = frames(&mut rig);
+    assert_eq!((at(&px, 20, 54), at(&px, 170, 54)), (RED, GREEN), "no black");
+    assert_eq!(warning, "in4 has no picture yet, so `a` keeps the last one it had");
+    // `b` stays live meanwhile, and `a` can get another name and another edge.
+    rig.edit(&[set("/green.color", Value::Vec4([0.0, 0.0, 1.0, 1.0]))]);
+    assert_eq!(at(&frames(&mut rig).0, 170, 54), [0.0, 0.0, 1.0, 1.0]);
+    rig.edit(&[set("/s.surfaces", format!("z quad in4 {LEFT} soft 0.01\nb quad in1 {RIGHT}").into())]);
+    assert_eq!(at(&frames(&mut rig).0, 20, 54), RED);
+    // The picture comes.
+    arrive(&rig);
+    let (px, warning) = frames(&mut rig);
+    assert!(at(&px, 20, 54)[..3].iter().all(|v| *v > 0.9), "{:?}", at(&px, 20, 54));
+    assert_eq!((at(&px, 170, 54), warning.as_str()), ([0.0, 0.0, 1.0, 1.0], ""));
+}
+
+#[test]
+fn with_nothing_else_to_draw_the_last_picture_stays_until_the_input_comes() {
+    let Some(gpu) = gpu() else { return };
+    let both = |a: &str, b: &str| format!("a quad in0 {FULL} {a}\nb quad in4 {FULL} {b}");
+    let mut rig = rig_with_late_inputs(gpu, &both("", "off"));
+    assert_eq!(at(&rig.pixels(NODE), 96, 54), RED);
+    // From one to the other in one edit: no black frame between them.
+    rig.edit(&[set("/s.surfaces", both("off", "").into())]);
+    let (px, warning) = frames(&mut rig);
+    assert_eq!(at(&px, 96, 54), RED);
+    assert_eq!(warning, "in4 has no picture yet, so `b` does not show");
+    // Hidden too, nothing waits any more.
+    assert_eq!(at(&show(&mut rig, &both("off", "off")), 96, 54), NONE);
+    // A camera that never comes does not keep a surface on the projector that is hidden later.
+    let px = show(&mut rig, &both("", ""));
+    assert_eq!((at(&px, 96, 54), super::surface_mapper::warning(&rig).is_empty()), (RED, false));
+    assert_eq!(at(&show(&mut rig, &both("off", "")), 96, 54), NONE);
+    arrive(&rig);
+    let (px, warning) = frames(&mut rig);
+    assert!(at(&px, 96, 54)[0] > 0.9 && warning.is_empty(), "{:?} {warning}", at(&px, 96, 54));
+}
+
+#[test]
+fn an_input_whose_source_failed_is_named() {
+    let Some(gpu) = gpu() else { return };
+    // From the start: nothing to show, and not waiting for ever without a word.
+    let mut rig = rig_with_late_inputs(gpu, &format!("sign quad in5 {LEFT}"));
+    let px = rig.pixels(NODE);
+    assert!(px.data.iter().all(|p| *p == NONE));
+    assert!(rig.cooker.status(rig.id("/gone")).unwrap().error.is_some());
+    assert_eq!(warning(&rig), "in5 gives no picture, so `sign` does not show");
+    // One that showed something goes on showing it.
+    show(&mut rig, &format!("sign quad in0 {LEFT}"));
+    let px = show(&mut rig, &format!("sign quad in5 {LEFT}"));
+    assert_eq!(at(&px, 20, 54), RED);
+    assert_eq!(warning(&rig), "in5 gives no picture, so `sign` keeps the last one it had");
+    // Unwired is the user's own doing: that surface goes dark.
+    let px = edit(&mut rig, Op::Disconnect { to: NODE.parse().unwrap(), input: 5 });
+    assert_eq!(at(&px, 20, 54), NONE);
+    assert_eq!(warning(&rig), "nothing is wired to in5, which `sign` shows");
+}
+
 #[test]
 fn crossed_corners_keep_the_last_shape_and_the_picture_goes_on() {
     let Some(gpu) = gpu() else { return };
@@ -314,6 +419,11 @@ fn crossed_corners_keep_the_last_shape_and_the_picture_goes_on() {
     let held = show(&mut rig, &format!("a quad in0 {crossed}"));
     assert_eq!(good.data, held.data);
     assert!(warning(&rig).contains("`a` cross, so it stays as it was"), "{}", warning(&rig));
+    // Another name while they cross.
+    let renamed = show(&mut rig, &format!("b quad in0 {crossed}"));
+    assert_eq!(good.data, renamed.data);
+    assert!(warning(&rig).contains("`b` cross, so it stays as it was"), "{}", warning(&rig));
+    show(&mut rig, &format!("a quad in0 {crossed}"));
     // Hidden and shown again it still has it, and its picture is live.
     show(&mut rig, &format!("a quad in0 {crossed} off"));
     assert_eq!(show(&mut rig, &format!("a quad in0 {crossed}")).data, good.data);
@@ -356,6 +466,37 @@ fn a_bend_that_folds_does_not_add_up() {
     let most = px.data.iter().fold(0.0f32, |m, p| m.max(p[3]));
     let drawn = px.data.iter().filter(|p| p[3] > 0.49).count();
     assert!(most <= 0.501 && drawn > 500, "{most} {drawn}");
+}
+
+#[test]
+fn the_smooth_edge_goes_all_round_a_strongly_bent_quad() {
+    let Some(gpu) = gpu() else { return };
+    let mut rig = rig(gpu, "");
+    rig.pixels(NODE);
+    let mut rnd = crate::surfaces::tests::random();
+    let size = (W, H);
+    let (mut edge, mut missing) = (0, 0);
+    for _ in 0..40 {
+        let mut s = Surface::quad("a", 2, [0.3, 0.3, 0.4, 0.4]);
+        for k in 0..4 {
+            s.set_handle(k, 0, [rnd(), rnd()]);
+            s.set_handle(k, 1, [rnd(), rnd()]);
+        }
+        // Through the text, as the node reads it.
+        let s = crate::surfaces::parse(&line(&s)).unwrap().remove(0);
+        let px = show(&mut rig, &line(&s));
+        let mesh = crate::surfaces::mesh(&s, size, 0.0).unwrap();
+        for y in 0..H {
+            for x in 0..W {
+                let d = crate::surfaces::tests::depth(&mesh.outline, [x as f32 + 0.5, y as f32 + 0.5]);
+                if d.abs() < 0.45 {
+                    edge += 1;
+                    missing += u32::from((at(&px, x, y)[3] - (d + 0.5)).abs() > 0.02);
+                }
+            }
+        }
+    }
+    assert!(edge > 5000 && missing == 0, "{missing} of {edge}");
 }
 
 #[test]

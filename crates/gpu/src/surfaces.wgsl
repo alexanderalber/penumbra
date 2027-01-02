@@ -16,28 +16,39 @@ struct Surface {
     half_name: f32,
     // Width of the soft edge in pixels, 0 for none.
     soft: f32,
-    // The outline's points.
-    first: u32,
-    count: u32,
     // The name's letters.
     letter: u32,
     letters: u32,
     // Width of the grid's lines in pixels; 0 shows the input.
     line: f32,
-    _p0: f32,
-    _p1: f32,
-    _p2: f32,
+    _p: f32,
 }
 
+// A surface's outline in squares, each with the pieces a pixel in it has to look at
+// (crates/ops/src/surfaces/near.rs).
+struct Near {
+    // The whole one: its top left corner and its side, in pixels.
+    origin: vec2f,
+    side: f32,
+    _p: f32,
+    // Of a square that is cut: the index of its four parts, and CUT. Of another: its first piece,
+    // and twice their number plus 1 where a pixel without any is inside.
+    nodes: array<vec2u>,
+}
+
+const CUT: u32 = 0x80000000u;
+
 @group(0) @binding(0) var<storage, read> surfaces: array<Surface>;
-@group(0) @binding(1) var<storage, read> points: array<vec2f>;
 // Per letter: where it starts (ems from the middle of the name) and its cell of the letter sheet.
-@group(0) @binding(2) var<storage, read> letters: array<vec2f>;
-@group(0) @binding(3) var smp: sampler;
-@group(0) @binding(4) var picture: texture_2d<f32>;
+@group(0) @binding(1) var<storage, read> letters: array<vec2f>;
+@group(0) @binding(2) var smp: sampler;
+@group(0) @binding(3) var picture: texture_2d<f32>;
 // Eight cells across and down; red is the distance to the letter's outline in texels, positive
 // inside.
-@group(0) @binding(5) var sheet: texture_2d<f32>;
+@group(0) @binding(4) var sheet: texture_2d<f32>;
+@group(1) @binding(0) var<storage, read> near: Near;
+// From one point to another, in pixels.
+@group(1) @binding(1) var<storage, read> pieces: array<vec4f>;
 
 // The letter sheet, as crates/ops/src/tex/surface_mapper/letters.rs draws it: cell size, texels per
 // em, and where in the cell a letter starts and its capitals' middle lies.
@@ -53,7 +64,7 @@ struct V {
 }
 
 @vertex
-fn vs(@location(0) pos: vec4f, @location(1) uv: vec2f, @location(2) index: u32) -> V {
+fn vs(@location(0) pos: vec4f, @location(1) uv: vec2f, @builtin(instance_index) index: u32) -> V {
     var v: V;
     v.pos = pos;
     v.uv = uv;
@@ -61,13 +72,27 @@ fn vs(@location(0) pos: vec4f, @location(1) uv: vec2f, @location(2) index: u32) 
     return v;
 }
 
-// How far `p` is inside the outline (negative outside), by the even-odd rule.
-fn depth(s: Surface, p: vec2f) -> f32 {
+// How far `p` is inside the outline (negative outside), by the even-odd rule. Exact as far as the
+// edge reaches, and a large number beyond.
+fn depth(p: vec2f) -> f32 {
+    var q = (p - near.origin) / near.side;
+    if any(q < vec2f(0.0)) || any(q >= vec2f(1.0)) {
+        return -1e9;
+    }
+    var node = near.nodes[0];
+    // At most twelve cuts from 65536 pixels to 16.
+    for (var k = 0u; k < 16u && (node.y & CUT) != 0u; k++) {
+        q *= 2.0;
+        let part = vec2u(q >= vec2f(1.0));
+        q -= vec2f(part);
+        node = near.nodes[node.x + part.x + 2u * part.y];
+    }
     var d2 = 1e18;
-    var inside = false;
-    var a = points[s.first + s.count - 1u];
-    for (var k = 0u; k < s.count; k++) {
-        let b = points[s.first + k];
+    var inside = (node.y & 1u) != 0u;
+    let end = node.x + ((node.y & ~CUT) >> 1u);
+    for (var k = node.x; k < end; k++) {
+        let a = pieces[k].xy;
+        let b = pieces[k].zw;
         let e = b - a;
         let q = p - a;
         let t = clamp(dot(q, e) / max(dot(e, e), 1e-12), 0.0, 1.0);
@@ -76,7 +101,6 @@ fn depth(s: Surface, p: vec2f) -> f32 {
         if ((a.y > p.y) != (b.y > p.y)) && (p.x < a.x + (p.y - a.y) / (b.y - a.y) * (b.x - a.x)) {
             inside = !inside;
         }
-        a = b;
     }
     let d = sqrt(d2);
     return select(-d, d, inside);
@@ -145,7 +169,7 @@ fn fs_edge(v: V) -> @location(0) vec4f {
     let dx = dpdx(v.uv);
     let dy = dpdy(v.uv);
     let s = surfaces[v.index];
-    let d = depth(s, v.pos.xy);
+    let d = depth(v.pos.xy);
     var a = clamp(d + 0.5, 0.0, 1.0);
     if s.soft > 0.0 {
         a *= smoothstep(0.0, s.soft, d);
