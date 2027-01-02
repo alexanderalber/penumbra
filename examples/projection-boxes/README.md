@@ -10,7 +10,8 @@ use the same network on a real object.
   Most are quads, one for each face the projector sees. `column` is a quad whose top and bottom
   edges are bent. `ball` is a path with a soft edge.
 - `/edges`, `/stripes`, `/cells` and `/rings` are shaders that draw the pictures. Several surfaces
-  show the same picture, some of them only a part of it.
+  show the same picture, some of them only a part of it. `base_mid_r` and `small_r` show the
+  stripes mirrored.
 - Each picture goes through a `tex.level`, such as `/edges_level`. Its `brightness` follows a beat,
   and every face with that picture goes dark and lights up again.
 - `/edges_beat` drives `/edges` and `/cells`, `/stripes_beat` drives `/stripes`. They take turns at
@@ -24,6 +25,7 @@ Try:
   box at the same time, first select `/view` and open it in a window of its own, with the arrow at
   the top right of the viewer.
 - Turn on `pattern` on `/surfaces`: each surface shows a grid with its name.
+- Select a face in `/surfaces` and press T or M: its picture turns by 90 degrees or is mirrored.
 - Move a box: select a transform inside `/stack` and change `translate`. Then put the corners of
   its surfaces back on the box.
 - Wire a video or a picture into `/edges_level` in place of `/edges`.
