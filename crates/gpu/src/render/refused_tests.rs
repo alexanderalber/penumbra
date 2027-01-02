@@ -8,7 +8,13 @@ use crate::testing::REFUSES;
 #[test]
 fn a_render_comes_back_after_a_refusal() {
     let Some(gpu) = crate::testing::gpu() else { return };
-    let view = View { clip_from_world: IDENTITY, view_z: [0.0; 4], eye: [0.0; 3], parallel: true };
+    let view = View {
+        clip_from_world: IDENTITY,
+        view_z: [0.0; 4],
+        eye: [0.0; 3],
+        parallel: true,
+        sprites_to_eye: false,
+    };
     let look = Look {
         surface: Surface::Material,
         shade_all: false,

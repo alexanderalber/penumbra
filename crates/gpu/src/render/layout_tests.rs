@@ -29,7 +29,13 @@ fn light() -> (Light, Placed) {
 }
 
 fn view() -> View {
-    View { clip_from_world: mat(3.0), view_z: [0.5, 0.0, 0.0, 0.0], eye: [9.0, 0.0, 0.0], parallel: false }
+    View {
+        clip_from_world: mat(3.0),
+        view_z: [0.5, 0.0, 0.0, 0.0],
+        eye: [9.0, 0.0, 0.0],
+        parallel: false,
+        sprites_to_eye: false,
+    }
 }
 
 #[test]

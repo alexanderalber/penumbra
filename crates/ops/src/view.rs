@@ -61,13 +61,10 @@ pub enum Lens {
     /// The picture is a flat screen in the world and fills it whatever the picture's size
     /// (`view.screen_mapper`). `sides`: the screen's left, right, top and bottom edge as slopes
     /// from the optical axis (x right, y down, at depth 1). `size`: its width and height in
-    /// metres, which the picture's aspect should follow.
-    Screen { sides: [f64; 4], size: [f64; 2] },
+    /// metres, which the picture's aspect should follow. `tolerance`: how far off, in metres, a
+    /// measured corner may be.
+    Screen { sides: [f64; 4], size: [f64; 2], tolerance: f64 },
 }
-
-/// Largest difference between the aspect of a picture and of its screen that passes without a
-/// word: more than a tape measure's error.
-const ASPECT_TOLERANCE: f64 = 0.03;
 
 /// Smallest height an orthographic camera sees.
 pub const MIN_ORTHO_HEIGHT: f64 = 1e-4;
@@ -138,12 +135,15 @@ impl Viewpoint {
                 c.size = [size.0, size.1];
                 c
             }
-            Lens::Screen { sides: [left, right, top, bottom], size: [width, height] } => {
+            Lens::Screen { sides: [left, right, top, bottom], size: [width, height], tolerance } => {
                 let (w, h) = (f64::from(size.0), f64::from(size.1));
-                if ((w / h) / (width / height) - 1.0).abs() > ASPECT_TOLERANCE {
+                // What a width and a height wrong by the tolerance make of the screen's aspect.
+                let passes = tolerance / width + tolerance / height;
+                if ((w / h) / (width / height) - 1.0).abs() > passes {
                     warn(format!(
-                        "the picture of {}x{} is stretched on this screen of {width:.2} x {height:.2} m. \
-                         Its aspect ratio fits with {}x{}",
+                        "the picture of {}x{} has another aspect ratio than this screen of {width:.2} x \
+                         {height:.2} m, which fits with {}x{}. The picture is right only if it still fills the \
+                         screen from corner to corner, as when a converter squeezes it",
                         size.0,
                         size.1,
                         (h * width / height).round(),
@@ -198,6 +198,8 @@ impl Viewpoint {
             view_z: [r2[0], r2[1], r2[2], self.pose.translation[2]],
             eye: self.position(),
             parallel: self.is_parallel(),
+            // Several screens show one scene, each with a picture plane of its own.
+            sprites_to_eye: matches!(self.lens, Lens::Screen { .. }),
         })
     }
 
@@ -407,23 +409,28 @@ impl Orbit {
         Some(Viewpoint { pose: self.pose()?, lens, near, far })
     }
 
-    /// The orbit that sees as `v` does, looking at a point `focus` ahead.
+    /// The orbit that sees as `v` does, looking at a point `focus` ahead: along the optical axis,
+    /// or towards the middle of a screen, which may lie far beside the axis.
     pub fn from_viewpoint(v: &Viewpoint, focus: f64) -> Self {
         let eye = v.position();
-        let [_, _, forward] = v.pose.rotation_matrix();
+        let [right, down, mut forward] = v.pose.rotation_matrix();
+        if let Lens::Screen { sides: [x0, x1, y0, y1], .. } = v.lens {
+            let to = add_scaled(add_scaled(forward, right, 0.5 * (x0 + x1)), down, 0.5 * (y0 + y1));
+            forward = to.map(|c| c / length(to));
+        }
         let target = add_scaled(eye, forward, focus.max(MIN_DISTANCE));
         let ortho = match v.lens {
             Lens::Ortho { height, .. } => Some(height),
             _ => None,
         };
         let level = Orbit { eye, target, roll: 0.0, fov: v.fov().unwrap_or(DEFAULT_FOV), ortho };
-        // The roll is the turn from the level camera's right to this one's.
+        // The roll is the turn from the level camera's down to this one's: an upright screen stays
+        // upright, also seen from the side.
         let roll = match level.pose() {
             Some(p) => {
                 let [x0, y0, _] = p.rotation_matrix();
-                let [x, _, _] = v.pose.rotation_matrix();
                 let dot = |a: [f64; 3], b: [f64; 3]| a[0] * b[0] + a[1] * b[1] + a[2] * b[2];
-                dot(x, y0).atan2(dot(x, x0)).to_degrees()
+                (-dot(down, x0)).atan2(dot(down, y0)).to_degrees()
             }
             None => 0.0,
         };
@@ -560,6 +567,21 @@ mod tests {
         let back = Orbit::from_viewpoint(&v, o.distance());
         assert!(close(back.eye, o.eye) && close(back.target, o.target), "{back:?}");
         assert!((back.roll - o.roll).abs() < 1e-9 && (back.fov - o.fov).abs() < 1e-9);
+    }
+
+    #[test]
+    fn the_free_view_of_a_screen_starts_at_the_middle_of_the_screen() {
+        // A screen far to the right of the viewer and above.
+        let eye = [0.0, -2.0, 1.0];
+        let lens = Lens::Screen { sides: [1.0, 1.5, -0.8, -0.4], size: [1.0, 0.8], tolerance: 0.01 };
+        let pose = Pose::look_at(eye, [0.0, 0.0, 1.0], UP_AXIS).unwrap();
+        let v = Viewpoint { pose, lens, near: 0.1, far: 100.0 };
+        let o = Orbit::from_viewpoint(&v, 3.0);
+        assert!(close(o.eye, eye) && (o.distance() - 3.0).abs() < 1e-9, "{o:?}");
+        let to = sub(o.target, o.eye);
+        // The middle of the screen, 1 m ahead: 1.25 to the right and 0.6 up.
+        assert!((to[0] / to[1] - 1.25).abs() < 1e-9 && (to[2] / to[1] - 0.6).abs() < 1e-9, "{to:?}");
+        assert!(o.roll.abs() < 1e-9, "an upright screen stays upright: {o:?}");
     }
 
     #[test]

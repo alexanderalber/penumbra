@@ -961,14 +961,14 @@ Outputs: `out` (tex).
 
 ### tex.render
 
-Renders a 3D scene from a view.camera. The `data` output gives texture coordinates and part IDs for shaders and masks.
+Renders a 3D scene from a view.camera, or a view.screen_mapper for a screen in the room. The `data` output gives texture coordinates and part IDs for shaders and masks.
 
 Inputs:
 
 - `geo` (geo): What to render
 - `texture` (tex): Put on the geometry when `surface` is texture or auto
 - `lights` (light): Without lights, phong materials are black
-- `camera` (view): A view.camera, or a view.screen_mapper for a screen in the room; needed
+- `camera` (view): The view.camera or view.screen_mapper to render from; needed
 
 Outputs:
 
@@ -3735,7 +3735,7 @@ Outputs:
 
 | param | type | default | range | meaning |
 |---|---|---|---|---|
-| `viewer` | vec3 | `[0, -3, 0]` | -10 to 10 (soft) | Where the viewer's eyes are, in metres (z up). The pictures are right from this place. Bind it to a tracker to follow a person |
+| `viewer` | vec3 | `[0, -3, 0]` | -10 to 10 (soft) | Where the viewer's eyes are, in metres (z up). The pictures are right from this place. Bind it to a tracker to follow a person. When they pass a screen or go behind it, its picture stays as seen from just in front of it |
 | `top_left` | vec3 | `[-0.8, 0, 0.45]` | -10 to 10 (soft) | Where the top left corner of the screen's picture is in the room, in metres, from the same origin as `viewer`. Measure the lit area without the frame. On a screen that lies on its side, take the corner where the picture's top left is |
 | `top_right` | vec3 | `[0.8, 0, 0.45]` | -10 to 10 (soft) | The top right corner of the screen's picture, in metres |
 | `bottom_right` | vec3 | `[0.8, 0, -0.45]` | -10 to 10 (soft) | The bottom right corner of the screen's picture, in metres |

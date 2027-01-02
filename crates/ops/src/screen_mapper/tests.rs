@@ -180,3 +180,67 @@ fn corners_without_an_area_are_no_screen() {
     assert_eq!(screen.viewpoint(screen.center, 0.05, 100.0), None);
     assert_eq!(screen.viewpoint([f64::NAN; 3], 0.05, 100.0), None);
 }
+
+/// Evenly spread numbers in -1..1, the same in every run.
+fn noise() -> impl FnMut() -> f64 {
+    let mut state = 0x2545_f491_4f6c_dd1d_u64;
+    move || {
+        state ^= state << 13;
+        state ^= state >> 7;
+        state ^= state << 17;
+        (state >> 11) as f64 / (1u64 << 53) as f64 * 2.0 - 1.0
+    }
+}
+
+/// `corners` with every coordinate up to `off` metres wrong.
+fn measured(corners: [V3; 4], off: f64, noise: &mut impl FnMut() -> f64) -> [V3; 4] {
+    corners.map(|c| c.map(|v| v + off * noise()))
+}
+
+/// An upright screen of this size.
+fn upright(w: f64, h: f64) -> [V3; 4] {
+    [[-0.5 * w, 0.0, h], [0.5 * w, 0.0, h], [0.5 * w, 0.0, 0.0], [-0.5 * w, 0.0, 0.0]]
+}
+
+#[test]
+fn a_tapes_error_passes_on_a_small_set_and_a_mistake_does_not() {
+    let mut noise = noise();
+    // A 14 inch set, and the picture it gets.
+    let size = (640, 480);
+    let warns = |corners: [V3; 4]| {
+        let screen = Screen::fit(corners).unwrap();
+        let warned = std::cell::Cell::new(false);
+        let view = screen.viewpoint([0.0, -2.0, 0.3], 0.05, 100.0).unwrap();
+        view.clip_from_world(size, |_| warned.set(true)).unwrap();
+        (screen.error(corners) > screen.tolerance(), warned.get())
+    };
+    for _ in 0..2000 {
+        assert_eq!(warns(measured(upright(0.285, 0.214), 0.005, &mut noise)), (false, false));
+    }
+    // One corner 5 cm wrong, and a 16:9 screen with a 4:3 picture.
+    let mut one = upright(0.285, 0.214);
+    one[0][1] += 0.05;
+    assert!(warns(one).0);
+    assert!(warns(upright(0.31, 0.174)).1);
+    // On a large screen 1 % of the diagonal counts.
+    assert!((Screen::fit(upright(1.6, 1.2)).unwrap().tolerance() - 0.02).abs() < 1e-12);
+}
+
+#[test]
+fn swapped_neighbours_are_recognised_in_measured_numbers() {
+    let mut noise = noise();
+    for (w, h) in [(0.64, 0.48), (0.285, 0.214), (1.6, 0.9), (0.9, 1.6), (1.1, 0.31)] {
+        for _ in 0..200 {
+            let corners = measured(upright(w, h), 0.005, &mut noise);
+            assert!(!Screen::fit(corners).unwrap().is_far_from(corners), "{w} x {h}");
+            for i in 0..4 {
+                let mut swapped = corners;
+                swapped.swap(i, (i + 1) % 4);
+                assert!(
+                    Screen::fit(swapped).is_none_or(|s| s.is_far_from(swapped)),
+                    "{w} x {h}, {i}: {swapped:?}"
+                );
+            }
+        }
+    }
+}

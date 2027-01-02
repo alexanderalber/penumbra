@@ -53,7 +53,8 @@ struct Light {
 struct Frame {
     clip: mat4x4f,
     view_z: vec4f,
-    // w 1: the eye's position; w 0: a parallel view, xyz the direction to the viewer.
+    // w 1, or 2 where sprites turn to it: the eye's position; w 0: a parallel view, xyz the
+    // direction to the viewer.
     eye: vec4f,
     mode: u32,
     light_count: u32,
@@ -256,8 +257,13 @@ fn pn_copy_glow(i: u32) -> f32 {
 
 // The turn that stands a sprite square to the view: columns right, forward (away from the
 // viewer) and up, as the picture has them. The forward is the view's own, the same for every
-// sprite, so a disc stays round and a square keeps its sides along the picture's.
-fn sprite_turn() -> mat3x3f {
+// sprite, so a disc stays round and a square keeps its sides along the picture's. Where several
+// pictures with different planes are seen from one place (frame.eye.w 2), the sprite at `centre`
+// turns to that place instead, the same in all of them.
+fn sprite_turn(centre: vec3f) -> mat3x3f {
+    if frame.eye.w > 1.5 {
+        return aim_turn(centre - frame.eye.xyz);
+    }
     let f = frame.view_z.xyz;
     let length_f = length(f);
     if !(length_f > 1e-12) || !(length_f < 1e30) {
@@ -550,7 +556,7 @@ fn place(p_model: vec3f, n_model: vec3f, uv_model: vec2f, i: u32) -> VOut {
             // reach (the corners of the unit square, 0.71 of its size, whether or not a disc is
             // cut out of it), so the sprite the camera sees is never in its own shadow.
             let centre = (draw.world * vec4f(at, 1.0)).xyz;
-            let facing = sprite_turn();
+            let facing = sprite_turn(centre);
             var back = vec3f(0.0);
             if frame.pixels.w > 0.5 {
                 back = facing[1] * 0.7072 * max(max(abs(scale.x), abs(scale.y)), abs(scale.z));

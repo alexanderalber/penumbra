@@ -35,8 +35,13 @@ fn squares(gpu: &Gpu, count: u32, live: u32) -> [bool; 4] {
     let geo = Geo { items: vec![item], ..Geo::default() };
     // Seen along +y: x stays x, z is up, y is the depth.
     let clip = [[1.0, 0.0, 0.0, 0.0], [0.0, 0.0, 1.0, 0.0], [0.0, 1.0, 0.0, 0.5], [0.0, 0.0, 0.0, 1.0]];
-    let view =
-        View { clip_from_world: clip, view_z: [0.0, 1.0, 0.0, 0.5], eye: [0.0, -10.0, 0.0], parallel: true };
+    let view = View {
+        clip_from_world: clip,
+        view_z: [0.0, 1.0, 0.0, 0.5],
+        eye: [0.0, -10.0, 0.0],
+        parallel: true,
+        sprites_to_eye: false,
+    };
     let look = Look {
         surface: Surface::Material,
         shade_all: false,

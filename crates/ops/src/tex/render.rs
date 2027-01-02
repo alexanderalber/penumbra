@@ -39,7 +39,7 @@ pub const RENDER: &str = "tex.render";
 pub const CAMERA_INPUT: usize = 3;
 
 /// What a render says while no camera is wired.
-pub const NO_CAMERA: &str = "connect a camera: wire a view.camera into `camera`";
+pub const NO_CAMERA: &str = "connect a camera: wire a view.camera or view.screen_mapper into `camera`";
 
 pub const SURFACES: [&str; 6] = ["auto", "material", "texture", "parts", "uv", "normals"];
 
@@ -318,7 +318,7 @@ fn field_key(geo: &Geo, view: &View, cull: bool, size: (u32, u32)) -> u64 {
 pub fn register(types: &mut NodeTypes) -> Result<(), Error> {
     let desc = super::sized(NodeDesc::new(
         RENDER,
-        "Renders a 3D scene from a view.camera. The `data` output gives texture coordinates and part IDs for shaders and masks.",
+        "Renders a 3D scene from a view.camera, or a view.screen_mapper for a screen in the room. The `data` output gives texture coordinates and part IDs for shaders and masks.",
     ))
     .output("data", DataKind::Tex)
     .input("geo", DataKind::Geo)
@@ -336,7 +336,7 @@ pub fn register(types: &mut NodeTypes) -> Result<(), Error> {
     .describe_input("geo", "What to render")
     .describe_input("texture", "Put on the geometry when `surface` is texture or auto")
     .describe_input("lights", "Without lights, phong materials are black")
-    .describe_input("camera", "A view.camera, or a view.screen_mapper for a screen in the room; needed");
+    .describe_input("camera", "The view.camera or view.screen_mapper to render from; needed");
     let desc = desc
         .param(
             ParamSpec::choice("surface", &SURFACES)
@@ -430,9 +430,9 @@ impl Operator for Render {
             return Err(match (wired(0), wired(CAMERA_INPUT)) {
                 (true, _) => CookError::Pending,
                 (false, true) => CookError::failed("connect a geo input"),
-                (false, false) => {
-                    CookError::failed("connect a geo input, and a camera: wire a view.camera into `camera`")
-                }
+                (false, false) => CookError::failed(
+                    "connect a geo input, and a camera: wire a view.camera or view.screen_mapper into `camera`",
+                ),
             });
         };
         let texture = cx.input_as::<Tex>(1);
