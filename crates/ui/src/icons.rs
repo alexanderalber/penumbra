@@ -63,10 +63,13 @@ pub enum Icon {
     Backward,
     Duplicate,
     Crop,
+    Turn,
+    MirrorLeftRight,
+    MirrorTopBottom,
 }
 
 impl Icon {
-    pub const ALL: [Icon; 47] = [
+    pub const ALL: [Icon; 50] = [
         Icon::Play,
         Icon::Pause,
         Icon::Remove,
@@ -114,6 +117,9 @@ impl Icon {
         Icon::Backward,
         Icon::Duplicate,
         Icon::Crop,
+        Icon::Turn,
+        Icon::MirrorLeftRight,
+        Icon::MirrorTopBottom,
     ];
 
     /// The `d` attributes of the icon's paths.
@@ -240,6 +246,11 @@ impl Icon {
             Icon::Duplicate => &["M8 8h12v12H8z", "M4 16V4h12"],
             // Crop marks: a part of a picture.
             Icon::Crop => &["M7 2v15h15", "M2 7h15v15"],
+            // A circle that runs clockwise.
+            Icon::Turn => &["M21 12a9 9 0 1 1-3-6.7", "M21 4v5h-5"],
+            // A shape and its image on the other side of an axis.
+            Icon::MirrorLeftRight => &["M12 3v18", "M8 6v12H2z", "M16 6v12h6z"],
+            Icon::MirrorTopBottom => &["M3 12h18", "M6 8h12V2z", "M6 16h12v6z"],
         }
     }
 }

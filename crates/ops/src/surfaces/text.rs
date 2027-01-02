@@ -4,7 +4,9 @@ use std::collections::BTreeSet;
 
 use penumbra_core::Name;
 
-use super::{Kind, MAX_ALL_POINTS, MAX_COORD, MAX_INPUTS, MAX_POINTS, MAX_SURFACES, Point, Surface, tidy};
+use super::{
+    Kind, MAX_ALL_POINTS, MAX_COORD, MAX_INPUTS, MAX_POINTS, MAX_SURFACES, Point, Surface, Turn, tidy,
+};
 use crate::mapping::number;
 
 /// The line without its comment, and the comment without its `#`.
@@ -82,13 +84,18 @@ fn parse_line(body: &str) -> Result<Surface, String> {
                 }
                 s.part = [x, y, w, h];
             }
+            "mirror" => s.turn = s.turn.then(Turn::MIRROR_LEFT_RIGHT),
+            "turn" => {
+                let by = words.next().and_then(|w| w.parse().ok()).and_then(Turn::by);
+                s.turn = s.turn.then(by.ok_or("`turn` takes 90, 180 or 270, the degrees clockwise")?);
+            }
             "soft" => {
                 let v = words.next().and_then(finite).ok_or("`soft` takes a number, in picture heights")?;
                 s.soft = v;
             }
             "off" => s.off = true,
             other => {
-                return Err(format!("`{}` is not one of part, soft, off", short(Some(other))));
+                return Err(format!("`{}` is not one of part, mirror, turn, soft, off", short(Some(other))));
             }
         }
     }
@@ -141,6 +148,12 @@ pub fn line(s: &Surface) -> String {
     let [x, y, w, h] = s.part;
     if s.part != [0.0, 0.0, 1.0, 1.0] {
         out.push_str(&format!(" part {} {}", pair([x, y]), pair([w, h])));
+    }
+    if s.turn.is_mirrored() {
+        out.push_str(" mirror");
+    }
+    if s.turn.degrees() > 0 {
+        out.push_str(&format!(" turn {}", s.turn.degrees()));
     }
     if s.soft >= 5e-6 {
         out.push_str(&format!(" soft {}", number(s.soft)));

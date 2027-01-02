@@ -127,7 +127,7 @@ impl Placement {
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct SurfaceMesh {
     /// Positions in the projector's clip space, homogeneous, and the point of the surface's picture
-    /// (0 to 1; `part` not applied).
+    /// (0 to 1; `part` and `turn` not applied).
     pub vertices: Vec<MeshVertex>,
     /// Triangles that lie inside the outline everywhere, farther from it than the edge reaches.
     pub core: Vec<u32>,
@@ -401,7 +401,7 @@ fn area(points: &[[f64; 2]]) -> f64 {
 /// ([`mapping::Mapping::surface_demand`]). `None` when nothing of it is in the picture.
 pub fn demand(s: &Surface, size: (u32, u32)) -> Option<[f64; 2]> {
     let placement = Placement::new(s, size).ok()?;
-    mapping::demand(|uv| placement.at(uv), s.part, [f64::from(size.0), f64::from(size.1)])
+    mapping::demand(|p| placement.at(s.turn.place(p)), s.part, [f64::from(size.0), f64::from(size.1)])
 }
 
 /// Width and height of the surface on screen in pixels: of a path its box, of a quad the means of

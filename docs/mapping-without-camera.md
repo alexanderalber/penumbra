@@ -99,6 +99,10 @@ and delete it. The dropdown lists every surface, the front one first.
   perspective. Use a quad for a face seen at an angle.
 - **Part of a picture.** The crop icon beside `picture` (key P) shows the input with a box. The
   surface shows what lies in the box. Two walls can share one video this way.
+- **Turn and mirror.** The icons beside `turn` turn the picture on the surface clockwise by 90
+  degrees (key T) and mirror it left to right (M) or top to bottom (Shift+M). The F beside them lies
+  as the picture does. So does the name in the grid. For any other angle, put a `tex.transform`
+  between the picture and the surface mapper.
 - **Soft edge.** `soft` is the width of the fade in pixels. The fade starts at the outline and
   goes inwards.
 

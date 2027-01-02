@@ -7,9 +7,9 @@
 //! One surface per line, back to front; `#` starts a comment:
 //!
 //! ```text
-//! # NAME quad|path inN  x,y[~dx,dy~dx,dy] ...  [part x,y w,h] [soft s] [off]
+//! # NAME quad|path inN  x,y[~dx,dy~dx,dy] ...  [part x,y w,h] [mirror] [turn 90|180|270] [soft s] [off]
 //! wall quad in0 0.5,0.15 0.9,0.27 0.9,0.85 0.5,0.93 part 0.3,0 0.7,1 soft 0.012
-//! sign quad in3 0.1,0.6~0,0.03~0,0.03 0.4,0.6 0.4,0.8 0.1,0.8 off
+//! sign quad in3 0.1,0.6~0,0.03~0,0.03 0.4,0.6 0.4,0.8 0.1,0.8 mirror turn 90 off
 //! ```
 //!
 //! - A `quad` has four corners (top left, top right, bottom right, bottom left of its picture), a
@@ -19,13 +19,16 @@
 //!   bend goes along when a corner moves, and no suffix is a straight edge.
 //! - `part` is the part of the input shown (x, y, width, height in input sizes), `soft` the width
 //!   of the soft edge inwards in picture heights, `off` hides the surface.
+//! - `mirror` shows that part mirrored left to right, `turn` turns it clockwise. They apply in the order
+//!   they stand in. [`line`] always writes `mirror` first, so each of the eight ways a picture can lie
+//!   on a surface ([`Turn`]) has one spelling.
 //!
 //! **Reading:** [`parse`] the text into [`Surface`]s; [`visible_inputs`] reads only which
 //! inputs they show.
 //!
 //! **Editing:** one surface is changed through its methods ([`Surface::set_point`],
 //! [`Surface::bend_through`], [`Surface::insert_point`], ...) or its fields (`input`, `part`,
-//! `soft`, `off`, `name`) inside [`edit`], which writes the surface back and leaves every other
+//! `turn`, `soft`, `off`, `name`) inside [`edit`], which writes the surface back and leaves every other
 //! line as it was typed. [`add`], [`duplicate`], [`delete`] and [`reorder`] change which lines
 //! there are. They take the text and give the new one, and an error leaves the caller with the text
 //! it had. Surfaces are named by their index in [`parse`]'s list.
@@ -38,12 +41,14 @@
 mod mesh;
 mod near;
 mod text;
+pub(crate) mod turn;
 
 pub use mesh::{Placement, Problem, SurfaceMesh, demand, extent, mesh};
 pub use near::Near;
 pub use text::{
     Order, add, delete, duplicate, edit, line, parse, reorder, to_text, unique_name, visible_inputs,
 };
+pub use turn::Turn;
 
 use crate::shapes::PALETTE;
 
@@ -103,6 +108,8 @@ pub struct Surface {
     pub points: Vec<Point>,
     /// The part of the input shown: x, y, width, height in input sizes.
     pub part: [f64; 4],
+    /// How that part lies on the surface.
+    pub turn: Turn,
     /// Width of the soft edge, inwards, in picture heights.
     pub soft: f64,
     pub off: bool,
@@ -168,6 +175,7 @@ impl Surface {
             input,
             points: points.iter().map(|p| Point::new(clamp2(*p))).collect(),
             part: [0.0, 0.0, 1.0, 1.0],
+            turn: Turn::default(),
             soft: 0.0,
             off: false,
         }
@@ -312,6 +320,28 @@ impl Surface {
         if let Some(p) = self.points.get_mut(k) {
             p.bend = bend;
         }
+    }
+
+    /// Turns or mirrors the picture as one sees it in a picture of `size` pixels: also on a quad whose
+    /// own corners lie turned or mirrored there.
+    pub fn turn_picture(&mut self, by: Turn, size: (u32, u32)) {
+        let lies = self.lies(size);
+        self.turn = self.turn.then(lies).then(by).then(lies.inverse());
+    }
+
+    /// How the corners of a quad lie, to the nearest quarter turn: the top left one at the top left, or
+    /// turned or mirrored from there.
+    fn lies(&self, size: (u32, u32)) -> Turn {
+        let (Kind::Quad, [a, b, c, d]) = (self.kind, self.points.as_slice()) else { return Turn::default() };
+        let px = |v: [f64; 2]| [v[0] * f64::from(size.0), v[1] * f64::from(size.1)];
+        let across = px(add2(sub(b.at, a.at), sub(c.at, d.at)));
+        let down = px(add2(sub(d.at, a.at), sub(c.at, b.at)));
+        let mirrored = across[0] * down[1] < across[1] * down[0];
+        // A mirrored picture's top edge runs to the left before it turns.
+        let along = if mirrored { across.map(|v| -v) } else { across };
+        let quarters = (along[1].atan2(along[0]) / std::f64::consts::FRAC_PI_2).round() as i32;
+        let turned = Turn::by(quarters.rem_euclid(4) as u32 * 90).unwrap_or_default();
+        if mirrored { Turn::MIRROR_LEFT_RIGHT.then(turned) } else { turned }
     }
 
     /// Puts a point into edge `k` of a path at `t`, leaving the line as it is, and returns the

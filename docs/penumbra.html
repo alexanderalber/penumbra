@@ -1113,6 +1113,8 @@ water      15
 </li>
 <li><strong>Part of a picture.</strong> The crop icon beside <code>picture</code> (key P) shows the input with a box. The surface shows what lies in the box. Two walls can share one video this way.
 </li>
+<li><strong>Turn and mirror.</strong> The icons beside <code>turn</code> turn the picture on the surface clockwise by 90 degrees (key T) and mirror it left to right (M) or top to bottom (Shift+M). The F beside them lies as the picture does. So does the name in the grid. For any other angle, put a <a class="ref" href="#tex.transform"><code>tex.transform</code></a> between the picture and the surface mapper.
+</li>
 <li><strong>Soft edge.</strong> <code>soft</code> is the width of the fade in pixels. The fade starts at the outline and goes inwards.
 </li>
 </ul>
@@ -1125,7 +1127,7 @@ water      15
 </li>
 </ul>
 <p>Surfaces that show the same input fade together. To fade one alone, connect the picture through a second <a class="ref" href="#tex.level"><code>tex.level</code></a> to the next free input, and choose that input as the surface's <code>picture</code>.</p>
-<p>To fade with the music, click the link icon beside <code>brightness</code> and choose a channel, for example <code>low</code> of a <a class="ref" href="#chan.beat_analysis"><code>chan.beat_analysis</code></a>.</p>
+<p>To fade with the music, click the link button beside <code>brightness</code> and choose a channel, for example <code>low</code> of a <a class="ref" href="#chan.beat_analysis"><code>chan.beat_analysis</code></a>.</p>
 <h4 id="mapping-without-camera-several-projectors">Several projectors</h4>
 <ul>
 <li><strong>A flat wall or facade.</strong> Draw the surfaces once. Connect the surface mapper to one <a class="ref" href="#tex.mapper"><code>tex.mapper</code></a> for each projector and <a href="#mapping-without-camera-two-projectors-side-by-side-the-soft-edge">overlap them</a>.
@@ -5890,8 +5892,8 @@ claude mcp add penumbra -- C:\penumbra\penumbra-cli.exe --port 9881 mcp
 <tbody>
 <tr><td><code>width</code></td><td>int</td><td><code>1920</code></td><td>1 to 16384 px</td><td>Width of the picture made, in pixels; res.optimize may change it to what the projectors need, unless keep_size is on</td></tr>
 <tr><td><code>height</code></td><td>int</td><td><code>1080</code></td><td>1 to 16384 px</td><td>Height of the picture made, in pixels; res.optimize may change it to what the projectors need, unless keep_size is on</td></tr>
-<tr><td><code>pattern</code></td><td>bool</td><td><code>false</code></td><td></td><td>A grid with its name on every surface instead of the pictures, to line the surfaces up. Neighbours in the list have different colours. Hidden surfaces stay hidden, soft edges do not count</td></tr>
-<tr><td><code>surfaces</code></td><td>text</td><td></td><td></td><td>One surface per line, the last one in front: <code>NAME quad in0 x,y x,y x,y x,y</code> with the corners top left, top right, bottom right, bottom left, or <code>NAME path in0 x,y x,y x,y ...</code> with 3 points or more. Positions run from 0,0 top left to 1,1 bottom right of the picture. <code>~dx,dy~dx,dy</code> behind a point bends the edge that starts there. After the points, each optional: <code>part x,y w,h</code> shows a part of the input, <code>soft 0.02</code> fades the edge inwards (in picture heights), <code>off</code> hides the surface. <code>#</code> starts a comment</td></tr>
+<tr><td><code>pattern</code></td><td>bool</td><td><code>false</code></td><td></td><td>A grid with its name on every surface instead of the pictures, to line the surfaces up. The name lies as the picture does: turned or mirrored where that is. Neighbours in the list have different colours. Hidden surfaces stay hidden, soft edges do not count</td></tr>
+<tr><td><code>surfaces</code></td><td>text</td><td></td><td></td><td>One surface per line, the last one in front: <code>NAME quad in0 x,y x,y x,y x,y</code> with the corners top left, top right, bottom right, bottom left, or <code>NAME path in0 x,y x,y x,y ...</code> with 3 points or more. Positions run from 0,0 top left to 1,1 bottom right of the picture. <code>~dx,dy~dx,dy</code> behind a point bends the edge that starts there. After the points, each optional: <code>part x,y w,h</code> shows a part of the input, <code>mirror</code> mirrors it left to right, <code>turn 90</code> turns it clockwise (or 180, 270; both in the order written), <code>soft 0.02</code> fades the edge inwards (in picture heights), <code>off</code> hides the surface. <code>#</code> starts a comment</td></tr>
 <tr class="section"><th colspan="5">more</th></tr>
 <tr><td><code>keep_size</code></td><td>bool</td><td><code>false</code></td><td></td><td>res.optimize leaves width and height alone. For a deliberate resolution: a simulation, a pixel look</td></tr>
 <tr><td><code>format</code></td><td>8 | 16f | 32f</td><td><code>&quot;16f&quot;</code></td><td></td><td>Number format of the output, TouchDesigner's Pixel Format. 16f suits most pictures. 8 takes half the memory and clips values to 0 to 1. 32f takes twice the memory<ul><li><code>8</code>: 8 bits per channel, sRGB-encoded so dark tones keep fine steps. Values below 0 and above 1 are clipped: brighter than white, negative values and data such as positions or displacement maps get lost</li><li><code>16f</code>: half floats, about 3 decimal digits, like every other picture</li><li><code>32f</code>: 32-bit floats, about 7 decimal digits. A GPU that cannot filter 32-bit floats gets 16f and a warning</li></ul></td></tr>
@@ -6076,7 +6078,7 @@ claude mcp add penumbra -- C:\penumbra\penumbra-cli.exe --port 9881 mcp
 <tr><td><code>format</code></td><td>8 | 16f | 32f</td><td><code>&quot;16f&quot;</code></td><td></td><td>Number format of the output, TouchDesigner's Pixel Format. 16f suits most pictures. 8 takes half the memory and clips values to 0 to 1. 32f takes twice the memory<ul><li><code>8</code>: 8 bits per channel, sRGB-encoded so dark tones keep fine steps. Values below 0 and above 1 are clipped: brighter than white, negative values and data such as positions or displacement maps get lost</li><li><code>16f</code>: half floats, about 3 decimal digits, like every other picture</li><li><code>32f</code>: 32-bit floats, about 7 decimal digits. A GPU that cannot filter 32-bit floats gets 16f and a warning</li></ul></td></tr>
 </tbody>
 </table>
-<p class="mentions">Mentioned in: <a href="#shaders-from-a-snippet-to-a-loop-that-moves-with-the-music">Shaders › From a snippet to a loop that moves with the music</a></p>
+<p class="mentions">Mentioned in: <a href="#mapping-without-camera-shapes-parts-and-soft-edges">Mapping without a camera › Shapes, parts and soft edges</a>, <a href="#shaders-from-a-snippet-to-a-loop-that-moves-with-the-music">Shaders › From a snippet to a loop that moves with the music</a></p>
 </div></details>
 <details class="entry node" id="tex.video_file"><summary><code class="name">tex.video_file</code><span class="sum">Plays a video file or animated GIF, looping without a gap</span></summary>
 <div class="body">
