@@ -195,6 +195,24 @@ fn a_remap_of_the_maps_resolution_without_a_map_says_so() {
     assert!(status.contains("connect a map"), "{status}");
 }
 
+#[test]
+fn a_remap_of_the_maps_resolution_names_a_map_that_gives_nothing() {
+    let Some(gpu) = gpu() else { return };
+    let ops = [
+        create("/c", "tex.constant", &[]),
+        create("/broken", "tex.blur", &[]),
+        create("/r", "tex.remap", &[("resolution", "map".into())]),
+        connect("/c", "/r", 0),
+        connect("/broken", "/r", 1),
+    ];
+    let mut rig = Rig::new(gpu, None, &ops);
+    for _ in 0..3 {
+        rig.cook("/r");
+    }
+    let status = format!("{:?}", rig.cooker.status(rig.id("/r")).unwrap());
+    assert!(status.contains("the node wired to `map` gives no picture"), "{status}");
+}
+
 /// The projector asks the mapper for its own size through the map, and the remap, which has no size
 /// of its own, follows the mapper.
 #[test]
