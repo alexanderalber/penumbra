@@ -11,7 +11,13 @@ pub(super) const SIDE: u32 = 64;
 /// Seen along +y from y = -10: x right, z up, 2 m across.
 pub(super) fn front_view() -> View {
     let clip = [[1.0, 0.0, 0.0, 0.0], [0.0, 0.0, 1.0, 0.0], [0.0, 0.05, 0.0, 0.5], [0.0, 0.0, 0.0, 1.0]];
-    View { clip_from_world: clip, view_z: [0.0, 1.0, 0.0, 10.0], eye: [0.0, -10.0, 0.0], parallel: true }
+    View {
+        clip_from_world: clip,
+        view_z: [0.0, 1.0, 0.0, 10.0],
+        eye: [0.0, -10.0, 0.0],
+        parallel: true,
+        sprites_to_eye: false,
+    }
 }
 
 pub(super) fn look() -> Look {

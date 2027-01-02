@@ -10,6 +10,10 @@
 //! The screen comes as its four corners, which a tape measure gives whatever the turn. Measured
 //! corners are never quite a rectangle; the nearest one is taken ([`Screen::fit`]), and a node
 //! whose corners are further off than a tape's error says by how much.
+//!
+//! A tracked viewer walks anywhere, also past a screen and behind it. The picture then is the one
+//! for the place nearest to them that still lies before the screen ([`Screen::held`]), so it goes
+//! on without a jump in either direction.
 
 use std::sync::Arc;
 
@@ -29,14 +33,22 @@ pub const SCREEN_MAPPER: &str = "view.screen_mapper";
 pub const CORNERS: [&str; 4] = ["top_left", "top_right", "bottom_right", "bottom_left"];
 /// The index of the `screen` output.
 const SCREEN: usize = 1;
-/// Largest distance of a measured corner from the fitted rectangle that passes without a word, in
-/// diagonals of the screen.
+/// Largest distance of a measured corner from the fitted rectangle that passes without a word: this
+/// many diagonals of the screen, and at least as many metres as a tape is wrong on any screen.
 const TOLERANCE: f64 = 0.01;
+const TAPE_ERROR: f64 = 0.01;
+/// From this distance on, in diagonals of the fitted rectangle, the corners are a mistake.
+const MISTAKE: f64 = 0.2;
 /// A side shorter than this, in diagonals of the screen, is no side: the corners lie on a line.
 const MIN_SIDE: f64 = 1e-3;
-/// Nearest the viewer comes to the screen's plane, in diagonals of the screen. Closer, the screen
-/// is seen edge on and its picture has no meaning.
-const MIN_DISTANCE: f64 = 1e-3;
+/// Nearest the picture's eye comes to the screen's plane, in diagonals of the screen: 5 cm for a 20
+/// inch set, 30 cm for a projection 3 m across. From there the corners lie 79 degrees off the middle,
+/// whatever the screen's size. Closer, the picture changes faster and faster and shows ever less
+/// that anybody can make out, until it has no meaning in the plane itself.
+const MIN_DISTANCE: f64 = 0.1;
+/// Where the cut at the glass lies, in distances of the screen: a little before it, so rounding
+/// makes no holes in what lies on the glass.
+const CUT: f64 = 1.0 - 1e-4;
 /// Largest coordinate taken, in metres: beyond it the picture's own numbers get too coarse.
 const MAX_COORDINATE: f64 = 1e6;
 
@@ -133,6 +145,19 @@ impl Screen {
         self.corners().iter().zip(corners).map(|(a, b)| length(sub(*a, b))).fold(0.0, f64::max)
     }
 
+    /// Whether `corners`, which this was fitted to, are no measurement of a rectangle: one is
+    /// mistyped, or two neighbours are swapped. Swapped ones leave a strip as thin as the tape's
+    /// error, far thinner than they are away from it.
+    pub fn is_far_from(&self, corners: [V3; 4]) -> bool {
+        let off = self.error(corners);
+        off > MISTAKE * self.diagonal() || off > self.width.min(self.height)
+    }
+
+    /// Largest distance of a measured corner from its corner here that passes without a word.
+    pub fn tolerance(&self) -> f64 {
+        (TOLERANCE * self.diagonal()).max(TAPE_ERROR)
+    }
+
     /// Unit length, out of the picture towards who looks at it.
     pub fn front(&self) -> V3 {
         cross(self.right, self.up)
@@ -141,6 +166,13 @@ impl Screen {
     /// How far `viewer` stands before the screen's plane; negative behind it.
     pub fn distance(&self, viewer: V3) -> f64 {
         dot(sub(viewer, self.center), self.front())
+    }
+
+    /// `viewer`, or the place beside them that is [`MIN_DISTANCE`] before the screen's plane when
+    /// they are closer or behind it; and how far before it that is.
+    pub fn held(&self, viewer: V3) -> (V3, f64) {
+        let (d, least) = (self.distance(viewer), MIN_DISTANCE * self.diagonal());
+        if d >= least { (viewer, d) } else { (along(viewer, self.front(), least - d), least) }
     }
 
     /// The camera at `viewer` whose picture is this screen, drawing depths from `near` to `far`
@@ -160,6 +192,7 @@ impl Screen {
         let lens = Lens::Screen {
             sides: [(x - w) / d, (x + w) / d, (y - h) / d, (y + h) / d],
             size: [self.width, self.height],
+            tolerance: self.tolerance(),
         };
         Some(Viewpoint { pose, lens, near, far })
     }
@@ -185,7 +218,7 @@ pub fn register(types: &mut NodeTypes) -> Result<(), Error> {
         "Turns a screen in the room into a window onto a 3D scene, seen from one viewer's position. Use one node and one tex.render per screen. Lines of the scene then continue from screen to screen, at any distance and angle.",
     )
     .param(ParamSpec::vec3("viewer", [0.0, -3.0, 0.0]).range(-10.0, 10.0).doc(
-        "Where the viewer's eyes are, in metres (z up). The pictures are right from this place. Bind it to a tracker to follow a person",
+        "Where the viewer's eyes are, in metres (z up). The pictures are right from this place. Bind it to a tracker to follow a person. When they pass a screen or go behind it, its picture stays as seen from just in front of it",
     ));
     // 16:9, 1.6 m wide, at the origin, where new geometry appears.
     for (name, at, doc) in [
@@ -226,19 +259,23 @@ pub fn register(types: &mut NodeTypes) -> Result<(), Error> {
     )
 }
 
-/// Keeps the rectangle it made last for its size, so a moving screen does not upload one a frame.
 #[derive(Default)]
-struct ScreenMapper(Option<([f32; 2], Arc<Model>)>);
+struct ScreenMapper {
+    /// The rectangle made last, for its size, so a moving screen does not upload one a frame.
+    model: Option<([f32; 2], Arc<Model>)>,
+    /// The camera made last. It stays while none can be made.
+    view: Option<Data>,
+}
 
 impl ScreenMapper {
     fn geo(&mut self, cx: &CookContext<'_>, screen: &Screen) -> Result<Geo, CookError> {
         let size = [screen.width as f32, screen.height as f32];
-        let model = match &self.0 {
+        let model = match &self.model {
             Some((s, model)) if *s == size => model.clone(),
             _ => {
                 let (model, _) = Model::upload(crate::gpu(cx)?, prim::grid(size, 1)?, "screen")?;
                 let model = Arc::new(model);
-                self.0 = Some((size, model.clone()));
+                self.model = Some((size, model.clone()));
                 model
             }
         };
@@ -250,23 +287,64 @@ impl ScreenMapper {
     }
 }
 
-fn point(cx: &CookContext<'_>, name: &str) -> Result<V3, CookError> {
+fn point(cx: &CookContext<'_>, name: &str) -> Result<V3, String> {
     match cx.param(name).and_then(|v| v.components()) {
         Some(&[x, y, z]) if [x, y, z].iter().all(|c| c.abs() <= MAX_COORDINATE) => Ok([x, y, z]),
-        _ => Err(CookError::failed(format!("`{name}` must be three distances in metres"))),
+        _ => Err(format!("`{name}` must be three distances in metres")),
     }
+}
+
+/// The camera of `screen` as the other params say, or why there is none.
+fn view(cx: &CookContext<'_>, screen: &Screen) -> Result<Viewpoint, String> {
+    let viewer = point(cx, "viewer")?;
+    let (eye, distance) = screen.held(viewer);
+    let meant = screen.distance(viewer);
+    if meant < -distance {
+        cx.warn(format!(
+            "the viewer is {} behind the screen. The picture is made as seen from {} in front of it. If the \
+             viewer does stand in front, the corners go round the wrong way: swap left and right",
+            measure(-meant),
+            measure(distance)
+        ));
+    } else if meant < distance {
+        cx.warn(format!(
+            "the viewer is very close to the plane of the screen. The picture is made as seen from {} in front \
+             of it",
+            measure(distance)
+        ));
+    }
+    let number = |name: &str| cx.float(name).map_err(|_| format!("`{name}` must be a distance in metres"));
+    let far = number("far")?;
+    let cut = cx.param("in_front").and_then(penumbra_core::Value::as_str) == Some("cut");
+    let near = if cut { distance * CUT } else { number("near")? };
+    let short = || format!("the screen is {} away and `far` ends before it. Raise `far`", measure(distance));
+    if cut && far <= distance {
+        return Err(short());
+    }
+    if far <= near {
+        return Err("`far` must be beyond `near`".into());
+    }
+    if far <= distance {
+        cx.warn(short());
+    } else if near > distance {
+        cx.warn(format!(
+            "the screen is only {} away, closer than `near`: the scene just behind the screen is missing. \
+             Lower `near`",
+            measure(distance)
+        ));
+    }
+    screen.viewpoint(eye, near, far).ok_or_else(|| "no picture can be made for this viewer and screen".into())
 }
 
 impl Operator for ScreenMapper {
     fn gpu_bytes(&self) -> u64 {
-        self.0.as_ref().map_or(0, |(_, m)| m.bytes())
+        self.model.as_ref().map_or(0, |(_, m)| m.bytes())
     }
 
     fn cook(&mut self, cx: &CookContext<'_>) -> Result<Cooked, CookError> {
-        let viewer = point(cx, "viewer")?;
         let mut corners = [[0.0; 3]; 4];
         for (corner, name) in corners.iter_mut().zip(CORNERS) {
-            *corner = point(cx, name)?;
+            *corner = point(cx, name).map_err(CookError::failed)?;
         }
         let screen = Screen::fit(corners).ok_or_else(|| {
             CookError::failed(
@@ -274,60 +352,35 @@ impl Operator for ScreenMapper {
                  Go around the screen: top left, top right, bottom right, bottom left",
             )
         })?;
-        let (width, height) = (measure(screen.width), measure(screen.height));
         let off = screen.error(corners);
-        if off > TOLERANCE * screen.diagonal() {
-            cx.warn(format!(
-                "the corners are up to {} away from a flat rectangle. The picture is made for the nearest one, \
-                 {width} x {height}. Measure the corners again",
-                measure(off)
-            ));
-        }
-        let distance = screen.distance(viewer);
-        if distance.abs() < MIN_DISTANCE * screen.diagonal() {
-            return Err(CookError::failed(
-                "the viewer is in the plane of the screen and sees only its edge. Move `viewer` in front of it",
-            ));
-        }
-        if distance < 0.0 {
+        if screen.is_far_from(corners) {
             return Err(CookError::failed(format!(
-                "the viewer is {} behind the screen. Move `viewer` in front of it, or swap the left and right \
-                 corners if the picture faces the other way",
-                measure(-distance)
+                "the four corners are no rectangle: they are up to {} away from the nearest one. One is wrong, or \
+                 two are swapped. Go around the screen: top left, top right, bottom right, bottom left",
+                measure(off)
             )));
         }
-        let far = cx.float("far")?;
-        let near = if cx.text("in_front")? == "cut" {
-            if far <= distance {
-                return Err(CookError::failed(format!(
-                    "the screen is {} away and `far` ends before it. Raise `far`",
-                    measure(distance)
-                )));
-            }
-            distance
-        } else {
-            let near = cx.float("near")?;
-            if near > distance {
-                cx.warn(format!(
-                    "the viewer is only {} from the plane of the screen, closer than `near`: the scene just \
-                     behind the screen is missing. Lower `near`",
-                    measure(distance)
-                ));
-            }
-            near
-        };
-        if far <= near {
-            return Err(CookError::failed("`far` must be beyond `near`"));
+        if off > screen.tolerance() {
+            cx.warn(format!(
+                "the corners are up to {} away from a flat rectangle. The picture is made for the nearest one, \
+                 {} x {}. Measure the corners again",
+                measure(off),
+                measure(screen.width),
+                measure(screen.height)
+            ));
         }
-        let view = screen
-            .viewpoint(viewer, near, far)
-            .ok_or_else(|| CookError::failed("no picture can be made for this viewer and screen"))?;
+        // The rectangle needs only the corners, so what is wrong with the picture is a warning.
+        match view(cx, &screen) {
+            Ok(view) => self.view = Some(Data::new(DataKind::View, view)),
+            Err(why) => cx.warn(why),
+        }
+        let view = self.view.clone().unwrap_or_else(|| Data::skipped(DataKind::View));
         let geo = if cx.output_wanted(SCREEN) {
             Data::new(DataKind::Geo, self.geo(cx, &screen)?)
         } else {
             Data::skipped(DataKind::Geo)
         };
-        Ok(Cooked::Outputs(vec![Data::new(DataKind::View, view), geo]))
+        Ok(Cooked::Outputs(vec![view, geo]))
     }
 }
 
