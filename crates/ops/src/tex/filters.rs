@@ -450,7 +450,13 @@ pub(super) fn builtins() -> Vec<Builtin> {
                 if cx.def().inputs.get(1).copied().flatten().is_none() {
                     return Err(CookError::failed("connect a map: resolution is set to map"));
                 }
-                cx.input_as::<Tex>(1).map(Tex::size).ok_or(CookError::Pending)
+                match cx.input_as::<Tex>(1) {
+                    Some(map) => Ok(map.size()),
+                    None if cx.input_stuck(1) => {
+                        Err(CookError::failed("the node wired to `map` gives no picture"))
+                    }
+                    None => Err(CookError::Pending),
+                }
             }),
             ..pass(
                 NodeDesc::new("tex.remap", "Uses a map to choose where each pixel comes from. Red gives the horizontal coordinate and green the vertical one. Use a scan map to align a camera view with a projector.")
