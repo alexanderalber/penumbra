@@ -10,13 +10,13 @@
 //! Positions are in picture sizes, as the params store them, so what the handles show is where
 //! the points land on the wall.
 
-use egui::{Color32, Pos2, Rect, Sense, Stroke, Ui, pos2, vec2};
+use egui::{Color32, Pos2, Rect, Stroke, Ui, pos2, vec2};
 use penumbra_core::{GroupId, NodeId, ParamPath, Value};
 use penumbra_graph::{Network, NodeTypes, Op};
 use penumbra_ops::mapping::{Mapping, Mesh};
 use penumbra_ops::tex::mapper::CORNERS;
 
-use crate::frame::{self, Act, Block, Line, Number, Places};
+use crate::frame::{self, Act, Block, Line, Number, Places, Typing};
 use crate::icons::Icon;
 use crate::{Action, automation, theme};
 
@@ -50,6 +50,8 @@ pub struct MapEditor {
     nudge_group: Option<GroupId>,
     /// The history group of a number being dragged.
     field_group: Option<GroupId>,
+    /// The handle the numbers are for.
+    typing: Typing<Handle>,
     /// Zoom and pan of the canvas (the viewer and the viewer window each have their own editor).
     view: frame::View,
 }
@@ -196,18 +198,24 @@ impl MapEditor {
         let acts = [Self::reset_act(input)];
         let block = Block::new(ui, places.block, "Mapping", acts.len());
         chosen = block.actions(ui, &acts, auto).or(chosen);
+        let handle = self.typing.target(self.selected, |_| true);
         ui.scope(|ui| {
             if !input.can_edit {
                 ui.disable();
             }
             block.field(ui, (0, 0), "mesh", |ui| self.mesh_field(ui, input, auto, actions));
             block.field(ui, (0, 1), "handle", |ui| self.handle_field(ui, input, auto));
-            block.field(ui, (1, 0), "x", |ui| self.offset_field(ui, input, 0, raster[0], auto, actions));
-            block.field(ui, (1, 1), "y", |ui| self.offset_field(ui, input, 1, raster[1], auto, actions));
+            block.field(ui, (1, 0), "x", |ui| {
+                self.offset_field(ui, input, (handle, 0), raster[0], auto, actions)
+            });
+            block.field(ui, (1, 1), "y", |ui| {
+                self.offset_field(ui, input, (handle, 1), raster[1], auto, actions)
+            });
         });
         if let Some(what) = chosen {
             self.run(what, input, actions);
         }
+        self.typing.end(ui);
     }
 
     fn mesh_field(
@@ -258,17 +266,17 @@ impl MapEditor {
         }
     }
 
-    /// One coordinate (`axis`) of the selected handle's offset, in pixels of the picture.
+    /// One coordinate (`axis`) of a handle's offset, in pixels of the picture.
     fn offset_field(
         &mut self,
         ui: &mut Ui,
         input: &MapInputs<'_>,
-        axis: usize,
+        (handle, axis): (Option<Handle>, usize),
         raster: f64,
         auto: &mut automation::Registry,
         actions: &mut Vec<Action>,
     ) {
-        let mut offset = self.selected.map(|h| offset_of(input, h));
+        let mut offset = handle.map(|h| offset_of(input, h));
         let number = Number {
             id: if axis == 0 { "x" } else { "y" },
             value: offset.and_then(|o| o.get(axis).copied()).map(|v| v * raster),
@@ -282,7 +290,7 @@ impl MapEditor {
         let Some((px, group)) = number.show(ui, &mut self.field_group, input.new_group, auto) else {
             return;
         };
-        if let (Some(handle), Some(offset)) = (self.selected, &mut offset)
+        if let (Some(handle), Some(offset)) = (handle, &mut offset)
             && let Some(v) = offset.get_mut(axis)
         {
             *v = px / raster;
@@ -377,7 +385,10 @@ impl MapEditor {
         }
 
         // Interaction: the whole viewer, so handles dragged past the picture stay reachable.
-        let response = ui.interact(area, ui.scope_id().with("map_editor"), Sense::click_and_drag());
+        let response = frame::canvas(ui, area, "map_editor");
+        if !input.can_edit || !frame::held(&response) {
+            self.drag = None;
+        }
         let pointer = response.interact_pointer_pos().or_else(|| response.hover_pos());
         let nearest = |at: Pos2| {
             handles

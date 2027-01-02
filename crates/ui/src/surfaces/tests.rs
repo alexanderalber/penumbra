@@ -9,6 +9,7 @@ use penumbra_project::Session;
 use serde_json::{Value as Json, json};
 
 use crate::tests::{element, rect_of, reply, run_framed};
+use crate::viewer_tests::Live;
 
 /// Three pictures, `b` in front of `a`, and a path.
 pub(crate) const SCENE: &str = "a quad in0 0.1,0.1 0.5,0.1 0.5,0.5 0.1,0.5  # the big one
@@ -307,6 +308,7 @@ fn surfaces_hide_change_order_duplicate_and_go() {
         .click("viewer.forward")
         .call("ui.key", json!({"key": "D", "ctrl": true}))
         .look() // 4
+        .click("viewer.surface.b_2")
         .key("Delete")
         .look() // 5
         .right("viewer.surface.c")
@@ -508,62 +510,19 @@ fn a_broken_text_is_not_written_over() {
     assert_eq!(looks.text(1), broken);
 }
 
-/// The app on `engine` with the viewer on the node, moved by single mouse and key events.
-struct Live {
-    harness: egui_kittest::Harness<'static, crate::app::PenumbraApp>,
-    engine: Arc<Engine>,
-    at: egui::Pos2,
-    _guard: std::sync::MutexGuard<'static, ()>,
+/// The node in a [`Live`] app.
+fn live(engine: &Arc<Engine>) -> Live {
+    Live::new(engine.clone(), "/m", "viewer.surface.b")
 }
 
 impl Live {
-    fn new(engine: Arc<Engine>) -> Self {
-        let (guard, harness) = crate::headless::software_app(engine.clone());
-        let mut live = Self { harness, engine, at: egui::Pos2::ZERO, _guard: guard };
-        for _ in 0..400 {
-            live.harness.step();
-            if live.harness.state().element("viewer.surface.b").is_some() {
-                break;
-            }
-            // `/m` has to be the selection: a click on the node in the network.
-            if let Some(node) = live.harness.state().element("node./m").map(|r| r.center()) {
-                live.move_to(node);
-                live.button(true);
-                live.button(false);
-            }
-        }
-        live
-    }
-
-    fn event(&mut self, e: egui::Event) {
-        self.harness.input_mut().events.push(e);
-        self.harness.step();
-    }
-
-    fn move_to(&mut self, at: egui::Pos2) {
-        self.at = at;
-        self.event(egui::Event::PointerMoved(at));
-    }
-
-    fn button(&mut self, pressed: bool) {
-        let (pos, modifiers) = (self.at, egui::Modifiers::NONE);
-        self.event(egui::Event::PointerButton {
-            pos,
-            button: egui::PointerButton::Primary,
-            pressed,
-            modifiers,
-        });
-    }
-
-    fn center(&self, id: &str) -> egui::Pos2 {
-        self.harness.state().element(id).unwrap_or_else(|| panic!("no {id}")).center()
-    }
-
     fn text(&self) -> String {
-        let (session, net) = (self.engine.session(), self.engine.session().doc().snapshot());
-        let node = net.node(net.resolve(&"/m".parse().unwrap()).unwrap()).unwrap();
-        let desc = session.types().desc(&node.kind).unwrap();
-        node.param(desc, "surfaces").and_then(penumbra_core::Value::as_str).unwrap().to_string()
+        self.param("/m", "surfaces").as_str().unwrap().to_string()
+    }
+
+    fn surface(&self, name: &str) -> Surface {
+        let list = surfaces::parse(&self.text()).unwrap();
+        list.into_iter().find(|s| s.name == name).unwrap_or_else(|| panic!("no {name} in {}", self.text()))
     }
 
     fn set_text(&mut self, text: &str) {
@@ -585,6 +544,13 @@ impl Live {
         }
         assert_ne!(self.text(), SCENE, "the surface follows the pointer");
     }
+
+    /// Where `p` of the projector's picture is on screen, by two surfaces of [`SCENE`].
+    fn place(&self, p: [f32; 2]) -> egui::Pos2 {
+        let (a, c) = (self.center("viewer.surface.a"), self.center("viewer.surface.c"));
+        let size = (c - a) / egui::vec2(0.45, 0.4);
+        a + egui::vec2(p[0] - 0.3, p[1] - 0.3) * size
+    }
 }
 
 /// Someone else changes the text while a surface is being dragged: the drag ends, and their
@@ -592,7 +558,7 @@ impl Live {
 #[test]
 fn an_edit_from_elsewhere_ends_a_drag() {
     let (_dir, engine) = engine("ui-surfaces-interrupted", SCENE);
-    let mut live = Live::new(engine.clone());
+    let mut live = live(&engine);
     live.hold();
     // Another surface's line, so the dragged one's own is as the drag left it.
     let theirs = live.text().replace("0.9,0.9", "0.95,0.95");
@@ -609,20 +575,177 @@ fn an_edit_from_elsewhere_ends_a_drag() {
 #[test]
 fn escape_takes_a_drag_back() {
     let (_dir, engine) = engine("ui-surfaces-escape", SCENE);
-    let mut live = Live::new(engine.clone());
+    let mut live = live(&engine);
     live.hold();
-    for pressed in [true, false] {
-        live.event(egui::Event::Key {
-            key: egui::Key::Escape,
-            physical_key: None,
-            pressed,
-            repeat: false,
-            modifiers: egui::Modifiers::NONE,
-        });
-    }
+    live.key(egui::Key::Escape);
     live.move_to(live.at + egui::vec2(5.0, 5.0));
     live.button(false);
     assert_eq!(live.text(), SCENE);
+    drop(live);
+    engine.shutdown();
+}
+
+/// Claude takes the turn while a surface is held: the drag is over, and the next one on empty ground
+/// moves nothing.
+#[test]
+fn a_drag_ends_when_the_editing_rights_go() {
+    let (_dir, engine) = engine("ui-surfaces-rights", SCENE);
+    let mut live = live(&engine);
+    live.hold();
+    live.claim();
+    live.button(false);
+    live.release_claim();
+    let left = live.text();
+    live.drag(live.place([0.05, 0.95]), live.place([0.3, 0.8]));
+    assert_eq!(live.text(), left);
+    // A point of a path that still followed the button.
+    live.click("viewer.tool.path");
+    live.move_to(live.place([0.6, 0.2]));
+    live.button(true);
+    live.move_to(live.place([0.65, 0.2]));
+    live.claim();
+    live.button(false);
+    live.release_claim();
+    let first = live.center("viewer.path.first");
+    live.drag(live.place([0.8, 0.2]), live.place([0.85, 0.2]));
+    assert_eq!(live.center("viewer.path.first"), first, "the next point is a new one");
+    drop(live);
+    engine.shutdown();
+}
+
+#[test]
+fn escape_in_a_field_leaves_the_selection() {
+    let (_dir, engine) = engine("ui-surfaces-escape-field", SCENE);
+    let mut live = live(&engine);
+    live.click("viewer.surface.b");
+    live.type_into("viewer.soft", "27");
+    live.key(egui::Key::Escape);
+    live.rest();
+    assert_eq!(live.text(), SCENE, "a number is taken back");
+    assert!(live.shows("viewer.point.0"), "the surface stays selected");
+    // With a corner selected Escape would have let go of that, and the number would have been taken.
+    live.click("viewer.point.0");
+    live.type_into("viewer.soft", "27");
+    live.key(egui::Key::Escape);
+    live.rest();
+    assert_eq!(live.text(), SCENE);
+    live.type_into("viewer.name", "window");
+    live.key(egui::Key::Escape);
+    live.rest();
+    assert_eq!(live.text(), SCENE.replace("b quad", "window quad"), "as a name in the parameters");
+    assert!(live.shows("viewer.point.0"));
+    // An open list takes Escape too.
+    live.click("viewer.pick");
+    assert!(live.shows("viewer.pick.0"));
+    live.key(egui::Key::Escape);
+    live.rest();
+    assert!(!live.shows("viewer.pick.0") && live.shows("viewer.point.0"), "only the list closes");
+    for _ in 0..2 {
+        live.key(egui::Key::Escape);
+        live.rest();
+    }
+    assert!(!live.shows("viewer.point.0"), "the next ones are the corner's and the surface's");
+    drop(live);
+    engine.shutdown();
+}
+
+/// In a slow frame the press that ends typing and the click that selects arrive together.
+#[test]
+fn what_was_typed_goes_to_the_surface_it_was_typed_for() {
+    let (_dir, engine) = engine("ui-surfaces-slow", SCENE);
+    let mut live = live(&engine);
+    live.click("viewer.surface.b");
+    live.type_into("viewer.soft", "27");
+    live.slow_click("viewer.surface.c");
+    live.rest();
+    assert!((live.surface("b").soft - 0.1).abs() < 1e-6, "{}", live.text());
+    assert_eq!(live.surface("c").soft, 0.0);
+    live.click("viewer.surface.b");
+    live.type_into("viewer.name", "window");
+    live.slow_click("viewer.surface.c");
+    live.rest();
+    assert_eq!((live.surface("window").input, live.surface("c").input), (1, 2), "{}", live.text());
+    drop(live);
+    engine.shutdown();
+}
+
+#[test]
+fn keys_act_on_what_is_shown() {
+    let (_dir, engine) = engine("ui-surfaces-keys", SCENE);
+    let mut live = live(&engine);
+    // The quad tool shows no points, so the whole surface moves.
+    live.click("viewer.surface.c");
+    live.click("viewer.point.2");
+    live.click("viewer.tool.quad");
+    live.move_to(live.place([0.5, 0.1]));
+    live.key(egui::Key::ArrowRight);
+    live.rest();
+    let moved: Vec<f64> = live.surface("c").points.iter().map(|p| p.at[0]).collect();
+    for (x, was) in moved.iter().zip([0.6, 0.9, 0.9, 0.6]) {
+        assert!((x - was - 1.0 / 480.0).abs() < 1e-4, "{moved:?}");
+    }
+    live.key(egui::Key::Escape);
+    // Over the block a further Backspace after a name is not the surface's.
+    live.click("viewer.surface.b");
+    live.type_into("viewer.name", "window");
+    live.key(egui::Key::Enter);
+    live.rest();
+    for key in [egui::Key::Backspace, egui::Key::Delete] {
+        live.key(key);
+        live.rest();
+    }
+    assert_eq!(live.surface("window").points.len(), 4);
+    // Nor of a path being drawn.
+    live.click("viewer.tool.path");
+    live.click_at(live.place([0.5, 0.1]));
+    live.move_to(live.center("viewer.name"));
+    live.key(egui::Key::Backspace);
+    assert!(live.shows("viewer.path.first"));
+    drop(live);
+    engine.shutdown();
+}
+
+/// One press turns, mirrors, hides or copies once, however long the key is held.
+#[test]
+fn a_held_key_acts_once() {
+    let (_dir, engine) = engine("ui-surfaces-held", SCENE);
+    let mut live = live(&engine);
+    live.click("viewer.surface.b");
+    live.hold_key(egui::Key::T, egui::Modifiers::NONE);
+    assert_eq!(live.surface("b").turn.degrees(), 90);
+    live.hold_key(egui::Key::M, egui::Modifiers::NONE);
+    assert!(live.surface("b").turn.is_mirrored());
+    live.hold_key(egui::Key::M, egui::Modifiers::SHIFT);
+    assert!(!live.surface("b").turn.is_mirrored());
+    live.hold_key(egui::Key::H, egui::Modifiers::NONE);
+    assert!(live.surface("b").off);
+    live.hold_key(egui::Key::D, egui::Modifiers::COMMAND);
+    assert_eq!(surfaces::parse(&live.text()).unwrap().len(), 4);
+    live.hold_key(egui::Key::ArrowRight, egui::Modifiers::NONE);
+    let at = live.surface("b_2").points[0].at[0];
+    assert!((at - 0.22 - 4.0 / 480.0).abs() < 1e-4, "the arrows do repeat: {at}");
+    drop(live);
+    engine.shutdown();
+}
+
+#[test]
+fn part_mode_is_left_while_claude_edits() {
+    let (_dir, engine) = engine("ui-surfaces-part-rights", SCENE);
+    let mut live = live(&engine);
+    for key in [egui::Key::Escape, egui::Key::P] {
+        live.click("viewer.surface.b");
+        live.key(egui::Key::P);
+        live.rest();
+        assert!(live.shows("viewer.part.box"));
+        live.claim();
+        live.key(key);
+        live.rest();
+        assert!(!live.shows("viewer.part.box"), "{key:?}");
+        live.key(egui::Key::Delete);
+        live.key(egui::Key::T);
+        live.release_claim();
+    }
+    assert_eq!(live.text(), SCENE, "nothing else works then");
     drop(live);
     engine.shutdown();
 }

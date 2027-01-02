@@ -6,7 +6,7 @@
 //! there: the middle of an edge from [`ROOM_MIDDLE`] on, the points of a path from [`ROOM_POINT`]
 //! on, none at all on a surface smaller than [`ROOM_SURFACE`]. Zooming in brings them back.
 
-use egui::{Color32, Pos2, Rect, Response, Sense, Shape, Stroke, Ui, pos2, vec2};
+use egui::{Color32, Pos2, Rect, Response, Shape, Stroke, Ui, pos2, vec2};
 use penumbra_ops::surfaces::{self, MAX_POINTS, Surface};
 
 use super::{Do, Drag, Grab, Handle, Scene, Shown, SurfaceEditor, SurfaceInputs, Tool, shift};
@@ -165,9 +165,9 @@ impl SurfaceEditor {
         }
         frame::picture_edge(&painter, picture);
 
-        let response = self.canvas_response(ui, area);
-        let screen = OnScreen(picture);
         let editable = input.can_edit && scene.error.is_none();
+        let response = self.canvas_response(ui, area, editable);
+        let screen = OnScreen(picture);
         let handles = self.handles(scene, screen);
         if let Some(at) = self.view.steer(ui, &response, area)
             && scene.error.is_none()
@@ -181,10 +181,10 @@ impl SurfaceEditor {
         }
         if editable {
             self.interact(ui, &response, handles.as_ref(), input, scene, screen, actions);
-            if self.takes_keys(ui, &response) {
-                let px = [1.0 / f64::from(size.0.max(1)), 1.0 / f64::from(size.1.max(1))];
-                self.keys(ui, input, scene, px, actions);
-            }
+        }
+        if self.takes_keys(ui, &response) {
+            let px = [1.0 / f64::from(size.0.max(1)), 1.0 / f64::from(size.1.max(1))];
+            self.keys(ui, input, scene, px, response.hovered(), actions);
         }
         if self.tool() != Tool::Select && editable {
             response.clone().on_hover_cursor(egui::CursorIcon::Crosshair);
@@ -192,22 +192,18 @@ impl SurfaceEditor {
         self.paint(&painter, area, &response, input, scene, screen, auto);
     }
 
-    /// The whole area takes the mouse, so what lies beside the picture stays in reach. A press on it
-    /// ends typing: the keys belong to the picture from then on.
-    pub(super) fn canvas_response(&self, ui: &Ui, area: Rect) -> Response {
-        let response = ui.interact(area, ui.scope_id().with("surface_editor"), Sense::click_and_drag());
-        if ui.input(|i| i.pointer.any_pressed()) && response.contains_pointer() {
-            ui.memory_mut(|m| {
-                if let Some(id) = m.focused() {
-                    m.surrender_focus(id);
-                }
-            });
+    /// The whole area takes the mouse, so what lies beside the picture stays in reach.
+    pub(super) fn canvas_response(&mut self, ui: &Ui, area: Rect, editable: bool) -> Response {
+        self.keys_taken = self.typing.has_keys(ui);
+        let response = frame::canvas(ui, area, "surface_editor");
+        if !editable || !frame::held(&response) {
+            (self.drag, self.placing) = (None, false);
         }
         response
     }
 
-    /// Whether the keys are the editor's: the pointer is over it, its controls included, and nothing
-    /// is being typed.
+    /// Whether the keys are the editor's: the pointer is over it, its controls included, nothing is
+    /// being typed and no list or menu is open.
     pub(super) fn takes_keys(&mut self, ui: &Ui, response: &Response) -> bool {
         let at = ui.input(|i| i.pointer.latest_pos());
         // An open list may reach beyond the viewer: the keys work right after a choice from it.
@@ -216,7 +212,7 @@ impl SurfaceEditor {
         if !over {
             self.nudge = None;
         }
-        over && ui.memory(|m| m.focused().is_none_or(|id| id == response.id))
+        over && !self.keys_taken && ui.memory(|m| m.focused().is_none_or(|id| id == response.id))
     }
 
     fn handles(&self, scene: &Scene, screen: OnScreen) -> Option<Handles> {
@@ -457,14 +453,12 @@ impl SurfaceEditor {
             let pressed = |key| ui.input_mut(|i| i.consume_key(egui::Modifiers::NONE, key));
             close = pressed(egui::Key::Enter);
             escape = pressed(egui::Key::Escape);
-            if pressed(egui::Key::Backspace) {
+            if pressed(egui::Key::Backspace) && response.hovered() {
                 self.drawing.pop();
             }
         }
         if escape {
-            // Once for the points, once more for the tool.
-            let tool = if self.drawing.is_empty() { Tool::Select } else { Tool::Path };
-            self.set_tool(tool);
+            self.escape(scene);
             return;
         }
         if self.placing {

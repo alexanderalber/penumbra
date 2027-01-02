@@ -96,6 +96,7 @@ impl SurfaceEditor {
             self.spot = None;
             self.run(what, input, scene, actions);
         }
+        self.typing.end(ui);
     }
 
     fn tools(
@@ -258,17 +259,10 @@ impl SurfaceEditor {
         actions: &mut Vec<Action>,
     ) -> Option<Do> {
         let list = &scene.list;
-        // A name typed for the surface selected before, left by selecting another.
-        let index = self.index().filter(|i| *i < list.len());
-        let selected = index.and_then(|i| list.get(i));
-        if let Some((of, typed)) = self.name.take() {
-            if selected.is_some_and(|s| s.name == of) {
-                self.name = Some((of, typed));
-            } else if typed.text != typed.start {
-                self.rename(&of, typed.text.trim(), input, actions);
-            }
-        }
-        let (Some(i), Some(s)) = (index, selected) else {
+        let place = |name: &String| list.iter().position(|s| s.name == *name);
+        let selected = self.index().and_then(|i| Some(list.get(i)?.name.clone()));
+        let target = self.typing.target(selected, |name| place(name).is_some());
+        let Some(s) = target.and_then(|name| list.get(place(&name)?)) else {
             let [first, second] = if scene.error.is_some() {
                 ["The text in `surfaces` above has an error.", "Put the line right, or undo."]
             } else if list.is_empty() {
@@ -286,7 +280,7 @@ impl SurfaceEditor {
             let room = ui.available_width() - frame::FIELD_GAP;
             // Narrower as the icons beside `turn`, for the sake of the name.
             let button = (room / 3.0).clamp(frame::BUTTON_MIN, frame::BUTTON.x);
-            self.picture_field(ui, room - button, input, (i, s), auto, actions);
+            self.picture_field(ui, room - button, input, s, auto, actions);
             if frame::icon_button(ui, vec2(button, frame::BUTTON.y), part, auto) {
                 chosen = Some(part.what);
             }
@@ -305,7 +299,9 @@ impl SurfaceEditor {
             number.show(ui, &mut self.field_group, input.new_group, auto)
         });
         if let Some((px, group)) = soft {
-            self.change(input, actions, "soft edge", group, |t| surfaces::edit(t, i, |s| s.soft = px / high));
+            self.change(input, actions, "soft edge", group, |t| {
+                edit_named(t, &s.name, |s| s.soft = px / high)
+            });
         }
         block.field(ui, (1, 1), "turn", |ui| {
             // In a narrow viewer the icons get narrower, and then the letter goes.
@@ -335,6 +331,7 @@ impl SurfaceEditor {
         auto: &mut automation::Registry,
         actions: &mut Vec<Action>,
     ) {
+        self.name.take_if(|(of, _)| *of != s.name);
         let (_, typed) = self.name.get_or_insert_with(|| (s.name.clone(), Typed::new(&s.name)));
         let done = block.field(ui, (0, 0), "name", |ui| {
             let tip = "The name of the surface. The grid shows it too";
@@ -360,7 +357,7 @@ impl SurfaceEditor {
         ui: &mut Ui,
         width: f32,
         input: &SurfaceInputs<'_>,
-        (i, s): (usize, &Surface),
+        s: &Surface,
         auto: &mut automation::Registry,
         actions: &mut Vec<Action>,
     ) {
@@ -380,22 +377,28 @@ impl SurfaceEditor {
             && let Some(shown) = offered.get(k).copied()
         {
             self.chosen_at = ui.input(|i| i.pointer.latest_pos());
-            self.change(input, actions, "picture", None, |t| surfaces::edit(t, i, |s| s.input = shown));
+            self.change(input, actions, "picture", None, |t| edit_named(t, &s.name, |s| s.input = shown));
         }
     }
 
     /// Gives the surface called `of` the name `name`.
     fn rename(&mut self, of: &str, name: &str, input: &SurfaceInputs<'_>, actions: &mut Vec<Action>) {
         let done = self.change(input, actions, "rename surface", None, |t| {
-            match surfaces::parse(t)?.iter().position(|s| s.name == of) {
-                Some(i) => surfaces::edit(t, i, |s| s.name = name.to_string()),
-                None => Ok(t.to_string()),
-            }
+            edit_named(t, of, |s| s.name = name.to_string())
         });
         if done && let Some(s) = self.selected.as_mut().filter(|s| s.name == of) {
             s.name = name.to_string();
         }
         self.name = None;
+    }
+}
+
+/// Changes the surface called `name` in `text`. By its name, since the keys and the mouse may have moved
+/// the lines earlier in the same frame; one that is gone is left alone.
+fn edit_named(text: &str, name: &str, change: impl FnOnce(&mut Surface)) -> Result<String, String> {
+    match surfaces::parse(text)?.iter().position(|s| s.name == name) {
+        Some(i) => surfaces::edit(text, i, change),
+        None => Ok(text.to_string()),
     }
 }
 

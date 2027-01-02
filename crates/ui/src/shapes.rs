@@ -14,13 +14,13 @@
 //! Every change rewrites only the shape's own line of the `shapes` text, so comments and the
 //! order of the other lines stay.
 
-use egui::{Color32, Pos2, Rect, Sense, Stroke, Ui, pos2, vec2};
+use egui::{Color32, Pos2, Rect, Stroke, Ui, pos2, vec2};
 use penumbra_core::{GroupId, Name, NodeId, ParamPath, Value};
 use penumbra_graph::{Network, NodeTypes, Op};
 use penumbra_ops::shapes::{self, Geom, Shape};
 use penumbra_ops::tex::shapes::SHAPES;
 
-use crate::frame::{self, Act, Block, Line, Number, Places, View};
+use crate::frame::{self, Act, Block, Line, Number, Places, Typing, View};
 use crate::icons::Icon;
 
 /// Screen to surface and surface to screen.
@@ -88,6 +88,10 @@ pub struct ShapeEditor {
     nudge_group: Option<GroupId>,
     /// The history group of a number being dragged.
     field_group: Option<GroupId>,
+    /// The shape the fields are for.
+    typing: Typing<usize>,
+    /// The text as the edits of this frame leave it; the network has them from the next frame on.
+    edited: Option<String>,
     view: View,
     /// The points of a polygon being drawn.
     drawing: Vec<[f64; 2]>,
@@ -104,6 +108,8 @@ impl Default for ShapeEditor {
             drag: None,
             nudge_group: None,
             field_group: None,
+            typing: Typing::default(),
+            edited: None,
             view: View::default(),
             drawing: Vec::new(),
             tag: "shape".into(),
@@ -167,12 +173,6 @@ impl ShapeInputs<'_> {
     fn path(&self) -> Option<ParamPath> {
         format!("{}.shapes", self.net.path_of(self.node)?).parse().ok()
     }
-
-    /// The edit that puts `with` in place of shape `index` (appends past the end).
-    fn replace(&self, index: usize, with: &[Shape]) -> Option<Op> {
-        let text = shapes::replace(self.text(), index, with);
-        Some(Op::Set { param: self.path()?, value: Value::Text(text) })
-    }
 }
 
 /// Whether `id` is a `tex.shapes` (the viewer edits its shapes).
@@ -186,10 +186,25 @@ fn color(tags: &[String], tag: &str, alpha: u8) -> Color32 {
 }
 
 impl ShapeEditor {
-    fn edit(actions: &mut Vec<Action>, op: Option<Op>, label: &str, group: Option<GroupId>) {
-        if let Some(op) = op {
-            actions.push(Action::Edit { ops: vec![op], label: label.into(), group });
-        }
+    /// The text to edit: with the changes made earlier in this frame.
+    fn text(&self, input: &ShapeInputs<'_>) -> String {
+        self.edited.clone().unwrap_or_else(|| input.text().to_string())
+    }
+
+    /// Puts `with` in place of shape `index` (appends past the end).
+    fn replace(
+        &mut self,
+        actions: &mut Vec<Action>,
+        input: &ShapeInputs<'_>,
+        (index, with): (usize, &[Shape]),
+        label: &str,
+        group: Option<GroupId>,
+    ) {
+        let Some(param) = input.path() else { return };
+        let text = shapes::replace(&self.text(input), index, with);
+        let ops = vec![Op::Set { param, value: Value::Text(text.clone()) }];
+        actions.push(Action::Edit { ops, label: label.into(), group });
+        self.edited = Some(text);
     }
 
     /// A node other than the last one starts fresh.
@@ -220,15 +235,22 @@ impl ShapeEditor {
             }
             Do::Explode => {
                 if let Some((i, shape)) = self.selected.and_then(|i| Some((i, list.get(i)?))) {
-                    Self::edit(actions, input.replace(i, &shape.explode()), "explode", None);
+                    self.replace(actions, input, (i, &shape.explode()), "explode", None);
                 }
             }
             Do::Delete => {
-                if let Some(i) = self.selected.take() {
-                    Self::edit(actions, input.replace(i, &[]), "delete shape", None);
+                if let Some(i) = self.selected {
+                    self.delete(i, input, actions);
                 }
             }
         }
+    }
+
+    fn delete(&mut self, i: usize, input: &ShapeInputs<'_>, actions: &mut Vec<Action>) {
+        self.selected = None;
+        // The shapes behind it move up: a number typed for one of them has lost its place.
+        self.typing = Typing::default();
+        self.replace(actions, input, (i, &[]), "delete shape", None);
     }
 
     /// Everything around the picture. After [`ShapeEditor::canvas`], so it speaks of what was
@@ -243,7 +265,7 @@ impl ShapeEditor {
         actions: &mut Vec<Action>,
     ) {
         self.follow(input);
-        let parsed = shapes::parse(input.text());
+        let parsed = shapes::parse(&self.text(input));
         let editable = input.editable();
         let tools = Tool::ALL.map(|tool| {
             let (id, icon, word, tip) = match tool {
@@ -294,6 +316,8 @@ impl ShapeEditor {
         if let Some(what) = chosen {
             self.run(what, input, &list, actions);
         }
+        self.typing.end(ui);
+        self.edited = None;
     }
 
     /// The row under the picture: what is wrong, where the selected shape is, or what to do.
@@ -337,7 +361,8 @@ impl ShapeEditor {
         auto: &mut automation::Registry,
         actions: &mut Vec<Action>,
     ) {
-        let selected = self.selected.and_then(|i| Some((i, list.get(i)?.clone())));
+        let target = self.typing.target(self.selected, |i| *i < list.len());
+        let selected = target.and_then(|i| Some((i, list.get(i)?.clone())));
         block.field(ui, (0, 0), "tag", |ui| {
             let mut tag = selected.as_ref().map_or(self.tag.clone(), |(_, s)| s.tag.clone());
             let width = ui.available_width();
@@ -349,7 +374,7 @@ impl ShapeEditor {
                 self.tag = tag.clone();
                 if let Some((i, mut shape)) = selected.clone() {
                     shape.tag = tag;
-                    Self::edit(actions, input.replace(i, &[shape]), "tag", None);
+                    self.replace(actions, input, (i, &[shape]), "tag", None);
                 }
             }
             r.on_hover_text(if valid || tag.is_empty() {
@@ -382,7 +407,7 @@ impl ShapeEditor {
             let mut s = shape.clone();
             s.set_repeat(cols.round() as u32, rows.round() as u32);
             if s != shape {
-                Self::edit(actions, input.replace(i, &[s]), "repeat", group);
+                self.replace(actions, input, (i, &[s]), "repeat", group);
             }
         }
         let [_, _, w, h] = shape.geom.bounds();
@@ -405,7 +430,7 @@ impl ShapeEditor {
         });
         if let Some(([w, h], group)) = sizes {
             let s = resized(&shape, [w / raster[0], h / raster[1]]);
-            Self::edit(actions, input.replace(i, &[s]), "reshape", group);
+            self.replace(actions, input, (i, &[s]), "reshape", group);
         }
         // Only along a side that repeats: the other distance says nothing.
         let repeat = shape.repeat;
@@ -435,7 +460,7 @@ impl ShapeEditor {
             let step =
                 [if along_x { to_x / raster[0] } else { x }, if along_y { to_y / raster[1] } else { y }];
             let s = Shape { repeat: Some(shapes::Repeat { step, ..r }), ..shape.clone() };
-            Self::edit(actions, input.replace(i, &[s]), "spacing", group);
+            self.replace(actions, input, (i, &[s]), "spacing", group);
         }
     }
 
@@ -453,6 +478,7 @@ impl ShapeEditor {
         actions: &mut Vec<Action>,
     ) {
         self.follow(input);
+        self.edited = None;
         let picture = self.view.picture(area, aspect);
         let painter = ui.painter_at(area);
         theme::checker(&painter, picture.intersect(area), 1.5);
@@ -478,7 +504,10 @@ impl ShapeEditor {
         let tags = shapes::tags(&list);
         let editable = input.editable() && parsed.is_ok();
 
-        let response = ui.interact(area, ui.scope_id().with("shape_editor"), Sense::click_and_drag());
+        let response = frame::canvas(ui, area, "shape_editor");
+        if !editable || !frame::held(&response) {
+            self.drag = None;
+        }
         let menu_at = self.view.steer(ui, &response, area);
         let pointer = response.interact_pointer_pos().or_else(|| response.hover_pos());
         // Hit testing: handles of the selected shape first, then shapes, last drawn on top.
@@ -520,14 +549,18 @@ impl ShapeEditor {
         if let Some(at) = menu_at
             && editable
             && self.drawing.is_empty()
-            && let Some(i) = hit_shape(at)
         {
-            self.selected = Some(i);
-            if let Some(s) = list.get(i) {
+            // A handle may lie beside its shape.
+            let handle = self.selected.filter(|_| hit_handle(at).is_some());
+            self.selected = handle.or_else(|| hit_shape(at));
+            if let Some(s) = self.selected.and_then(|i| list.get(i)) {
                 self.tag = s.tag.clone();
             }
         }
+        let typed = self.typing.has_keys(ui);
         let acts = self.shape_acts(input, &list);
+        // While a polygon is drawn the menu is not about the shape selected before.
+        let acts = acts.map(|a| if self.drawing.is_empty() { a } else { a.enabled(false) });
         if let Some(what) = self.view.menu(&response, &acts, auto) {
             self.run(what, input, &list, actions);
         }
@@ -543,6 +576,7 @@ impl ShapeEditor {
                 &hit_shape,
                 (&to_surface, &to_screen),
                 raster,
+                typed,
                 actions,
             );
         }
@@ -611,11 +645,12 @@ impl ShapeEditor {
         hit_shape: &dyn Fn(Pos2) -> Option<usize>,
         (to_surface, to_screen): Convert<'_>,
         raster: (u32, u32),
+        typed: bool,
         actions: &mut Vec<Action>,
     ) {
         // Where the button went down: by the time a drag registers, the pointer has moved.
         let origin = ui.input(|i| i.pointer.press_origin()).or(pointer);
-        let typing = ui.memory(|m| m.focused().is_some());
+        let typing = typed || ui.memory(|m| m.focused().is_some());
         if self.tool == Tool::Poly {
             self.draw_poly(ui, response, pointer, input, list, (to_surface, to_screen), typing, actions);
             return;
@@ -654,6 +689,7 @@ impl ShapeEditor {
         if self.drag.as_ref().is_some_and(|d| list.get(d.index).map(line_of) != d.expect) {
             self.drag = None;
         }
+        let mut moved_to = None;
         if let Some(drag) = &mut self.drag
             && let Some(at) = pointer
             && response.dragged_by(egui::PointerButton::Primary)
@@ -692,8 +728,11 @@ impl ShapeEditor {
             let moved = origin.is_some_and(|o| o.distance(at) >= MIN_DRAG);
             if drag.grab != Grab::Create || moved {
                 drag.expect = Some(line_of(&s));
-                Self::edit(actions, input.replace(drag.index, &[s]), label, Some(drag.group));
+                moved_to = Some((drag.index, s, label, drag.group));
             }
+        }
+        if let Some((i, s, label, group)) = moved_to {
+            self.replace(actions, input, (i, &[s]), label, Some(group));
         }
         if response.drag_stopped() {
             if self.drag.as_ref().is_some_and(|d| d.grab == Grab::Create) {
@@ -720,13 +759,12 @@ impl ShapeEditor {
                 (d.0, d.1, delete)
             });
             if delete {
-                self.selected = None;
-                Self::edit(actions, input.replace(i, &[]), "delete shape", None);
+                self.delete(i, input, actions);
             } else if dx != 0.0 || dy != 0.0 {
                 let group = *self.nudge_group.get_or_insert_with(|| (input.new_group)());
                 let mut s = shape.clone();
                 s.move_by([dx / f64::from(raster.0.max(1)), dy / f64::from(raster.1.max(1))]);
-                Self::edit(actions, input.replace(i, &[s]), "nudge shape", Some(group));
+                self.replace(actions, input, (i, &[s]), "nudge shape", Some(group));
             }
         }
         if !response.hovered() {
@@ -788,7 +826,7 @@ impl ShapeEditor {
             };
             self.selected = Some(list.len());
             self.tool = Tool::Select;
-            Self::edit(actions, input.replace(list.len(), &[shape]), "new shape", None);
+            self.replace(actions, input, (list.len(), &[shape]), "new shape", None);
         } else if close {
             self.drawing.clear();
         }

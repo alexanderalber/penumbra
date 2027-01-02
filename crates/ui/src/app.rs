@@ -345,6 +345,12 @@ impl PenumbraApp {
         self.auto.find(id).map(automation::Element::rect)
     }
 
+    /// Where the element `id` is in the last frame; none when that frame did not draw it.
+    #[cfg(test)]
+    pub(crate) fn drawn(&self, id: &str) -> Option<Rect> {
+        self.auto.drawn(id).map(automation::Element::rect)
+    }
+
     fn selected(&self) -> Option<NodeId> {
         match self.editor.selection().iter().copied().collect::<Vec<_>>().as_slice() {
             [only] => Some(*only),
