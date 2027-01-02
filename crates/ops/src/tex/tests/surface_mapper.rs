@@ -1,5 +1,5 @@
 //! `tex.surface_mapper` on WARP: a straight quad is the mapper's picture, soft edges are as wide on
-//! slants and curves as their number says, order, parts, brightness by name, what an unwired input
+//! slants and curves as their number says, order, parts, what an unwired input
 //! and crossed corners do, the grid, and what it asks of its inputs.
 
 use penumbra_core::Value;
@@ -500,65 +500,28 @@ fn the_smooth_edge_goes_all_round_a_strongly_bent_quad() {
 }
 
 #[test]
-fn level_fades_by_surface_and_by_group_and_an_unseen_input_rests() {
+fn an_unseen_input_rests() {
     let Some(gpu) = gpu() else { return };
-    let text = format!(
-        "a quad in0 0,0 0.5,0 0.5,1 0,1 group walls\nb quad in1 0.5,0 1,0 1,1 0.5,1 group walls\nc quad in2 {MIDDLE} off"
-    );
-    let mut rig = rig(gpu, &text);
-    rig.edit(&[
-        create(
-            "/l",
-            "chan.constant",
-            &[("rows", Value::Int(2)), ("name0", "a".into()), ("value0", Value::Float(0.5))],
-        ),
-        connect("/l", NODE, 64),
-    ]);
-    rig.cook("/l");
-    rig.edit(&[set("/l.name1", "walls".into()), set("/l.value1", Value::Float(0.5))]);
-    let px = rig.pixels(NODE);
+    let text = |off: &str| format!("a quad in0 {LEFT}{off}\nb quad in1 {RIGHT}\nc quad in2 {MIDDLE} off");
+    let mut rig = rig(gpu, &text(""));
+    rig.pixels(NODE);
     let cooks = |rig: &Rig, path: &str| rig.cooker.status(rig.id(path)).map_or(0, |s| s.version);
-    // The surface's own channel times its group's; brightness is alpha too.
-    assert!(close(at(&px, 20, 54), [0.25, 0.0, 0.0, 0.25]), "{:?}", at(&px, 20, 54));
-    assert!(close(at(&px, 170, 54), [0.0, 0.5, 0.0, 0.5]), "{:?}", at(&px, 170, 54));
     assert_eq!((cooks(&rig, "/white"), cooks(&rig, "/blue")), (0, 0), "nobody shows them");
-    // At 0 the input rests: a change upstream does not reach it.
-    let px = edit(&mut rig, set("/l.value0", Value::Float(0.0)));
-    assert_eq!(at(&px, 20, 54), NONE);
+    // Hidden: a change upstream does not reach the input.
+    assert_eq!(at(&show(&mut rig, &text(" off")), 20, 54), NONE);
     let rested = cooks(&rig, "/red");
     rig.edit(&[set("/red.color", Value::Vec4([0.0, 0.0, 1.0, 1.0]))]);
     rig.clock.advance(1);
     rig.cook(NODE);
     assert_eq!(cooks(&rig, "/red"), rested);
-    // Above 1 is 1.
-    rig.edit(&[set("/l.value1", Value::Float(7.0))]);
-    let px = edit(&mut rig, set("/l.value0", Value::Float(1.0)));
-    assert_eq!((at(&px, 20, 54), at(&px, 170, 54)), ([0.0, 0.0, 1.0, 1.0], GREEN));
-    // The whole group out: nothing is left, and nothing of it is an error.
-    let px = edit(&mut rig, set("/l.value1", Value::Float(-1.0)));
-    assert!(px.data.iter().all(|p| *p == NONE));
-    assert_eq!(warning(&rig), "");
-    // The grid shows the surfaces whatever the level, without any input.
-    let px = edit(&mut rig, set("/s.pattern", Value::Bool(true)));
-    assert_eq!(at(&px, 20, 54)[3], 1.0);
+    assert_eq!(at(&show(&mut rig, &text("")), 20, 54), [0.0, 0.0, 1.0, 1.0]);
 }
 
 #[test]
-fn a_surface_called_like_its_group_fades_once() {
-    use penumbra_core::{Channel, Chans};
-    let channel = |name: &str, v: f64| Channel { name: name.parse().unwrap(), samples: vec![v] };
-    let chans = Chans::new(60.0, vec![channel("sun", 0.5), channel("sky", 0.5)]).unwrap();
-    let level = |name, group| super::super::surface_mapper::level(Some(&chans), name, group);
-    assert_eq!(level("sun", Some("sun")), 0.5);
-    assert_eq!(level("sun", Some("sky")), 0.25);
-    assert_eq!((level("moon", Some("sky")), level("moon", None)), (0.5, 1.0));
-}
-
-#[test]
-fn the_grid_has_the_groups_colour_and_covers_what_lies_behind() {
+fn the_grid_has_the_surfaces_colour_and_covers_what_lies_behind() {
     let Some(gpu) = gpu() else { return };
     let text = format!(
-        "a quad in0 {FULL} group walls soft 0.3\nwindow quad in60 0.2,0.2 0.8,0.2 0.8,0.8 0.2,0.8 group windows\nc path in0 0.4,0.85 0.6,0.85 0.5,0.95"
+        "a quad in0 {FULL} soft 0.3\nwindow quad in60 0.2,0.2 0.8,0.2 0.8,0.8 0.2,0.8\nc path in0 0.4,0.85 0.6,0.85 0.5,0.95"
     );
     let mut rig = rig(gpu, &text);
     rig.cook(NODE);
@@ -566,13 +529,14 @@ fn the_grid_has_the_groups_colour_and_covers_what_lies_behind() {
     let px = edit(&mut rig, set("/s.pattern", Value::Bool(true)));
     assert_eq!(warning(&rig), "", "the grid needs no inputs");
     let linear = penumbra_gpu::readback::srgb_to_linear;
-    let colour = |i: usize| crate::shapes::PALETTE[i].map(linear);
+    let colors = crate::surfaces::colors(&crate::surfaces::parse(&text).unwrap());
+    let colour = |i: usize| colors[i].map(linear);
     let is = |p: [f32; 4], c: [f32; 3]| p[3] == 1.0 && (0..3).all(|k| (p[k] - c[k]).abs() < 0.01);
     assert!(is(at(&px, 0, 270), colour(0)), "{:?}", at(&px, 0, 270));
     // The window's outline at its left edge, x = 192, and black between its lines.
     assert!(is(at(&px, 192, 250), colour(1)), "{:?}", at(&px, 192, 250));
     assert_eq!(at(&px, 240, 120), [0.0, 0.0, 0.0, 1.0]);
-    assert!(is(at(&px, 480, 459), crate::surfaces::PLAIN.map(linear)), "{:?}", at(&px, 480, 459));
+    assert!(is(at(&px, 480, 459), colour(2)), "{:?}", at(&px, 480, 459));
     // The name is white on black in the middle.
     let white = (300..660)
         .flat_map(|x| (230..310).map(move |y| (x, y)))

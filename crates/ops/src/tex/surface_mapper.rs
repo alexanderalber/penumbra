@@ -2,8 +2,8 @@
 //! TouchDesigner's kantanMapper does. The surfaces are text in `surfaces` ([`crate::surfaces`]);
 //! [`penumbra_gpu::surfaces`] draws them.
 //!
-//! The meshes depend on the text and the size only, so a video on a surface or a brightness that
-//! follows the music costs one draw per surface and nothing else. An input that no surface shows
+//! The meshes depend on the text and the size only, so a video on a surface costs one draw per surface
+//! and nothing else. An input that no surface shows
 //! right now does not cook for this node.
 //!
 //! In a show no surface goes black because of its input: one that has to wait for a picture (its text
@@ -14,7 +14,7 @@ mod letters;
 use std::collections::{BTreeMap, BTreeSet};
 use std::sync::Arc;
 
-use penumbra_core::{Chans, Error, ParamSpec};
+use penumbra_core::{Error, ParamSpec};
 use penumbra_gpu::readback::srgb_to_linear;
 use penumbra_gpu::surfaces::{Content, Draw, Grid, Mesh, Near, Surfaces as Drawer, Uploaded};
 use penumbra_gpu::{FLOAT_FORMAT, FORMAT, Gpu, Tex, TexRing, TextureFormat};
@@ -30,8 +30,6 @@ use crate::surfaces::{self, Problem, Surface, SurfaceMesh};
 pub const SURFACE_MAPPER: &str = "tex.surface_mapper";
 /// The param that holds the surfaces.
 pub const SURFACES: &str = "surfaces";
-/// The index of the `level` input, after the run of pictures.
-const LEVEL: usize = MAX_RUN;
 /// Most surfaces a warning names.
 const NAMED: usize = 4;
 
@@ -41,10 +39,10 @@ fn desc() -> NodeDesc {
         "Maps many pictures onto many surfaces in one projector's picture. A surface here is one face of the object, such as a wall, a window or a sign",
     ))
     .param(ParamSpec::bool("pattern", false).doc(
-        "A grid with its name on every surface instead of the pictures, to line the surfaces up. Each group has its own colour. Hidden surfaces stay hidden, `level` and soft edges do not count",
+        "A grid with its name on every surface instead of the pictures, to line the surfaces up. Neighbours in the list have different colours. Hidden surfaces stay hidden, soft edges do not count",
     ))
     .param(ParamSpec::text(SURFACES, "").multiline().doc(
-        "One surface per line, the last one in front: `NAME quad in0 x,y x,y x,y x,y` with the corners top left, top right, bottom right, bottom left, or `NAME path in0 x,y x,y x,y ...` with 3 points or more. Positions run from 0,0 top left to 1,1 bottom right of the picture. `~dx,dy~dx,dy` behind a point bends the edge that starts there. After the points, each optional: `part x,y w,h` shows a part of the input, `soft 0.02` fades the edge inwards (in picture heights), `group NAME`, `off` hides the surface. `#` starts a comment",
+        "One surface per line, the last one in front: `NAME quad in0 x,y x,y x,y x,y` with the corners top left, top right, bottom right, bottom left, or `NAME path in0 x,y x,y x,y ...` with 3 points or more. Positions run from 0,0 top left to 1,1 bottom right of the picture. `~dx,dy~dx,dy` behind a point bends the edge that starts there. After the points, each optional: `part x,y w,h` shows a part of the input, `soft 0.02` fades the edge inwards (in picture heights), `off` hides the surface. `#` starts a comment",
     ))
     .param(super::format::param(super::format::DOC))
     .input_run(
@@ -52,11 +50,6 @@ fn desc() -> NodeDesc {
         DataKind::Tex,
         2,
         "The pictures. Each surface names the one it shows, and several may show the same. An input that no visible surface shows does not cook. A surface whose input has no picture yet, or whose source failed, keeps the picture it showed last",
-    )
-    .input_steering("level")
-    .describe_input(
-        "level",
-        "Brightness by name. A channel named like a surface or a group fades that surface or group: 1 shows it as it is, 0 or below leaves it out. Above 1 counts as 1. A surface with a channel of its own in a group with one gets both multiplied. Without a channel it is 1",
     )
     .describe_output("out", "The projector's picture, at width x height. Transparent where no surface is")
 }
@@ -75,29 +68,14 @@ fn warm_up(gpu: &Gpu) -> Result<(), Error> {
     gpu.warm_surfaces(FORMAT)
 }
 
-/// The brightness `level` gives a surface: its own channel's times its group's, 0 to 1.
-pub(super) fn level(chans: Option<&Chans>, name: &str, group: Option<&str>) -> f64 {
-    let Some(chans) = chans else { return 1.0 };
-    let of = |name: &str| {
-        let v = chans.value(Some(name)).filter(|v| v.is_finite());
-        v.map_or(1.0, |v| v.clamp(0.0, 1.0))
-    };
-    // One channel for both, when they share the name.
-    of(name) * group.filter(|g| *g != name).map_or(1.0, of)
-}
-
 /// The inputs a visible surface shows; none under the grid.
 fn choose(cx: &InputChoice<'_>) -> Option<Vec<usize>> {
     if cx.bool("pattern")? {
         return Some(Vec::new());
     }
-    let chans = cx.chans(LEVEL);
     let mut wanted = [false; MAX_RUN];
-    for s in surfaces::brief(cx.text(SURFACES)?) {
-        if !s.off
-            && level(chans, s.name, s.group) > 0.0
-            && let Some(w) = wanted.get_mut(s.input)
-        {
+    for i in surfaces::visible_inputs(cx.text(SURFACES)?) {
+        if let Some(w) = wanted.get_mut(i) {
             *w = true;
         }
     }
@@ -211,7 +189,7 @@ impl SurfaceMapper {
         }
         let list = surfaces::parse(&key.text).map_err(CookError::Failed)?;
         let size = key.size;
-        let groups = surfaces::groups(&list);
+        let colors = surfaces::colors(&list);
         let names: BTreeSet<&str> = list.iter().map(|s| s.name.as_str()).collect();
         let old: BTreeSet<&str> = self.list.iter().map(|s| s.name.as_str()).collect();
         let mut made = BTreeMap::new();
@@ -224,7 +202,7 @@ impl SurfaceMapper {
                 last_ready.insert(&s.name, (r.shown.clone(), r.waited));
             }
         }
-        for (i, s) in list.iter().enumerate() {
+        for (i, (s, color)) in list.iter().zip(colors).enumerate() {
             // The name it had: another one when a surface of the same points has gone from the list.
             let before = if old.contains(s.name.as_str()) {
                 s.name.as_str()
@@ -276,7 +254,7 @@ impl SurfaceMapper {
             } else {
                 Default::default()
             };
-            let color = surfaces::color(&groups, s).map(srgb_to_linear);
+            let color = color.map(srgb_to_linear);
             let (shown, waited) = last_ready.remove(before).unwrap_or_default();
             let mesh = new.mesh.clone();
             ready.push(Ready { surface: i, mesh, name, color, shown, waits: false, waited });
@@ -367,7 +345,6 @@ impl Operator for SurfaceMapper {
             self.sheet = Some(letters::upload(gpu)?);
         }
         let mut problems = self.problems.clone();
-        let chans = cx.input_as::<Chans>(LEVEL);
         let mut draws = Vec::with_capacity(self.ready.len());
         let mut awaited = false;
         for ready in &mut self.ready {
@@ -384,12 +361,7 @@ impl Operator for SurfaceMapper {
                     letters,
                     sheet,
                 });
-                draws.push(Draw { mesh, content, level: 1.0, soft: 0.0 });
-                continue;
-            }
-            let level = level(chans, &s.name, s.group.as_deref());
-            if level <= 0.0 {
-                ready.shown = None;
+                draws.push(Draw { mesh, content, soft: 0.0 });
                 continue;
             }
             if cx.def().inputs.get(s.input).copied().flatten().is_none() {
@@ -412,7 +384,6 @@ impl Operator for SurfaceMapper {
             draws.push(Draw {
                 mesh,
                 content: Content::Picture { tex, part: *part },
-                level: level as f32,
                 soft: (s.soft * f64::from(size.1)) as f32,
             });
         }

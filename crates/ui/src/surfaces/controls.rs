@@ -67,8 +67,8 @@ impl SurfaceEditor {
         let view = if self.part { &mut self.part_view } else { &mut self.view };
         view.row(ui, places.row, Some(&line), auto);
 
-        let block = Block::new(ui, places.block, if self.whole { "Group" } else { "Surface" });
-        let (beside, acts) = self.acts(input, scene);
+        let block = Block::new(ui, places.block, "Surface");
+        let (part, acts) = self.acts(input, scene);
         chosen = block.actions(ui, &acts, auto).or(chosen);
         // The front one first, as a list of layers reads.
         let n = scene.list.len();
@@ -90,7 +90,7 @@ impl SurfaceEditor {
             if !editable {
                 ui.disable();
             }
-            chosen = self.fields(ui, &block, input, scene, &beside, auto, actions).or(chosen);
+            chosen = self.fields(ui, &block, input, scene, &part, auto, actions).or(chosen);
         });
         if let Some(what) = chosen {
             self.spot = None;
@@ -187,10 +187,6 @@ impl SurfaceEditor {
             return Line::Warning(format!("{name} stays dark: nothing is wired to in{}", s.input));
         }
         let (across, down) = (f64::from(scene.size.0), f64::from(scene.size.1));
-        if self.whole {
-            let n = self.which(list).len();
-            return Line::Hint(format!("{n} surfaces move and change together"));
-        }
         let point = self.handle.and_then(|h| {
             Some(match h {
                 Handle::Point(k) => {
@@ -248,8 +244,8 @@ impl SurfaceEditor {
         Line::Hint("Click a surface, or draw one with a tool".into())
     }
 
-    /// Name, picture, soft edge and group of the selected surface, or what to do without one.
-    /// Returns the button clicked beside a field.
+    /// Name, picture and soft edge of the selected surface, or what to do without one. Returns the
+    /// button clicked beside a field.
     #[allow(clippy::too_many_arguments)]
     fn fields(
         &mut self,
@@ -257,29 +253,22 @@ impl SurfaceEditor {
         block: &Block,
         input: &SurfaceInputs<'_>,
         scene: &Scene,
-        beside: &[Act<'static, Do>; 2],
+        part: &Act<'static, Do>,
         auto: &mut automation::Registry,
         actions: &mut Vec<Action>,
     ) -> Option<Do> {
         let list = &scene.list;
-        // A name or group typed for the surface selected before, left by selecting another.
-        let selected = self.index().and_then(|i| list.get(i));
-        let key = selected.map(|s| s.name.clone());
-        for (held, is_name) in [(self.name.take(), true), (self.group.take(), false)] {
-            let Some((of, typed)) = held else { continue };
-            if Some(&of) == key.as_ref() {
-                let slot = if is_name { &mut self.name } else { &mut self.group };
-                *slot = Some((of, typed));
+        // A name typed for the surface selected before, left by selecting another.
+        let index = self.index().filter(|i| *i < list.len());
+        let selected = index.and_then(|i| list.get(i));
+        if let Some((of, typed)) = self.name.take() {
+            if selected.is_some_and(|s| s.name == of) {
+                self.name = Some((of, typed));
             } else if typed.text != typed.start {
-                let text = typed.text.trim();
-                if is_name {
-                    self.rename(&of, text, input, actions);
-                } else {
-                    self.regroup(&of, text, false, input, actions);
-                }
+                self.rename(&of, typed.text.trim(), input, actions);
             }
         }
-        let Some(s) = selected else {
+        let (Some(i), Some(s)) = (index, selected) else {
             let [first, second] = if scene.error.is_some() {
                 ["The text in `surfaces` above has an error.", "Put the line right, or undo."]
             } else if list.is_empty() {
@@ -291,13 +280,11 @@ impl SurfaceEditor {
             block.hint(ui, (1, 0), second);
             return None;
         };
-        let which = self.which(list);
-        self.name_field(ui, block, input, list, s, which.len(), auto, actions);
+        self.name_field(ui, block, input, list, s, auto, actions);
         let mut chosen = None;
-        let [part, whole] = beside;
         block.field(ui, (0, 1), "picture", |ui| {
             let width = ui.available_width() - frame::BUTTON.x - frame::FIELD_GAP;
-            self.picture_field(ui, width, input, s, &which, auto, actions);
+            self.picture_field(ui, width, input, (i, s), auto, actions);
             if frame::icon_button(ui, frame::BUTTON, part, auto) {
                 chosen = Some(part.what);
             }
@@ -316,34 +303,8 @@ impl SurfaceEditor {
             number.show(ui, &mut self.field_group, input.new_group, auto)
         });
         if let Some((px, group)) = soft {
-            self.change(input, actions, "soft edge", group, |t| {
-                surfaces::edit(t, &which, |s| s.soft = px / high)
-            });
+            self.change(input, actions, "soft edge", group, |t| surfaces::edit(t, i, |s| s.soft = px / high));
         }
-        block.field(ui, (1, 1), "group", |ui| {
-            let current = s.group.as_deref().unwrap_or_default();
-            let (_, typed) = self.group.get_or_insert_with(|| (s.name.clone(), Typed::new(current)));
-            let done = ui
-                .scope(|ui| {
-                    ui.set_max_width(ui.available_width() - frame::BUTTON.x - frame::FIELD_GAP);
-                    let tip = "Surfaces with the same group name belong together. They share a colour, and \
-                               the input `level` can fade them by that name";
-                    let check = |g: &str| match g {
-                        "" => Ok(()),
-                        g => Name::new(g).map(|_| ()).map_err(|e| e.to_string()),
-                    };
-                    text_field(ui, ("group", "none", tip), typed, current, check, auto)
-                })
-                .inner;
-            match done {
-                Some(Ok(text)) => self.regroup(&s.name, &text, self.whole, input, actions),
-                Some(Err(e)) => actions.push(Action::Message(e)),
-                None => {}
-            }
-            if frame::icon_button(ui, frame::BUTTON, whole, auto) {
-                chosen = Some(whole.what);
-            }
-        });
         chosen
     }
 
@@ -355,19 +316,12 @@ impl SurfaceEditor {
         input: &SurfaceInputs<'_>,
         list: &[Surface],
         s: &Surface,
-        members: usize,
         auto: &mut automation::Registry,
         actions: &mut Vec<Action>,
     ) {
-        let whole = self.whole;
         let (_, typed) = self.name.get_or_insert_with(|| (s.name.clone(), Typed::new(&s.name)));
         let done = block.field(ui, (0, 0), "name", |ui| {
-            if whole {
-                let text = egui::RichText::new(format!("{members} surfaces")).color(theme::TEXT_WEAK);
-                ui.add(egui::Label::new(text).truncate());
-                return None;
-            }
-            let tip = "The name of the surface: on the grid, and for the input `level` to fade it by";
+            let tip = "The name of the surface. The grid shows it too";
             let check = |name: &str| {
                 Name::new(name).map_err(|e| e.to_string())?;
                 let taken = list.iter().any(|o| o.name == name && o.name != s.name);
@@ -390,8 +344,7 @@ impl SurfaceEditor {
         ui: &mut Ui,
         width: f32,
         input: &SurfaceInputs<'_>,
-        s: &Surface,
-        which: &[usize],
+        (i, s): (usize, &Surface),
         auto: &mut automation::Registry,
         actions: &mut Vec<Action>,
     ) {
@@ -407,48 +360,26 @@ impl SurfaceEditor {
             .collect();
         let now = offered.iter().position(|i| *i == s.input);
         let tip = "The picture on this surface. Wire another one to the free input to choose it here";
-        if let Some(i) = frame::pick(ui, "picture", width, now, "", &names, tip, auto)
-            && let Some(shown) = offered.get(i).copied()
+        if let Some(k) = frame::pick(ui, "picture", width, now, "", &names, tip, auto)
+            && let Some(shown) = offered.get(k).copied()
         {
             self.chosen_at = ui.input(|i| i.pointer.latest_pos());
-            self.change(input, actions, "picture", None, |t| surfaces::edit(t, which, |s| s.input = shown));
+            self.change(input, actions, "picture", None, |t| surfaces::edit(t, i, |s| s.input = shown));
         }
     }
 
     /// Gives the surface called `of` the name `name`.
     fn rename(&mut self, of: &str, name: &str, input: &SurfaceInputs<'_>, actions: &mut Vec<Action>) {
         let done = self.change(input, actions, "rename surface", None, |t| {
-            let i = surfaces::parse(t)?.iter().position(|s| s.name == of);
-            surfaces::edit(t, i.as_slice(), |s| s.name = name.to_string())
+            match surfaces::parse(t)?.iter().position(|s| s.name == of) {
+                Some(i) => surfaces::edit(t, i, |s| s.name = name.to_string()),
+                None => Ok(t.to_string()),
+            }
         });
         if done && let Some(s) = self.selected.as_mut().filter(|s| s.name == of) {
             s.name = name.to_string();
         }
         self.name = None;
-    }
-
-    /// Puts the surface called `of` into `group`, or with `whole` renames its group; an empty name
-    /// takes it, or all of them, out of the group.
-    fn regroup(
-        &mut self,
-        of: &str,
-        group: &str,
-        whole: bool,
-        input: &SurfaceInputs<'_>,
-        actions: &mut Vec<Action>,
-    ) {
-        self.change(input, actions, "group", None, |t| {
-            let list = surfaces::parse(t)?;
-            let i = list.iter().position(|s| s.name == of);
-            match i.and_then(|i| list.get(i)).and_then(|s| s.group.as_deref()).filter(|_| whole) {
-                Some(old) if !group.is_empty() => surfaces::rename_group(t, old, group),
-                Some(old) => surfaces::edit(t, &surfaces::members(&list, old), |s| s.group = None),
-                None => surfaces::edit(t, i.as_slice(), |s| {
-                    s.group = (!group.is_empty()).then(|| group.to_string());
-                }),
-            }
-        });
-        self.group = None;
     }
 }
 

@@ -83,7 +83,7 @@ stack of boxes. You can practise there without a projector.
    surface.
 
 **Grid.** The grid icon left of the picture (`pattern`) shows a grid with its name on every
-surface, on the projector too.
+surface, on the projector too. Neighbours in the list have different colours.
 
 **The block under the picture** belongs to the selected surface. Choose its `picture` there and
 give it a `name`. The icons hide the surface, move it in front of others or behind them, copy it
@@ -102,15 +102,18 @@ and delete it. The dropdown lists every surface, the front one first.
 - **Soft edge.** `soft` is the width of the fade in pixels. The fade starts at the outline and
   goes inwards.
 
-### Groups and brightness
+### Fading a surface
 
-Surfaces with the same name in `group` belong together and share a colour in the grid. Double-click
-one of them or press G to move, hide and change the whole group at once.
+To fade a surface, put a `tex.level` between its picture and the surface mapper.
 
-The input `level` sets the brightness of surfaces by name. Connect channels to it: a channel named
-`windows` fades the group `windows`, a channel named `door` fades the surface `door`. At 1 the
-surface is fully lit, at 0 it is off. For example, name a `chan.lfo` `windows` or rename a channel
-of `chan.beat_analysis` with `chan.rename`.
+- **`brightness`** makes the surface dark. At 0 it is black and still covers what lies behind it.
+- **`opacity`** makes the surface transparent. At 0 what lies behind it shows through.
+
+Surfaces that show the same input fade together. To fade one alone, connect the picture through a
+second `tex.level` to the next free input, and choose that input as the surface's `picture`.
+
+To fade with the music, click the link button beside `brightness` and choose a channel, for example
+`low` of a `chan.beat_analysis`.
 
 ### Several projectors
 
@@ -123,8 +126,6 @@ of `chan.beat_analysis` with `chan.rename`.
 
 - Two soft surfaces that share an edge leave a dark seam, because both fade inwards. Set `soft` to
   0 on both, or let the surface behind reach under the one in front.
-- A surface that fades shows what lies behind it. To keep the back one dark, put a surface with a
-  black picture between them.
 - A surface whose corners cross keeps its last shape and the node shows a warning. Move one corner
   back.
 

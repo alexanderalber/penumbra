@@ -8,8 +8,8 @@ struct Surface {
     part: vec4f,
     // The grid's colour, linear.
     color: vec3f,
-    // Multiplies colour and alpha.
-    level: f32,
+    // Width of the grid's lines in pixels; 0 shows the input.
+    line: f32,
     // Ems of the name per size of the surface's picture, across and down.
     em: vec2f,
     // Half the width of the name, in ems.
@@ -19,9 +19,7 @@ struct Surface {
     // The name's letters.
     letter: u32,
     letters: u32,
-    // Width of the grid's lines in pixels; 0 shows the input.
-    line: f32,
-    _p: f32,
+    _p: vec2u,
 }
 
 // A surface's outline in squares, each with the pieces a pixel in it has to look at
@@ -154,7 +152,7 @@ fn shown(s: Surface, uv: vec2f, dx: vec2f, dy: vec2f, d: f32) -> vec4f {
     if s.line > 0.0 {
         return vec4f(grid(s, uv, dx, dy, d), 1.0);
     }
-    return textureSampleLevel(picture, smp, s.part.xy + uv * s.part.zw, 0.0) * s.level;
+    return textureSampleLevel(picture, smp, s.part.xy + uv * s.part.zw, 0.0);
 }
 
 // Inside, out of the edge's reach.

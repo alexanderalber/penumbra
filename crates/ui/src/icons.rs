@@ -63,11 +63,10 @@ pub enum Icon {
     Backward,
     Duplicate,
     Crop,
-    Group,
 }
 
 impl Icon {
-    pub const ALL: [Icon; 48] = [
+    pub const ALL: [Icon; 47] = [
         Icon::Play,
         Icon::Pause,
         Icon::Remove,
@@ -115,7 +114,6 @@ impl Icon {
         Icon::Backward,
         Icon::Duplicate,
         Icon::Crop,
-        Icon::Group,
     ];
 
     /// The `d` attributes of the icon's paths.
@@ -242,8 +240,6 @@ impl Icon {
             Icon::Duplicate => &["M8 8h12v12H8z", "M4 16V4h12"],
             // Crop marks: a part of a picture.
             Icon::Crop => &["M7 2v15h15", "M2 7h15v15"],
-            // Four tiles: all that belong together.
-            Icon::Group => &["M3 3h8v8H3z", "M13 3h8v8h-8z", "M3 13h8v8H3z", "M13 13h8v8h-8z"],
         }
     }
 }

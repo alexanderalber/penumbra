@@ -56,7 +56,9 @@ fn parse_line(body: &str) -> Result<Surface, String> {
         format!("the third word is an input, in0 to in{}, not `{}`", MAX_INPUTS - 1, short(input))
     })?;
     let mut points = Vec::new();
-    while let Some(word) = words.next_if(|w| !matches!(*w, "part" | "soft" | "group" | "off")) {
+    while let Some(word) =
+        words.next_if(|w| w.contains(',') || !w.starts_with(|c: char| c.is_ascii_alphabetic()))
+    {
         if points.len() >= MAX_POINTS {
             return Err(format!("more than {MAX_POINTS} points"));
         }
@@ -84,14 +86,9 @@ fn parse_line(body: &str) -> Result<Surface, String> {
                 let v = words.next().and_then(finite).ok_or("`soft` takes a number, in picture heights")?;
                 s.soft = v;
             }
-            "group" => {
-                let group = words.next().ok_or("`group` takes a name")?;
-                Name::new(group).map_err(|e| format!("group: {e}"))?;
-                s.group = Some(group.to_string());
-            }
             "off" => s.off = true,
             other => {
-                return Err(format!("`{}` is not one of part, soft, group, off", short(Some(other))));
+                return Err(format!("`{}` is not one of part, soft, off", short(Some(other))));
             }
         }
     }
@@ -148,9 +145,6 @@ pub fn line(s: &Surface) -> String {
     if s.soft >= 5e-6 {
         out.push_str(&format!(" soft {}", number(s.soft)));
     }
-    if let Some(g) = &s.group {
-        out.push_str(&format!(" group {g}"));
-    }
     if s.off {
         out.push_str(" off");
     }
@@ -162,30 +156,13 @@ pub fn to_text(surfaces: &[Surface]) -> String {
     surfaces.iter().map(|s| line(s) + "\n").collect()
 }
 
-/// What decides which inputs are needed, without reading a single number ([`brief`]).
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub struct Brief<'a> {
-    pub name: &'a str,
-    pub input: usize,
-    pub group: Option<&'a str>,
-    pub off: bool,
-}
-
-/// The names, inputs, groups and `off` marks of the surfaces, cheap enough for every frame.
+/// The inputs of the surfaces that are not hidden, cheap enough for every frame: no number is read.
 /// Lines that [`parse`] would refuse may be missing.
-pub fn brief(text: &str) -> impl Iterator<Item = Brief<'_>> {
+pub fn visible_inputs(text: &str) -> impl Iterator<Item = usize> {
     text.lines().filter_map(|line| {
-        let mut words = split_comment(line).0.split_whitespace();
-        let (name, _, input) = (words.next()?, words.next()?, input_index(words.next()?)?);
-        let mut out = Brief { name, input, group: None, off: false };
-        while let Some(word) = words.next() {
-            match word {
-                "group" => out.group = words.next(),
-                "off" => out.off = true,
-                _ => {}
-            }
-        }
-        Some(out)
+        let mut words = split_comment(line).0.split_whitespace().skip(2);
+        let input = input_index(words.next()?)?;
+        (!words.any(|w| w == "off")).then_some(input)
     })
 }
 
@@ -208,41 +185,47 @@ fn checked(lines: &[String]) -> Result<String, String> {
     Ok(text)
 }
 
-/// Runs `change` on the surfaces `which` and writes the lines of those it changed. Comments and
-/// every other line stay as they are. An error (a name that is taken or not a name) changes
-/// nothing.
-pub fn edit(text: &str, which: &[usize], mut change: impl FnMut(&mut Surface)) -> Result<String, String> {
-    let mut surfaces = parse(text)?;
+/// What an edit of a surface that is not there says.
+fn missing(i: usize) -> String {
+    format!("there is no surface {i}")
+}
+
+/// Runs `change` on surface `i` and writes its line when that changed it. A comment behind it and
+/// every other line stay as they are. An error (a name that is taken or not a name) changes nothing.
+pub fn edit(text: &str, i: usize, change: impl FnOnce(&mut Surface)) -> Result<String, String> {
+    let surfaces = parse(text)?;
     let (mut lines, places) = lines(text);
-    let mut names: BTreeSet<String> = surfaces.iter().map(|s| s.name.clone()).collect();
-    let which: BTreeSet<usize> = which.iter().copied().collect();
-    for i in which {
-        let (Some(s), Some(l)) = (surfaces.get_mut(i), places.get(i).and_then(|p| lines.get_mut(*p))) else {
-            return Err(format!("there is no surface {i}"));
-        };
-        let old = s.clone();
-        change(s);
-        *s = s.clone().tidied();
-        if *s == old {
-            continue;
-        }
-        if s.name != old.name {
-            Name::new(&s.name).map_err(|e| e.to_string())?;
-            names.remove(&old.name);
-            if !names.insert(s.name.clone()) {
-                return Err(format!("the name `{}` is taken", s.name));
-            }
-        }
-        if let Some(g) = &s.group {
-            Name::new(g).map_err(|e| format!("group: {e}"))?;
-        }
-        let end = if l.ends_with('\r') { "\r" } else { "" };
-        *l = match split_comment(l.trim_end_matches('\r')).1 {
-            Some(comment) => format!("{}  #{comment}{end}", line(s)),
-            None => format!("{}{end}", line(s)),
-        };
+    let (Some(old), Some(l)) = (surfaces.get(i), places.get(i).and_then(|p| lines.get_mut(*p))) else {
+        return Err(missing(i));
+    };
+    let mut s = old.clone();
+    change(&mut s);
+    let s = s.tidied();
+    if s == *old {
+        return Ok(text.to_string());
     }
+    if s.name != old.name {
+        Name::new(&s.name).map_err(|e| e.to_string())?;
+        if surfaces.iter().any(|o| o.name == s.name) {
+            return Err(format!("the name `{}` is taken", s.name));
+        }
+    }
+    let end = if l.ends_with('\r') { "\r" } else { "" };
+    *l = match split_comment(l.trim_end_matches('\r')).1 {
+        Some(comment) => format!("{}  #{comment}{end}", line(&s)),
+        None => format!("{}{end}", line(&s)),
+    };
     checked(&lines)
+}
+
+/// A name as its stem and the number behind its last `_`; 1 for a name without one.
+pub(super) fn numbered(name: &str) -> (&str, u32) {
+    match name.rsplit_once('_') {
+        Some((stem, n)) if !stem.is_empty() && !n.is_empty() && n.bytes().all(|b| b.is_ascii_digit()) => {
+            (stem, n.parse().unwrap_or(1))
+        }
+        _ => (name, 1),
+    }
 }
 
 /// `base`, or when that is taken the next free of `base_2`, `base_3`, ... (`win_1` gives `win_2`).
@@ -250,15 +233,13 @@ pub fn unique_name(taken: &BTreeSet<String>, base: &str) -> String {
     if !taken.contains(base) {
         return base.to_string();
     }
-    let (stem, from) = match base.rsplit_once('_') {
-        Some((stem, n)) if !stem.is_empty() && !n.is_empty() && n.bytes().all(|b| b.is_ascii_digit()) => {
-            (stem, n.parse::<u32>().map_or(2, |n| n.saturating_add(1)))
-        }
-        _ => (base, 2),
-    };
+    let (stem, number) = numbered(base);
     // Room for the number within a name's length; names are ASCII.
     let stem = stem.get(..stem.len().min(Name::MAX_LEN - 11)).unwrap_or(stem);
-    (from..=u32::MAX).map(|n| format!("{stem}_{n}")).find(|n| !taken.contains(n)).unwrap_or_default()
+    (number.saturating_add(1)..=u32::MAX)
+        .map(|n| format!("{stem}_{n}"))
+        .find(|n| !taken.contains(n))
+        .unwrap_or_default()
 }
 
 fn names(surfaces: &[Surface]) -> BTreeSet<String> {
@@ -281,63 +262,34 @@ pub fn add(text: &str, surface: &Surface) -> Result<(String, usize), String> {
     Ok((checked(&lines)?, surfaces.len()))
 }
 
-/// Copies the surfaces `which`, moved by `shift`, to in front of the foremost of them, under free
-/// names. With `new_group` (a group copied as a whole) each group among them gets a new name too.
-/// Gives the text and the indices of the copies.
-pub fn duplicate(
-    text: &str,
-    which: &[usize],
-    shift: [f64; 2],
-    new_group: bool,
-) -> Result<(String, Vec<usize>), String> {
+/// Copies surface `i`, moved by `shift`, to just in front of it, under a free name. Gives the text and
+/// the index of the copy.
+pub fn duplicate(text: &str, i: usize, shift: [f64; 2]) -> Result<(String, usize), String> {
     let surfaces = parse(text)?;
-    let which: BTreeSet<usize> = which.iter().copied().filter(|i| *i < surfaces.len()).collect();
-    let Some(&last) = which.last() else { return Err("there is nothing to duplicate".into()) };
-    let mut taken = names(&surfaces);
-    let mut groups: BTreeSet<String> = surfaces.iter().filter_map(|s| s.group.clone()).collect();
-    let mut renamed: Vec<(String, String)> = Vec::new();
-    let mut copies = Vec::new();
-    for s in which.iter().filter_map(|i| surfaces.get(*i)) {
-        let mut s = s.clone();
-        s.move_by(shift);
-        s.name = unique_name(&taken, &s.name);
-        taken.insert(s.name.clone());
-        if let Some(g) = s.group.as_mut().filter(|_| new_group) {
-            let new = match renamed.iter().find(|(old, _)| old == g) {
-                Some((_, new)) => new.clone(),
-                None => {
-                    let new = unique_name(&groups, g);
-                    groups.insert(new.clone());
-                    renamed.push((g.clone(), new.clone()));
-                    new
-                }
-            };
-            *g = new;
-        }
-        copies.push(line(&s));
-    }
     let (mut lines, places) = lines(text);
-    let after = places.get(last).map_or(lines.len(), |p| (p + 1).min(lines.len()));
-    let n = copies.len();
+    let (Some(s), Some(place)) = (surfaces.get(i), places.get(i)) else { return Err(missing(i)) };
+    let mut s = s.clone();
+    s.move_by(shift);
+    s.name = unique_name(&names(&surfaces), &s.name);
+    let after = (place + 1).min(lines.len());
     let at_end = after == lines.len();
-    lines.splice(after..after, copies);
+    lines.insert(after, line(&s));
     if at_end {
         lines.push(String::new());
     }
-    Ok((checked(&lines)?, (last + 1..=last + n).collect()))
+    Ok((checked(&lines)?, i + 1))
 }
 
-/// Removes the surfaces `which` with their lines, comments behind them included.
-pub fn delete(text: &str, which: &[usize]) -> Result<String, String> {
+/// Removes surface `i` with its line, a comment behind it included.
+pub fn delete(text: &str, i: usize) -> Result<String, String> {
     parse(text)?;
-    let (lines, places) = lines(text);
-    let gone: BTreeSet<usize> = which.iter().filter_map(|i| places.get(*i).copied()).collect();
-    let kept: Vec<String> =
-        lines.into_iter().enumerate().filter(|(i, _)| !gone.contains(i)).map(|(_, l)| l).collect();
-    checked(&kept)
+    let (mut lines, places) = lines(text);
+    let Some(place) = places.get(i).filter(|p| **p < lines.len()) else { return Err(missing(i)) };
+    lines.remove(*place);
+    checked(&lines)
 }
 
-/// Where [`reorder`] takes surfaces: in front is later in the text.
+/// Where [`reorder`] takes a surface: in front is later in the text.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Order {
     /// Past the next surface in front.
@@ -348,61 +300,28 @@ pub enum Order {
     Back,
 }
 
-/// Moves the surfaces `which` in the drawing order, keeping their order among themselves. Their
-/// lines change places with others, comments behind them included; lines of their own stay. Gives
-/// the text and the new indices of `which`.
-pub fn reorder(text: &str, which: &[usize], order: Order) -> Result<(String, Vec<usize>), String> {
-    let n = parse(text)?.len();
-    let which: BTreeSet<usize> = which.iter().copied().filter(|i| *i < n).collect();
-    let mut list: Vec<usize> = (0..n).collect();
-    let moved = |i: &usize| which.contains(i);
-    match order {
-        // A stable sort by whether a surface is among the moved ones.
-        Order::Front => list.sort_by_key(moved),
-        Order::Back => list.sort_by_key(|i| !moved(i)),
-        Order::Forward => {
-            for i in (1..n).rev() {
-                if let [a, b] = list.get_mut(i - 1..=i).unwrap_or_default()
-                    && moved(a)
-                    && !moved(b)
-                {
-                    std::mem::swap(a, b);
-                }
-            }
-        }
-        Order::Backward => {
-            for i in 1..n {
-                if let [a, b] = list.get_mut(i - 1..=i).unwrap_or_default()
-                    && moved(b)
-                    && !moved(a)
-                {
-                    std::mem::swap(a, b);
-                }
-            }
+/// Moves surface `i` in the drawing order. Its line changes places with others, comments behind them
+/// included; lines of their own stay.
+pub fn reorder(text: &str, i: usize, order: Order) -> Result<String, String> {
+    parse(text)?;
+    let (mut lines, places) = lines(text);
+    let mut own: Vec<String> = places.iter().filter_map(|p| lines.get(*p).cloned()).collect();
+    if i >= own.len() {
+        return Err(missing(i));
+    }
+    let moved = own.remove(i);
+    let front = own.len();
+    let to = match order {
+        Order::Forward => (i + 1).min(front),
+        Order::Backward => i.saturating_sub(1),
+        Order::Front => front,
+        Order::Back => 0,
+    };
+    own.insert(to, moved);
+    for (place, new) in places.iter().zip(own) {
+        if let Some(l) = lines.get_mut(*place) {
+            *l = new;
         }
     }
-    let (mut out, places) = lines(text);
-    let old: Vec<String> = places.iter().filter_map(|p| out.get(*p).cloned()).collect();
-    for (place, from) in places.iter().zip(&list) {
-        if let (Some(l), Some(o)) = (out.get_mut(*place), old.get(*from)) {
-            l.clone_from(o);
-        }
-    }
-    let new = list.iter().enumerate().filter(|(_, i)| moved(i)).map(|(at, _)| at).collect();
-    Ok((checked(&out)?, new))
-}
-
-/// The indices of the surfaces in `group`.
-pub fn members(surfaces: &[Surface], group: &str) -> Vec<usize> {
-    surfaces.iter().enumerate().filter(|(_, s)| s.group.as_deref() == Some(group)).map(|(i, _)| i).collect()
-}
-
-/// Gives the group `from` the name `to` on all its surfaces. A name another group has is an error:
-/// the two would become one.
-pub fn rename_group(text: &str, from: &str, to: &str) -> Result<String, String> {
-    let surfaces = parse(text)?;
-    if from != to && surfaces.iter().any(|s| s.group.as_deref() == Some(to)) {
-        return Err(format!("there is a group `{to}` already"));
-    }
-    edit(text, &members(&surfaces, from), |s| s.group = Some(to.to_string()))
+    checked(&lines)
 }
